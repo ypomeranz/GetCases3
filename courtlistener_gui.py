@@ -12278,6 +12278,22 @@ class CourtListenerGUI:
     _WARM_EVERY_S = 60.0     # connections left idle longer are closed
     _WARM_API_CONNECTIONS = 3
 
+    def _warm_scholar(self) -> None:
+        """Start browser setup off the UI thread, at most once a minute."""
+        now = time.monotonic()
+        if (not _SCHOLAR_AVAILABLE or
+                now - getattr(self, "_scholar_warmed_at", float("-inf")) < self._WARM_EVERY_S):
+            return
+        self._scholar_warmed_at = now
+
+        def run():
+            try:
+                self._get_scholar().warm_browser()
+            except Exception as exc:
+                print(f"[scholar] browser warm-up unavailable: {exc}")
+
+        threading.Thread(target=run, name="scholar-warmup", daemon=True).start()
+
     def _warm_for_lookup(self) -> None:
         """Open connections to the case sources while the reader types.
 
@@ -12287,6 +12303,7 @@ class CourtListenerGUI:
         if now - getattr(self, "_warmed_at", float("-inf")) < self._WARM_EVERY_S:
             return
         self._warmed_at = now
+        self._warm_scholar()
         # CourtListener's API is asked through a session of its own (made
         # here: the token lives in a Tk variable).
         try:
@@ -47165,6 +47182,7 @@ def main() -> None:
     instance = app._claim_instance()
     # The browser extension's citations open here while it runs.
     bridge = app._start_browser_bridge()
+    root.after(1000, app._warm_scholar)
     # Windows: the scales in the taskbar, to reach it when nothing is open.
     tray = app._start_tray_icon()
     warmers = (

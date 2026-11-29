@@ -2533,6 +2533,7 @@ class GoogleScholarFetcher:
         self._browser_lock = threading.Lock()
         self._browser_first = False
         self._browser_dead = False  # selenium/Firefox unavailable — stop trying
+        self._firefox_retry_after = 0.0
         self._browser_first_wall = 0.0  # wall-clock end of the browser-first window
         state = self._load_state()
         self._browser_identity_applied_at = 0.0
@@ -3826,6 +3827,25 @@ class GoogleScholarFetcher:
             return False
         return True
 
+    def warm_browser(self) -> None:
+        """Prepare the preferred local browser outside a search."""
+        import scholar_extension
+        if self._blocked_until > time.monotonic() or scholar_extension.warm():
+            return
+        if not self._browser_usable():
+            return
+        import scholar_browser
+        with self._browser_lock:
+            if time.monotonic() < self._firefox_retry_after:
+                return
+            if self._browser is None:
+                self._browser = scholar_browser.ScholarBrowser(before_retry=self._before_browser_retry)
+            try:
+                self._browser.warm()
+            except scholar_browser.BrowserUnavailable:
+                self._firefox_retry_after = time.monotonic() + _BLOCK_COOLDOWN
+                raise
+
     def _browser_get(self, url: str, solve: bool = True):
         """Fetch *url* through the user's real Firefox (:mod:`scholar_browser`)
         — a genuine Gecko TLS handshake plus their google.com cookies, the one
@@ -3839,6 +3859,8 @@ class GoogleScholarFetcher:
         import scholar_browser
         try:
             with self._browser_lock:
+                if time.monotonic() < self._firefox_retry_after:
+                    return None
                 if self._browser is None:
                     self._browser = scholar_browser.ScholarBrowser(before_retry=self._before_browser_retry)
                 html, final_url = self._browser.fetch(url, solve=solve)

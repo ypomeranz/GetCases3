@@ -295,6 +295,30 @@ class DirectHTTPTests(_FetcherFixture):
 
 
 class FirefoxFirstTests(_FetcherFixture):
+    def test_warmup_skips_a_block_and_prefers_the_extension(self):
+        with mock.patch("scholar_extension.warm", return_value=True) as extension:
+            self.fetcher._blocked_until = time.monotonic() + 60
+            self.fetcher.warm_browser()
+            extension.assert_not_called()
+            self.fetcher._blocked_until = 0
+            self.fetcher.warm_browser()
+            extension.assert_called_once()
+            self.fetcher._browser_usable.assert_not_called()
+            self.session.get.assert_not_called()
+
+    def test_firefox_warmup_reuses_driver_and_defers_first_navigation(self):
+        browser = sb.ScholarBrowser()
+        browser._driver = driver = mock.Mock()
+        browser._needs_seed = True
+        with mock.patch.object(browser, "_seed_cookies") as seed:
+            browser.warm()
+            seed.assert_not_called()
+            driver.get.assert_not_called()
+            self.assertIs(browser._ensure_driver(), driver)
+            self.assertIs(browser._ensure_driver(), driver)
+            seed.assert_called_once_with(driver)
+        browser.close()
+
     def test_browser_switch_is_immediate_but_repeating_in_firefox_waits(self):
         f = self.fetcher
         f._delay = 3.0

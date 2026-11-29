@@ -342,6 +342,19 @@ class ScholarBrowser:
     # -- lifecycle -----------------------------------------------------------
 
     def _ensure_driver(self, headless: bool = True):
+        driver = self._start_driver(headless)
+        if self._needs_seed:
+            self._seed_cookies(driver)
+            self._needs_seed = False
+        return driver
+
+    def warm(self) -> None:
+        """Start the hidden driver without navigating to Scholar."""
+        with self._lock:
+            if self._manual_process is None:
+                self._start_driver()
+
+    def _start_driver(self, headless: bool = True):
         if self._driver is not None:
             return self._driver
         try:
@@ -375,8 +388,8 @@ class ScholarBrowser:
             self._driver = webdriver.Firefox(options=opts, service=Service())
         except Exception as exc:
             raise BrowserUnavailable(f"could not start Firefox: {exc}")
+        self._needs_seed = True
         self._driver.set_page_load_timeout(_PAGE_LOAD_TIMEOUT)
-        self._seed_cookies(self._driver)
         return self._driver
 
     def _seed_cookies(self, driver) -> None:
