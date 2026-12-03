@@ -638,7 +638,7 @@ class ScholarBrowser:
                 if os.name == "nt":
                     env["MOZ_APP_ALLOW_WINDOWLESS"] = "1"
             startup = {}
-            if handoff and os.name == "nt":
+            if os.name == "nt":
                 info = subprocess.STARTUPINFO()
                 info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
                 info.wShowWindow = 7  # SW_SHOWMINNOACTIVE: no foreground flash
@@ -673,7 +673,7 @@ class ScholarBrowser:
                     env.pop("MOZ_APP_SILENT_START", None)
                     env.pop("MOZ_APP_ALLOW_WINDOWLESS", None)
                     try:
-                        process = self._manual_process = subprocess.Popen(args + [url], env=env)
+                        process = self._manual_process = subprocess.Popen(args + [url], env=env, **startup)
                     except OSError as launch_error:
                         self._manual_process = None
                         raise BrowserBlocked() from launch_error

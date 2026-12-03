@@ -102,16 +102,19 @@ class HandoffTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
 class HelperWindowTests(unittest.TestCase):
-    def run_helper(self, replies):
+    def run_helper(self, replies, existing=False):
         script = r"""
 const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));
 const out = { created: [], updates: [], removed: [], posts: [], navigation: [] };
 const HANDOFF = {url: 'https://scholar.google.com/scholar?q=test', endpoint: 'http://127.0.0.1/token'};
 const tab = {id: 7, windowId: 3, url: HANDOFF.url, status: 'complete'};
 const browser = {
-  tabs: {get: async () => tab, update: async (id, props) => out.navigation.push(props),
+  tabs: {create: async props => {out.created.push(props); return tab;},
+    remove: async id => out.removed.push(id),
+    get: async () => tab, update: async (id, props) => out.navigation.push(props),
     executeScript: async () => [{url: tab.url, html: '<p>page</p>'}]},
-  windows: {create: async props => {out.created.push(props); return {id: 3, tabs: [tab], state: 'minimized'};},
+  windows: {getAll: async () => input.existing ? [{id: 3, state: 'normal'}] : [],
+    create: async props => {out.created.push(props); return {id: 3, tabs: [tab], state: 'minimized'};},
     update: async (id, props) => out.updates.push(props),
     remove: async (id) => out.removed.push(id)},
   cookies: {getAll: async () => [{name: 'NID', value: 'test', domain: '.google.com', path: '/',
@@ -126,7 +129,8 @@ const fetch = async (url, options) => {
 const setTimeout = callback => callback();
 eval(input.source).then(() => process.stdout.write(JSON.stringify(out)));
 """
-        payload = {"source": Path(fh.__file__).with_suffix(".js").read_text(), "replies": replies}
+        payload = {"source": Path(fh.__file__).with_suffix(".js").read_text(),
+                   "replies": replies, "existing": existing}
         done = subprocess.run([shutil.which("node"), "-e", script], input=json.dumps(payload),
                               capture_output=True, text=True, timeout=10)
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -143,6 +147,13 @@ eval(input.source).then(() => process.stdout.write(JSON.stringify(out)));
         result = self.run_helper([{"show": True}, {"show": True}, {"close": True}])
         self.assertEqual(result["updates"], [{"state": "normal", "focused": True}])
         self.assertEqual(result["removed"], [3])
+
+    def test_existing_window_keeps_focus_and_only_background_tab_closes(self):
+        result = self.run_helper([{"close": True}], existing=True)
+        self.assertEqual(result["created"], [
+            {"url": "about:blank", "windowId": 3, "active": False}])
+        self.assertEqual(result["updates"], [])
+        self.assertEqual(result["removed"], [7])
 
 
 @unittest.skipUnless(os.environ.get("GETCASES_TEST_FIREFOX_HANDOFF"), "optional real Firefox smoke test")

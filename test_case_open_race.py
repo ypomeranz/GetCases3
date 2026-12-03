@@ -521,6 +521,7 @@ class WarmedFromTheRaceTests(unittest.TestCase):
             case_law_for_scan=lambda url: None)
         got = []
         with mock.patch.object(gui.threading, "Thread", self._Inline), \
+                mock.patch.object(gui.threading, "Timer"), \
                 mock.patch.object(gui, "_case_law_text_for_scan",
                                   return_value=None), \
                 mock.patch.object(gui, "_courtlistener_text_source") as cl:
@@ -530,6 +531,27 @@ class WarmedFromTheRaceTests(unittest.TestCase):
                 scan_url="https://loc.test/x.pdf")
         self.assertEqual(got, [source])
         cl.assert_not_called()
+
+    def test_courtlistener_becomes_available_while_scholar_is_still_pending(self):
+        release = threading.Event()
+        page_ready = threading.Event()
+        fallback_ready = threading.Event()
+        fetcher = mock.Mock()
+        fetcher.fetch_by_citation.side_effect = lambda *a, **kw: release.wait(8) and PAGE
+        with mock.patch.object(gui, "_courtlistener_text_source",
+                               return_value=_text("courtlistener")) as read:
+            try:
+                gui.CourtListenerGUI._warm_case_text(
+                    self._app(fetcher), "365 U.S. 167", "Monroe v. Pape",
+                    on_page=lambda *page: page_ready.set(),
+                    on_text_source=lambda source: fallback_ready.set())
+                self.assertFalse(fallback_ready.wait(0.2))
+                self.assertTrue(fallback_ready.wait(4))
+                self.assertFalse(page_ready.is_set())
+            finally:
+                release.set()
+            self.assertTrue(page_ready.wait(3))
+            read.assert_called_once()
 
 
 class DecidedBefore1900Tests(unittest.TestCase):

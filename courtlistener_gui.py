@@ -8974,6 +8974,7 @@ class _CaseOpenRace:
         self._cl_started = False
         self._cl_ready = threading.Event()
         self._cl_value: Optional[dict] = None
+        self._cl_text_started = False
         self._lesser_started = False
         # What Scholar's lane leaves for the record of its misses (see
         # _remember_miss): the citations asked by, whether it had missed them
@@ -8996,12 +8997,28 @@ class _CaseOpenRace:
                          daemon=True).start()
         try:
             root = self.app.root
+            root.after(1000, self._cl_text_due)
             root.after(int(max(0.0, self.GRACE_S - self.LESSER_LEAD_S)
                            * 1000), self._lesser_due)
             for seconds in (self.QUICK_GRACE_S, self.GRACE_S):
                 root.after(int(seconds * 1000) + 20, self._decide)
         except (AttributeError, RuntimeError, tk.TclError):
             pass
+
+    def _cl_text_due(self) -> None:
+        if self.view in (None, "scan") and not (self.watch and self.watch.cancelled):
+            with self._lock:
+                waiting = self._state["scholar"] == "pending"
+            if waiting:
+                self._start_cl_text()
+
+    def _start_cl_text(self) -> None:
+        with self._lock:
+            if self._cl_text_started:
+                return
+            self._cl_text_started = True
+        threading.Thread(target=self._lane, args=("cl", self._run_cl),
+                         daemon=True).start()
 
     def _lesser_due(self) -> None:
         """Scholar's head start is nearly over: send for the lesser texts,
@@ -9018,10 +9035,9 @@ class _CaseOpenRace:
                 return
             self._lesser_started = True
         self._log("sending for the lesser texts")
-        for lane, run in (("caselaw", self._run_caselaw),
-                          ("cl", self._run_cl)):
-            threading.Thread(target=self._lane, args=(lane, run),
-                             daemon=True).start()
+        self._start_cl_text()
+        threading.Thread(target=self._lane, args=("caselaw", self._run_caselaw),
+                         daemon=True).start()
 
     def _log(self, text: str) -> None:
         print(f"[race] {time.monotonic() - self.t0:5.2f}s {self.cite}: {text}")
@@ -14965,7 +14981,13 @@ class CourtListenerGUI:
         # through names it — so the text is of the case whose pages are shown.
         case_name, year = _case_name_and_year(cl_item, name)
 
+        publish_lock = threading.Lock()
+        preferred_ready = False
+
         def keep(fetched) -> None:
+            nonlocal preferred_ready
+            with publish_lock:
+                preferred_ready = True
             if on_page is not None:
                 try:
                     on_page(*fetched)
@@ -15045,6 +15067,41 @@ class CourtListenerGUI:
             return max(same_day, key=lambda it: len(
                 _courtlistener_main_opinion(it).get("cites") or []))
 
+        cl_lock = threading.Lock()
+        cl_loaded = False
+        cl_source = None
+        provisional_source = None
+
+        def courtlistener():
+            nonlocal cl_loaded, cl_source
+            with cl_lock:
+                if cl_loaded:
+                    return cl_source
+                cl_loaded = True
+                if race is not None:
+                    cl_source = race.wait("cl")
+                elif client is not None:
+                    item = cl_item
+                    if not (item and (item.get("cluster_id") or item.get("id"))):
+                        item = decided_cluster() or cl_item
+                    cl_source = _courtlistener_text_source(
+                        client, _citation_search_variants(cite) if paged else [],
+                        name, item=item)
+                return cl_source
+
+        def provisional():
+            nonlocal provisional_source
+            try:
+                if race is not None:
+                    race._start_cl_text()  # Share the lane even if the scan won first.
+                source = courtlistener()
+                with publish_lock:
+                    if source and not preferred_ready:
+                        on_text_source(source)
+                        provisional_source = source
+            except Exception as exc:
+                print(f"[cite-pdf] background CourtListener lookup failed: {exc}")
+
         def fallback() -> None:
             """The copy to show when Google Scholar has none: static.case.law's
             text of the very pages on screen, then CourtListener's, then the
@@ -15060,20 +15117,17 @@ class CourtListenerGUI:
                 scan_url, cites, name,
                 str((cl_item or {}).get("dateFiled") or ""),
             )
-            if source is None and race is not None:
-                source = race.wait("cl")    # the very record, already read
-            elif source is None and client is not None:
-                item = cl_item
-                if not (item and (item.get("cluster_id") or item.get("id"))):
-                    item = decided_cluster() or cl_item
-                source = _courtlistener_text_source(
-                    client, _citation_search_variants(cite) if paged else [],
-                    name, item=item,
-                )
+            if source is None:
+                source = courtlistener()
             if source is None and own_text is not None:
                 source = own_text()
             if source is None:
                 return
+            nonlocal preferred_ready
+            with publish_lock:
+                preferred_ready = True
+                if source is provisional_source:
+                    return
             try:
                 on_text_source(source)
             except Exception as exc:
@@ -15081,8 +15135,19 @@ class CourtListenerGUI:
                       f"failed: {exc}")
 
         def run() -> None:
-            if scholar():
-                return
+            timer = None
+            if on_text_source is not None and (client is not None or race is not None):
+                now = time.monotonic()
+                delay = max(0.0, getattr(race, "t0", now) + 1.0 - now)
+                timer = threading.Timer(delay, provisional)
+                timer.daemon = True
+                timer.start()
+            try:
+                if scholar():
+                    return
+            finally:
+                if timer is not None:
+                    timer.cancel()
             if on_text_source is not None:
                 fallback()
 
