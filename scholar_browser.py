@@ -644,6 +644,8 @@ class ScholarBrowser:
                 info.wShowWindow = 7  # SW_SHOWMINNOACTIVE: no foreground flash
                 startup["startupinfo"] = info
             self._before_retry()
+            if handoff:
+                handoff.before_launch()
             process = self._manual_process = subprocess.Popen(args, env=env, **startup)
         except (OSError, BrowserUnavailable) as exc:
             if handoff:

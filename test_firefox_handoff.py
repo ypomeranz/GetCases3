@@ -39,12 +39,15 @@ class HandoffTests(unittest.TestCase):
         self.shown.assert_not_called()
 
     def test_captcha_is_shown_once_then_results_close_automatically(self):
+        watcher = self.handoff._focus = mock.Mock()
         page = {"url": "https://www.google.com/sorry/index", "html": '<div class="g-recaptcha"></div>'}
         for _ in range(2):
             self.assertEqual(self.handoff.accept(page), {"show": True})
         self.shown.assert_called_once_with()
         self.assertFalse(self.handoff.ready.is_set())
+        watcher.finish.assert_not_called()
         self.assertEqual(self.handoff.accept({"url": URL, "html": HTML}), {"close": True})
+        watcher.finish.assert_called_once_with(restore=True)
 
     def test_empty_results_are_a_success_but_empty_shells_are_not(self):
         self.assertEqual(self.handoff.accept({"url": URL, "html": '<div id="gs_res_ccl"></div>'}),
@@ -98,6 +101,35 @@ class HandoffTests(unittest.TestCase):
         self.assertFalse(self.handoff.finish(process))
         process.wait.assert_not_called()
         process.terminate.assert_not_called()
+
+
+class FocusReturnTests(unittest.TestCase):
+    def test_handoff_closes_back_to_the_exact_original_window(self):
+        history = fh._FocusHistory(101)
+        for hwnd in (101, None, 202):
+            history.observe(hwnd)
+        self.assertTrue(history.should_restore(202, 202))
+
+    def test_an_intervening_choice_is_remembered_even_back_in_firefox(self):
+        history = fh._FocusHistory(101)
+        for hwnd in (202, 303, 202):
+            history.observe(hwnd)
+        self.assertFalse(history.should_restore(202, 202))
+
+    def test_background_helper_does_not_raise_another_window(self):
+        history = fh._FocusHistory(101)
+        self.assertFalse(history.should_restore(303, 202))
+        self.assertFalse(history.should_restore(303, None))
+
+    @unittest.skipUnless(os.name == "nt", "Windows foreground events")
+    def test_native_observer_stops_on_abandoned_handoff(self):
+        watcher = fh._WindowsFocus("GetCases test - ")
+        watcher.start()
+        try:
+            self.assertTrue(watcher.started.is_set())
+        finally:
+            watcher.finish()
+        self.assertFalse(watcher.thread.is_alive())
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")

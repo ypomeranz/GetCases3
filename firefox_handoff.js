@@ -5,6 +5,11 @@
   const win = existing || await browser.windows.create({
     url: "about:blank", type: "popup", state: "minimized", focused: false,
   });
+  if (HANDOFF.focusPrefix) {
+    // Focus restoration is optional if this Firefox cannot label its window.
+    try { await browser.windows.update(win.id, {titlePreface: HANDOFF.focusPrefix}); }
+    catch (_) {}
+  }
   const tab = existing
     ? await browser.tabs.create({windowId: win.id, url: "about:blank", active: false})
     : win.tabs && win.tabs[0];
