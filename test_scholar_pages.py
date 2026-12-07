@@ -7,6 +7,7 @@ from scholar_pages import (
     has_search_content,
     is_challenge,
     is_search_url,
+    lists_no_cases,
     response_needs_browser,
 )
 
@@ -63,6 +64,37 @@ class SearchContentTests(unittest.TestCase):
                 '</body></html>')
         self.assertTrue(has_search_content(html))
         self.assertFalse(response_needs_browser(URL, URL, html))
+
+
+class NoCaseLawTests(unittest.TestCase):
+    # What Scholar lists for a case-law search in an interface language it
+    # offers no case law in: books and articles, not cases.
+    BOOKS = """<div class="gs_r gs_or gs_scl"><h3 class="gs_rt">
+<a href="https://books.google.com/books?id=1">A history of Pennsylvania</a>
+</h3></div>"""
+
+    def test_a_case_law_search_listing_no_case(self):
+        self.assertTrue(lists_no_cases(URL, self.BOOKS))
+        self.assertTrue(lists_no_cases(
+            "https://scholar.google.com/scholar?q=x&as_sdt=4,60", self.BOOKS))
+        # A good page all the same: no CAPTCHA for a browser to put up.
+        self.assertFalse(response_needs_browser(URL, URL, self.BOOKS))
+
+    def test_a_page_with_a_case_on_it(self):
+        self.assertFalse(lists_no_cases(URL, self.BOOKS + RESULTS))
+
+    def test_scholars_word_that_nothing_matched_is_an_answer(self):
+        html = ('<div id="gs_res_ccl">Your search - x - did not match any '
+                'articles.</div>')
+        self.assertFalse(lists_no_cases(URL, html))
+
+    def test_only_a_case_law_search_is_judged(self):
+        for url in ("https://scholar.google.com/scholar?q=x&as_sdt=0,5",
+                    "https://scholar.google.com/scholar?q=x",
+                    "https://scholar.google.com/scholar?cites=1&as_sdt=2006",
+                    OPINION_URL):
+            with self.subTest(url=url):
+                self.assertFalse(lists_no_cases(url, self.BOOKS))
 
 
 class ChallengeTests(unittest.TestCase):

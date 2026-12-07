@@ -117,10 +117,19 @@ class _FetcherFixture(unittest.TestCase):
         self.session.get.side_effect = None
 
 
+BOOKS = ("<html><body><div id=\"gs_res_ccl\"><div class=\"gs_r\">"
+         '<h3 class="gs_rt"><a href="https://books.google.com/books?id=1">'
+         "A history of Pennsylvania</a></h3></div></div></body></html>")
+
+
 class BackgroundBrowserTests(_FetcherFixture):
     def setUp(self):
         super().setUp()
-        self.fetcher.background_browser = True
+        patcher = mock.patch.object(gs.scholar_window, "available",
+                                    return_value=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.fetcher.routes = gs.SCHOLAR_ROUTES
         self.window = self.fetcher._window_browser = mock.Mock()
         self.window.fetch.return_value = RESULTS, URL
 
@@ -136,16 +145,59 @@ class BackgroundBrowserTests(_FetcherFixture):
         self.fetcher._get(URL, once=True)
         self.window.fetch.assert_called_once_with(URL, solve=False, on_step=sb.on_step)
 
-    def test_dismissal_ends_the_lookup_and_cools_down_subsequent_requests(self):
+    def test_a_closed_captcha_passes_the_page_to_the_next_browser(self):
         self.window.fetch.side_effect = gs.scholar_window.NoPage("verification window closed")
-        with self.assertRaisesRegex(ScholarError, "closed"):
+        self.assertEqual(self.fetcher._get(URL).text, RESULTS)
+        self.fetcher._browser_get.assert_called_once_with(URL, solve=True)
+        # Not asked again on the very next lookup.
+        self.assertEqual(self.fetcher._get(URL).text, RESULTS)
+        self.assertEqual(self.window.fetch.call_count, 1)
+        self.session.get.assert_not_called()
+
+    def test_a_wall_with_no_captcha_passes_the_page_on_too(self):
+        self.window.fetch.side_effect = gs.scholar_window.NoPage(
+            "Google Scholar wants a signed-in Google account")
+        self.fetcher._extension_usable.return_value = True
+        self.fetcher._extension_get.return_value = gs._BrowserResponse(RESULTS, URL)
+        self.assertEqual(self.fetcher._get(URL).text, RESULTS)
+        self.fetcher._extension_get.assert_called_once_with(URL)
+        self.fetcher._browser_get.assert_not_called()
+
+    def test_when_every_browser_fails_requests_cool_down(self):
+        self.window.fetch.side_effect = gs.scholar_window.NoPage("verification window closed")
+        self.fetcher._browser_get.return_value = None
+        with self.assertRaises(ScholarError):
             self.fetcher._get(URL)
         with self.assertRaisesRegex(ScholarError, "cooling down"):
             self.fetcher._get(URL)
         self.assertEqual(self.window.fetch.call_count, 1)
-        self.fetcher._browser_usable.assert_not_called()
-        self.fetcher._extension_usable.assert_not_called()
+        self.assertEqual(self.fetcher._browser_get.call_count, 1)
         self.session.get.assert_not_called()
+
+    def test_the_readers_order_is_followed(self):
+        self.fetcher.routes = ("firefox", "builtin", "extension")
+        self.assertEqual(self.fetcher._get(URL).text, RESULTS)
+        self.fetcher._browser_get.assert_called_once_with(URL, solve=True)
+        self.window.fetch.assert_not_called()
+
+    def test_a_browser_left_out_is_not_used(self):
+        self.fetcher.routes = ("firefox",)
+        self.fetcher._browser_get.return_value = None
+        with self.assertRaises(ScholarError):
+            self.fetcher._get(URL)
+        self.window.fetch.assert_not_called()
+        self.session.get.assert_not_called()
+
+    def test_a_case_law_search_shown_no_case_asks_the_next_browser(self):
+        self.window.fetch.return_value = BOOKS, URL
+        self.assertEqual(self.fetcher._get(URL).text, RESULTS)
+        self.fetcher._browser_get.assert_called_once_with(URL, solve=True)
+
+    def test_no_case_from_every_browser_is_scholars_answer(self):
+        self.window.fetch.return_value = BOOKS, URL
+        self.fetcher._browser_get.return_value = gs._BrowserResponse(BOOKS, URL)
+        self.assertEqual(self.fetcher._get(URL).text, BOOKS)
+        self.assertEqual(self.fetcher._blocked_until, 0.0)
 
     def test_startup_failure_can_use_an_installed_browser(self):
         self.window.fetch.side_effect = gs.scholar_window.Unavailable("missing Qt runtime")

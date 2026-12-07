@@ -8491,6 +8491,8 @@ def _assemble_case_text(client, item: dict) -> str:
 
 try:
     from google_scholar import (
+        SCHOLAR_ROUTE_NAMES as _SCHOLAR_ROUTE_NAMES,
+        SCHOLAR_ROUTES as _SCHOLAR_ROUTES,
         GoogleScholarFetcher,
         bears_citation as _scholar_bears_citation,
         blocks_to_text,
@@ -8518,6 +8520,26 @@ except ImportError:
 
     def _writing_signed_by(blocks, start=0, end=None) -> str:  # degradation
         return ""
+
+    _SCHOLAR_ROUTES = ()
+    _SCHOLAR_ROUTE_NAMES = {}
+
+
+def _scholar_route_settings() -> tuple[list, set]:
+    """The reader's order of the browsers Google Scholar is fetched through
+    (Settings ▸ Google Scholar Browsers…), and those turned off."""
+    cfg = _load_config()
+    order = [r for r in cfg.get("scholar_route_order") or ()
+             if r in _SCHOLAR_ROUTES]
+    order += [r for r in _SCHOLAR_ROUTES if r not in order]
+    off = cfg.get("scholar_routes_off")
+    if isinstance(off, list):
+        off = {r for r in off if r in _SCHOLAR_ROUTES}
+    else:
+        # The one setting this replaced: the built-in browser on or off.
+        off = ({"builtin"} if cfg.get("scholar_background_browser") is False
+               else set())
+    return order, off
 
 
 #: How many of a case's parallel citations to try on static.case.law before
@@ -10202,10 +10224,6 @@ class CourtListenerGUI:
         self._scholar_init_lock = threading.Lock()
         self._scholar: Optional["GoogleScholarFetcher"] = None
         self._background_browser_available = scholar_window.available()
-        self._background_browser_enabled = (
-            self._background_browser_available
-            and _load_config().get("scholar_background_browser") is not False
-        )
         self._opinion_db = None          # opinion_db.OpinionDB (lazy)
         self._opinion_db_failed = False  # don't retry a broken DB every call
         self._opinion_db_loading = False
@@ -11509,11 +11527,10 @@ class CourtListenerGUI:
         settings_menu = tk.Menu(menubar, tearoff=0)
         menubar.add_cascade(label="Settings", menu=settings_menu)
         settings_menu.add_command(label="API Token…", command=self._show_settings_dialog)
-        self._scholar_window_var = tk.BooleanVar(value=self._background_browser_enabled)
-        settings_menu.add_checkbutton(
-            label="Use GetCases Background Browser for Google Scholar",
-            variable=self._scholar_window_var, command=self._toggle_scholar_window,
-            state="normal" if self._background_browser_available else "disabled",
+        settings_menu.add_command(
+            label="Google Scholar Browsers…",
+            command=self._show_scholar_routes_dialog,
+            state="normal" if _SCHOLAR_AVAILABLE else "disabled",
         )
         settings_menu.add_command(
             label="Spotlight Shortcut…",
@@ -12263,15 +12280,109 @@ class CourtListenerGUI:
         if bridge is not None:
             threading.Thread(target=bridge.close, daemon=True).start()
 
-    def _toggle_scholar_window(self) -> None:
-        enabled = bool(self._scholar_window_var.get())
-        with self._scholar_init_lock:
-            self._background_browser_enabled = enabled
-            if self._scholar is not None:
-                self._scholar.background_browser = enabled
-        cfg = _load_config()
-        cfg["scholar_background_browser"] = enabled
-        _save_config(cfg)
+    def _scholar_routes(self) -> tuple:
+        """The browsers Google Scholar is fetched through, in the reader's
+        order: those turned on, the built-in one only with its runtime."""
+        order, off = _scholar_route_settings()
+        return tuple(r for r in order if r not in off and (
+            r != "builtin" or self._background_browser_available))
+
+    def _show_scholar_routes_dialog(self) -> None:
+        """Settings ▸ Google Scholar Browsers…: the browsers Google Scholar is
+        fetched through, the order they are tried in, and which are used at
+        all (see GoogleScholarFetcher._get_serialized)."""
+        dlg = _ui_toplevel(self.root)
+        dlg.title("Google Scholar Browsers")
+        dlg.resizable(False, False)
+        dlg.transient(self.root)
+        _ensure_modern_ttk_styles(dlg)
+
+        outer = _ui_frame(dlg)
+        outer.pack(fill="both", expand=True, padx=16, pady=14)
+        _ui_label(outer, "Browsers for Google Scholar", size=14,
+                  weight="bold", anchor="w").pack(fill="x")
+        _ui_label(
+            outer,
+            "Tried from the top.  Each shows you Google's CAPTCHA when it asks "
+            "for one;\nif a browser can't get the page, or the CAPTCHA is "
+            "closed unanswered,\nthe next one is tried.",
+            size=11, muted=True, anchor="w",
+        ).pack(fill="x", pady=(2, 10))
+
+        order, off = _scholar_route_settings()
+        on = {r: tk.BooleanVar(master=dlg, value=r not in off)
+              for r in _SCHOLAR_ROUTES}
+        rows = _ui_frame(outer)
+        rows.pack(fill="x")
+
+        def draw() -> None:
+            for child in rows.winfo_children():
+                child.destroy()
+            for i, route in enumerate(order):
+                row = _ui_frame(rows)
+                row.pack(fill="x", pady=(0, 6))
+                missing = (route == "builtin"
+                           and not self._background_browser_available)
+                box = _ui_checkbox(
+                    row, f"{i + 1}.  {_SCHOLAR_ROUTE_NAMES[route]}"
+                    + ("  (not installed)" if missing else ""), on[route])
+                box.pack(side="left")
+                if missing:
+                    box.configure(state="disabled")
+                down = _ui_button(row, "▼", width=34,
+                                  command=lambda i=i: move(i, 1))
+                down.pack(side="right")
+                up = _ui_button(row, "▲", width=34,
+                                command=lambda i=i: move(i, -1))
+                up.pack(side="right", padx=(0, 4))
+                _ui_button_enable(up, i > 0)
+                _ui_button_enable(down, i < len(order) - 1)
+
+        def move(i: int, step: int) -> None:
+            j = i + step
+            if 0 <= j < len(order):
+                order[i], order[j] = order[j], order[i]
+                draw()
+
+        def save() -> None:
+            if not any(var.get() for var in on.values()):
+                messagebox.showwarning(
+                    "Google Scholar Browsers",
+                    "Leave at least one browser turned on.", parent=dlg)
+                return
+            cfg = _load_config()
+            cfg["scholar_route_order"] = list(order)
+            cfg["scholar_routes_off"] = [r for r in _SCHOLAR_ROUTES
+                                         if not on[r].get()]
+            cfg.pop("scholar_background_browser", None)
+            _save_config(cfg)
+            routes = self._scholar_routes()
+            with self._scholar_init_lock:
+                if self._scholar is not None:
+                    self._scholar.routes = routes
+            self._status_var.set(
+                "Google Scholar: " + ", then ".join(
+                    _SCHOLAR_ROUTE_NAMES[r] for r in routes))
+            dlg.destroy()
+
+        def reset() -> None:
+            order[:] = _SCHOLAR_ROUTES
+            for var in on.values():
+                var.set(True)
+            draw()
+
+        draw()
+        btns = _ui_frame(dlg)
+        btns.pack(fill="x", padx=16, pady=(0, 14))
+        _ui_button(btns, "Save", command=save, primary=True,
+                   width=88).pack(side="right")
+        _ui_button(btns, "Cancel", command=dlg.destroy, width=88).pack(
+            side="right", padx=(0, 8))
+        _ui_button(btns, "Reset to Default", command=reset,
+                   width=132).pack(side="left")
+        dlg.bind("<Return>", lambda _e: save())
+        dlg.bind("<Escape>", lambda _e: dlg.destroy())
+        dlg.after(50, dlg.focus_force)
 
     def _toggle_browser_bridge(self) -> None:
         """Settings ▸ Open Citations Clicked in Chrome Here."""
@@ -12644,7 +12755,23 @@ class CourtListenerGUI:
             self._close_quick_popup()
             self._mac_return_focus()
 
-        entry.bind("<Return>", _submit)
+        # Return, Up and Down are bound once, here, and passed to the handler
+        # of the moment in popup._spotlight_keys, which the results dropdown
+        # takes over (see _show_spotlight_dropdown).  CTkEntry.bind always
+        # adds a binding rather than replacing one, so a dropdown binding its
+        # own on every search piled one more handler onto the entry each
+        # time: each Return then ran the search again from every dropdown
+        # shown before it — one Scholar search, then two, then four.
+        popup._spotlight_keys = {"<Return>": _submit}
+
+        def _key(sequence: str):
+            def handle(e):
+                handler = popup._spotlight_keys.get(sequence)
+                return handler(e) if handler is not None else None
+            return handle
+
+        for sequence in ("<Return>", "<Up>", "<Down>"):
+            entry.bind(sequence, _key(sequence))
         entry.bind("<Escape>", _dismiss)
         # For the results dropdown, which takes Return over once it shows: a
         # query edited there is still read the way a fresh one is here.
@@ -13475,8 +13602,6 @@ class CourtListenerGUI:
                     self._close_quick_popup()
                     result_rows[selected_idx[0]]["open_fn"]()
 
-        entry.bind("<Down>", _on_key)
-        entry.bind("<Up>", _on_key)
         # Override Return to select from dropdown once results exist
         def _entry_return(_e=None) -> None:
             current = entry.get().strip()
@@ -13507,7 +13632,11 @@ class CourtListenerGUI:
             self._spotlight_empty_returns += 1
             if self._spotlight_empty_returns >= 2:
                 self._open_main_from_spotlight(popup)
-        entry.bind("<Return>", _entry_return)
+        # Taken over in the popup's one set of key bindings, not bound again:
+        # a CTkEntry adds every binding to those before it.
+        popup._spotlight_keys.update({
+            "<Return>": _entry_return, "<Up>": _on_key, "<Down>": _on_key,
+        })
 
         # A case's name, a phrase, or words that could be either (see
         # _spotlight_query_kind): a phrase is Google Scholar's alone to
@@ -18039,7 +18168,7 @@ class CourtListenerGUI:
                     db=db,
                     name_scorer=_name_match_score,
                     name_min=_NAME_MATCH_MIN,
-                    background_browser=self._background_browser_enabled,
+                    routes=self._scholar_routes(),
                 )
             elif db is not None and hasattr(self._scholar, "set_opinion_db"):
                 self._scholar.set_opinion_db(db)

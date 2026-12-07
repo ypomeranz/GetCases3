@@ -76,6 +76,14 @@ class VerificationWindowTests(unittest.TestCase):
         self.visit(self.search, self.results)
         self.finished.assert_called_once_with("page", self.results)
 
+    def test_a_sign_in_wall_stays_hidden_and_says_so(self):
+        self.view.load_ok = False
+        self.view.page.return_value.refused = "accounts.google.com"
+        self.visit(self.search, "<html><body>Sign in</body></html>")
+        self.finished.assert_called_once_with(
+            "blocked", "Google Scholar wants a signed-in Google account")
+        self.view.show.assert_not_called()
+
     def test_opinion_requires_its_text(self):
         case = "https://scholar.google.com/scholar_case?case=123"
         self.view.key = scholar_pages.page_key(case)
@@ -85,6 +93,23 @@ class VerificationWindowTests(unittest.TestCase):
         opinion = '<div id="gs_opinion">The Court delivered its opinion.</div>'
         self.visit(case, opinion)
         self.finished.assert_called_once_with("page", opinion)
+
+
+class EnglishTests(unittest.TestCase):
+    # In another interface language Scholar drops the case-law filter.
+    def test_scholar_is_asked_in_english(self):
+        self.assertEqual(
+            scholar_window._in_english(
+                "https://scholar.google.com/scholar?q=Brown&as_sdt=2006"),
+            "https://scholar.google.com/scholar?q=Brown&as_sdt=2006&hl=en")
+        self.assertEqual(
+            scholar_window._in_english(
+                "https://scholar.google.com/scholar_case?case=123"),
+            "https://scholar.google.com/scholar_case?case=123&hl=en")
+
+    def test_a_language_already_asked_for_is_kept(self):
+        url = "https://scholar.google.com/scholar?cites=1&as_sdt=2006&hl=en"
+        self.assertEqual(scholar_window._in_english(url), url)
 
 
 if __name__ == "__main__":

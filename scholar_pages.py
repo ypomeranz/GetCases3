@@ -127,6 +127,34 @@ def is_challenge(url: str, html: str) -> bool:
     return captcha_script or bool(_CHALLENGE_TEXT.search(soup.get_text(" ", strip=True)))
 
 
+def lists_no_cases(requested_url: str, html: str) -> bool:
+    """A search for case law answered with rows none of which is a case.
+
+    Scholar lists books and articles instead ("[BOOK] A history of
+    Pennsylvania") when it ignores the case-law filter, as it does in an
+    interface language it offers no case law in.  The page is otherwise a
+    good one, so this is not a challenge: no browser should put it to the
+    reader as one.  Scholar's own word that nothing matched is an answer,
+    and a page with no rows at all is :func:`response_needs_browser`'s.
+    """
+    try:
+        parts = urlparse(requested_url or "")
+        params = dict(parse_qsl(parts.query))
+    except (TypeError, ValueError):
+        return False
+    courts = params.get("as_sdt", "").split(",")[0].strip()
+    if (not is_search_url(requested_url) or not params.get("q", "").strip()
+            or courts in ("", "0", "1")):
+        return False
+    if not isinstance(html, str) or not html.strip():
+        return False
+    soup = BeautifulSoup(html, "html.parser")
+    if not _result_titles(soup) or _empty_notice(soup):
+        return False
+    return not any("scholar_case" in link["href"]
+                   for link in soup.select(".gs_r .gs_rt a[href]"))
+
+
 def response_needs_browser(requested_url: str, final_url: str, html: str,
                            status_code: int = 200) -> bool:
     """Whether a response should enter the browser/CAPTCHA fallback.
