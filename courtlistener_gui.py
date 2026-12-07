@@ -32,6 +32,12 @@ import shutil
 import subprocess
 import sys
 
+if __name__ == "__main__" and getattr(sys, "frozen", False):
+    # Dispatch the embedded browser child before starting Tk or claiming
+    # the primary application's single-instance lock.
+    from multiprocessing import freeze_support
+    freeze_support()
+
 # This program started again to read citations off the window's process (see
 # scan_process): it does that and nothing else — no window, no dependency
 # check.  Before anything heavier is imported.
@@ -78,7 +84,7 @@ def _ensure_dependencies() -> None:
     import importlib.util
 
     def missing_packages() -> list[str]:
-        return [
+        missing = [
             pip_name
             for module, pip_name in (
                 ("requests", "requests"),
@@ -89,10 +95,12 @@ def _ensure_dependencies() -> None:
                 ("customtkinter", "customtkinter"),  # modern spotlight / window chrome
                 ("curl_cffi", "curl_cffi"),  # English Reports scan fetch (CloudFlare)
                 ("browser_cookie3", "browser_cookie3"),  # reads Firefox clearance cookie
-                ("selenium","selenium"),
             )
             if importlib.util.find_spec(module) is None
         ]
+        if not any(importlib.util.find_spec(module) for module in ("PySide6", "selenium")):
+            missing.append("PySide6")
+        return missing
 
     missing = missing_packages()
     if not missing:
@@ -135,7 +143,7 @@ def _ensure_dependencies() -> None:
 # A packaged build (PyInstaller) carries what it was built with, and pip
 # cannot add to it: sys.executable is the .exe itself, which would only start
 # another GetCases.
-if (not os.environ.get("GETCASES_SKIP_DEPENDENCY_PROMPT")
+if (__name__ != "__mp_main__" and not os.environ.get("GETCASES_SKIP_DEPENDENCY_PROMPT")
         and not getattr(sys, "frozen", False)):
     _ensure_dependencies()
 
@@ -1291,6 +1299,7 @@ import pdfium_lock
 import scan_process
 import scholar_browser
 import scholar_extension
+import scholar_window
 import us_reports_pdf
 import brief_reader
 import browser_links
@@ -10192,6 +10201,11 @@ class CourtListenerGUI:
         self._search_generation = 0
         self._scholar_init_lock = threading.Lock()
         self._scholar: Optional["GoogleScholarFetcher"] = None
+        self._background_browser_available = scholar_window.available()
+        self._background_browser_enabled = (
+            self._background_browser_available
+            and _load_config().get("scholar_background_browser") is not False
+        )
         self._opinion_db = None          # opinion_db.OpinionDB (lazy)
         self._opinion_db_failed = False  # don't retry a broken DB every call
         self._opinion_db_loading = False
@@ -11495,6 +11509,12 @@ class CourtListenerGUI:
         settings_menu = tk.Menu(menubar, tearoff=0)
         menubar.add_cascade(label="Settings", menu=settings_menu)
         settings_menu.add_command(label="API Token…", command=self._show_settings_dialog)
+        self._scholar_window_var = tk.BooleanVar(value=self._background_browser_enabled)
+        settings_menu.add_checkbutton(
+            label="Use GetCases Background Browser for Google Scholar",
+            variable=self._scholar_window_var, command=self._toggle_scholar_window,
+            state="normal" if self._background_browser_available else "disabled",
+        )
         settings_menu.add_command(
             label="Spotlight Shortcut…",
             command=self._show_spotlight_shortcut_dialog,
@@ -12242,6 +12262,16 @@ class CourtListenerGUI:
             scholar_extension.bridge = None
         if bridge is not None:
             threading.Thread(target=bridge.close, daemon=True).start()
+
+    def _toggle_scholar_window(self) -> None:
+        enabled = bool(self._scholar_window_var.get())
+        with self._scholar_init_lock:
+            self._background_browser_enabled = enabled
+            if self._scholar is not None:
+                self._scholar.background_browser = enabled
+        cfg = _load_config()
+        cfg["scholar_background_browser"] = enabled
+        _save_config(cfg)
 
     def _toggle_browser_bridge(self) -> None:
         """Settings ▸ Open Citations Clicked in Chrome Here."""
@@ -18009,6 +18039,7 @@ class CourtListenerGUI:
                     db=db,
                     name_scorer=_name_match_score,
                     name_min=_NAME_MATCH_MIN,
+                    background_browser=self._background_browser_enabled,
                 )
             elif db is not None and hasattr(self._scholar, "set_opinion_db"):
                 self._scholar.set_opinion_db(db)
@@ -47550,6 +47581,8 @@ def main() -> None:
         # Left behind, the icon would stay in the taskbar until the pointer
         # passed over it.
         app._stop_tray_icon()
+        if app._scholar is not None:
+            app._scholar.close()
         if instance is not None:
             instance.close()
         if bridge is not None:

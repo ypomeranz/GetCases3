@@ -8,7 +8,7 @@ Scholar must have supplied result titles or an explicit empty-search notice.
 from __future__ import annotations
 
 import re
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, urlparse
 
 from bs4 import BeautifulSoup
 
@@ -30,6 +30,21 @@ _EMPTY_SEARCH = re.compile(
     re.IGNORECASE,
 )
 _TITLE_BADGE = re.compile(r"^\s*\[(?:citation|book|pdf|html|doc)\]\s*", re.IGNORECASE)
+
+
+def page_key(url: str) -> tuple:
+    """Identify the requested Scholar document across a verification redirect."""
+    try:
+        parts = urlparse(url)
+        if (parts.scheme != "https" or parts.hostname != "scholar.google.com"
+                or parts.port not in (None, 443) or parts.username or parts.password):
+            return ()
+    except (TypeError, ValueError):
+        return ()
+    return (parts.path, tuple(sorted(
+        (key, value) for key, value in parse_qsl(parts.query, keep_blank_values=True)
+        if key not in {"google_abuse", "sgst"}
+        and not (key == "ntpr" and not value))))
 
 
 def is_search_url(url: str) -> bool:

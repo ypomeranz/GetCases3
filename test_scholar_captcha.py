@@ -117,6 +117,42 @@ class _FetcherFixture(unittest.TestCase):
         self.session.get.side_effect = None
 
 
+class BackgroundBrowserTests(_FetcherFixture):
+    def setUp(self):
+        super().setUp()
+        self.fetcher.background_browser = True
+        self.window = self.fetcher._window_browser = mock.Mock()
+        self.window.fetch.return_value = RESULTS, URL
+
+    def test_embedded_page_is_used_without_the_installed_browsers(self):
+        self.fetcher.warm_browser()
+        self.assertEqual(self.fetcher._get(URL).text, RESULTS)
+        self.window.fetch.assert_called_once_with(URL, solve=True, on_step=sb.on_step)
+        self.fetcher._browser_usable.assert_not_called()
+        self.fetcher._extension_usable.assert_not_called()
+        self.session.get.assert_not_called()
+
+    def test_cached_copy_check_cannot_show_a_window(self):
+        self.fetcher._get(URL, once=True)
+        self.window.fetch.assert_called_once_with(URL, solve=False, on_step=sb.on_step)
+
+    def test_dismissal_ends_the_lookup_and_cools_down_subsequent_requests(self):
+        self.window.fetch.side_effect = gs.scholar_window.NoPage("verification window closed")
+        with self.assertRaisesRegex(ScholarError, "closed"):
+            self.fetcher._get(URL)
+        with self.assertRaisesRegex(ScholarError, "cooling down"):
+            self.fetcher._get(URL)
+        self.assertEqual(self.window.fetch.call_count, 1)
+        self.fetcher._browser_usable.assert_not_called()
+        self.fetcher._extension_usable.assert_not_called()
+        self.session.get.assert_not_called()
+
+    def test_startup_failure_can_use_an_installed_browser(self):
+        self.window.fetch.side_effect = gs.scholar_window.Unavailable("missing Qt runtime")
+        self.assertEqual(self.fetcher._get(URL).text, RESULTS)
+        self.fetcher._browser_get.assert_called_once_with(URL, solve=True)
+
+
 class DirectHTTPTests(_FetcherFixture):
     def setUp(self):
         super().setUp()

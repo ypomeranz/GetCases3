@@ -45,9 +45,10 @@ from email.utils import parsedate_to_datetime
 from http.cookies import CookieError, SimpleCookie
 from pathlib import Path
 from typing import Optional
-from urllib.parse import parse_qs, parse_qsl, urlparse
+from urllib.parse import parse_qs, urlparse
 
 import scholar_pages
+from scholar_pages import page_key as _scholar_page_key
 from firefox_handoff import FirefoxHandoff, PREFERENCES as HANDOFF_PREFERENCES
 
 _PROFILE_DIR = Path.home() / ".cache" / "courtlistener_scholar_ff"
@@ -250,21 +251,6 @@ def _read_firefox_session(profile: Path) -> dict:
             # Includes corrupt/truncated LZ4 data during a Firefox shutdown.
             continue
     return {}
-
-
-def _scholar_page_key(url: str) -> tuple:
-    """The requested Scholar page, ignoring Google's handoff parameters."""
-    try:
-        parts = urlparse(url)
-        if (parts.scheme != "https" or parts.hostname != "scholar.google.com"
-                or parts.port not in (None, 443) or parts.username or parts.password):
-            return ()
-    except (TypeError, ValueError):
-        return ()
-    return (parts.path, tuple(sorted(
-        (key, value) for key, value in parse_qsl(parts.query, keep_blank_values=True)
-        if key not in {"google_abuse", "sgst"}
-        and not (key == "ntpr" and not value))))
 
 
 def _session_clearance(state: dict, requested_url: str) -> tuple[list, str]:
