@@ -32,6 +32,12 @@ import shutil
 import subprocess
 import sys
 
+if __name__ == "__main__" and getattr(sys, "frozen", False):
+    # Dispatch the embedded browser child before starting Tk or claiming
+    # the primary application's single-instance lock.
+    from multiprocessing import freeze_support
+    freeze_support()
+
 # This program started again to read citations off the window's process (see
 # scan_process): it does that and nothing else — no window, no dependency
 # check.  Before anything heavier is imported.
@@ -78,7 +84,7 @@ def _ensure_dependencies() -> None:
     import importlib.util
 
     def missing_packages() -> list[str]:
-        return [
+        missing = [
             pip_name
             for module, pip_name in (
                 ("requests", "requests"),
@@ -89,10 +95,12 @@ def _ensure_dependencies() -> None:
                 ("customtkinter", "customtkinter"),  # modern spotlight / window chrome
                 ("curl_cffi", "curl_cffi"),  # English Reports scan fetch (CloudFlare)
                 ("browser_cookie3", "browser_cookie3"),  # reads Firefox clearance cookie
-                ("selenium","selenium"),
             )
             if importlib.util.find_spec(module) is None
         ]
+        if not any(importlib.util.find_spec(module) for module in ("PySide6", "selenium")):
+            missing.append("PySide6")
+        return missing
 
     missing = missing_packages()
     if not missing:
@@ -135,7 +143,7 @@ def _ensure_dependencies() -> None:
 # A packaged build (PyInstaller) carries what it was built with, and pip
 # cannot add to it: sys.executable is the .exe itself, which would only start
 # another GetCases.
-if (not os.environ.get("GETCASES_SKIP_DEPENDENCY_PROMPT")
+if (__name__ != "__mp_main__" and not os.environ.get("GETCASES_SKIP_DEPENDENCY_PROMPT")
         and not getattr(sys, "frozen", False)):
     _ensure_dependencies()
 
@@ -1291,6 +1299,7 @@ import pdfium_lock
 import scan_process
 import scholar_browser
 import scholar_extension
+import scholar_window
 import us_reports_pdf
 import brief_reader
 import browser_links
@@ -6624,6 +6633,153 @@ _SPOTLIGHT_PHRASE_MAX_ROWS = 1
 #: waits about three seconds between them) takes nearer five.
 _SPOTLIGHT_SCOTUS_HOLD_MS = 6000
 
+#: How long a query read as a phrase waits for Google Scholar's page before
+#: CourtListener's full text is searched for it as well.  Scholar answers in
+#: a second or two, nearer five when it spaces a search out behind an earlier
+#: one; past this it is blocked or stuck, and CourtListener answers instead.
+_SPOTLIGHT_PHRASE_CL_WAIT_S = 8.0
+
+
+# --- Reading a Spotlight query: a case's name, or a phrase -----------------
+#
+# Spotlight searches a case *name* by ranking every source's hits on how
+# close their captions are to it, and asks CourtListener three name searches
+# that take two or three seconds cold.  A subject or a quotation ("qualified
+# immunity clearly established") is none of that: it is Google Scholar's
+# full-text page, as Scholar ranked it, that answers it.  A query plainly
+# one or the other is read so from the start; one that might be either is
+# searched as a name, and read as a phrase the moment Scholar's page shows
+# that no case is called that (see _show_spotlight_dropdown).
+#
+# Checked against the names of the saved opinions, the English Reports and
+# the reprinted volumes as a reader would type them — without the "v.", or
+# one side alone, six words at most: 196 of 66,619 are read as phrases,
+# nearly all of them old English captions ("Lateward, an Infant", "Hall
+# was heard"); of the saved opinions' names, 7 of 3,373.
+
+#: Quotation marks around words: an exact phrase, in Google Scholar's syntax.
+_QUOTED_PHRASE_RE = re.compile(r'["“”„][^"“”„]*[A-Za-z][^"“”„]*["“”„]')
+
+#: What marks a query as a case's name whatever else it holds: the "v.", a
+#: procedural opening ("In re", "Ex parte", "Matter of", "Estate of"), "ex
+#: rel.", "et al.", a business's suffix ("Inc.", "Co.") or a Bluebook
+#: contraction ("Ass'n", "Comm'n", "Nat'l", "Att'y", "Dep't", "Env't") —
+#: but not a sentence's "don't" or "isn't".
+_CASE_NAME_MARK_RE = re.compile(
+    r"\s+vs?\.?\s+"
+    r"|^\s*(?:in\s+re|ex\s+parte|(?:in\s+(?:the\s+)?)?matter\s+of"
+    r"|estate\s+of|petition\s+of|application\s+of|re:)(?!\w)"
+    r"|\bex\s+rel\b|\bet\s+al\b"
+    r"|(?<![\w'’-])(?:inc|corp|co|ltd|llc|l\.l\.c|llp|plc|bros|bd|univ"
+    r"|cnty|twp|ry|r\.r)\.?(?![\w'’-])"
+    r"|\b[A-Za-z]+['’](?:n|l|y|r|x|rs|ns)\b"
+    r"|\b[A-Za-z]*[A-MO-Za-mo-z]['’]t\b",
+    re.IGNORECASE)
+
+#: Words a sentence or a subject is made of and a caption all but never
+#: holds: the verbs of being and the modals, negation, pronouns, the
+#: subordinating conjunctions.  Left out on purpose: the small words names
+#: of every kind use ("of", "the", "and", "for", "to" — "Friends of the
+#: Earth", "Right to Life"); words that are surnames as well ("May", "Will",
+#: "More", "Do", "He", "How"); and words a Bluebook abbreviation reads as
+#: once its period is gone ("Am.", "No.", "So.", "Can.").  "his", "her" and
+#: "their" are in old captions ("by her Next Friend") and phrases hardly
+#: need them.
+_PHRASE_WORDS = frozenset("""
+is are was were be been being not nor but if unless whether because although
+though whereas that which whose what when where why this these those it its
+they them there must shall should would could cannot does did has have had
+than then such very only also even just without within into onto she we our
+you your
+""".split())
+
+#: Words of legal doctrine that no caption the corpora hold is made of.
+_SUBJECT_WORDS = frozenset("""
+immunity immunities doctrine doctrines clause clauses scrutiny preemption
+preempt preempts preempted abstention deference mootness ripeness
+justiciability justiciable negligence negligent estoppel laches hearsay
+admissibility admissible inadmissible warrantless probable suspicion
+reasonableness unreasonable arbitrary capricious vagueness overbreadth
+overbroad retroactivity retroactive harmless proximate foreseeability
+foreseeable punitive irreparable injunctive exclusionary dormant enumerated
+waiver forfeiture tolling textualism originalism stare decisis dicta dictum
+overruled overruling balancing prong presumption rebuttable scienter
+culpability recklessness reckless willful knowingly intentionally
+indifference excessive custodial interrogation voluntariness coerced coercion
+entrapment jeopardy incrimination ineffective prejudice pretext pretextual
+animus heightened compelling narrowly tailored viewpoint takings
+nondelegation unconstitutional unconstitutionally constitutionality
+procedural substantive deprivation finality preclusion judicata plausibility
+pleading pleadings remand jurisdictional conveniens purposeful availment
+liability liable malicious clearly plainly reasonably necessarily
+substantially materially objectively subjectively facially willfully
+wilfully deliberately manifestly erroneous erroneously expressly impliedly
+unlawfully lawfully unlawful lawful conscience malice nuisance enrichment
+perpetuities restraint punishment threats discretion incitement imminent
+warnings disparate unjust intelligible unusual cruel veil expectation
+possession
+""".split())
+
+#: The last word of a subject search for a test or a rule of law ("felony
+#: murder rule", "good faith exception"), in a query of three words or more
+#: — of two it is as often a surname ("Strong Rule", "Deane Test").
+_SUBJECT_TAIL_WORDS = frozenset("""
+rule rules test tests standard exception requirement requirements factors
+analysis framework
+""".split())
+
+#: Latin a lawyer searches for and a caption does not hold.
+_LATIN_PHRASE_RE = re.compile(
+    r"\b(?:mens\s+rea|actus\s+reus|de\s+novo|de\s+minimis|res\s+ipsa"
+    r"|res\s+judicata|habeas\s+corpus|prima\s+facie|per\s+se|sua\s+sponte"
+    r"|ultra\s+vires|ex\s+post\s+facto|voir\s+dire|nunc\s+pro\s+tunc"
+    r"|in\s+pari\s+delicto|quantum\s+meruit|respondeat\s+superior"
+    r"|parens\s+patriae|in\s+loco\s+parentis|ejusdem\s+generis"
+    r"|expressio\s+unius|noscitur\s+a\s+sociis|contra\s+proferentem"
+    r"|ab\s+initio|inter\s+alia)\b", re.IGNORECASE)
+
+#: A word as the reader typed it: not a piece of a hyphenated or slashed
+#: one ("Match-e-be-nash-she-wish", "d/b/a").
+_QUERY_WORD_RE = re.compile(
+    r"(?<![/\w'’-])[A-Za-z]+(?:['’][A-Za-z]+)*(?![/\w'’-])")
+
+
+def _spotlight_query_kind(query: str) -> str:
+    """How Spotlight is to search *query*: ``"name"`` for a case's name or
+    citation, ``"phrase"`` for a subject or a quotation — Google Scholar's
+    full-text page, shown as it comes — and ``"either"`` for words that
+    could be both ("qualified immunity", "Citizens United"), searched as a
+    name and read as a phrase as soon as Scholar finds no case called that.
+
+    A citation, a "v." or another mark of a caption makes a name, whatever
+    else the query holds; quotation marks make a phrase.  Otherwise a phrase
+    is told by a word no caption uses (see :data:`_PHRASE_WORDS`,
+    :data:`_SUBJECT_WORDS`, :data:`_LATIN_PHRASE_RE`), and a single word is
+    always a name ("Miranda", "Chevron")."""
+    q = re.sub(r"\s+", " ", query or "").strip()
+    if not q or _LINE_CITE_RE.search(q):
+        return "name"
+    if _CASE_NAME_MARK_RE.search(q) or _detect_jurisdiction(q):
+        return "name"
+    if _QUOTED_PHRASE_RE.search(q):
+        return "phrase"
+    if len(re.findall(r"[A-Za-z]+", q)) < 2:
+        return "name"
+    if _LATIN_PHRASE_RE.search(q):
+        return "phrase"
+    words = _QUERY_WORD_RE.findall(q)
+    if len(words) >= 3 and words[-1].lower() in _SUBJECT_TAIL_WORDS:
+        return "phrase"
+    for i, word in enumerate(words):
+        low = word.lower().replace("’", "'")
+        if low in _PHRASE_WORDS or low in _SUBJECT_WORDS or low.endswith("n't"):
+            return "phrase"
+        # "a" and "an" typed in lower case ("A" may be an initial), and not
+        # a name's "for a" ("Citizens for a Better Environment").
+        if word in ("a", "an") and not (i and words[i - 1].lower() == "for"):
+            return "phrase"
+    return "either"
+
 
 def _spotlight_phrase_page(scholar_page: list, rows_shown: int,
                            is_reporter_cite: bool) -> list:
@@ -6637,6 +6793,9 @@ def _spotlight_phrase_page(scholar_page: list, rows_shown: int,
     but empty.  So when the name pass leaves at most
     :data:`_SPOTLIGHT_PHRASE_MAX_ROWS` rows, Scholar's own page is offered as
     it stands — the query read as a phrase, which is what it turned out to be.
+    For a query that might not be a name (see :func:`_spotlight_query_kind`)
+    that is decided as soon as Scholar's page is in; for a name, once every
+    source has answered.
 
     A query carrying a reporter citation is exempt: it pins one case, so
     finding none of it is a genuine miss rather than a filtering accident.
@@ -8974,6 +9133,7 @@ class _CaseOpenRace:
         self._cl_started = False
         self._cl_ready = threading.Event()
         self._cl_value: Optional[dict] = None
+        self._cl_text_started = False
         self._lesser_started = False
         # What Scholar's lane leaves for the record of its misses (see
         # _remember_miss): the citations asked by, whether it had missed them
@@ -8996,12 +9156,28 @@ class _CaseOpenRace:
                          daemon=True).start()
         try:
             root = self.app.root
+            root.after(1000, self._cl_text_due)
             root.after(int(max(0.0, self.GRACE_S - self.LESSER_LEAD_S)
                            * 1000), self._lesser_due)
             for seconds in (self.QUICK_GRACE_S, self.GRACE_S):
                 root.after(int(seconds * 1000) + 20, self._decide)
         except (AttributeError, RuntimeError, tk.TclError):
             pass
+
+    def _cl_text_due(self) -> None:
+        if self.view in (None, "scan") and not (self.watch and self.watch.cancelled):
+            with self._lock:
+                waiting = self._state["scholar"] == "pending"
+            if waiting:
+                self._start_cl_text()
+
+    def _start_cl_text(self) -> None:
+        with self._lock:
+            if self._cl_text_started:
+                return
+            self._cl_text_started = True
+        threading.Thread(target=self._lane, args=("cl", self._run_cl),
+                         daemon=True).start()
 
     def _lesser_due(self) -> None:
         """Scholar's head start is nearly over: send for the lesser texts,
@@ -9018,10 +9194,9 @@ class _CaseOpenRace:
                 return
             self._lesser_started = True
         self._log("sending for the lesser texts")
-        for lane, run in (("caselaw", self._run_caselaw),
-                          ("cl", self._run_cl)):
-            threading.Thread(target=self._lane, args=(lane, run),
-                             daemon=True).start()
+        self._start_cl_text()
+        threading.Thread(target=self._lane, args=("caselaw", self._run_caselaw),
+                         daemon=True).start()
 
     def _log(self, text: str) -> None:
         print(f"[race] {time.monotonic() - self.t0:5.2f}s {self.cite}: {text}")
@@ -10026,6 +10201,11 @@ class CourtListenerGUI:
         self._search_generation = 0
         self._scholar_init_lock = threading.Lock()
         self._scholar: Optional["GoogleScholarFetcher"] = None
+        self._background_browser_available = scholar_window.available()
+        self._background_browser_enabled = (
+            self._background_browser_available
+            and _load_config().get("scholar_background_browser") is not False
+        )
         self._opinion_db = None          # opinion_db.OpinionDB (lazy)
         self._opinion_db_failed = False  # don't retry a broken DB every call
         self._opinion_db_loading = False
@@ -11329,6 +11509,12 @@ class CourtListenerGUI:
         settings_menu = tk.Menu(menubar, tearoff=0)
         menubar.add_cascade(label="Settings", menu=settings_menu)
         settings_menu.add_command(label="API Token…", command=self._show_settings_dialog)
+        self._scholar_window_var = tk.BooleanVar(value=self._background_browser_enabled)
+        settings_menu.add_checkbutton(
+            label="Use GetCases Background Browser for Google Scholar",
+            variable=self._scholar_window_var, command=self._toggle_scholar_window,
+            state="normal" if self._background_browser_available else "disabled",
+        )
         settings_menu.add_command(
             label="Spotlight Shortcut…",
             command=self._show_spotlight_shortcut_dialog,
@@ -12077,6 +12263,16 @@ class CourtListenerGUI:
         if bridge is not None:
             threading.Thread(target=bridge.close, daemon=True).start()
 
+    def _toggle_scholar_window(self) -> None:
+        enabled = bool(self._scholar_window_var.get())
+        with self._scholar_init_lock:
+            self._background_browser_enabled = enabled
+            if self._scholar is not None:
+                self._scholar.background_browser = enabled
+        cfg = _load_config()
+        cfg["scholar_background_browser"] = enabled
+        _save_config(cfg)
+
     def _toggle_browser_bridge(self) -> None:
         """Settings ▸ Open Citations Clicked in Chrome Here."""
         on = bool(self._browser_link_var.get())
@@ -12278,6 +12474,22 @@ class CourtListenerGUI:
     _WARM_EVERY_S = 60.0     # connections left idle longer are closed
     _WARM_API_CONNECTIONS = 3
 
+    def _warm_scholar(self) -> None:
+        """Start browser setup off the UI thread, at most once a minute."""
+        now = time.monotonic()
+        if (not _SCHOLAR_AVAILABLE or
+                now - getattr(self, "_scholar_warmed_at", float("-inf")) < self._WARM_EVERY_S):
+            return
+        self._scholar_warmed_at = now
+
+        def run():
+            try:
+                self._get_scholar().warm_browser()
+            except Exception as exc:
+                print(f"[scholar] browser warm-up unavailable: {exc}")
+
+        threading.Thread(target=run, name="scholar-warmup", daemon=True).start()
+
     def _warm_for_lookup(self) -> None:
         """Open connections to the case sources while the reader types.
 
@@ -12287,6 +12499,7 @@ class CourtListenerGUI:
         if now - getattr(self, "_warmed_at", float("-inf")) < self._WARM_EVERY_S:
             return
         self._warmed_at = now
+        self._warm_scholar()
         # CourtListener's API is asked through a session of its own (made
         # here: the token lives in a Tk variable).
         try:
@@ -13080,11 +13293,15 @@ class CourtListenerGUI:
                     return
 
             # A genuinely new case: honour the overall row limit and the
-            # source's per-tier display cap.
+            # source's per-tier display cap.  Phrase rows are a search's page
+            # of their own: a case of that name found after them (Scholar
+            # found none, CourtListener's name searches answering later)
+            # still has rows of its own beneath them.
             if bucket and bucket_counts.get(bucket, 0) >= _BUCKET_CAPS.get(
                     bucket, 99):
                 return
-            if len(result_rows) >= max_rows:
+            if len(result_rows) - (0 if bucket == "phrase" else
+                                   bucket_counts.get("phrase", 0)) >= max_rows:
                 return
 
             # Every result takes the highest free slot — the bottom of the list
@@ -13110,6 +13327,8 @@ class CourtListenerGUI:
             # A saved opinion's row, which _rename_saved finds by this.
             r["saved_id"] = opinion_id if bucket == "opiniondb" else ""
             result_rows.append(r)
+            if phrase_done[0] and bucket != "phrase":
+                names_after_phrase[0] += 1
             shown.append({"sig": sig, "bucket": bucket, "row": r})
             if bucket:
                 bucket_counts[bucket] = bucket_counts.get(bucket, 0) + 1
@@ -13290,17 +13509,24 @@ class CourtListenerGUI:
                 self._open_main_from_spotlight(popup)
         entry.bind("<Return>", _entry_return)
 
+        # A case's name, a phrase, or words that could be either (see
+        # _spotlight_query_kind): a phrase is Google Scholar's alone to
+        # answer, and its page goes up as soon as it is in.
+        query_kind = _spotlight_query_kind(query)
+        searching = ("Searching Google Scholar for this phrase…"
+                     if query_kind == "phrase" else "Searching…")
+
         # Status label, pinned at the bottom so the result rows above it stay
         # put as results stream in.
         if _CTK_AVAILABLE:
             status_lbl = ctk.CTkLabel(
-                results_frame, text="Searching…", fg_color="transparent",
+                results_frame, text=searching, fg_color="transparent",
                 text_color=_UI["muted"], font=_ui_font(11), anchor="w",
             )
             status_lbl.pack(side="bottom", fill="x", padx=14, pady=(6, 8))
         else:
             status_lbl = tk.Label(
-                results_frame, text="Searching…", bg="#f0f0f0", fg="#999999",
+                results_frame, text=searching, bg="#f0f0f0", fg="#999999",
                 font=("TkDefaultFont", 8), anchor="w",
             )
             status_lbl.pack(side="bottom", fill="x", padx=8, pady=(4, 4))
@@ -13320,13 +13546,25 @@ class CourtListenerGUI:
         # its background open is kicked off (so later lookups have it) and the
         # three online sources proceed immediately without it.
         loaded_opinion_db = self._get_opinion_db(wait=False)
-        total_searches = 3 + (1 if loaded_opinion_db is not None else 0)
+        # A phrase is searched by Google Scholar, and by CourtListener's
+        # full text only when Scholar has nothing for it: no name searches.
+        total_searches = (2 if query_kind == "phrase"
+                          else 3 + (1 if loaded_opinion_db is not None else 0))
         # Google Scholar's first results page as Scholar itself ranked it,
         # before the name filters run over it — what the phrase fallback below
         # falls back *to*.
         scholar_page: list = []
         phrase_added = [0]
         phrase_done = [False]
+        # Rows of a case's name put up after the phrase rows: CourtListener's
+        # name searches, answering after Scholar's page was read as a phrase.
+        names_after_phrase = [0]
+        # Scholar's search is over, its rows (if any) on their way up — and,
+        # on the Tk thread, up (see _scholar_rows_up).
+        scholar_done = threading.Event()
+        scholar_up = [False]
+        # A phrase Scholar had nothing for, answered by CourtListener.
+        cl_phrase_rows = [False]
         # The words Google Scholar searched instead of the query, when the
         # query found nothing there and it said "Did you mean …" (see
         # GoogleScholarFetcher.search_cases).
@@ -13395,13 +13633,16 @@ class CourtListenerGUI:
                         r, name=name[:80] + ("…" if len(name) > 80 else ""))
                     return
 
-        def _phrase_fallback() -> None:
+        def _phrase_fallback(as_phrase: bool = False) -> None:
             """Show Scholar's page as a subject search when the name pass left
-            the dropdown empty — see :func:`_spotlight_phrase_page`."""
+            the dropdown empty — see :func:`_spotlight_phrase_page` — or,
+            *as_phrase*, because the query was read as a phrase from the
+            start."""
             if phrase_done[0]:
                 return
-            page = _spotlight_phrase_page(
-                scholar_page, len(result_rows), is_reporter_cite)
+            page = (list(scholar_page) if as_phrase
+                    else _spotlight_phrase_page(
+                        scholar_page, len(result_rows), is_reporter_cite))
             if not page:
                 return
             phrase_done[0] = True
@@ -13430,7 +13671,22 @@ class CourtListenerGUI:
                     _release_held_scotus()
                     _phrase_fallback()
                     n = len(result_rows)
-                    if phrase_added[0]:
+                    if query_kind == "phrase" and n and scholar_suggested[0]:
+                        status_lbl.configure(
+                            text=f"{n} results — Google Scholar searched "
+                                 f"“{scholar_suggested[0]}” instead")
+                    elif query_kind == "phrase" and n:
+                        status_lbl.configure(
+                            text=f"{n} results for this phrase"
+                                 + (" (CourtListener — none on Google "
+                                    "Scholar)" if cl_phrase_rows[0]
+                                    and not phrase_added[0] else ""))
+                    elif phrase_added[0] and names_after_phrase[0]:
+                        status_lbl.configure(
+                            text=f"{n} results — {phrase_added[0]} for "
+                                 f"this phrase, then "
+                                 f"{names_after_phrase[0]} by case name")
+                    elif phrase_added[0]:
                         status_lbl.configure(
                             text=f"No case of that name — {n} results "
                                  "for this phrase")
@@ -13443,10 +13699,32 @@ class CourtListenerGUI:
                             text=f"{n} results" if n else "No results found"
                         )
                 else:
-                    status_lbl.configure(
-                        text=f"{len(result_rows)} results so far…")
+                    # Words that may not be a name: Scholar's page is in,
+                    # and if its name pass found no case called that, the
+                    # page is shown now as the phrase's answer, not after
+                    # CourtListener's slower name searches.
+                    if query_kind == "either" and scholar_up[0]:
+                        _phrase_fallback()
+                    n = len(result_rows)
+                    if query_kind == "phrase":
+                        text = (f"{n} results for this phrase so far…" if n
+                                else searching)
+                    elif phrase_added[0]:
+                        text = (f"{n} results for this phrase — still "
+                                f"looking for a case of that name…")
+                    else:
+                        text = f"{n} results so far…"
+                    status_lbl.configure(text=text)
             except tk.TclError:
                 pass
+
+        def _scholar_rows_up() -> None:
+            """Scholar's rows are up (Tk thread, queued behind them): only now
+            may its page be read as a phrase, the rows counted.  Another
+            source's status may run first, with Scholar's search over and its
+            rows still queued."""
+            scholar_up[0] = True
+            _update_status()
 
         # Federal Appendix citations: Google Scholar and CourtListener both
         # mismatch these scans to the wrong case, so when the query *is* an
@@ -13488,7 +13766,8 @@ class CourtListenerGUI:
                 # rows held back for it follow its own rows now.
                 self.root.after(0, _release_held_scotus)
                 search_done[0] += 1
-                self.root.after(0, _update_status)
+                scholar_done.set()
+                self.root.after(0, _scholar_rows_up)
 
         def search_scholar() -> None:
             if not _SCHOLAR_AVAILABLE:
@@ -13522,6 +13801,11 @@ class CourtListenerGUI:
             # if the filters leave the dropdown empty, this is what the query
             # gets read as a phrase against.
             scholar_page[:] = results
+            if query_kind == "phrase":
+                # Read as a phrase from the start: Scholar's page is the
+                # answer, in Scholar's own order, and goes up as it is.
+                self.root.after(0, _phrase_fallback, True)
+                return
             if is_reporter_cite:
                 # A reporter citation in the query pins the case, so keep
                 # Google Scholar's own relevance order (top few) — of the
@@ -13576,7 +13860,27 @@ class CourtListenerGUI:
                 self.root.after(0, _update_status)
                 return
 
-            if is_reporter_cite:
+            if query_kind == "phrase":
+                # A phrase is Google Scholar's to answer.  CourtListener's
+                # full text is searched for it only when Scholar has nothing
+                # — blocked, or a genuine miss — or is too slow to say; its
+                # snippets, highlighted, show the words where they fall.
+                scholar_done.wait(_SPOTLIGHT_PHRASE_CL_WAIT_S)
+                results = []
+                if not scholar_page and my_gen == self._spotlight_generation:
+                    try:
+                        data = client.search(query, type="o", page_size=10,
+                                             highlight=True)
+                        results = [
+                            it for it in (data.get("results") or [])
+                            if not _is_scotus_order_item(it)
+                        ]
+                    except Exception as exc:
+                        print(f"[spotlight] CourtListener phrase search "
+                              f"failed: {exc}")
+                cl_phrase_rows[0] = bool(results)
+                batches = [[("phrase", it) for it in results]]
+            elif is_reporter_cite:
                 # A reporter citation ("514 F. App'x 210"): resolve it precisely
                 # via citation-lookup first — full-text search often mismatches
                 # a bare citation — and fall back to a plain search only if that
@@ -13705,13 +14009,18 @@ class CourtListenerGUI:
                     else ""
                 )
 
+                # A phrase match keeps its search snippet, the words where
+                # they fall, rather than the opinion's opening paragraph.
+                phrase_row = bucket == "phrase"
                 self.root.after(
                     0,
                     _add_result if at_once else _add_after_scholar,
-                    bucket, court_id, case_name,
-                    cite_str, year, "CourtListener", make_opener(), identity,
+                    bucket, court_id, case_name, cite_str, year,
+                    ("CourtListener (phrase match)" if phrase_row
+                     else "CourtListener"),
+                    make_opener(), identity,
                     _courtlistener_result_snippet(item),
-                    make_snippet_loader(),
+                    None if phrase_row else make_snippet_loader(),
                 )
             search_done[0] += 1
             self.root.after(0, _update_status)
@@ -13873,9 +14182,12 @@ class CourtListenerGUI:
 
         threading.Thread(target=scholar_search, daemon=True).start()
         threading.Thread(target=cl_search, daemon=True).start()
-        if loaded_opinion_db is not None:
-            threading.Thread(target=opinion_db_search, daemon=True).start()
-        threading.Thread(target=engrep_search, daemon=True).start()
+        # The saved opinions and the English Reports are searched by name:
+        # a phrase is not one.
+        if query_kind != "phrase":
+            if loaded_opinion_db is not None:
+                threading.Thread(target=opinion_db_search, daemon=True).start()
+            threading.Thread(target=engrep_search, daemon=True).start()
         # A slow Scholar does not keep the held Supreme Court rows off screen.
         self.root.after(_SPOTLIGHT_SCOTUS_HOLD_MS, _release_held_scotus_late)
 
@@ -14948,7 +15260,13 @@ class CourtListenerGUI:
         # through names it — so the text is of the case whose pages are shown.
         case_name, year = _case_name_and_year(cl_item, name)
 
+        publish_lock = threading.Lock()
+        preferred_ready = False
+
         def keep(fetched) -> None:
+            nonlocal preferred_ready
+            with publish_lock:
+                preferred_ready = True
             if on_page is not None:
                 try:
                     on_page(*fetched)
@@ -15028,6 +15346,41 @@ class CourtListenerGUI:
             return max(same_day, key=lambda it: len(
                 _courtlistener_main_opinion(it).get("cites") or []))
 
+        cl_lock = threading.Lock()
+        cl_loaded = False
+        cl_source = None
+        provisional_source = None
+
+        def courtlistener():
+            nonlocal cl_loaded, cl_source
+            with cl_lock:
+                if cl_loaded:
+                    return cl_source
+                cl_loaded = True
+                if race is not None:
+                    cl_source = race.wait("cl")
+                elif client is not None:
+                    item = cl_item
+                    if not (item and (item.get("cluster_id") or item.get("id"))):
+                        item = decided_cluster() or cl_item
+                    cl_source = _courtlistener_text_source(
+                        client, _citation_search_variants(cite) if paged else [],
+                        name, item=item)
+                return cl_source
+
+        def provisional():
+            nonlocal provisional_source
+            try:
+                if race is not None:
+                    race._start_cl_text()  # Share the lane even if the scan won first.
+                source = courtlistener()
+                with publish_lock:
+                    if source and not preferred_ready:
+                        on_text_source(source)
+                        provisional_source = source
+            except Exception as exc:
+                print(f"[cite-pdf] background CourtListener lookup failed: {exc}")
+
         def fallback() -> None:
             """The copy to show when Google Scholar has none: static.case.law's
             text of the very pages on screen, then CourtListener's, then the
@@ -15043,20 +15396,17 @@ class CourtListenerGUI:
                 scan_url, cites, name,
                 str((cl_item or {}).get("dateFiled") or ""),
             )
-            if source is None and race is not None:
-                source = race.wait("cl")    # the very record, already read
-            elif source is None and client is not None:
-                item = cl_item
-                if not (item and (item.get("cluster_id") or item.get("id"))):
-                    item = decided_cluster() or cl_item
-                source = _courtlistener_text_source(
-                    client, _citation_search_variants(cite) if paged else [],
-                    name, item=item,
-                )
+            if source is None:
+                source = courtlistener()
             if source is None and own_text is not None:
                 source = own_text()
             if source is None:
                 return
+            nonlocal preferred_ready
+            with publish_lock:
+                preferred_ready = True
+                if source is provisional_source:
+                    return
             try:
                 on_text_source(source)
             except Exception as exc:
@@ -15064,8 +15414,19 @@ class CourtListenerGUI:
                       f"failed: {exc}")
 
         def run() -> None:
-            if scholar():
-                return
+            timer = None
+            if on_text_source is not None and (client is not None or race is not None):
+                now = time.monotonic()
+                delay = max(0.0, getattr(race, "t0", now) + 1.0 - now)
+                timer = threading.Timer(delay, provisional)
+                timer.daemon = True
+                timer.start()
+            try:
+                if scholar():
+                    return
+            finally:
+                if timer is not None:
+                    timer.cancel()
             if on_text_source is not None:
                 fallback()
 
@@ -17678,6 +18039,7 @@ class CourtListenerGUI:
                     db=db,
                     name_scorer=_name_match_score,
                     name_min=_NAME_MATCH_MIN,
+                    background_browser=self._background_browser_enabled,
                 )
             elif db is not None and hasattr(self._scholar, "set_opinion_db"):
                 self._scholar.set_opinion_db(db)
@@ -47165,6 +47527,7 @@ def main() -> None:
     instance = app._claim_instance()
     # The browser extension's citations open here while it runs.
     bridge = app._start_browser_bridge()
+    root.after(1000, app._warm_scholar)
     # Windows: the scales in the taskbar, to reach it when nothing is open.
     tray = app._start_tray_icon()
     warmers = (
@@ -47218,6 +47581,8 @@ def main() -> None:
         # Left behind, the icon would stay in the taskbar until the pointer
         # passed over it.
         app._stop_tray_icon()
+        if app._scholar is not None:
+            app._scholar.close()
         if instance is not None:
             instance.close()
         if bridge is not None:

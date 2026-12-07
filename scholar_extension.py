@@ -199,6 +199,15 @@ def _browser() -> "eng_rep_pdf.ExtensionBrowser":
     return next((b for b in browsers if b.name in listening), browsers[0])
 
 
+def warm() -> bool:
+    """Wake the extension without sending it a page to open."""
+    if time.monotonic() < _open_after or not available():
+        return False
+    browser = _browser()
+    return (browser.name in bridge.listening()
+            or eng_rep_pdf._launch_extension_browser(browser))
+
+
 def fetch(url: str) -> "Optional[tuple[str, str]]":
     """Open *url* in Chrome or Edge, where the extension is, and wait (up
     to scholar_browser's five minutes) for the extension to hand the page

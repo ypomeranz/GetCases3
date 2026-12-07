@@ -62,6 +62,98 @@ def _request(sock, stream, actor, kind, **fields):
     raise OSError("Firefox did not answer the page handoff request")
 
 
+class _FocusHistory:
+    """Remember foreground changes until the helper is ready to close."""
+
+    def __init__(self, original):
+        self.original = original
+        self.other = set()
+
+    def observe(self, hwnd):
+        if hwnd and hwnd != self.original:
+            self.other.add(hwnd)
+
+    def should_restore(self, foreground, helper):
+        return (bool(self.original and helper) and foreground == helper
+                and helper != self.original and self.other <= {helper})
+
+
+class _WindowsFocus:
+    def __init__(self, prefix):
+        self.prefix = prefix
+        self.started = threading.Event()
+        self.stop = threading.Event()
+        self.restore = False
+        self.thread = threading.Thread(target=self._run, name="firefox-focus", daemon=True)
+
+    def start(self):
+        self.thread.start()
+        self.started.wait(1)
+
+    def finish(self, restore=False):
+        self.restore = restore
+        self.stop.set()
+        self.thread.join(1)
+
+    def _run(self):
+        import ctypes as ct
+        from ctypes import wintypes as wt
+        # Private function prototypes: the GUI also calls user32 from Tk.
+        u = ct.WinDLL("user32")
+        callback_type = ct.WINFUNCTYPE(None, wt.HANDLE, wt.DWORD, wt.HWND,
+                                       wt.LONG, wt.LONG, wt.DWORD, wt.DWORD)
+        u.SetWinEventHook.argtypes = [wt.DWORD, wt.DWORD, wt.HMODULE, callback_type,
+                                      wt.DWORD, wt.DWORD, wt.DWORD]
+        u.SetWinEventHook.restype = wt.HANDLE
+        u.UnhookWinEvent.argtypes = [wt.HANDLE]
+        u.GetForegroundWindow.restype = wt.HWND
+        u.GetWindowThreadProcessId.argtypes = [wt.HWND, ct.POINTER(wt.DWORD)]
+        u.GetWindowTextW.argtypes = [wt.HWND, wt.LPWSTR, ct.c_int]
+        u.SetForegroundWindow.argtypes = [wt.HWND]
+        u.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ct.c_int, ct.c_int,
+                                   ct.c_int, ct.c_int, wt.UINT]
+        u.IsIconic.argtypes = u.IsWindowVisible.argtypes = [wt.HWND]
+        history = _FocusHistory(u.GetForegroundWindow())
+        owner = wt.DWORD()
+        thread = u.GetWindowThreadProcessId(history.original, ct.byref(owner))
+        callback = callback_type(lambda hook, event, hwnd, *args: history.observe(hwnd))
+        # EVENT_SYSTEM_FOREGROUND, out-of-context. Handle events on this thread.
+        hook = u.SetWinEventHook(3, 3, None, callback, 0, 0, 0)
+        self.started.set()
+        if not hook:
+            return
+        try:
+            msg = wt.MSG()
+            while True:
+                while u.PeekMessageW(ct.byref(msg), None, 0, 0, 1):
+                    u.DispatchMessageW(ct.byref(msg))
+                if self.stop.is_set():
+                    break
+                self.stop.wait(0.04)
+            if not self.restore:
+                return
+            fg = u.GetForegroundWindow()
+            if not fg or fg == history.original:
+                return
+            title = ct.create_unicode_buffer(len(self.prefix) + 1)
+            u.GetWindowTextW(fg, title, len(title))
+            hwnd = history.original
+            if not history.should_restore(fg, fg if title.value == self.prefix else None):
+                return
+            pid = wt.DWORD()
+            if (u.GetWindowThreadProcessId(hwnd, ct.byref(pid)) != thread
+                    or pid.value != owner.value or u.IsIconic(hwnd)
+                    or not u.IsWindowVisible(hwnd) or u.GetForegroundWindow() != fg):
+                return
+            # Put the original directly behind Firefox first, so closing the
+            # popup can reveal it even if Windows denies foreground activation.
+            u.SetWindowPos(hwnd, fg, 0, 0, 0, 0, 0x13)  # NOSIZE | NOMOVE | NOACTIVATE
+            if u.GetForegroundWindow() == fg:
+                u.SetForegroundWindow(hwnd)
+        finally:
+            u.UnhookWinEvent(hook)
+
+
 class FirefoxHandoff:
     def __init__(self, profile: Path, url: str, page_key, on_shown=None):
         self.url = url
@@ -74,6 +166,8 @@ class FirefoxHandoff:
         self.started = threading.Event()
         self.window_state = None
         self._lock = threading.Lock()
+        self.focus_prefix = "GetCases " + secrets.token_hex(4) + " - " if os.name == "nt" else ""
+        self._focus = None
         self._token = secrets.token_urlsafe(32)
         self._server = None
         self.addon = profile / "getcases-handoff"
@@ -121,7 +215,8 @@ class FirefoxHandoff:
         }
         (self.addon / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
         (self.addon / "config.js").write_text(
-            "const HANDOFF = " + json.dumps({"endpoint": endpoint, "url": self.url}) + ";",
+            "const HANDOFF = " + json.dumps({"endpoint": endpoint, "url": self.url,
+                                            "focusPrefix": self.focus_prefix}) + ";",
             encoding="utf-8")
         (self.addon / "background.js").write_text(
             Path(__file__).with_name("firefox_handoff.js").read_text(encoding="utf-8"),
@@ -129,6 +224,11 @@ class FirefoxHandoff:
         with socket.socket() as port:
             port.bind(("127.0.0.1", 0))
             return port.getsockname()[1]
+
+    def before_launch(self):
+        if self.focus_prefix:
+            self._focus = _WindowsFocus(self.focus_prefix)
+            self._focus.start()
 
     def install(self, port, process, timeout=20):
         deadline = time.monotonic() + timeout
@@ -173,6 +273,9 @@ class FirefoxHandoff:
             if usable:
                 self.cookies = data.get("cookies") if isinstance(data.get("cookies"), list) else []
                 self.result = (html, url)
+                if self._focus:
+                    self._focus.finish(restore=True)
+                    self._focus = None
                 self.ready.set()
                 return {"close": True}
             if not self.shown:
@@ -182,6 +285,8 @@ class FirefoxHandoff:
             return {"show": True}
 
     def close(self):
+        if self._focus:
+            self._focus.finish()
         if self._server is not None:
             self._server.shutdown()
             self._server.server_close()

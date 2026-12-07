@@ -45,9 +45,10 @@ from email.utils import parsedate_to_datetime
 from http.cookies import CookieError, SimpleCookie
 from pathlib import Path
 from typing import Optional
-from urllib.parse import parse_qs, parse_qsl, urlparse
+from urllib.parse import parse_qs, urlparse
 
 import scholar_pages
+from scholar_pages import page_key as _scholar_page_key
 from firefox_handoff import FirefoxHandoff, PREFERENCES as HANDOFF_PREFERENCES
 
 _PROFILE_DIR = Path.home() / ".cache" / "courtlistener_scholar_ff"
@@ -252,21 +253,6 @@ def _read_firefox_session(profile: Path) -> dict:
     return {}
 
 
-def _scholar_page_key(url: str) -> tuple:
-    """The requested Scholar page, ignoring Google's handoff parameters."""
-    try:
-        parts = urlparse(url)
-        if (parts.scheme != "https" or parts.hostname != "scholar.google.com"
-                or parts.port not in (None, 443) or parts.username or parts.password):
-            return ()
-    except (TypeError, ValueError):
-        return ()
-    return (parts.path, tuple(sorted(
-        (key, value) for key, value in parse_qsl(parts.query, keep_blank_values=True)
-        if key not in {"google_abuse", "sgst"}
-        and not (key == "ntpr" and not value))))
-
-
 def _session_clearance(state: dict, requested_url: str) -> tuple[list, str]:
     """Recover Google's cookie assignment and the matching cleared URL.
 
@@ -342,6 +328,19 @@ class ScholarBrowser:
     # -- lifecycle -----------------------------------------------------------
 
     def _ensure_driver(self, headless: bool = True):
+        driver = self._start_driver(headless)
+        if self._needs_seed:
+            self._seed_cookies(driver)
+            self._needs_seed = False
+        return driver
+
+    def warm(self) -> None:
+        """Start the hidden driver without navigating to Scholar."""
+        with self._lock:
+            if self._manual_process is None:
+                self._start_driver()
+
+    def _start_driver(self, headless: bool = True):
         if self._driver is not None:
             return self._driver
         try:
@@ -375,8 +374,8 @@ class ScholarBrowser:
             self._driver = webdriver.Firefox(options=opts, service=Service())
         except Exception as exc:
             raise BrowserUnavailable(f"could not start Firefox: {exc}")
+        self._needs_seed = True
         self._driver.set_page_load_timeout(_PAGE_LOAD_TIMEOUT)
-        self._seed_cookies(self._driver)
         return self._driver
 
     def _seed_cookies(self, driver) -> None:
@@ -625,12 +624,14 @@ class ScholarBrowser:
                 if os.name == "nt":
                     env["MOZ_APP_ALLOW_WINDOWLESS"] = "1"
             startup = {}
-            if handoff and os.name == "nt":
+            if os.name == "nt":
                 info = subprocess.STARTUPINFO()
                 info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
                 info.wShowWindow = 7  # SW_SHOWMINNOACTIVE: no foreground flash
                 startup["startupinfo"] = info
             self._before_retry()
+            if handoff:
+                handoff.before_launch()
             process = self._manual_process = subprocess.Popen(args, env=env, **startup)
         except (OSError, BrowserUnavailable) as exc:
             if handoff:
@@ -660,7 +661,7 @@ class ScholarBrowser:
                     env.pop("MOZ_APP_SILENT_START", None)
                     env.pop("MOZ_APP_ALLOW_WINDOWLESS", None)
                     try:
-                        process = self._manual_process = subprocess.Popen(args + [url], env=env)
+                        process = self._manual_process = subprocess.Popen(args + [url], env=env, **startup)
                     except OSError as launch_error:
                         self._manual_process = None
                         raise BrowserBlocked() from launch_error

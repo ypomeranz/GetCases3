@@ -52,6 +52,7 @@ it for you.
 | `pynput` | The **Ctrl+Space** shortcut that works from any application |
 | `curl_cffi`, `browser_cookie3` | English Reports scans (with Firefox, below) |
 | `selenium` | Reaching Google Scholar through Firefox when Google blocks the app |
+| `PySide6` | The GetCases background browser for Google Scholar |
 
 ### 3. Get a free CourtListener API token
 
@@ -439,7 +440,17 @@ things:
    passed (the window comes to the front only if it needs you), and the
    extension hands the clearance to GetCases. With neither, English Reports
    cases open in your web browser.
-2. **Google Scholar searches.** With the
+2. **Google Scholar searches.** GetCases starts its own browser in the
+   background on the first lookup when PySide6 is installed. If Google asks
+   for a CAPTCHA, the verification window appears. Answer it and leave the
+   window open. GetCases reads the result from that page and hides the window
+   automatically. You can close it to skip verification. If Google repeats
+   the check or refuses the lookup, GetCases pauses Scholar requests for
+   three minutes. This browser keeps its own profile in
+   `~/.cache/getcases-scholar/`.
+
+   You can switch back to your installed browsers by clearing **Settings →
+   Use GetCases Background Browser for Google Scholar**. With the
    [GetCases extension](browser_extension/README.md) in Chrome or Edge,
    GetCases opens Scholar in that browser from the first request. If the
    extension cannot return a page, GetCases can use an invisible Firefox
@@ -572,7 +583,7 @@ automatic matching that can go wrong. In particular:
 | The scales aren't in the taskbar (Windows) | Windows 11 tucks new icons behind the **^** arrow. Drag the scales out onto the taskbar, or turn on Python (or your GetCases `.exe`) under **Settings → Personalization → Taskbar → Other system tray icons** |
 | Scans open in the browser instead of the app | Install `pypdfium2` and `Pillow` |
 | "CourtListener" results missing | Add your API token under **Settings → API Token…** |
-| Google Scholar returns nothing, or says it is blocked | Wait a few minutes, or set up [Firefox and selenium](#firefox) or the [extension](browser_extension/README.md) in Chrome or Edge |
+| Google Scholar returns nothing, or says it is blocked | Allow the cooldown to finish. The background browser setting is under **Settings → Use GetCases Background Browser for Google Scholar**. For source installations where it is disabled, install `PySide6` and restart GetCases. |
 | English Reports ask you to pass a CloudFlare check | Click **Open in Chrome**, **Open in Edge** or **Open in Firefox** on the panel and let the check finish there; the scan then loads by itself. Chrome and Edge need the [extension](browser_extension/README.md), version 1.3 or later (1.5 or later to keep the page out of sight unless the check needs you) |
 | PDF export says LaTeX was not found | Install a [LaTeX distribution](#a-latex-distribution), or save the `.tex` source instead |
 | A document seems stuck | Its status window shows what is being tried; **Stop waiting** abandons it |

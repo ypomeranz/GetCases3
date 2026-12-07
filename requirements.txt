@@ -35,3 +35,6 @@ browser_cookie3
 # Firefox's saved Scholar results URL may carry the CAPTCHA exemption even
 # when Google did not write a cookie. Firefox session files use Mozilla LZ4.
 lz4
+
+# The desktop app's background Scholar browser uses Qt WebEngine.
+PySide6

@@ -455,6 +455,7 @@ class TextByDateTests(unittest.TestCase):
             _get_client=lambda: client,
             _describe_warmed_case=lambda *_a: None)
         with patch("courtlistener_gui.threading.Thread", Now), \
+                patch("courtlistener_gui.threading.Timer"), \
                 patch("courtlistener_gui._page_decided_on",
                       side_effect=decided_on):
             CourtListenerGUI._warm_case_text(

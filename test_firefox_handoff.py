@@ -39,12 +39,15 @@ class HandoffTests(unittest.TestCase):
         self.shown.assert_not_called()
 
     def test_captcha_is_shown_once_then_results_close_automatically(self):
+        watcher = self.handoff._focus = mock.Mock()
         page = {"url": "https://www.google.com/sorry/index", "html": '<div class="g-recaptcha"></div>'}
         for _ in range(2):
             self.assertEqual(self.handoff.accept(page), {"show": True})
         self.shown.assert_called_once_with()
         self.assertFalse(self.handoff.ready.is_set())
+        watcher.finish.assert_not_called()
         self.assertEqual(self.handoff.accept({"url": URL, "html": HTML}), {"close": True})
+        watcher.finish.assert_called_once_with(restore=True)
 
     def test_empty_results_are_a_success_but_empty_shells_are_not(self):
         self.assertEqual(self.handoff.accept({"url": URL, "html": '<div id="gs_res_ccl"></div>'}),
@@ -100,18 +103,50 @@ class HandoffTests(unittest.TestCase):
         process.terminate.assert_not_called()
 
 
+class FocusReturnTests(unittest.TestCase):
+    def test_handoff_closes_back_to_the_exact_original_window(self):
+        history = fh._FocusHistory(101)
+        for hwnd in (101, None, 202):
+            history.observe(hwnd)
+        self.assertTrue(history.should_restore(202, 202))
+
+    def test_an_intervening_choice_is_remembered_even_back_in_firefox(self):
+        history = fh._FocusHistory(101)
+        for hwnd in (202, 303, 202):
+            history.observe(hwnd)
+        self.assertFalse(history.should_restore(202, 202))
+
+    def test_background_helper_does_not_raise_another_window(self):
+        history = fh._FocusHistory(101)
+        self.assertFalse(history.should_restore(303, 202))
+        self.assertFalse(history.should_restore(303, None))
+
+    @unittest.skipUnless(os.name == "nt", "Windows foreground events")
+    def test_native_observer_stops_on_abandoned_handoff(self):
+        watcher = fh._WindowsFocus("GetCases test - ")
+        watcher.start()
+        try:
+            self.assertTrue(watcher.started.is_set())
+        finally:
+            watcher.finish()
+        self.assertFalse(watcher.thread.is_alive())
+
+
 @unittest.skipUnless(shutil.which("node"), "node not installed")
 class HelperWindowTests(unittest.TestCase):
-    def run_helper(self, replies):
+    def run_helper(self, replies, existing=False):
         script = r"""
 const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));
 const out = { created: [], updates: [], removed: [], posts: [], navigation: [] };
 const HANDOFF = {url: 'https://scholar.google.com/scholar?q=test', endpoint: 'http://127.0.0.1/token'};
 const tab = {id: 7, windowId: 3, url: HANDOFF.url, status: 'complete'};
 const browser = {
-  tabs: {get: async () => tab, update: async (id, props) => out.navigation.push(props),
+  tabs: {create: async props => {out.created.push(props); return tab;},
+    remove: async id => out.removed.push(id),
+    get: async () => tab, update: async (id, props) => out.navigation.push(props),
     executeScript: async () => [{url: tab.url, html: '<p>page</p>'}]},
-  windows: {create: async props => {out.created.push(props); return {id: 3, tabs: [tab], state: 'minimized'};},
+  windows: {getAll: async () => input.existing ? [{id: 3, state: 'normal'}] : [],
+    create: async props => {out.created.push(props); return {id: 3, tabs: [tab], state: 'minimized'};},
     update: async (id, props) => out.updates.push(props),
     remove: async (id) => out.removed.push(id)},
   cookies: {getAll: async () => [{name: 'NID', value: 'test', domain: '.google.com', path: '/',
@@ -126,7 +161,8 @@ const fetch = async (url, options) => {
 const setTimeout = callback => callback();
 eval(input.source).then(() => process.stdout.write(JSON.stringify(out)));
 """
-        payload = {"source": Path(fh.__file__).with_suffix(".js").read_text(), "replies": replies}
+        payload = {"source": Path(fh.__file__).with_suffix(".js").read_text(),
+                   "replies": replies, "existing": existing}
         done = subprocess.run([shutil.which("node"), "-e", script], input=json.dumps(payload),
                               capture_output=True, text=True, timeout=10)
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -143,6 +179,13 @@ eval(input.source).then(() => process.stdout.write(JSON.stringify(out)));
         result = self.run_helper([{"show": True}, {"show": True}, {"close": True}])
         self.assertEqual(result["updates"], [{"state": "normal", "focused": True}])
         self.assertEqual(result["removed"], [3])
+
+    def test_existing_window_keeps_focus_and_only_background_tab_closes(self):
+        result = self.run_helper([{"close": True}], existing=True)
+        self.assertEqual(result["created"], [
+            {"url": "about:blank", "windowId": 3, "active": False}])
+        self.assertEqual(result["updates"], [])
+        self.assertEqual(result["removed"], [7])
 
 
 @unittest.skipUnless(os.environ.get("GETCASES_TEST_FIREFOX_HANDOFF"), "optional real Firefox smoke test")

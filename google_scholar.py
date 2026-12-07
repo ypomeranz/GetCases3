@@ -12,7 +12,9 @@ Strategy:
   3. Scrape the #gs_opinion div from that page, keeping its HTML.
   4. Cache everything in a local SQLite database to avoid re-fetching.
 
-When a browser is available, fetch through it from the first request. The
+The desktop app uses its own background browser when available. It displays
+the challenged page for the reader and consumes the resulting document in
+that same session. With the background browser disabled or unavailable, the
 GetCases extension hands back the page loaded in Chrome or Edge
 (:mod:`scholar_extension`). Firefox (:mod:`scholar_browser`) can also fetch
 pages and hand a CAPTCHA to the reader. Installations without a browser
@@ -30,6 +32,7 @@ Requires:
     pip install requests beautifulsoup4
     pip install curl_cffi        # optional direct-request transport
     pip install selenium         # optional Firefox transport
+    pip install PySide6          # GetCases background browser
 """
 
 from __future__ import annotations
@@ -53,6 +56,7 @@ from urllib.parse import parse_qs, quote_plus, urljoin, urlparse
 import bluebook_names
 import citations
 import scholar_pages
+import scholar_window
 
 try:
     import requests
@@ -2488,6 +2492,9 @@ class GoogleScholarFetcher:
         name-matching used for CourtListener/Scholar results applies here
         without this module depending on the GUI.  ``name_min`` is the score a
         candidate must clear to be kept.
+    background_browser:
+        Prefer the app's isolated Qt WebEngine browser for Scholar requests.
+        The desktop setting enables this when the runtime is installed.
     """
 
     def __init__(
@@ -2497,6 +2504,7 @@ class GoogleScholarFetcher:
         db=None,
         name_scorer=None,
         name_min: float = 0.5,
+        background_browser: bool = False,
     ) -> None:
         self._delay = delay
         self._last_request: float = 0.0
@@ -2533,6 +2541,10 @@ class GoogleScholarFetcher:
         self._browser_lock = threading.Lock()
         self._browser_first = False
         self._browser_dead = False  # selenium/Firefox unavailable — stop trying
+        self.background_browser = background_browser
+        self._window_retry_after = 0.0
+        self._window_browser = scholar_window.BackgroundBrowser()
+        self._firefox_retry_after = 0.0
         self._browser_first_wall = 0.0  # wall-clock end of the browser-first window
         state = self._load_state()
         self._browser_identity_applied_at = 0.0
@@ -2567,7 +2579,8 @@ class GoogleScholarFetcher:
                 state.get("quick_hop_off_until_wall", 0))
         except (TypeError, ValueError):
             self._quick_hop_off_wall = 0.0
-        self._session = self._build_session()
+        # Only build the direct HTTP session if that route is selected.
+        self._session = None
         print(f"[scholar] browser persona: "
               f"{self._personas[self._persona_ix].target or 'plain requests'}")
 
@@ -3708,7 +3721,7 @@ class GoogleScholarFetcher:
         """Persist the working persona and the session's cookie jar, so the
         next run resumes as the same returning browser."""
         try:
-            cookies = self._session.cookies.get_dict()
+            cookies = self._session.cookies.get_dict() if self._session is not None else {}
         except Exception:
             cookies = {}
         self._stored_cookies.update(cookies or {})
@@ -3730,8 +3743,8 @@ class GoogleScholarFetcher:
             pass  # persistence is best-effort
 
     def close(self) -> None:
-        """Release the headless Firefox, if one was started.  Safe to call
-        more than once; the app may call it on shutdown."""
+        """Release the browsers the app started. Safe to call again on shutdown."""
+        self._window_browser.close()
         browser, self._browser = self._browser, None
         if browser is not None:
             try:
@@ -3826,6 +3839,27 @@ class GoogleScholarFetcher:
             return False
         return True
 
+    def warm_browser(self) -> None:
+        """Prepare the preferred local browser outside a search."""
+        if self.background_browser and time.monotonic() >= self._window_retry_after:
+            return  # the embedded browser starts on the first actual lookup
+        import scholar_extension
+        if self._blocked_until > time.monotonic() or scholar_extension.warm():
+            return
+        if not self._browser_usable():
+            return
+        import scholar_browser
+        with self._browser_lock:
+            if time.monotonic() < self._firefox_retry_after:
+                return
+            if self._browser is None:
+                self._browser = scholar_browser.ScholarBrowser(before_retry=self._before_browser_retry)
+            try:
+                self._browser.warm()
+            except scholar_browser.BrowserUnavailable:
+                self._firefox_retry_after = time.monotonic() + _BLOCK_COOLDOWN
+                raise
+
     def _browser_get(self, url: str, solve: bool = True):
         """Fetch *url* through the user's real Firefox (:mod:`scholar_browser`)
         — a genuine Gecko TLS handshake plus their google.com cookies, the one
@@ -3839,6 +3873,8 @@ class GoogleScholarFetcher:
         import scholar_browser
         try:
             with self._browser_lock:
+                if time.monotonic() < self._firefox_retry_after:
+                    return None
                 if self._browser is None:
                     self._browser = scholar_browser.ScholarBrowser(before_retry=self._before_browser_retry)
                 html, final_url = self._browser.fetch(url, solve=solve)
@@ -3938,18 +3974,39 @@ class GoogleScholarFetcher:
                 del self._pending_requests[key]
 
     def _get_serialized(self, url: str, referer: str, once: bool):
-        """Fetch through the extension or Firefox when available.
+        """Fetch through the selected browser when available.
 
         Direct requests serve installations without a browser route. A browser
         failure returns control to the caller's cache and other sources.
-        A stored-copy check (*once*) can use headless Firefox or the direct
-        route when selected, and skips CAPTCHA prompts and retries.
+        A stored-copy check (*once*) skips CAPTCHA prompts and retries.
         """
         now = time.monotonic()
         cooling_down = now < self._blocked_until
-        if cooling_down and (once or self._browser_failed):
+        if cooling_down and (once or self._browser_failed or self.background_browser):
             raise ScholarError(
                 f"blocked (cooling down {int(self._blocked_until - now)}s)")
+
+        if self.background_browser and now >= self._window_retry_after:
+            import scholar_browser
+            self._throttle()
+            try:
+                html, final_url = self._window_browser.fetch(
+                    url, solve=not once, on_step=scholar_browser.on_step)
+            except scholar_window.Unavailable as exc:
+                # Startup failed before any navigation. The installed routes
+                # are still available for this lookup.
+                print(f"[scholar] background browser unavailable: {exc}")
+                self._window_retry_after = time.monotonic() + _BLOCK_COOLDOWN
+            except scholar_window.NoPage as exc:
+                self._note_response()
+                self._browser_failed = True
+                self._blocked_until = time.monotonic() + _BLOCK_COOLDOWN
+                self._save_state()
+                raise ScholarError(str(exc)) from exc
+            else:
+                self._note_response()
+                self._mark_browser_working()
+                return _BrowserResponse(html, final_url)
 
         extension = self._extension_usable()
         firefox = self._browser_usable()
@@ -3999,6 +4056,8 @@ class GoogleScholarFetcher:
             if self._browser_first:
                 raise ScholarError("Scholar now uses the browser route")
             try:
+                if self._session is None:
+                    self._session = self._build_session()
                 resp = self._session.get(target, headers=headers, timeout=20,
                                          allow_redirects=False)
             finally:

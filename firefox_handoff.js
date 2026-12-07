@@ -1,10 +1,18 @@
 // Runs only in GetCases' dedicated ordinary Firefox profile. It does not
 // solve checks: it shows the tab when the app says the reader is needed.
 (async () => {
-  const win = await browser.windows.create({
+  const [existing] = await browser.windows.getAll({windowTypes: ["normal"]});
+  const win = existing || await browser.windows.create({
     url: "about:blank", type: "popup", state: "minimized", focused: false,
   });
-  const tab = win.tabs && win.tabs[0];
+  if (HANDOFF.focusPrefix) {
+    // Focus restoration is optional if this Firefox cannot label its window.
+    try { await browser.windows.update(win.id, {titlePreface: HANDOFF.focusPrefix}); }
+    catch (_) {}
+  }
+  const tab = existing
+    ? await browser.tabs.create({windowId: win.id, url: "about:blank", active: false})
+    : win.tabs && win.tabs[0];
   if (!tab) throw new Error("Firefox did not create the handoff tab");
   const started = await fetch(HANDOFF.endpoint, {
     method: "POST", headers: { "Content-Type": "application/json" },
@@ -34,7 +42,8 @@
         const reply = await response.json();
         if (reply.close) {
           // This is GetCases' dedicated window, not the reader's browser.
-          await browser.windows.remove(tab.windowId);
+          if (existing) await browser.tabs.remove(tab.id);
+          else await browser.windows.remove(tab.windowId);
           return;
         }
         if (reply.show && !shown) {
@@ -50,5 +59,8 @@
     await new Promise(resolve => setTimeout(resolve, 1000));
   }
   // A bridge failure must not leave the reader's only recovery window hidden.
-  if (!shown) await browser.windows.update(tab.windowId, { state: "normal", focused: true });
+  if (!shown) {
+    await browser.windows.update(tab.windowId, { state: "normal", focused: true });
+    await browser.tabs.update(tab.id, { active: true });
+  }
 })().catch(() => {});

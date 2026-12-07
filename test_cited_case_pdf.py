@@ -35,6 +35,9 @@ from types import SimpleNamespace
 from unittest import mock
 
 import citations
+import threading
+import time
+
 import opinion_location
 import slip_opinion
 from citation_overrides import (
@@ -74,7 +77,7 @@ def _load(cls, names, extra=None) -> dict:
     if missing:
         raise AssertionError(f"not found on {cls}: {missing}")
     ns = {"tk": _Tk, "re": re, "Optional": typing.Optional,
-          "threading": mock.Mock(Thread=_Thread)}
+          "time": time, "threading": mock.Mock(Thread=_Thread, Lock=threading.Lock)}
     ns.update(extra or {})
     for name in names:
         exec(found[name], ns)
