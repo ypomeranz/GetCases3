@@ -793,6 +793,14 @@ class _EmbeddedCaseHost(ttk.Frame):
         if callable(notify):
             notify()
 
+    def scholar_text_arrived(self) -> None:
+        """The reader built in here has been handed Google Scholar's copy of
+        a case it shows from another source: the window around it offers it
+        (see _FloatingPdfWindow._reload_text)."""
+        notify = getattr(self._window, "scholar_text_arrived", None)
+        if callable(notify):
+            notify()
+
     def citation_changed(self) -> None:
         """The reader built in here has worked out more of its citation — the
         court, or the year — since it was built.  A window that names itself
@@ -1081,9 +1089,10 @@ def _ensure_modern_ttk_styles(widget: tk.Misc) -> None:
 _STRIP_ICON_W, _STRIP_ICON_H = 16, 14
 
 
-def _pdf_strip_icons(widget: tk.Misc, color: str = "#3f4650") -> dict:
-    """Save, print, history, bookmark, window and side-panel artwork for the
-    floating PDF viewer's strip.
+def _pdf_strip_icons(widget: tk.Misc, color: str = "#3f4650",
+                     greyed: str = "#b4bac2") -> dict:
+    """Save, print, history, bookmark, window, side-panel and reload artwork
+    for the floating PDF viewer's strip.
 
     Drawn with Pillow — which the viewer already needs to put a page on screen
     at all — at four times the size and reduced, so the strokes come out smooth
@@ -1190,6 +1199,19 @@ def _pdf_strip_icons(widget: tk.Misc, color: str = "#3f4650") -> dict:
             draw.rectangle(pixels(10, 1, 10, 12), fill=color)
         return image
 
+    # Reload: a ring turning clockwise, open just after the arrowhead at its
+    # top.  Also drawn greyed, for while there is nothing to reload: a
+    # disabled button leaves its image as it is.
+    def reload(tint: str):
+        image, draw = start()
+        cx, cy, r = 8 * scale, 7.5 * scale, 5 * scale
+        draw.arc((cx - r, cy - r, cx + r, cy + r), start=-30, end=265,
+                 fill=tint, width=round(1.3 * scale))
+        draw.polygon([(cx + 2.4 * scale, cy - r),
+                      (cx - 0.6 * scale, cy - r - 2.3 * scale),
+                      (cx - 0.6 * scale, cy - r + 2.3 * scale)], fill=tint)
+        return image
+
     def finish(image):
         small = image.resize((_STRIP_ICON_W, _STRIP_ICON_H), Image.LANCZOS)
         if _CTK_AVAILABLE:
@@ -1205,7 +1227,9 @@ def _pdf_strip_icons(widget: tk.Misc, color: str = "#3f4650") -> dict:
             "bookmarks": finish(ribbon), "windows": finish(windows),
             "history": finish(clock),
             "panel": finish(side_panel(False)),
-            "panel_showing": finish(side_panel(True))}
+            "panel_showing": finish(side_panel(True)),
+            "reload": finish(reload(color)),
+            "reload_off": finish(reload(greyed))}
 
 
 def _folder_icon(master: tk.Misc, color: str = "#3f4650"):
@@ -15038,8 +15062,10 @@ class CourtListenerGUI:
 
         def page_ready(page_url: str, html: str) -> None:
             """Keep the opinion page itself: the viewer's T button renders it
-            in place of the scan, with nothing left to fetch."""
+            in place of the scan, with nothing left to fetch — or, where T
+            has shown another source's text already, its reload button."""
             named["page"] = (page_url, html)
+            self._post_root(self._offer_cited_scholar_text, named)
 
         def text_source_ready(source: "_CasePdfTextSource") -> None:
             """Google Scholar has no copy of this case, so the best other text
@@ -15319,6 +15345,24 @@ class CourtListenerGUI:
             initial_pdf=initial_pdf,
             initial_pdf_analysis=named.get("analysis"),
         )
+
+    def _offer_cited_scholar_text(self, named: dict) -> None:
+        """Google Scholar's page for a cited case has come after the T button
+        built its text from another source (CourtListener's, static.case.law's,
+        shown while Scholar was slow): hand it to that text, whose window's
+        reload button then offers it (see _FloatingPdfWindow._reload_text)."""
+        window = named.get("window")
+        page = named.get("page")
+        reader = getattr(window, "_reader", None)
+        if (reader is None or not page or not window.alive()
+                or getattr(reader, "_mode", "") != "courtlistener"
+                or getattr(reader, "_scholar_url", "")):
+            return
+        try:
+            reader._attach_scholar_version(
+                *page, "Google Scholar's text has come")
+        except tk.TclError:
+            pass
 
     def _cited_pdf_window_closed(self, window) -> None:
         self._cited_pdf_windows.discard(window)
@@ -28609,6 +28653,13 @@ class _FloatingPdfWindow:
         self._mode_btn = _ui_mini_button(bar, "T", self._toggle_mode, width=30)
         self._mode_btn.pack(side="left", padx=(6, 0), pady=4)
         _HoverTip(self._mode_btn, self._mode_button_tip, delay=450)
+        # Beside P, on the text side only: Google Scholar's copy in place of
+        # another source's, once it has come (see _reload_text).  Greyed
+        # until then (_sync_reload_btn).
+        self._reload_btn = _ui_mini_button(
+            bar, "", self._reload_text, width=30,
+            image=self._strip_icons["reload_off"])
+        _HoverTip(self._reload_btn, self._reload_button_tip, delay=450)
         # Fit belongs to the page; the Copy styles belong to the text.  Whichever
         # is on screen takes this slot.
         self._fit_btn = _ui_mini_button(bar, "Fit", lambda: self.zoom(0),
@@ -29582,10 +29633,61 @@ class _FloatingPdfWindow:
                                     before=coming)
             else:
                 self._mode_btn.pack_forget()
+            if text and self.has_text_side():
+                self._reload_btn.pack(side="left", padx=(4, 0), pady=4,
+                                      before=coming)
+            else:
+                self._reload_btn.pack_forget()
         except tk.TclError:
             pass
+        self._sync_reload_btn()
         self._place_details_btn()
         self._refresh_scale()
+
+    def _scholar_text_waiting(self) -> bool:
+        """Whether the opinion on screen is another source's while Google
+        Scholar's copy of it has come since — what the reload button is for."""
+        reader = self._reader
+        return bool(self.showing_text() and reader is not None
+                    and getattr(reader, "_mode", "") == "courtlistener"
+                    and getattr(reader, "_scholar_url", "")
+                    and getattr(reader, "_scholar_text", ""))
+
+    def _sync_reload_btn(self) -> None:
+        ready = self._scholar_text_waiting()
+        try:
+            self._reload_btn.configure(
+                state="normal" if ready else "disabled",
+                image=self._strip_icons["reload" if ready else "reload_off"])
+        except tk.TclError:
+            pass
+
+    def _reload_button_tip(self) -> str:
+        if self._scholar_text_waiting():
+            return "Reload with Google Scholar's text, at the same place"
+        if getattr(self._reader, "_mode", "") == "scholar":
+            return "Showing Google Scholar's text"
+        return "Google Scholar's text has not come"
+
+    def scholar_text_arrived(self) -> None:
+        """Google Scholar's copy of the opinion has been handed to the reader
+        here, which shows another source's: the reload button lights up."""
+        if self.alive():
+            self._sync_reload_btn()
+
+    def _reload_text(self) -> None:
+        """The reload button: Google Scholar's text in place of the other
+        source's, scrolled to the passage that was being read."""
+        if not self._scholar_text_waiting():
+            return
+        try:
+            shown = self._reader.show_scholar_in_place()
+        except (AttributeError, tk.TclError) as exc:
+            print(f"[pdf-window] reloading with Scholar's text failed: {exc}")
+            shown = False
+        self._sync_reload_btn()
+        if shown:
+            self._flash("Google Scholar's text")
 
     def _refresh_scale(self) -> None:
         """Restate the strip's scale readout for the surface now showing."""
@@ -30485,6 +30587,64 @@ class _ReaderText(tk.Text):
             out.append(tuple(self.tk.getint(v) for v in values)
                        if values else None)
         return out
+
+
+def _reading_anchor(txt: tk.Text, lines: int = 6) -> tuple[list, float]:
+    """Where the reader is in *txt*, in a form another copy of the same
+    opinion can be searched for: the words opening each of the first few
+    lines on screen, from the top one down, and how far down the text the
+    view stands.  Words rather than an index, since another source's copy
+    lays its headings, notes and page markers out its own way."""
+    try:
+        fraction = float(txt.yview()[0])
+        start = txt.index("@0,0")
+    except tk.TclError:
+        return [], 0.0
+    runs: list = []
+    for _ in range(lines):
+        try:
+            text = txt.get(start, f"{start} lineend")
+            start = txt.index(f"{start} lineend +1c")
+            last = txt.compare(start, ">=", "end-1c")
+        except tk.TclError:
+            break
+        words = re.findall(r"[^\W\d_]+", text)[:8]
+        if len(words) >= 4:
+            runs.append(words)
+        if last:
+            break
+    return runs, fraction
+
+
+def _find_reading_anchor(txt: tk.Text, runs, fraction: float = 0.0
+                         ) -> Optional[str]:
+    """The index in *txt* where the first of *runs* (see _reading_anchor) to
+    be found begins — of several places it is found, the one nearest
+    *fraction* of the way down.  Between two of its words anything but a
+    letter may stand: punctuation, quotes either way up, a footnote's
+    number, a star page."""
+    try:
+        total = max(1, int(txt.index("end-1c").split(".")[0]))
+    except tk.TclError:
+        return None
+    for words in runs:
+        pattern = r"\m" + r"\W+(?:\w*\d\w*\W+)*".join(words)
+        found: list = []
+        index = "1.0"
+        try:
+            while len(found) < 20:
+                hit = txt.search(pattern, index, stopindex="end",
+                                 regexp=True, nocase=True)
+                if not hit:
+                    break
+                found.append(hit)
+                index = f"{hit} +1c"
+        except tk.TclError:
+            continue
+        if found:
+            return min(found, key=lambda ix: abs(
+                int(ix.split(".")[0]) / total - fraction))
+    return None
 
 
 class _ScholarTextWindow:
@@ -39638,6 +39798,49 @@ class _ScholarTextWindow:
                 )
             except tk.TclError:
                 pass
+        # Built into the floating viewer, this reader's own bar is never
+        # shown: the viewer's strip offers the switch, on its reload button.
+        arrived = getattr(self._win, "scholar_text_arrived", None)
+        if callable(arrived):
+            arrived()
+
+    def show_scholar_in_place(self) -> bool:
+        """Put Google Scholar's copy, found since this window opened on
+        another source's (see _attach_scholar_version), in place of the text
+        on screen, at the passage being read as near as the two copies allow.
+        The floating viewer's reload button.  Returns whether it did."""
+        if self._mode != "courtlistener" or not (
+                self._scholar_url and self._scholar_text):
+            return False
+        txt = self._text
+        runs, fraction = _reading_anchor(txt)
+        # Nothing queued for the old text may move the view off that passage
+        # once the new one is up.
+        self._forget_pdf_viewport_request()
+        self._pending_pin_jump = None
+        self._render_scholar()
+        index = _find_reading_anchor(txt, runs, fraction)
+        mark = "__scholar_reload_place"
+        if index:
+            try:
+                txt.mark_set(mark, index)
+                txt.mark_gravity(mark, "left")
+            except tk.TclError:
+                index = None
+
+        def go() -> None:
+            try:
+                if index:
+                    txt.yview(mark)
+                    txt.mark_unset(mark)
+                else:
+                    txt.yview_moveto(fraction)
+                self._draw_page_column()
+            except tk.TclError:
+                pass
+
+        self._win.after_idle(go)
+        return True
 
     def _retry_scholar_link(
         self, cite: str, pin: str, url_val: str, name: str = "",

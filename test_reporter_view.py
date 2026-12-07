@@ -408,7 +408,8 @@ def _raise(*_a, **_kw):
 
 VIEWER_NAMES = ["has_scan", "has_text_side", "set_text_side", "_toggle_mode",
                 "showing_text", "_sync_bar", "_refresh_scale",
-                "_place_details_btn",
+                "_place_details_btn", "_scholar_text_waiting",
+                "_sync_reload_btn",
                 "attach_scan", "no_scan_to_find", "_mode_button_tip"]
 
 
@@ -487,6 +488,8 @@ class _Viewer:
         self._zoom_var = _Var()
         self._mode_btn = _Button("T")
         self._mode_btn.packed = True
+        self._reload_btn = _Button()
+        self._strip_icons = {"reload": "reload", "reload_off": "reload_off"}
         self._fit_btn = _Button("Fit")
         self._fit_btn.packed = True
         self._copy_btn = _Button("Copy ▾")
