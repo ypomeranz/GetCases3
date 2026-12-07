@@ -2367,7 +2367,11 @@ class CitationOverrideTests(unittest.TestCase):
             add_pin_to_base(base, "703"),
             "Deslandes v. McDonald's USA, LLC, 81 F.4th 699, 703 (7th Cir. 2023)",
         )
-        self.assertEqual(add_pin_to_base(base, "699"), base)
+        # A pin on the first page repeats it (rule 3.2(a)).
+        self.assertEqual(
+            add_pin_to_base(base, "699"),
+            "Deslandes v. McDonald's USA, LLC, 81 F.4th 699, 699 (7th Cir. 2023)",
+        )
 
     def test_writer_parenthetical_follows_edited_base(self):
         plain, name = format_edited_citation(
@@ -5255,6 +5259,20 @@ class CitationParentheticalOrderTests(unittest.TestCase):
             "omit_parenthetical": "", "pin_kind": "page",
         }
         return win
+
+    def test_a_pin_on_the_first_page_repeats_it(self):
+        # Rule 3.2(a): a passage on the case's first page is cited "338 U.S.
+        # 25, 25", not left without a pin — as an edited citation is too.
+        self.assertEqual(self._window()._bluebook_citation("25")[0],
+                         "Wolf v. Colorado, 338 U.S. 25, 25 (1949).")
+        self.assertEqual(self._window()._bluebook_citation("25-26")[0],
+                         "Wolf v. Colorado, 338 U.S. 25, 25-26 (1949).")
+        edited = self._window("Wolf v. Colorado, 338 U.S. 25 (1949)")
+        self.assertEqual(edited._bluebook_citation("25")[0],
+                         "Wolf v. Colorado, 338 U.S. 25, 25 (1949).")
+        # No selection, no pin: the case cited as a whole.
+        self.assertEqual(self._window()._bluebook_citation(None)[0],
+                         "Wolf v. Colorado, 338 U.S. 25 (1949).")
 
     def test_en_banc_comes_first(self):
         win = self._window()

@@ -35830,12 +35830,11 @@ class _ScholarTextWindow:
                     first, parallels = cite.split(", ", 1)
                     rest = f", {first}, {pin}, {parallels}"
                 else:
+                    # A pin on the case's first page repeats it (rule
+                    # 3.2(a)): "104 U.S. 203, 203 (1957)".
                     rest = f", {cite}"
                     if pin:
-                        m = _CITE_PARSE_RE.match(
-                            cite_override or bb.get("cite", ""))
-                        if not (m and pin == m.group(3)):
-                            rest += f", {pin}"
+                        rest += f", {pin}"
             paren_inner = "" if bb.get("omit_parenthetical") else " ".join(
                 p for p in (court, year) if p
             )

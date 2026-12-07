@@ -112,15 +112,16 @@ def add_pin_to_base(base_citation: str, pin: str | None) -> str:
     """Insert *pin* after the first reporter citation in a user-edited base.
 
     ``Deslandes v. McDonald's USA, LLC, 81 F.4th 699 (7th Cir. 2023)`` thus
-    receives ``, 703`` before its court/year parenthetical.  A pin equal to the
-    reporter's first page is omitted, matching the automatic citation path.
+    receives ``, 703`` before its court/year parenthetical.  A pin on the
+    reporter's first page repeats it (rule 3.2(a): ``81 F.4th 699, 699``), as
+    the automatic citation path does.
     """
     base = clean_base_citation(base_citation)
     pin = (pin or "").strip()
     if not pin:
         return base
     match = citations.find_case_citation(base, permissive=True)
-    if not match or pin == match.group(3):
+    if not match:
         return base
     return base[:match.end()] + f", {pin}" + base[match.end():]
 
