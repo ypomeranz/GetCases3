@@ -1318,7 +1318,11 @@ _SEP_HEADER_RE = re.compile(
     # Judge, concurring, joined by CUMMINGS, BAUER (in No. 96-1361), CUDAHY
     # (in 95-3128), KANNE (in part), and EVANS, Circuit Judges." (Jansen v.
     # Packaging Corp. of Am., 123 F.3d 490).
-    r"(?:[^.:]{0,80}"
+    # The cases a role is in are numbered, and the period of "No." or "p." is
+    # no sentence's end: "MR. JUSTICE WHITE, concurring in the judgments in
+    # No. 153 (post, p. 672) and No. 89 and dissenting in Nos. 569 and 570."
+    # (Lemon v. Kurtzman, 403 U.S. 602).
+    r"(?:(?:[^.:]|(?:(?<=\bNos)|(?<=\bNo)|(?<=\bpp)|(?<=\bp))\.){0,80}"
     r"|,?\s*joined\s+by\s+(?:[^.:()]|\([^()]{0,40}\)){1,300})"
     r"[.:]?\s*(?:(?:\[[^\]\s]{1,6}\]|[*†‡]|\d{1,2})\s*)*$",
     re.IGNORECASE | re.DOTALL,
@@ -1341,14 +1345,17 @@ _NOT_SEP_RE = re.compile(
 # INS v. AP), an end-of-report statement ("Statement of JUSTICE SOUTER." in
 # Lucas), or the state-court style bare byline ("TRAYNOR, J." opening his
 # Escola concurrence).  Exactly one justice name followed by the closing
-# punctuation — anything longer is prose.  Only honored once the majority
+# punctuation — anything longer is prose — and any footnote marker on it
+# ("MR. JUSTICE BRENNAN.[*]" in Lemon v. Kurtzman, 403 U.S. 602, the note
+# naming the cases his opinion covers).  Only honored once the majority
 # opinion has begun: before it, the same bare line would be the majority's
 # own byline.
 _BARE_SEP_HEADER_RE = re.compile(
     r"^(?:Statement\s+of\s+)?"
     r"(?:(?:MR\.\s+|MRS\.\s+|MS\.\s+)?(?:CHIEF\s+)?JUSTICE\s+"
     r"[A-Z][\w.'’-]+\s*[.:]"
-    r"|[A-Z][\w.'’-]+,\s*(?:(?:C\.|Ch\.)\s*)?J\.)$",
+    r"|[A-Z][\w.'’-]+,\s*(?:(?:C\.|Ch\.)\s*)?J\.)"
+    r"\s*(?:(?:\[[^\]\s]{1,6}\]|[*†‡]|\d{1,2})\s*)*$",
     re.IGNORECASE,
 )
 # OCR from the earliest U.S. Reports often turns the long-s in ``Justice``
@@ -1650,6 +1657,19 @@ def _opens_own_writing(blocks: list, i: int) -> bool:
     return False
 
 
+# The role a keyword-less byline's opening states: its own word for it, or
+# agreement with the judgment, which is concurring.  "I agree that the
+# judgments in Nos. 569 and 570 must be affirmed" opens Brennan, J.'s
+# opinion in Lemon v. Kurtzman (403 U.S. 602), ahead of the "I dissent in No.
+# 153" that is his vote in Tilton v. Richardson, decided with it and reported
+# apart.  The first statement decides.
+_PEEK_ROLE_RE = re.compile(
+    r"\b(dissent|concur)|\bI\s+agree\s+(?:that\s+|with\s+)?the\s+"
+    r"(?:judgments?|result)\b",
+    re.IGNORECASE,
+)
+
+
 def _peek_sep_kind_evidence(
     blocks: list, i: int, default: str = "concurrence"
 ) -> tuple[str, bool]:
@@ -1669,9 +1689,9 @@ def _peek_sep_kind_evidence(
                 or (len(t) <= 400 and _STATEMENT_HEADER_RE.match(t))
                 or _OCR_JUSTICE_BYLINE_RE.match(t)):
             break
-        m = re.search(r"\b(dissent|concur)", t[:300], re.IGNORECASE)
+        m = _PEEK_ROLE_RE.search(t[:300])
         if m:
-            return (("dissent" if m.group(1).lower() == "dissent"
+            return (("dissent" if (m.group(1) or "").lower() == "dissent"
                      else "concurrence"), True)
         if re.search(
             r"\b(?:opinion|view)\s+(?:is\s+)?different\b|"
