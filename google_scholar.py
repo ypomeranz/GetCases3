@@ -3184,7 +3184,8 @@ class GoogleScholarFetcher:
 
     def search_cases(
         self, query: str, limit: int = 10, courts=None, *,
-        allow_db_fallback: bool = True, _follow_suggestion: bool = True,
+        allow_db_fallback: bool = True, citations: bool = False,
+        _follow_suggestion: bool = True,
     ) -> list["ScholarResult"]:
         """
         Search Scholar case law and return parsed results: title, case URL,
@@ -3198,6 +3199,12 @@ class GoogleScholarFetcher:
         ``allow_db_fallback=False`` returns only rows actually found on the
         Google results page; callers inspecting that page's parallel citations
         use it so a local record cannot masquerade as a fresh Scholar result.
+
+        ``citations`` keeps, where they fall on the page, the rows of the
+        cases Scholar knows only by their citation — "[CITATION] Palsgraf
+        Case", with no opinion behind it (an empty ``url``) but its byline and
+        "Cited by" count.  Without it only rows with an opinion come back,
+        and a page of nothing else counts as no results at all.
         """
         selected_courts = tuple(sorted({
             str(court).strip().lower() for court in (courts or ()) if court
@@ -3205,8 +3212,12 @@ class GoogleScholarFetcher:
         key = (query.strip(), selected_courts)
         suggested_for = self.__dict__.setdefault("_suggested_for", {})
         self._note_suggested(suggested_for.get(key, ""))
+
+        def shown(rows: list) -> list:
+            return list(rows if citations else [r for r in rows if r.url])
+
         if key in self._search_cache:
-            return self._search_cache[key][:limit]
+            return shown(self._search_cache[key])[:limit]
         jurisdiction = scholar_jurisdiction_value(selected_courts)
         if jurisdiction is None:
             results = []
@@ -3219,44 +3230,53 @@ class GoogleScholarFetcher:
             try:
                 resp = self._get(url)
                 self._last_search_url = url
-                results = self._parse_results(resp.text)
-                print(f"[scholar] parsed {len(results)} case results")
+                results = self._parse_results(resp.text, bare=True)
+                print(f"[scholar] parsed {len(results)} case results "
+                      f"({sum(1 for r in results if not r.url)} by "
+                      f"citation only)")
                 # Nothing for the words as typed, and Scholar's "Did you
                 # mean: United States v Touset" for "United States v
                 # Toussett": its suggestion is searched instead — once.
-                suggestion = ("" if results or not _follow_suggestion
-                              else did_you_mean(resp.text))
+                suggestion = (
+                    "" if any(r.url for r in results) or not _follow_suggestion
+                    else did_you_mean(resp.text))
                 if (suggestion
                         and suggestion.casefold() != query.strip().casefold()):
                     print(f"[scholar] nothing for {query!r}; Scholar "
                           f"suggests {suggestion!r}")
-                    results = self.search_cases(
+                    suggested = self.search_cases(
                         suggestion, limit=max(limit, 10), courts=courts,
-                        allow_db_fallback=False, _follow_suggestion=False)
-                    if results:
+                        allow_db_fallback=False, citations=True,
+                        _follow_suggestion=False)
+                    if any(r.url for r in suggested):
+                        results = suggested
                         suggested_for[key] = suggestion
                         self._note_suggested(suggestion)
             except Exception as exc:
                 print(f"[scholar] search request failed: {exc}")
                 results = []
-        if not results and allow_db_fallback:
-            # Scholar gave us nothing (blocked, rate-limited, or a genuine
-            # miss): serve candidates from the local opinion database instead.
-            # These are deliberately not cached, so a later online search —
-            # once the block clears — supersedes them.
-            db_results = self._db_search_results(
-                query, limit, selected_courts,
-            )
-            if db_results:
-                print(
-                    f"[scholar] Google Scholar returned nothing; serving "
-                    f"{len(db_results)} result(s) from the local opinion database"
+        if not any(r.url for r in results):
+            if allow_db_fallback:
+                # Scholar gave us nothing (blocked, rate-limited, or a
+                # genuine miss): serve candidates from the local opinion
+                # database instead.  These are deliberately not cached, so
+                # a later online search — once the block clears —
+                # supersedes them.
+                db_results = self._db_search_results(
+                    query, limit, selected_courts,
                 )
-            return db_results
-        if not results:
-            return []
+                if db_results:
+                    print(
+                        f"[scholar] Google Scholar returned nothing; serving "
+                        f"{len(db_results)} result(s) from the local opinion "
+                        f"database"
+                    )
+                    return (db_results + shown(results))[:limit]
+            # A page of citations alone is not kept either: searched again,
+            # the words may yet find an opinion.
+            return shown(results)[:limit]
         self._search_cache[key] = results
-        return results[:limit]
+        return shown(results)[:limit]
 
     def citing_page(self, cites_id: str, *, by_date: bool = False,
                     year_from: Optional[int] = None,

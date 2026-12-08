@@ -1298,6 +1298,7 @@ from case_law_parse import (
     split_embedded_writings as _split_embedded_writings,
 )
 from cl_parse import parse_cl_html as _parse_cl_html
+import case_law_reporters
 import case_law_reprints
 import case_name_usage
 import citing_cases
@@ -6631,6 +6632,9 @@ def _same_case(a: dict, b: dict) -> bool:
 # next-best result takes the slot and the source still shows its full quota.
 _BUCKET_CAPS: dict[str, int] = {
     "scholar": 6,     # Google Scholar (best of the first results page)
+    # Cases on the same page Scholar has only the citation of, opened from
+    # static.case.law (see _scholar_citation_case_law_cite).
+    "caselaw": 3,
     "opiniondb": 3,   # already-saved Google Scholar opinions
     "exact": 3,       # strict AND match of two distinctive parties
     "ranked": 4,      # CourtListener name matches, ranked by citation count
@@ -6643,6 +6647,10 @@ _BUCKET_CAPS: dict[str, int] = {
     # the name filters left the dropdown empty — so it may fill it.
     "phrase": 10,
 }
+
+#: The buckets CourtListener's searches fill (see _BUCKET_CAPS).
+_COURTLISTENER_BUCKETS = frozenset(
+    {"exact", "ranked", "reversed", "scotus", "juris", "cl"})
 
 
 #: How few rows count as "the filters left nothing".  One survivor is as much
@@ -6806,7 +6814,8 @@ def _spotlight_query_kind(query: str) -> str:
 
 
 def _spotlight_phrase_page(scholar_page: list, rows_shown: int,
-                           is_reporter_cite: bool) -> list:
+                           is_reporter_cite: bool,
+                           top_listed: bool = False) -> list:
     """Google Scholar's first results page, to be shown as a subject search —
     or nothing, when the dropdown should be left as it is.
 
@@ -6823,8 +6832,16 @@ def _spotlight_phrase_page(scholar_page: list, rows_shown: int,
 
     A query carrying a reporter citation is exempt: it pins one case, so
     finding none of it is a genuine miss rather than a filtering accident.
+    So is a name whose one row is Scholar's own first result (*top_listed*,
+    which the caller gives only for a query read as a name): Scholar put the
+    case of that name first — "Palsgraf", whose page opens with the case's
+    citation, and which CourtListener, when it does not answer, adds no rows
+    to.  Words that may be either ("Terry stop") still read as a phrase:
+    there the case the words begin with is often Scholar's first result.
     """
     if is_reporter_cite or rows_shown > _SPOTLIGHT_PHRASE_MAX_ROWS:
+        return []
+    if rows_shown and top_listed:
         return []
     return list(scholar_page or [])
 
@@ -6834,9 +6851,15 @@ def _prefer_source(new_bucket: str, shown_bucket: str) -> bool:
     *shown_bucket*.  The Google Scholar opinion page is the app's first-choice
     source, so a Scholar hit replaces a CourtListener row for the same case
     rather than being dropped; every other collision keeps the row already
-    shown (first arrival wins)."""
+    shown (first arrival wins).
+
+    A case Scholar lists by its citation alone (``caselaw``, opened from
+    static.case.law) takes over a CourtListener row of it: Scholar has said
+    it has no text, so the row opens without asking it."""
     if new_bucket == "scholar" and shown_bucket == "opiniondb":
         return True
+    if new_bucket == "caselaw":
+        return shown_bucket in _COURTLISTENER_BUCKETS
     scholar_sources = {"scholar", "opiniondb"}
     return (
         new_bucket in scholar_sources
@@ -10242,6 +10265,9 @@ class CourtListenerGUI:
         self._client: Optional[CourtListenerClient] = None
         self._results: list[dict] = []
         self._scholar_results: list = []  # ScholarResult objects
+        # The names static.case.law gives the Scholar column's citation-only
+        # rows, by row (see _rename_case_law_row).
+        self._scholar_case_law_names: dict[int, str] = {}
         self._selected_courts: set[str] = set()  # empty = all courts
         self._search_thread: Optional[threading.Thread] = None
         self._search_generation = 0
@@ -13352,6 +13378,12 @@ class CourtListenerGUI:
             # not move: it is the same case either way, and a row that shifts
             # under the pointer is a misclick waiting to happen.
             r["open_fn"] = open_fn
+            # The citation the row now opens by, which hovering it fetches
+            # the scan of ahead (see _scan_ahead): a case Scholar has only
+            # the citation of opens by the reporter static.case.law has.
+            if cite:
+                _old_cite, shown_name, old_year = r.get("case") or ("", "", "")
+                r["case"] = (cite, shown_name, year or old_year)
             changes = {"detail": _detail_text(cite, source_label),
                        "year": year}
             if snippet:
@@ -13395,7 +13427,7 @@ class CourtListenerGUI:
         def _add_result(bucket: str, court_id: str, name: str, cite: str,
                         year: str, source_label: str, open_fn,
                         opinion_id: str = "", snippet: str = "",
-                        snippet_loader=None) -> None:
+                        snippet_loader=None, also_cites: str = "") -> None:
             # Ignore results streaming in from a superseded search.
             if my_gen != self._spotlight_generation:
                 return
@@ -13412,8 +13444,11 @@ class CourtListenerGUI:
             # identities merge so a later hit de-duplicates against every form
             # seen.  A reverse-caption match carries no name key, so it
             # de-duplicates only by citation and sits beside the as-captioned
-            # case rather than being eaten by it.
-            sig = _case_signature(name, cite, year, court_id,
+            # case rather than being eaten by it.  *also_cites*: the case's
+            # other citations, which it is known by but not shown under.
+            sig = _case_signature(name, ", ".join(filter(None, (cite,
+                                                               also_cites))),
+                                  year, court_id,
                                   include_name=(bucket != "reversed"),
                                   opinion_id=opinion_id)
             for entry in shown:
@@ -13491,7 +13526,9 @@ class CourtListenerGUI:
             # A CourtListener search hit's snippet is commonly just the party
             # names because those are the matched terms.  Once the row is on
             # screen, fetch its full opinion on a worker and replace that
-            # placeholder with the first actual prose paragraph.
+            # placeholder with the first actual prose paragraph.  A loader
+            # may name the case too, answering ``{"snippet": …, "name": …}``
+            # (a bare Scholar citation's row, see _case_law_row_details).
             if snippet_loader is not None:
                 original_bucket = bucket
 
@@ -13501,8 +13538,13 @@ class CourtListenerGUI:
                     except Exception as exc:
                         print(f"[spot-snippet] opinion preview failed: {exc}")
                         return
+                    new_name = ""
+                    if isinstance(better, dict):
+                        new_name = re.sub(r"\s+", " ", str(
+                            better.get("name") or "")).strip()
+                        better = better.get("snippet") or ""
                     better = re.sub(r"\s+", " ", better or "").strip()
-                    if not better:
+                    if not (better or new_name):
                         return
                     if len(better) > 150:
                         better = better[:150].rstrip() + "…"
@@ -13516,7 +13558,15 @@ class CourtListenerGUI:
                         # the CL opinion was loading; preserve Scholar's text.
                         if r.get("bucket") != original_bucket:
                             return
-                        spot.update(r, snippet=better)
+                        changes = {}
+                        if better:
+                            changes["snippet"] = better
+                        if new_name:
+                            cite_now, _old, year_now = r["case"]
+                            r["case"] = (cite_now, new_name, year_now)
+                            changes["name"] = (new_name[:80] + (
+                                "…" if len(new_name) > 80 else ""))
+                        spot.update(r, **changes)
 
                     try:
                         self.root.after(0, apply)
@@ -13718,6 +13768,8 @@ class CourtListenerGUI:
         scholar_up = [False]
         # A phrase Scholar had nothing for, answered by CourtListener.
         cl_phrase_rows = [False]
+        # Scholar's first result is among the rows its name pass put up.
+        scholar_top_listed = [False]
         # The words Google Scholar searched instead of the query, when the
         # query found nothing there and it said "Did you mean …" (see
         # GoogleScholarFetcher.search_cases).
@@ -13795,7 +13847,8 @@ class CourtListenerGUI:
                 return
             page = (list(scholar_page) if as_phrase
                     else _spotlight_phrase_page(
-                        scholar_page, len(result_rows), is_reporter_cite))
+                        scholar_page, len(result_rows), is_reporter_cite,
+                        scholar_top_listed[0] and query_kind == "name"))
             if not page:
                 return
             phrase_done[0] = True
@@ -13930,15 +13983,20 @@ class CourtListenerGUI:
                 return
             results = []
             for search_query in case_search_queries:
+                # The page's rows of cases Scholar has only the citation of
+                # come too ("[CITATION] Palsgraf Case"): a page of nothing
+                # else is kept only if no other form of the query finds an
+                # opinion.
                 try:
                     candidate_results = fetcher.search_cases(
-                        search_query, limit=10,
+                        search_query, limit=10, citations=True,
                     )
                 except Exception:
                     candidate_results = []
-                if candidate_results:
+                if any(getattr(r, "url", "") for r in candidate_results):
                     results = candidate_results
                     break
+                results = results or candidate_results
             # Found only by the words Scholar suggested: its rows are ranked
             # against those words, not the misspelled ones typed.
             last_suggestion = getattr(fetcher, "last_suggestion", None)
@@ -13950,15 +14008,28 @@ class CourtListenerGUI:
             if results and suggested:
                 scholar_suggested[0] = suggested
             scholar_returned[0] = True
+            # A case Scholar knows only by its citation is listed when it is
+            # cited often enough to be a case and static.case.law is likely
+            # to have it — opened from there (see
+            # _scholar_citation_case_law_cite); any other such row is not.
+            page = results
+            case_law_cites: dict[int, str] = {}
+            for r in page:
+                if not getattr(r, "url", ""):
+                    case_law_cites[id(r)] = _scholar_citation_case_law_cite(r)
+            results = [r for r in page if getattr(r, "url", "")]
             # Keep the page as Scholar ranked it, before any of our filtering:
             # if the filters leave the dropdown empty, this is what the query
-            # gets read as a phrase against.
+            # gets read as a phrase against — its opinions, which a phrase
+            # can be found in.
             scholar_page[:] = results
             if query_kind == "phrase":
                 # Read as a phrase from the start: Scholar's page is the
                 # answer, in Scholar's own order, and goes up as it is.
                 self.root.after(0, _phrase_fallback, True)
                 return
+            results = [r for r in page
+                       if getattr(r, "url", "") or case_law_cites.get(id(r))]
             if is_reporter_cite:
                 # A reporter citation in the query pins the case, so keep
                 # Google Scholar's own relevance order (top few) — of the
@@ -13990,11 +14061,51 @@ class CourtListenerGUI:
                     results,
                     _BUCKET_CAPS["scholar"] + 2,
                 )
+            # Scholar's own first result is a case of that name: words read
+            # as a name are its name, not a phrase (see
+            # _spotlight_phrase_page).
+            scholar_top_listed[0] = bool(page) and any(
+                r is page[0] for r in results)
             for r in results:
                 court_id = _scholar_source_to_court_id(r.source)
                 year = _scholar_source_year(r.source)
                 # The case's own reporter citation sits in the source byline.
                 cite = _scholar_result_cite(r)
+                case_law_cite = case_law_cites.get(id(r))
+                if case_law_cite:
+                    # Scholar's name for a case it has only the citation of
+                    # is what it was cited as ("Palsgraf Case").  The row is
+                    # renamed from static.case.law's record once that is
+                    # read — sent for now, whether the row stands or takes
+                    # over another source's — and the case opens by the name
+                    # it has then.
+                    facts = {"name": r.title, "found": {},
+                             "read": threading.Event()}
+
+                    def read_record(c=case_law_cite, f=facts) -> None:
+                        try:
+                            found = _case_law_row_details(c, f["name"])
+                        except Exception as exc:
+                            print(f"[spot-caselaw] {c!r}: {exc}")
+                            found = {}
+                        if found.get("name"):
+                            f["name"] = found["name"]
+                        f["found"] = found
+                        f["read"].set()
+
+                    threading.Thread(target=read_record, daemon=True).start()
+
+                    def details(f=facts) -> dict:
+                        f["read"].wait(30)
+                        return f["found"]
+
+                    self.root.after(
+                        0, _add_result, "caselaw", court_id, r.title,
+                        case_law_cite, year, "static.case.law",
+                        self._case_law_citation_opener(case_law_cite, facts,
+                                                       year),
+                        "", "", details, cite)
+                    continue
 
                 self.root.after(
                     0, _add_result, "scholar", court_id, r.title, cite, year,
@@ -14487,7 +14598,8 @@ class CourtListenerGUI:
                             race_fallback=None,
                             prefer_scan: bool = False,
                             context_year: str = "",
-                            inside_checked: bool = False) -> bool:
+                            inside_checked: bool = False,
+                            scholar: bool = True) -> bool:
         """Follow a citation clicked *inside a PDF* to the cited case's own
         PDF, in a viewer window of its own.
 
@@ -14532,6 +14644,8 @@ class CourtListenerGUI:
         ``fallback`` if nothing anywhere has the case.  ``prefer_scan``: the
         scan opens wherever there is one, the text only when there is none
         (a citation followed out of a document; see _CaseOpenRace).
+        ``scholar=False``: the race does not ask Google Scholar, which has
+        said it has no copy of the case (see reporter_open_case).
 
         ``context_year``: the year of the opinion the citation was read in.
         One older than :data:`_PAGE_INSIDE_CASE_BEFORE` may cite a case by a
@@ -14591,7 +14705,8 @@ class CourtListenerGUI:
                         ask_orders=ask_orders, race=race, year=year,
                         scholar_url=scholar_url, known_item=known_item,
                         race_fallback=race_fallback, prefer_scan=prefer_scan,
-                        context_year=context_year, inside_checked=True)
+                        context_year=context_year, inside_checked=True,
+                        scholar=scholar)
 
                 self._post_root(go_on)
 
@@ -14615,7 +14730,8 @@ class CourtListenerGUI:
             lanes["race"] = _CaseOpenRace(
                 self, parent, cite=cite, name=name, pin=pin, year=year,
                 client=client,
-                fetcher=self._get_scholar() if _SCHOLAR_AVAILABLE else None,
+                fetcher=(self._get_scholar()
+                         if _SCHOLAR_AVAILABLE and scholar else None),
                 watch=watch, status=safe_status, action=action,
                 snippet=snippet, scholar_url=scholar_url, item=known_item,
                 on_nothing=race_fallback or fallback,
@@ -14846,7 +14962,8 @@ class CourtListenerGUI:
 
     def reporter_open_case(self, parent, item: Optional[dict] = None,
                            cite: str = "", name: str = "",
-                           fallback=None, scholar_url: str = "") -> bool:
+                           fallback=None, scholar_url: str = "",
+                           year: str = "", scholar: bool = True) -> bool:
         """Open a case clicked in a list of search results: its scan and its
         text looked for at once, and whichever of the scan and Google
         Scholar's text comes first opened (see _CaseOpenRace).
@@ -14854,22 +14971,25 @@ class CourtListenerGUI:
         The one place search results — the main window's and Spotlight's —
         ask, so all of them mean the same thing by Reporter View.  What the
         row already knows goes along: a CourtListener result's cluster
-        (*item*), a Google Scholar result's own page (*scholar_url*).
+        (*item*), a Google Scholar result's own page (*scholar_url*), the
+        year it was decided.  ``scholar=False``: a case Scholar has said it
+        has no copy of, which is not asked for it.
         Returns whether the lookup took the click; False leaves the caller to
         open the case however it normally would."""
-        year = ""
         if item is not None:
             cite = cite or _pick_citation(item.get("citation") or [])
             name = name or str(
                 item.get("caseName") or item.get("case_name") or "")
             name = re.sub(r"<[^>]+>", "", name).strip()
-            _name, year = _case_name_and_year(item, name)
+            _name, item_year = _case_name_and_year(item, name)
+            year = year or item_year
         if not str(cite or "").strip():
             return False
         return self.open_cited_case_pdf(
             parent if parent is not None else self.root, ("cite", cite),
             name, self._safe_root_status, fallback=fallback, name=name,
-            race=True, year=year, scholar_url=scholar_url, known_item=item)
+            race=True, year=year, scholar_url=scholar_url, known_item=item,
+            scholar=scholar)
 
     def _safe_root_status(self, text: str) -> None:
         try:
@@ -17429,8 +17549,11 @@ class CourtListenerGUI:
 
             def scholar_run() -> None:
                 try:
+                    # With the cases Scholar has only the citation of that
+                    # static.case.law can open (see _on_scholar_search_results).
                     res = fetcher.search_cases(
                         query, limit=15, courts=selected_courts,
+                        citations=True,
                     )
                 except Exception as exc:
                     print(f"[scholar] search failed: {exc}")
@@ -18469,19 +18592,71 @@ class CourtListenerGUI:
     ) -> None:
         if generation is not None and generation != self._search_generation:
             return
+        # A case Scholar has only the citation of is listed where Scholar
+        # put it when static.case.law is likely to have it, and opens from
+        # there (see _scholar_citation_case_law_cite); any other such row is
+        # left out.
+        results = [r for r in results if getattr(r, "url", "")
+                   or _scholar_citation_case_law_cite(r)]
         self._scholar_results = results
+        self._scholar_case_law_names = {}
         for row in self._scholar_tree.get_children():
             self._scholar_tree.delete(row)
         for i, r in enumerate(results):
-            self._scholar_tree.insert("", "end", iid=str(i), values=(r.title, r.source))
+            source = r.source
+            case_law_cite = ("" if getattr(r, "url", "")
+                             else _scholar_citation_case_law_cite(r))
+            if case_law_cite:
+                source = (f"{source} · static.case.law "
+                          f"(Google Scholar has the citation only)")
+                self._rename_case_law_row(i, case_law_cite, r.title, source,
+                                          generation)
+            self._scholar_tree.insert("", "end", iid=str(i),
+                                      values=(r.title, source))
         self._scholar_status_var.set(
             f"{len(results)} results" if results else "no results (blocked?)"
         )
 
+    def _rename_case_law_row(self, idx: int, cite: str, title: str,
+                             source: str, generation) -> None:
+        """Name row *idx* of the Scholar column — a case Scholar listed by
+        its citation alone — from static.case.law's record of it, read on a
+        worker."""
+        def run() -> None:
+            try:
+                name = _case_law_row_details(cite, title).get("name") or ""
+            except Exception as exc:
+                print(f"[scholar] static.case.law record of {cite!r}: {exc}")
+                name = ""
+
+            def apply() -> None:
+                if generation is not None and (
+                        generation != self._search_generation):
+                    return
+                self._scholar_case_law_names[idx] = name
+                try:
+                    self._scholar_tree.item(str(idx), values=(name, source))
+                except tk.TclError:
+                    pass
+
+            if name:
+                self._post_root(apply)
+
+        threading.Thread(target=run, daemon=True).start()
+
     def _open_selected_scholar_result(self) -> None:
         r = self._selected_scholar_result()
-        if r is not None:
-            self._open_scholar_url(r.url, _scholar_result_cite(r), r.title)
+        if r is None:
+            return
+        case_law_cite = _scholar_citation_case_law_cite(r)
+        if case_law_cite:
+            idx = self._scholar_results.index(r)
+            name = self._scholar_case_law_names.get(idx)
+            self._case_law_citation_opener(
+                case_law_cite, {"name": name or r.title},
+                _scholar_source_year(r.source))()
+            return
+        self._open_scholar_url(r.url, _scholar_result_cite(r), r.title)
 
     def _open_scholar_url(self, url: str, cite: str = "",
                           name: str = "") -> None:
@@ -18558,6 +18733,21 @@ class CourtListenerGUI:
 
             threading.Thread(target=run, daemon=True).start()
 
+        return open_it
+
+    def _case_law_citation_opener(self, cite: str, facts: dict,
+                                  year: str = ""):
+        """What clicking a case Google Scholar listed by its citation alone
+        does (see _scholar_citation_case_law_cite): open it from
+        static.case.law — its scan, its text behind T — raced like any
+        result (see _CaseOpenRace), but without asking Scholar, which has
+        just said it has no copy.  *facts* holds the case's name as it
+        stands when clicked."""
+        def open_it() -> None:
+            name = str(facts.get("name") or "")
+            if not self.reporter_open_case(self.root, cite=cite, name=name,
+                                           year=year, scholar=False):
+                self._status_var.set(f"Could not open {name or cite}.")
         return open_it
 
     def _scholar_case_fallback(
@@ -20439,13 +20629,13 @@ def _normalize_scholar_cite(cite: str) -> str:
     return f"{vol} {rep} {page}"
 
 
-def _scholar_source_cite(source: str) -> str:
-    """Pick the best reporter citation from a Scholar byline's leading
-    citation segment ("529 NW 2d 155" / "512 US 477, 114 S. Ct. 2364 …"),
-    normalized to Bluebook form."""
+def _scholar_source_cites(source: str) -> list[str]:
+    """Every whole reporter citation in a Scholar byline's leading citation
+    segment ("529 NW 2d 155" / "512 US 477, 114 S. Ct. 2364 …"), in its
+    order, normalized to Bluebook form."""
     segs = _scholar_source_segments(source)
     if len(segs) < 2:
-        return ""  # only a court/year segment, no citations
+        return []  # only a court/year segment, no citations
     cites = []
     for part in segs[0].split(","):
         part = part.strip()
@@ -20454,7 +20644,107 @@ def _scholar_source_cite(source: str) -> str:
         norm = _normalize_scholar_cite(part)
         if re.match(r"^\d+\s+.+\s+\d+$", norm):
             cites.append(norm)
+    return cites
+
+
+def _scholar_source_cite(source: str) -> str:
+    """Pick the best reporter citation from a Scholar byline's leading
+    citation segment, normalized to Bluebook form."""
+    cites = _scholar_source_cites(source)
     return _pick_citation(cites) if cites else ""
+
+
+#: How often a case Google Scholar knows only by its citation must be cited
+#: for a search to list it.  Scholar makes a "[CITATION]" row — no opinion
+#: behind it, only the citation and the cases citing it — of every citation
+#: it reads in an opinion, so the rows cited once or twice are mostly
+#: citations mistyped; a case cited this often is one in its own right
+#: (Palsgraf v. Long Island Railroad, 248 N.Y. 339, which Scholar has no text
+#: of, is cited over 7,000 times).
+_SCHOLAR_CITATION_ROW_MIN_CITED_BY = 10
+
+# The West reporters that print a state's cases beside its own reports — the
+# regional reporters, New York's and California's supplements, Illinois
+# Decisions.  static.case.law scanned the states' own reports whole and some
+# of these only in part (the North Eastern Reporter from 1978), so a case it
+# may have under both is opened by its own state's.
+_CASE_LAW_WEST_SLUG_RE = re.compile(
+    r"^(?:(?:a|ne|nw|p|se|so|sw)(?:2d|3d)?|nys(?:2d|3d)?"
+    r"|cal-rptr(?:-[23]d)?|ill-dec)$")
+
+
+def _case_law_likely_cites(cites, year: str = "") -> list[str]:
+    """Those of *cites* static.case.law is likely to hold: a reporter it
+    scanned, with volumes of the decision's *year* where that is known (see
+    case_law_reporters) — the states' own reports before West's."""
+    m = re.match(r"\s*(\d{4})", str(year or ""))
+    decided = int(m.group(1)) if m else None
+    own: list[str] = []
+    west: list[str] = []
+    for raw in cites:
+        cite = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", str(raw or ""))).strip()
+        m = _CITE_PARSE_RE.match(cite)
+        if (not m or _NOISE_CITE_RE.search(cite)
+                or _NONSTANDARD_CITE_RE.search(cite)
+                or not _static_case_law_url(cite)):
+            continue
+        slug = _slugify_reporter(m.group(2).strip())
+        if not case_law_reporters.covers(slug, decided):
+            continue
+        group = west if _CASE_LAW_WEST_SLUG_RE.match(slug) else own
+        if cite not in group:
+            group.append(cite)
+    return own + west
+
+
+def _scholar_citation_case_law_cite(r) -> str:
+    """The citation a Google Scholar row that holds only a case's citation
+    is opened by from static.case.law — or "", when the row is not one to
+    list: one with an opinion page of its own (``url``), one cited fewer than
+    :data:`_SCHOLAR_CITATION_ROW_MIN_CITED_BY` times, or one whose byline
+    names no reporter static.case.law is likely to have for its year."""
+    if getattr(r, "url", "") or (
+            int(getattr(r, "cited_by", 0) or 0)
+            < _SCHOLAR_CITATION_ROW_MIN_CITED_BY):
+        return ""
+    source = getattr(r, "source", "") or ""
+    year = _scholar_source_year(source)
+    if not _case_law_may_hold(year):
+        return ""
+    likely = _case_law_likely_cites(_scholar_source_cites(source), year)
+    return likely[0] if likely else ""
+
+
+def _case_law_row_details(cite: str, title: str) -> dict:
+    """What static.case.law's own record of the case at *cite* adds to a row
+    listed from a bare Google Scholar citation (worker thread): ``name`` —
+    its caption, where it shares a party with *title*, Scholar's name for the
+    case ("Palsgraf Case" → "Palsgraf v. Long Island Railroad"), so the row
+    is not renamed to another case begun on the page — and ``snippet``, the
+    opening of its opinion.  Empty where static.case.law has no record."""
+    data = _case_law_metadata(cite) or {}
+    details: dict = {}
+    name = re.sub(r"\s+", " ", str(
+        data.get("name_abbreviation") or data.get("name") or "")).strip()
+    if name and (not title or max(_match_tier(title, name),
+                                  _match_tier(name, title)) > 0):
+        details["name"] = name
+    else:
+        return details
+    body = data.get("casebody")
+    opinions = body.get("opinions") if isinstance(body, dict) else None
+    for opinion in opinions if isinstance(opinions, list) else ():
+        text = str((opinion or {}).get("text") or "")
+        # One paragraph a line; the first is the author's name.
+        lines = [ln for ln in text.split("\n") if ln.strip()]
+        author = str((opinion or {}).get("author") or "").strip()
+        if lines and author and lines[0].strip() == author:
+            lines = lines[1:]
+        snippet = _courtlistener_opinion_preview("\n\n".join(lines))
+        if snippet:
+            details["snippet"] = snippet
+            break
+    return details
 
 
 def _scholar_result_cite(r) -> str:

@@ -365,6 +365,7 @@ class EarlyFallbackTests(unittest.TestCase):
             "phrase_done": [False],
             "names_after_phrase": [0],
             "scholar_up": [False],
+            "scholar_top_listed": [False],
             "scholar_page": _hits(8),
             "is_reporter_cite": False,
             "_spotlight_phrase_page": phrase_page,
@@ -405,6 +406,25 @@ class EarlyFallbackTests(unittest.TestCase):
         ns["_update_status"]()
         self.assertEqual(len(self.phrase_rows()), 8)
         self.assertIn("No case of that name", self.label.text)
+
+    def test_a_name_scholar_put_first_is_not_a_phrase(self):
+        # "Palsgraf": Scholar's first result is the case's citation, listed
+        # from static.case.law, and CourtListener did not answer.  One row,
+        # but the case of that name, not a stray.
+        ns = self.make("name", rows_already=1)
+        ns["scholar_top_listed"][0] = True
+        ns["search_done"][0] = 4
+        ns["_update_status"]()
+        self.assertEqual(self.phrase_rows(), [])
+        self.assertNotIn("No case of that name", self.label.text)
+
+    def test_words_that_may_be_either_still_read_as_a_phrase(self):
+        # "Terry stop": Terry v. Ohio may well head Scholar's page.
+        ns = self.make("either", rows_already=1)
+        ns["scholar_top_listed"][0] = True
+        ns["search_done"][0] = 1
+        ns["_scholar_rows_up"]()
+        self.assertEqual(len(self.phrase_rows()), 8)
 
     def test_not_before_scholars_own_rows_are_up(self):
         # Another source's status, run while Scholar's rows are still
