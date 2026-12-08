@@ -6561,6 +6561,48 @@ class CaptionLeftoverTests(unittest.TestCase):
             "and through Her Father and Next Friend Malcolm Winfield and "
             "Frank Marano, Petitioners,"), "Winfield")
 
+    def test_a_guardian_left_unnamed_gives_no_ex_rel(self):
+        # Wisconsin's reports name no child's guardian: "Vosburg, by
+        # guardian ad litem, Respondent, vs. Putney, by guardian ad litem,
+        # Appellant" (80 Wis. 523) is Vosburg v. Putney — not "Vosburg ex
+        # rel. v. Putney ex rel.", nor "ex rel. Respondent".
+        from scholar_caption import caption_party, scholar_caption_name
+        from google_scholar import Block, Span
+        self.assertEqual(caption_party(
+            "Vosburg, by guardian ad litem, Respondent"), "Vosburg")
+        self.assertEqual(abbreviate_case_name(scholar_caption_name([Block(
+            "center", [Span("Vosburg, by guardian ad litem, Respondent, vs. "
+                            "Putney, by guardian ad litem, Appellant.")])])),
+            "Vosburg v. Putney")
+        for name, want in (
+                ("Vosburg, by guardian ad litem, Respondent, vs. Putney, by "
+                 "guardian ad litem, Appellant", "Vosburg v. Putney"),
+                # A name the old rule left behind, stored that way.
+                ("Vosburg ex rel. Respondent v. Putney ex rel. Appellant",
+                 "Vosburg v. Putney"),
+                ("Vosburg ex rel. v. Putney ex rel.", "Vosburg v. Putney"),
+                ("Hackett, by guardian ad litem, Appellant, vs. The Western "
+                 "Union Telegraph Company, Respondent",
+                 "Hackett v. W. Union Tel. Co."),
+                # The relator's connector alone (300 Pa. 577).
+                ("Commonwealth ex rel., Appellant, v. Philadelphia Electric "
+                 "Co.", "Commonwealth v. Phila. Elec. Co."),
+                # A relator named after the clause's own comma is no second
+                # party (80 N.H. 45; 200 Mo. 310).
+                ("John B. McCaffrey by his next friend, Archie M. McCaffrey, "
+                 "v. Concord Electric Co.",
+                 "McCaffrey ex rel. McCaffrey v. Concord Elec. Co."),
+                ("George Deschner, by Next Friend, Nancy O. Deschner, "
+                 "Appellant, v. St. Louis & Meramec River Railroad Company",
+                 "Deschner ex rel. Deschner v. St. Louis & Meramec River R.R. "
+                 "Co."),
+                ("Smith, by his next friend, John Jones, Appellant, v. Brown",
+                 "Smith ex rel. Jones v. Brown"),
+                ("United States ex rel. Stokes v. Kendall",
+                 "United States ex rel. Stokes v. Kendall")):
+            with self.subTest(name=name):
+                self.assertEqual(abbreviate_case_name(name), want)
+
     def test_an_officer_named_by_the_office(self):
         from scholar_caption import caption_party
         self.assertEqual(
