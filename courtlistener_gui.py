@@ -9761,7 +9761,7 @@ class _CaseOpenRace:
                 if state["scholar"] == "ok":
                     url, html = self._value["scholar"]
                     win._attach_scholar_version(
-                        url, html, "Google Scholar's text has come")
+                        url, html, "Google Scholar's text has arrived")
                 elif self.scholar_retry_url:
                     win._retry_scholar_link(self.cite, self.pin,
                                             self.scholar_retry_url)
@@ -15522,7 +15522,7 @@ class CourtListenerGUI:
             return
         try:
             reader._attach_scholar_version(
-                *page, "Google Scholar's text has come")
+                *page, "Google Scholar's text has arrived")
         except tk.TclError:
             pass
 
@@ -30001,7 +30001,7 @@ class _FloatingPdfWindow:
             return "Reload with Google Scholar's text, at the same place"
         if getattr(self._reader, "_mode", "") == "scholar":
             return "Showing Google Scholar's text"
-        return "Google Scholar's text has not come"
+        return "Google Scholar's text has not arrived"
 
     def scholar_text_arrived(self) -> None:
         """Google Scholar's copy of the opinion has been handed to the reader
