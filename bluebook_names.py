@@ -478,12 +478,31 @@ def split_relator(party: str) -> "tuple[str, str] | None":
     """A party written with its relator — "THE UNITED STATES, ON THE
     RELATION OF WILLIAM B. STOKES ET AL." — as ``(party, relator)``, or None
     when there is no relator clause.  Rule 10.2.1(b) cites both: United
-    States ex rel. Stokes."""
+    States ex rel. Stokes.
+
+    A clause that names no one — "Vosburg, by guardian ad litem,
+    Respondent" — is no relator either: ``(party, "")``, the party alone
+    (see drop_nameless_relator)."""
     m = _EX_REL_RE.search(party or "")
     if not m:
         return None
     head, tail = party[:m.start()].strip(" ,"), party[m.end():].strip(" ,")
+    if head and not _names_relator(tail):
+        return head, ""
     return (head, tail) if head and tail else None
+
+
+def drop_nameless_relator(party: str) -> str:
+    """*party* less a relator clause that names no relator — "Vosburg, by
+    guardian ad litem, Respondent" is Vosburg, and so is "Vosburg ex rel."
+    once the role after it has gone — else *party* unchanged."""
+    # The clause's connector may end the party, with nothing after it.
+    m = _EX_REL_RE.search((party or "") + " ")
+    if m and not _names_relator(party[m.end():]):
+        head = party[:m.start()].strip(" ,")
+        if head:
+            return head
+    return party
 
 
 def _state_named_first(party: str) -> str:
@@ -2551,6 +2570,24 @@ _PARTY_ROLE_RE = re.compile(
     re.IGNORECASE,
 )
 
+# What can follow a relator clause without naming a relator: the rest of the
+# role ("ad litem"), the party's own designation ("Respondent"), "et al.".
+# "Vosburg, by guardian ad litem, Respondent, vs. Putney, by guardian ad
+# litem, Appellant" (80 Wis. 523) names neither child's guardian, and is
+# Vosburg v. Putney — not "Vosburg ex rel. Respondent" (see split_relator).
+_NAMELESS_RELATOR_RE = re.compile(
+    r"(?:[\s,.;&/–—-]|\bet\s+als?\b|\bad\s+litem\b|\b(?:and|next|friends?|"
+    r"guardians?|parents?|natural|legal|mother|father)\b|\b" + _ROLE_WORD
+    + r"\b)*",
+    re.IGNORECASE,
+)
+
+
+def _names_relator(tail: str) -> bool:
+    """Whether *tail*, what follows a relator clause's connector, names
+    someone (see _NAMELESS_RELATOR_RE)."""
+    return not _NAMELESS_RELATOR_RE.fullmatch(tail or "")
+
 
 # A description of the party already named — "…, a Del. Corp.", "…, an
 # individual", "…, a political subdivision of the State of Wash.", "…, his
@@ -2636,8 +2673,14 @@ def _first_listed_party(side: str) -> str:
     while side.count("(") > side.count(")"):
         side = side[:side.rindex("(")]
     # A person named after a comma is the next party: "Ill. State Police,
-    # Terrance W. Gainer, …", "N.J. Educ. Ass'n, Betty Kraemer, …".
+    # Terrance W. Gainer, …", "N.J. Educ. Ass'n, Betty Kraemer, …" — but
+    # not the relator a clause names, after the clause's own comma: "Marie
+    # Paquet Bernier, by her father and next friend, Joseph N. Paquet" is
+    # Bernier ex rel. Paquet (80 N.H. 245).
+    rel = _EX_REL_RE.search(side)
     for m in re.finditer(r",\s+(?:(?:&|and)\s+)?(?=[A-Z])", side):
+        if rel and rel.start() <= m.start() < rel.end():
+            continue
         nxt = re.split(r",|\s+(?:&|and)\s+", side[m.end():], maxsplit=1)[0]
         if (len(nxt.split()) >= 2
                 and _strip_given_names(nxt, relaxed=False) is not None):
@@ -3876,6 +3919,9 @@ def _abbreviate_party(party: str, *, recognize_initials: bool = True,
                       court_state: str = "",
                       names: _OpinionNames | None = None) -> str:
     p = _strip_party_designations(re.sub(r"\s+", " ", party).strip())
+    # A relator clause naming no one goes, and with it no "ex rel.":
+    # "Vosburg, by guardian ad litem" is Vosburg.
+    p = drop_nameless_relator(p)
     # The bank's legal form is cited by its initials, as rule 10.2.1(h)
     # names it, not word by word from table T6 ("Nat'l Ass'n"): "Wachovia
     # Bank, National Association" is Wachovia Bank, N.A. (546 U.S. 303), and

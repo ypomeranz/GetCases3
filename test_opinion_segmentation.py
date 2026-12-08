@@ -995,3 +995,130 @@ class LineBrokenTextTests(unittest.TestCase):
         dissents = [p for p in parts if p.kind == "dissent"]
         self.assertEqual(len(dissents), 1)
         self.assertTrue(dissents[0].blocks[0].text().startswith("BRESS"))
+
+
+class ConsolidatedCasesTests(unittest.TestCase):
+    """Lemon v. Kurtzman, 403 U.S. 602 (1971), decided with Earley v.
+    DiCenso and Robinson v. DiCenso (Nos. 569 and 570) and, reported apart,
+    Tilton v. Richardson (No. 153).  Only Douglas's concurrence was found:
+    it ran on over Brennan's opinion and White's."""
+
+    def lemon(self):
+        return segment_blocks([
+            _block("No. 89."),
+            _block("MR. CHIEF JUSTICE BURGER delivered the opinion of the "
+                   "Court."),
+            _block("These two appeals raise questions as to Pennsylvania and "
+                   "Rhode Island statutes providing state aid to "
+                   "church-related elementary and secondary schools."),
+            _block("MR. JUSTICE MARSHALL took no part in the consideration or "
+                   "decision of No. 89."),
+            _block("MR. JUSTICE DOUGLAS, whom MR. JUSTICE BLACK joins, "
+                   "concurring."),
+            _block("We said in unequivocal words in Everson v. Board of "
+                   "Education that no tax in any amount, large or small, can "
+                   "be levied to support any religious activities."),
+            _block("MR. JUSTICE MARSHALL, who took no part in the "
+                   "consideration or decision of No. 89, see ante, p. 625, "
+                   "concurs in MR. JUSTICE DOUGLAS' opinion covering Nos. "
+                   "569 and 570."),
+            _block("MR. JUSTICE BRENNAN.[*]"),
+            _block("I agree that the judgments in Nos. 569 and 570 must be "
+                   "affirmed. In my view the judgment in No. 89 must be "
+                   "reversed outright. I dissent in No. 153 insofar as the "
+                   "plurality opinion and the opinion of my Brother WHITE "
+                   "sustain the constitutionality of the Act."),
+            _block("I continue to adhere to the view that to give concrete "
+                   "meaning to the Establishment Clause the line we must "
+                   "draw accords with history."),
+            _block("MR. JUSTICE WHITE, concurring in the judgments in No. 153 "
+                   "(post, p. 672) and No. 89 and dissenting in Nos. 569 and "
+                   "570."),
+            _block("It is our good fortune that the States of this country "
+                   "long ago recognized that instruction of the young and old "
+                   "ranks high on the scale of proper governmental "
+                   "functions."),
+        ])
+
+    def test_each_separate_opinion_is_found(self):
+        parts = self.lemon()
+        self.assertEqual([p.kind for p in parts],
+                         ["header", "majority", "concurrence", "concurrence",
+                          "dissent"])
+        self.assertTrue(parts[2].label.startswith("MR. JUSTICE DOUGLAS"))
+        self.assertEqual(parts[3].label, "MR. JUSTICE BRENNAN.[*]")
+        self.assertTrue(parts[4].label.startswith("MR. JUSTICE WHITE"))
+
+    def test_a_vote_joining_douglas_stays_with_his_opinion(self):
+        # Marshall wrote nothing of his own: his line joins Douglas's.
+        douglas = self.lemon()[2]
+        self.assertTrue(douglas.blocks[-1].text().startswith(
+            "MR. JUSTICE MARSHALL, who took no part"))
+
+    def test_a_bare_byline_may_carry_a_footnote_marker(self):
+        for byline in ("MR. JUSTICE BRENNAN.[*]", "MR. JUSTICE BRENNAN.*",
+                       "MR. JUSTICE BRENNAN. †", "TRAYNOR, J.[1]"):
+            with self.subTest(byline=byline):
+                parts = segment_blocks([
+                    _block("MR. CHIEF JUSTICE BURGER delivered the opinion "
+                           "of the Court."),
+                    _block("The judgment is affirmed."),
+                    _block(byline),
+                    _block("I concur in the judgment, for reasons of my own "
+                           "that the Court does not reach."),
+                    _block("The statute is plainly valid."),
+                ])
+                self.assertEqual([p.kind for p in parts],
+                                 ["majority", "concurrence"])
+
+    def test_the_cases_a_role_is_in_may_be_numbered(self):
+        # "No." and "p." end no sentence: the byline ends with the role's
+        # cases, not at the first period after the role.
+        for byline in ("MR. JUSTICE WHITE, dissenting in No. 153.",
+                       "MR. JUSTICE WHITE, concurring in Nos. 569 and 570 "
+                       "(ante, p. 602).",
+                       "MR. JUSTICE WHITE, dissenting in No. 153, see pp. "
+                       "672-673."):
+            with self.subTest(byline=byline):
+                parts = segment_blocks([
+                    _block("MR. CHIEF JUSTICE BURGER delivered the opinion "
+                           "of the Court."),
+                    _block("The judgment is affirmed."),
+                    _block(byline),
+                    _block("The statute is plainly valid."),
+                ])
+                self.assertEqual(len(parts), 2)
+                self.assertTrue(parts[1].label.startswith("MR. JUSTICE WHITE"))
+
+    def test_prose_past_a_numbered_role_is_still_no_byline(self):
+        # A sentence that runs on past the cases is the opinion's own prose.
+        parts = segment_blocks([
+            _block("MR. CHIEF JUSTICE BURGER delivered the opinion of the "
+                   "Court."),
+            _block("JUSTICE WHITE, dissenting in No. 153. He would hold the "
+                   "Act valid as applied to every college in the State."),
+            _block("The judgment is affirmed."),
+        ])
+        self.assertEqual([p.kind for p in parts], ["majority"])
+
+    def test_agreeing_with_the_judgment_is_concurring(self):
+        # The first statement of the writer's role decides it, as before;
+        # agreement with the judgment is one.
+        for opening, kind in (
+                ("I agree with the judgment, though not with all the Court "
+                 "says.", "concurrence"),
+                ("I agree with the result. But I would not reach the "
+                 "question the Court decides.", "concurrence"),
+                ("I agree with much of the Court's opinion, but I dissent "
+                 "from its judgment.", "dissent")):
+            with self.subTest(opening=opening):
+                parts = segment_blocks([
+                    _block("MR. CHIEF JUSTICE BURGER delivered the opinion "
+                           "of the Court."),
+                    _block("The judgment is affirmed."),
+                    _block("MR. JUSTICE STEWART."),
+                    _block(opening),
+                    _block("The statute is plainly valid on its face and as "
+                           "it was applied."),
+                ])
+                self.assertEqual(parts[-1].kind, kind)

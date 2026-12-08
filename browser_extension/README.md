@@ -87,15 +87,21 @@ arrow on the extension's card in `chrome://extensions` to pick up any changes.
 
 **Out of sight.** A page GetCases opens in your browser for one of these checks
 opens in an inactive tab when a browser window is already available, or in a
-minimized window otherwise. Results are handed back and the tab closes
-without changing your active tab. Google's CAPTCHA or consent page brings
-the tab forward; a slow Scholar result handoff stays in the background.
-CommonLII checks still come forward after about ten seconds. Close the tab to
-give up on that page. While GetCases runs, the extension keeps a request open
-to it, waiting for such a page; when the browser had put the extension to
-sleep, it looks in again within half a minute. A copy of the extension from
-before 1.5.2 can still show Scholar pages unnecessarily — reload the extension
-after updating GetCases.
+minimized window otherwise. When the browser isn't running, GetCases starts
+it on a blank window and minimizes that as it appears; the window stays
+there, minimized, so the browser doesn't quit and have to start again for the
+next page. Results are handed back and the tab closes without changing your
+active tab; the browser's last tab is never closed, but left blank and
+minimized. Google's CAPTCHA or consent page brings the tab forward, and once
+you've answered it a window that was minimized before goes back down; a slow
+Scholar result handoff stays in the background. CommonLII checks still come
+forward after about ten seconds. Close the tab to give up on that page. While
+GetCases runs, the extension keeps a request open to it, waiting for such a
+page; when the browser had put the extension to sleep, it looks in again
+within half a minute. A copy of the extension from before 1.5.3 can still
+open Scholar pages in sight when the browser wasn't running — reload the
+extension after updating GetCases (1.5.3 also asks for the "scripting"
+permission, to read a Scholar page that loaded before it was running).
 
 The toolbar button shows whether GetCases is running ("on" on the icon), how
 many citations are linked on the page, and these settings:

@@ -25,6 +25,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import threading
 import time
@@ -317,6 +318,54 @@ class BridgeErrandTests(unittest.TestCase):
             "/errand", {"id": "nope", "event": "done"})[1], {"ok": False})
         self.assertEqual(self.b.request(
             "/errand", {"id": "nope", "event": "explode"})[0], 400)
+
+    def hang_up_while_held(self, browser="Chrome"):
+        """Ask for an errand as the extension does, and hang up while the
+        request is held -- as a browser quitting does."""
+        sock = socket.create_connection(("127.0.0.1", self.b.port), timeout=5)
+        sock.sendall((f"GET /errand?browser={browser} HTTP/1.1\r\n"
+                      f"Host: 127.0.0.1:{self.b.port}\r\n"
+                      "X-GetCases: 1\r\n\r\n").encode("ascii"))
+        for _ in range(100):
+            if self.bridge.listening() == [browser]:
+                break
+            time.sleep(0.02)
+        self.assertEqual(self.bridge.listening(), [browser])
+        sock.close()
+
+    def test_a_request_hung_up_on_takes_no_errand(self):
+        with patch.object(browser_bridge, "ERRAND_POLL", 5.0):
+            self.hang_up_while_held()
+            time.sleep(browser_bridge._ALIVE_CHECK + 0.3)
+            errand = self.bridge.errand("https://scholar.google.com/x", "Chrome")
+            time.sleep(browser_bridge._ALIVE_CHECK + 0.3)
+            self.assertEqual(errand.state, "queued")
+            # The extension, asking again, gets it.
+            self.assertEqual(self.ask("Chrome")["id"], errand.id)
+        self.assertEqual(errand.state, "taken")
+
+    def test_one_hung_up_on_is_no_longer_waiting(self):
+        with patch.object(browser_bridge, "ERRAND_POLL", 5.0):
+            self.hang_up_while_held()
+            deadline = time.monotonic() + 3
+            while (self.bridge._polling.get("Chrome") and
+                   time.monotonic() < deadline):
+                time.sleep(0.05)
+            self.assertEqual(self.bridge._polling.get("Chrome"), 0)
+
+    def test_one_taken_but_not_sent_goes_back_for_another(self):
+        events = []
+        errand = self.bridge.errand("https://scholar.google.com/x", "Chrome",
+                                    on_event=events.append)
+        self.ask("Chrome")
+        self.bridge._untake(errand)
+        self.assertEqual((errand.state, errand.taken_by), ("queued", ""))
+        self.assertEqual(self.ask("Chrome")["id"], errand.id)
+        self.assertEqual(events, ["taken", "queued", "taken"])
+        # Only a taken one goes back.
+        self.b.request("/errand", {"id": errand.id, "event": "opened"})
+        self.bridge._untake(errand)
+        self.assertEqual(errand.state, "opened")
 
     def test_withdrawn_only_while_no_extension_has_it(self):
         waiting = self.bridge.errand("https://example.com/a", "Chrome")

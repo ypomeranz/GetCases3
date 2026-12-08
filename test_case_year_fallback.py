@@ -241,6 +241,17 @@ class SpotlightCitationTests(unittest.TestCase):
         self.assertIn('getattr(popup, "_spotlight_submit", None)',
                       gui_source("_show_spotlight_dropdown"))
 
+    def test_return_runs_one_search_however_many_came_before(self):
+        # CTkEntry.bind adds to the bindings before it: a dropdown binding
+        # Return on each search ran every earlier dropdown's handler too
+        # (one Scholar search, then two, then four).  The keys are bound
+        # once, with the popup, and the dropdown takes them over.
+        self.assertNotIn("entry.bind(", gui_source("_show_spotlight_dropdown"))
+        self.assertIn("popup._spotlight_keys.update(",
+                      gui_source("_show_spotlight_dropdown"))
+        self.assertIn('popup._spotlight_keys = {"<Return>": _submit}',
+                      gui_source("_toggle_quick_search_popup"))
+
 
 if __name__ == "__main__":
     unittest.main()

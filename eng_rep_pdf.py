@@ -399,6 +399,7 @@ class ExtensionBrowser(NamedTuple):
     exe: str                # the browser
     profile: str            # the profile's folder: "Default", "Profile 1"
     used: float             # when it was last used (its preferences' mtime)
+    data: str = ""          # where its profiles live ("User Data")
 
 
 #: (when looked, what was found): the profiles are read at most this often.
@@ -430,7 +431,7 @@ def extension_browsers() -> "list[ExtensionBrowser]":
             if _profile_has_extension(profile):
                 found.append(ExtensionBrowser(
                     browser.name, exe, profile.name,
-                    _safe_mtime(profile / "Preferences")))
+                    _safe_mtime(profile / "Preferences"), str(browser.data)))
     found.sort(key=lambda b: b.used, reverse=True)
     _EXTENSION_BROWSERS = (time.monotonic(), found)
     return list(found)
@@ -458,9 +459,10 @@ def open_in_extension_browser(url: str, browser: ExtensionBrowser,
     errand (:class:`browser_bridge.Errand`): it opens the page in a
     minimized window and brings that to the front only if there is
     something for the reader to do there, so a check the browser passes by
-    itself is never seen.  A browser that isn't running is started without
-    a window for it; one whose extension takes no errand (one from before
-    errands) is sent the page as before, and shows it.  *on_event* is told
+    itself is never seen.  A browser that isn't running is started with a
+    blank window, minimized as it appears, for its extension to take the
+    errand; one whose extension takes no errand (one from before errands)
+    is sent the page as before, and shows it.  *on_event* is told
     the errand's states (see Errand); "fallback" when it went the old way.
     That is settled on a thread of its own: this returns at once.
 
@@ -475,45 +477,164 @@ def open_in_extension_browser(url: str, browser: ExtensionBrowser,
     return _launch_extension_browser(browser, url)
 
 
+#: The blank page a browser started for an errand opens on.
+_ERRAND_STARTUP_PAGE = "about:blank"
+#: How long to watch a browser started for an errand for its window, to
+#: minimize it: a browser starts in well under this.
+_STARTUP_WINDOW_WAIT = 15.0
+#: How long after its window first shows the browser may show it again,
+#: undoing the minimizing: it is minimized again meanwhile, while it shows
+#: only the blank page (not a page the extension brought forward).
+_STARTUP_WINDOW_SETTLE = 5.0
+#: How a browser's window is titled while it shows that blank page.
+_STARTUP_TITLES = ("about:blank", "Untitled")
+
+
+def _browser_running(browser: ExtensionBrowser) -> Optional[bool]:
+    """Whether *browser* is running on its profiles' folder, or None when
+    that can't be told.  Chrome and Edge hold a "lockfile" in that folder
+    open while they run on Windows (anyone else opening it is refused), and
+    keep a "SingletonLock" link in it elsewhere."""
+    if not browser.data:
+        return None
+    data = Path(browser.data)
+    if sys.platform == "win32":
+        try:
+            with open(data / "lockfile", "rb"):
+                return False            # left by a browser that crashed
+        except FileNotFoundError:
+            return False
+        except PermissionError:
+            return True
+        except OSError:
+            return None
+    try:
+        return os.path.lexists(data / "SingletonLock")
+    except OSError:
+        return None
+
+
+def _minimize_new_windows(pid: int, wait: float = _STARTUP_WINDOW_WAIT,
+                          settle: float = _STARTUP_WINDOW_SETTLE) -> None:
+    """Minimize, without activating, the browser windows process *pid*
+    shows as it starts (Windows only): Chrome and Edge ignore the
+    minimized state they are started in.  Each is in sight for a few
+    hundredths of a second; restored, it comes back where the reader last
+    had the browser.  The browser can show its window again a moment
+    later, so for *settle* seconds after the first appears, one showing
+    only the blank page is minimized again.  Gives up *wait* seconds on if
+    none appears."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        enum_proc = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND,
+                                       wintypes.LPARAM)
+    except (ImportError, AttributeError, OSError):
+        return
+    SW_SHOWMINNOACTIVE = 7
+
+    def shown() -> list:
+        found = []
+
+        def each(hwnd, _lparam):
+            owner = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+            if owner.value == pid and user32.IsWindowVisible(hwnd):
+                name = ctypes.create_unicode_buffer(64)
+                user32.GetClassNameW(hwnd, name, 64)
+                # The browser's own windows, not its tooltips and menus.
+                if (name.value == "Chrome_WidgetWin_1"
+                        and user32.GetWindowTextLengthW(hwnd) > 0):
+                    found.append(hwnd)
+            return True
+
+        user32.EnumWindows(enum_proc(each), 0)
+        return found
+
+    def blank(hwnd) -> bool:
+        length = user32.GetWindowTextLengthW(hwnd)
+        title = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, title, length + 1)
+        return title.value.startswith(_STARTUP_TITLES)
+
+    done: set = set()
+    deadline = time.monotonic() + wait
+    while time.monotonic() < deadline:
+        for hwnd in shown():
+            first = hwnd not in done
+            if first and not done:
+                deadline = min(deadline, time.monotonic() + settle)
+            done.add(hwnd)
+            # Every window once (a restored session's too); after that,
+            # only the blank one, never a page brought to the reader.
+            if not user32.IsIconic(hwnd) and (first or blank(hwnd)):
+                user32.ShowWindow(hwnd, SW_SHOWMINNOACTIVE)
+        time.sleep(0.01 if not done else 0.03)
+
+
 def _launch_extension_browser(browser: ExtensionBrowser,
                               url: str = "") -> bool:
-    """Start *browser* on the extension's profile, opening *url*; with no
-    *url*, without opening a window at all (a browser already running
-    ignores that), for its extension to take an errand."""
+    """Start *browser* on the extension's profile, opening *url* in sight.
+
+    With no *url*, it is started for its extension to take an errand:
+    when it isn't running, on a blank window minimized as it appears (a
+    browser started with no window at all never starts its extensions,
+    and one whose last window closes quits); when it is, it is only asked
+    to have no window (which it ignores), its extension looking in for
+    errands by itself."""
     args = [browser.exe, f"--profile-directory={browser.profile}"]
-    args.append(url if url else "--no-startup-window")
+    hidden = (not url and sys.platform == "win32"
+              and _browser_running(browser) is False)
+    if url:
+        args.append(url)
+    elif hidden:
+        args.append(_ERRAND_STARTUP_PAGE)
+    else:
+        args.append("--no-startup-window")
     try:
-        subprocess.Popen(args)
-        return True
+        process = subprocess.Popen(args)
     except Exception:
         return False
+    if hidden:
+        threading.Thread(target=_minimize_new_windows, args=(process.pid,),
+                         daemon=True, name="getcases-browser-start").start()
+    return True
 
 
 def _see_errand_through(errand, bridge, browser: ExtensionBrowser,
                         on_event=None) -> None:
     """Until the extension has *errand*'s page open: if no extension is
-    there to take it, start the browser without a window (its extension
-    takes it as it starts) and wait for the extension to look in; and if
-    none takes it after all, or one took it and never opened it, open the
-    page the old way."""
+    there to take it, start the browser out of sight (its extension takes
+    it as it starts) and wait for the extension to look in; and if none
+    takes it after all, or one took it and never opened it, open the page
+    the old way.  An errand handed back -- the extension that took it had
+    gone before it could be sent it -- is waited for once more."""
     taken = ("taken", "opened", "shown")
-    if not errand.wait_until(taken, _ERRAND_TAKEN):
-        _launch_extension_browser(browser)
-        errand.wait_until(taken, _ERRAND_WAKE)
-    if bridge.cancel(errand):               # (not if taken just now)
-        print(f"[browser] no GetCases extension in {browser.name} took the "
-              "page; opening it there in sight")
-        _launch_extension_browser(browser, errand.url)
-        if on_event is not None:
-            try:
-                on_event("fallback")
-            except Exception:
-                pass
-        return
-    if errand.wait_until(("opened", "shown"), _ERRAND_OPENED) \
-            or errand.state in errand.FINAL:
-        return
+    for _attempt in range(2):
+        if not errand.wait_until(taken, _ERRAND_TAKEN):
+            _launch_extension_browser(browser)
+            errand.wait_until(taken, _ERRAND_WAKE)
+        if bridge.cancel(errand):           # (not if taken just now)
+            print(f"[browser] no GetCases extension in {browser.name} took "
+                  "the page; opening it there in sight")
+            _launch_extension_browser(browser, errand.url)
+            if on_event is not None:
+                try:
+                    on_event("fallback")
+                except Exception:
+                    pass
+            return
+        if errand.wait_until(("opened", "shown", "queued"), _ERRAND_OPENED) \
+                and errand.state != "queued" or errand.state in errand.FINAL:
+            return
+        if errand.state != "queued":
+            break
     # Taken, but its window never came: the extension's worker stopped.
+    # (Handed back twice: none is to take it later, besides.)
+    bridge.cancel(errand)
     print(f"[browser] the extension in {browser.name} took the page but "
           "never opened it; opening it there in sight")
     _launch_extension_browser(browser, errand.url)

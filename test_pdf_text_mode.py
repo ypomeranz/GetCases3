@@ -165,6 +165,8 @@ class _FakeButton:
 
     def configure(self, **kw):
         self.text = kw.get("text", self.text)
+        self.state = kw.get("state", getattr(self, "state", "normal"))
+        self.image = kw.get("image", getattr(self, "image", None))
 
     def pack(self, **kw):
         self.packed = True
@@ -355,6 +357,8 @@ VIEWER_NAMES = [
     "_show_zoom",
     "_save_label", "_print_label", "_save", "_print", "_on_destroy", "alive",
     "citation_edited",
+    "_scholar_text_waiting", "_sync_reload_btn", "_reload_button_tip",
+    "scholar_text_arrived", "_reload_text",
 ]
 
 VIEWER_NS = _load(
@@ -403,6 +407,8 @@ class _Viewer:
         else:
             self._on_build_text = build_text
         self._mode_btn = _FakeButton("T")
+        self._reload_btn = _FakeButton("")
+        self._strip_icons = {"reload": "reload", "reload_off": "reload_off"}
         self._fit_btn = _FakeButton("Fit")
         self._fit_btn.packed = True
         self._copy_btn = _FakeButton("Copy ▾")
@@ -2083,6 +2089,99 @@ class EmbeddedHostTests(unittest.TestCase):
         self.assertIn("if self._retitles:", src)
         self.assertLess(src.index("if self._retitles:"),
                         src.index("set_title"))
+
+
+# ---------------------------------------------------------------------------
+# The reload button: Google Scholar's text, come after another source's
+# ---------------------------------------------------------------------------
+
+
+def _with_courtlistener_text(scholar_come=False):
+    """A viewer showing another source's text, Scholar's copy come or not."""
+    viewer = _in_text_mode()
+    reader = viewer._reader
+    reader._mode = "courtlistener"
+    reader._scholar_url = reader._scholar_text = ""
+    reader.reloaded = 0
+
+    def show_scholar_in_place():
+        reader.reloaded += 1
+        reader._mode = "scholar"
+        return True
+
+    reader.show_scholar_in_place = show_scholar_in_place
+    if scholar_come:
+        reader._scholar_url = "https://scholar.google.com/scholar_case?case=1"
+        reader._scholar_text = "The opinion of the Court."
+    viewer._sync_bar()
+    return viewer, reader
+
+
+class ReloadWithScholarTests(unittest.TestCase):
+    def setUp(self):
+        _FakeHostFrame.made = []
+
+    def test_it_stands_to_the_right_of_p_on_the_text(self):
+        viewer, _reader = _with_courtlistener_text()
+        self.assertTrue(viewer._reload_btn.packed)
+        packed = viewer._reload_btn.pack_calls[-1]
+        self.assertIs(packed["before"], viewer._copy_btn)
+        self.assertIs(viewer._mode_btn.pack_calls[-1]["before"],
+                      viewer._copy_btn)
+        src = _source_of("_FloatingPdfWindow", "_sync_bar")
+        self.assertLess(src.index("self._mode_btn.pack("),
+                        src.index("self._reload_btn.pack("))
+
+    def test_not_on_the_scan(self):
+        viewer, _reader = _with_courtlistener_text()
+        viewer._toggle_mode()
+        self.assertFalse(viewer.showing_text())
+        self.assertFalse(viewer._reload_btn.packed)
+
+    def test_greyed_until_scholar_s_text_has_come(self):
+        viewer, _reader = _with_courtlistener_text()
+        self.assertEqual(viewer._reload_btn.state, "disabled")
+        # Greyed artwork: a disabled button leaves its image as it is.
+        self.assertEqual(viewer._reload_btn.image, "reload_off")
+        self.assertEqual(viewer._reload_button_tip(),
+                         "Google Scholar's text has not come")
+
+    def test_lit_once_it_has(self):
+        viewer, reader = _with_courtlistener_text()
+        reader._scholar_url = "https://scholar.google.com/scholar_case?case=1"
+        reader._scholar_text = "The opinion of the Court."
+        viewer.scholar_text_arrived()
+        self.assertEqual(viewer._reload_btn.state, "normal")
+        self.assertEqual(viewer._reload_btn.image, "reload")
+        self.assertIn("Reload with Google Scholar's text",
+                      viewer._reload_button_tip())
+
+    def test_greyed_when_scholar_s_text_is_what_is_showing(self):
+        viewer, reader = _with_courtlistener_text(scholar_come=True)
+        reader._mode = "scholar"
+        viewer._sync_bar()
+        self.assertEqual(viewer._reload_btn.state, "disabled")
+        self.assertEqual(viewer._reload_button_tip(),
+                         "Showing Google Scholar's text")
+
+    def test_pressed_it_puts_scholar_s_text_in_place(self):
+        viewer, reader = _with_courtlistener_text(scholar_come=True)
+        viewer._reload_text()
+        self.assertEqual(reader.reloaded, 1)
+        self.assertEqual(viewer._reload_btn.state, "disabled")
+        self.assertEqual(viewer._zoom_var.get(), "Google Scholar's text")
+
+    def test_pressed_with_nothing_come_it_does_nothing(self):
+        viewer, reader = _with_courtlistener_text()
+        viewer._reload_text()
+        self.assertEqual(reader.reloaded, 0)
+
+    def test_the_reader_tells_the_window_when_scholar_s_text_comes(self):
+        attach = _source_of("_ScholarTextWindow", "_attach_scholar_version")
+        self.assertIn('getattr(self._win, "scholar_text_arrived", None)',
+                      attach)
+        self.assertIn('getattr(self._window, "scholar_text_arrived", None)',
+                      _source_of("_EmbeddedCaseHost", "scholar_text_arrived"))
 
 
 if __name__ == "__main__":

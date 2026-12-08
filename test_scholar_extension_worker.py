@@ -49,6 +49,7 @@ const deps = {
   arrivedPage: async () => input.html,
   finishErrand: async (item) => { result.finished.push(item.id); },
   showErrand: async (item) => { result.shown.push(item.id); },
+  closeTab: async (tabId) => { result.removed.push(tabId); },
   chrome: { tabs: { remove: async (tabId) => { result.removed.push(tabId); } } },
 };
 const names = Object.keys(deps);
@@ -117,10 +118,11 @@ const deps = {
       getAll: async () => input.reader ? [{ id: 3, tabs: [{id: 2}] }] : [],
       create: async (props) => { out.createdWindows.push(props); return {id: 3, tabs: [current]}; },
       update: async (id, props) => { out.updates.push({kind: 'window', ...props}); },
+      get: async (id) => ({ id, state: 'minimized' }),
     },
     tabs: {
       create: async (props) => { out.createdTabs.push(props); return current; },
-      update: async (id, props) => { out.updates.push({kind: 'tab', ...props}); },
+      update: async (id, props) => { out.updates.push({kind: 'tab', ...props}); return current; },
       get: async () => current,
       remove: async (id) => { out.removed.push(id); },
     },

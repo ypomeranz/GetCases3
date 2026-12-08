@@ -354,6 +354,18 @@ _MAX_DIRECT_REDIRECTS = 2
 _CACHE_PATH = Path.home() / ".cache" / "courtlistener_scholar.db"
 _COOKIE_STORE = Path.home() / ".cache" / "courtlistener_scholar_state.json"
 
+# The browsers a Scholar page can be fetched through, in the order they are
+# tried unless the reader sets another (Settings ▸ Google Scholar Browsers):
+# the app's own built-in browser, Chrome or Edge through the GetCases
+# extension, and the reader's Firefox.  One that fails passes the page on to
+# the next (see GoogleScholarFetcher._get_serialized).
+SCHOLAR_ROUTES = ("builtin", "extension", "firefox")
+SCHOLAR_ROUTE_NAMES = {
+    "builtin": "GetCases built-in browser",
+    "extension": "Chrome or Edge (GetCases extension)",
+    "firefox": "Firefox",
+}
+
 _CAPTCHA_TIP = (
     "[scholar] Google Scholar is challenging this computer and there is no "
     "real browser to fall back on (install `selenium` + Firefox, or the "
@@ -1306,7 +1318,11 @@ _SEP_HEADER_RE = re.compile(
     # Judge, concurring, joined by CUMMINGS, BAUER (in No. 96-1361), CUDAHY
     # (in 95-3128), KANNE (in part), and EVANS, Circuit Judges." (Jansen v.
     # Packaging Corp. of Am., 123 F.3d 490).
-    r"(?:[^.:]{0,80}"
+    # The cases a role is in are numbered, and the period of "No." or "p." is
+    # no sentence's end: "MR. JUSTICE WHITE, concurring in the judgments in
+    # No. 153 (post, p. 672) and No. 89 and dissenting in Nos. 569 and 570."
+    # (Lemon v. Kurtzman, 403 U.S. 602).
+    r"(?:(?:[^.:]|(?:(?<=\bNos)|(?<=\bNo)|(?<=\bpp)|(?<=\bp))\.){0,80}"
     r"|,?\s*joined\s+by\s+(?:[^.:()]|\([^()]{0,40}\)){1,300})"
     r"[.:]?\s*(?:(?:\[[^\]\s]{1,6}\]|[*†‡]|\d{1,2})\s*)*$",
     re.IGNORECASE | re.DOTALL,
@@ -1329,14 +1345,17 @@ _NOT_SEP_RE = re.compile(
 # INS v. AP), an end-of-report statement ("Statement of JUSTICE SOUTER." in
 # Lucas), or the state-court style bare byline ("TRAYNOR, J." opening his
 # Escola concurrence).  Exactly one justice name followed by the closing
-# punctuation — anything longer is prose.  Only honored once the majority
+# punctuation — anything longer is prose — and any footnote marker on it
+# ("MR. JUSTICE BRENNAN.[*]" in Lemon v. Kurtzman, 403 U.S. 602, the note
+# naming the cases his opinion covers).  Only honored once the majority
 # opinion has begun: before it, the same bare line would be the majority's
 # own byline.
 _BARE_SEP_HEADER_RE = re.compile(
     r"^(?:Statement\s+of\s+)?"
     r"(?:(?:MR\.\s+|MRS\.\s+|MS\.\s+)?(?:CHIEF\s+)?JUSTICE\s+"
     r"[A-Z][\w.'’-]+\s*[.:]"
-    r"|[A-Z][\w.'’-]+,\s*(?:(?:C\.|Ch\.)\s*)?J\.)$",
+    r"|[A-Z][\w.'’-]+,\s*(?:(?:C\.|Ch\.)\s*)?J\.)"
+    r"\s*(?:(?:\[[^\]\s]{1,6}\]|[*†‡]|\d{1,2})\s*)*$",
     re.IGNORECASE,
 )
 # OCR from the earliest U.S. Reports often turns the long-s in ``Justice``
@@ -1638,6 +1657,19 @@ def _opens_own_writing(blocks: list, i: int) -> bool:
     return False
 
 
+# The role a keyword-less byline's opening states: its own word for it, or
+# agreement with the judgment, which is concurring.  "I agree that the
+# judgments in Nos. 569 and 570 must be affirmed" opens Brennan, J.'s
+# opinion in Lemon v. Kurtzman (403 U.S. 602), ahead of the "I dissent in No.
+# 153" that is his vote in Tilton v. Richardson, decided with it and reported
+# apart.  The first statement decides.
+_PEEK_ROLE_RE = re.compile(
+    r"\b(dissent|concur)|\bI\s+agree\s+(?:that\s+|with\s+)?the\s+"
+    r"(?:judgments?|result)\b",
+    re.IGNORECASE,
+)
+
+
 def _peek_sep_kind_evidence(
     blocks: list, i: int, default: str = "concurrence"
 ) -> tuple[str, bool]:
@@ -1657,9 +1689,9 @@ def _peek_sep_kind_evidence(
                 or (len(t) <= 400 and _STATEMENT_HEADER_RE.match(t))
                 or _OCR_JUSTICE_BYLINE_RE.match(t)):
             break
-        m = re.search(r"\b(dissent|concur)", t[:300], re.IGNORECASE)
+        m = _PEEK_ROLE_RE.search(t[:300])
         if m:
-            return (("dissent" if m.group(1).lower() == "dissent"
+            return (("dissent" if (m.group(1) or "").lower() == "dissent"
                      else "concurrence"), True)
         if re.search(
             r"\b(?:opinion|view)\s+(?:is\s+)?different\b|"
@@ -2492,9 +2524,11 @@ class GoogleScholarFetcher:
         name-matching used for CourtListener/Scholar results applies here
         without this module depending on the GUI.  ``name_min`` is the score a
         candidate must clear to be kept.
-    background_browser:
-        Prefer the app's isolated Qt WebEngine browser for Scholar requests.
-        The desktop setting enables this when the runtime is installed.
+    routes:
+        The browsers Scholar requests go through, in the order they are tried
+        (names from ``SCHOLAR_ROUTES``).  The desktop app passes the reader's
+        order; "builtin", the app's isolated Qt WebEngine browser, only when
+        its runtime is installed.
     """
 
     def __init__(
@@ -2504,7 +2538,7 @@ class GoogleScholarFetcher:
         db=None,
         name_scorer=None,
         name_min: float = 0.5,
-        background_browser: bool = False,
+        routes=("extension", "firefox"),
     ) -> None:
         self._delay = delay
         self._last_request: float = 0.0
@@ -2541,7 +2575,7 @@ class GoogleScholarFetcher:
         self._browser_lock = threading.Lock()
         self._browser_first = False
         self._browser_dead = False  # selenium/Firefox unavailable — stop trying
-        self.background_browser = background_browser
+        self.routes = tuple(r for r in routes if r in SCHOLAR_ROUTES)
         self._window_retry_after = 0.0
         self._window_browser = scholar_window.BackgroundBrowser()
         self._firefox_retry_after = 0.0
@@ -3150,7 +3184,8 @@ class GoogleScholarFetcher:
 
     def search_cases(
         self, query: str, limit: int = 10, courts=None, *,
-        allow_db_fallback: bool = True, _follow_suggestion: bool = True,
+        allow_db_fallback: bool = True, citations: bool = False,
+        _follow_suggestion: bool = True,
     ) -> list["ScholarResult"]:
         """
         Search Scholar case law and return parsed results: title, case URL,
@@ -3164,6 +3199,12 @@ class GoogleScholarFetcher:
         ``allow_db_fallback=False`` returns only rows actually found on the
         Google results page; callers inspecting that page's parallel citations
         use it so a local record cannot masquerade as a fresh Scholar result.
+
+        ``citations`` keeps, where they fall on the page, the rows of the
+        cases Scholar knows only by their citation — "[CITATION] Palsgraf
+        Case", with no opinion behind it (an empty ``url``) but its byline and
+        "Cited by" count.  Without it only rows with an opinion come back,
+        and a page of nothing else counts as no results at all.
         """
         selected_courts = tuple(sorted({
             str(court).strip().lower() for court in (courts or ()) if court
@@ -3171,8 +3212,12 @@ class GoogleScholarFetcher:
         key = (query.strip(), selected_courts)
         suggested_for = self.__dict__.setdefault("_suggested_for", {})
         self._note_suggested(suggested_for.get(key, ""))
+
+        def shown(rows: list) -> list:
+            return list(rows if citations else [r for r in rows if r.url])
+
         if key in self._search_cache:
-            return self._search_cache[key][:limit]
+            return shown(self._search_cache[key])[:limit]
         jurisdiction = scholar_jurisdiction_value(selected_courts)
         if jurisdiction is None:
             results = []
@@ -3185,44 +3230,53 @@ class GoogleScholarFetcher:
             try:
                 resp = self._get(url)
                 self._last_search_url = url
-                results = self._parse_results(resp.text)
-                print(f"[scholar] parsed {len(results)} case results")
+                results = self._parse_results(resp.text, bare=True)
+                print(f"[scholar] parsed {len(results)} case results "
+                      f"({sum(1 for r in results if not r.url)} by "
+                      f"citation only)")
                 # Nothing for the words as typed, and Scholar's "Did you
                 # mean: United States v Touset" for "United States v
                 # Toussett": its suggestion is searched instead — once.
-                suggestion = ("" if results or not _follow_suggestion
-                              else did_you_mean(resp.text))
+                suggestion = (
+                    "" if any(r.url for r in results) or not _follow_suggestion
+                    else did_you_mean(resp.text))
                 if (suggestion
                         and suggestion.casefold() != query.strip().casefold()):
                     print(f"[scholar] nothing for {query!r}; Scholar "
                           f"suggests {suggestion!r}")
-                    results = self.search_cases(
+                    suggested = self.search_cases(
                         suggestion, limit=max(limit, 10), courts=courts,
-                        allow_db_fallback=False, _follow_suggestion=False)
-                    if results:
+                        allow_db_fallback=False, citations=True,
+                        _follow_suggestion=False)
+                    if any(r.url for r in suggested):
+                        results = suggested
                         suggested_for[key] = suggestion
                         self._note_suggested(suggestion)
             except Exception as exc:
                 print(f"[scholar] search request failed: {exc}")
                 results = []
-        if not results and allow_db_fallback:
-            # Scholar gave us nothing (blocked, rate-limited, or a genuine
-            # miss): serve candidates from the local opinion database instead.
-            # These are deliberately not cached, so a later online search —
-            # once the block clears — supersedes them.
-            db_results = self._db_search_results(
-                query, limit, selected_courts,
-            )
-            if db_results:
-                print(
-                    f"[scholar] Google Scholar returned nothing; serving "
-                    f"{len(db_results)} result(s) from the local opinion database"
+        if not any(r.url for r in results):
+            if allow_db_fallback:
+                # Scholar gave us nothing (blocked, rate-limited, or a
+                # genuine miss): serve candidates from the local opinion
+                # database instead.  These are deliberately not cached, so
+                # a later online search — once the block clears —
+                # supersedes them.
+                db_results = self._db_search_results(
+                    query, limit, selected_courts,
                 )
-            return db_results
-        if not results:
-            return []
+                if db_results:
+                    print(
+                        f"[scholar] Google Scholar returned nothing; serving "
+                        f"{len(db_results)} result(s) from the local opinion "
+                        f"database"
+                    )
+                    return (db_results + shown(results))[:limit]
+            # A page of citations alone is not kept either: searched again,
+            # the words may yet find an opinion.
+            return shown(results)[:limit]
         self._search_cache[key] = results
-        return results[:limit]
+        return shown(results)[:limit]
 
     def citing_page(self, cites_id: str, *, by_date: bool = False,
                     year_from: Optional[int] = None,
@@ -3840,14 +3894,22 @@ class GoogleScholarFetcher:
         return True
 
     def warm_browser(self) -> None:
-        """Prepare the preferred local browser outside a search."""
-        if self.background_browser and time.monotonic() >= self._window_retry_after:
-            return  # the embedded browser starts on the first actual lookup
-        import scholar_extension
-        if self._blocked_until > time.monotonic() or scholar_extension.warm():
-            return
-        if not self._browser_usable():
-            return
+        """Prepare the first usable browser in the reader's order outside a
+        search."""
+        for route in self.routes:
+            if route == "builtin" and self._builtin_usable():
+                return  # the built-in browser starts on the first actual lookup
+            if self._blocked_until > time.monotonic():
+                return
+            if route == "extension":
+                import scholar_extension
+                if scholar_extension.warm():
+                    return
+            elif route == "firefox" and self._browser_usable():
+                self._warm_firefox()
+                return
+
+    def _warm_firefox(self) -> None:
         import scholar_browser
         with self._browser_lock:
             if time.monotonic() < self._firefox_retry_after:
@@ -3859,6 +3921,48 @@ class GoogleScholarFetcher:
             except scholar_browser.BrowserUnavailable:
                 self._firefox_retry_after = time.monotonic() + _BLOCK_COOLDOWN
                 raise
+
+    def _builtin_usable(self) -> bool:
+        """Whether the built-in browser can be asked: its Qt runtime is
+        installed, and it has not failed in the last few minutes."""
+        return (time.monotonic() >= self._window_retry_after
+                and scholar_window.available())
+
+    def _builtin_get(self, url: str, solve: bool = True):
+        """Fetch *url* in the app's built-in browser (:mod:`scholar_window`),
+        which comes into sight only to put a CAPTCHA to the reader.  Returns a
+        :class:`_BrowserResponse`, or ``None`` when it could not start or did
+        not return the page: a wall with no CAPTCHA to answer (Google's
+        sign-in), or a CAPTCHA closed or left unanswered.  It is then passed
+        over for a few minutes, as Firefox and the extension are after an
+        unanswered CAPTCHA, rather than asked again on every lookup."""
+        import scholar_browser
+        try:
+            html, final_url = self._window_browser.fetch(
+                url, solve=solve, on_step=scholar_browser.on_step)
+        except scholar_window.Unavailable as exc:
+            print(f"[scholar] built-in browser unavailable: {exc}")
+            self._window_retry_after = time.monotonic() + _BLOCK_COOLDOWN
+            return None
+        except scholar_window.NoPage as exc:
+            print(f"[scholar] built-in browser: {exc}")
+            if solve:
+                self._window_retry_after = time.monotonic() + _BLOCK_COOLDOWN
+            return None
+        return _BrowserResponse(html, final_url)
+
+    def _route_fetch(self, route: str, once: bool):
+        """How *route* fetches a page now: None when it cannot, False when it
+        is usable but sits this request out.  A stored-copy check (*once*)
+        puts no CAPTCHA to the reader, and so does not use the extension,
+        which may show one."""
+        if route == "builtin" and self._builtin_usable():
+            return lambda url: self._builtin_get(url, solve=not once)
+        if route == "extension" and self._extension_usable():
+            return not once and self._extension_get
+        if route == "firefox" and self._browser_usable():
+            return lambda url: self._browser_get(url, solve=not once)
+        return None
 
     def _browser_get(self, url: str, solve: bool = True):
         """Fetch *url* through the user's real Firefox (:mod:`scholar_browser`)
@@ -3974,75 +4078,74 @@ class GoogleScholarFetcher:
                 del self._pending_requests[key]
 
     def _get_serialized(self, url: str, referer: str, once: bool):
-        """Fetch through the selected browser when available.
+        """Fetch through the browsers, in the reader's order (``routes``).
 
-        Direct requests serve installations without a browser route. A browser
-        failure returns control to the caller's cache and other sources.
-        A stored-copy check (*once*) skips CAPTCHA prompts and retries.
+        Each browser puts a CAPTCHA to the reader and waits for it to be
+        answered.  One that fails (it cannot start, Google walls it off with
+        no CAPTCHA to answer, the reader closes the CAPTCHA unanswered, or a
+        case-law search comes back without a case on it) passes the page on
+        to the next; the cooldown begins only when all of them have failed.
+        Direct requests serve installations without a browser route.  A
+        stored-copy check (*once*) skips CAPTCHA prompts and retries.
         """
         now = time.monotonic()
-        cooling_down = now < self._blocked_until
-        if cooling_down and (once or self._browser_failed or self.background_browser):
+        if now < self._blocked_until and (once or self._browser_failed):
             raise ScholarError(
                 f"blocked (cooling down {int(self._blocked_until - now)}s)")
 
-        if self.background_browser and now >= self._window_retry_after:
-            import scholar_browser
-            self._throttle()
-            try:
-                html, final_url = self._window_browser.fetch(
-                    url, solve=not once, on_step=scholar_browser.on_step)
-            except scholar_window.Unavailable as exc:
-                # Startup failed before any navigation. The installed routes
-                # are still available for this lookup.
-                print(f"[scholar] background browser unavailable: {exc}")
-                self._window_retry_after = time.monotonic() + _BLOCK_COOLDOWN
-            except scholar_window.NoPage as exc:
-                self._note_response()
-                self._browser_failed = True
-                self._blocked_until = time.monotonic() + _BLOCK_COOLDOWN
-                self._save_state()
-                raise ScholarError(str(exc)) from exc
-            else:
-                self._note_response()
-                self._mark_browser_working()
-                return _BrowserResponse(html, final_url)
-
-        extension = self._extension_usable()
-        firefox = self._browser_usable()
-        if self._browser_first or extension or firefox:
+        tried = False
+        caseless = None
+        for route in self.routes:
+            fetch = self._route_fetch(route, once)
+            if fetch is None:
+                continue
+            # A usable browser keeps Scholar off the direct route, even when
+            # it sits this request out.
             self._browser_first = True
-            channels = []
-            if extension and not once:
-                channels.append((self._extension_get, {}))
-            if firefox:
-                channels.append((self._browser_get, {"solve": not once}))
-            # Pace the lookup once. Each fallback is a different browser's
-            # first attempt at this URL. Retries inside Firefox pace themselves.
-            if channels:
+            if fetch is False:
+                continue
+            if not tried:
+                # Pace the lookup once. Each fallback is a different browser's
+                # first attempt at this URL. Retries inside Firefox pace
+                # themselves.
+                tried = True
                 self._throttle()
-            for fetch, options in channels:
-                try:
-                    resp = fetch(url, **options)
-                except Exception as exc:
-                    print(f"[scholar] browser handoff failed: {type(exc).__name__}")
-                    resp = None
-                finally:
-                    self._note_response()
-                if resp is not None and not scholar_pages.response_needs_browser(
-                        url, resp.url or url, resp.text, resp.status_code):
-                    self._mark_browser_working()
-                    return resp
-            if once:
-                raise ScholarError("the browser didn't return the page")
-            self._browser_failed = True
-            self._blocked_until = max(self._blocked_until,
-                                      time.monotonic() + _BLOCK_COOLDOWN)
-            self._save_state()
-            print(_CAPTCHA_UNANSWERED_TIP)
-            raise ScholarError("Scholar browser request blocked or unavailable")
-
-        return self._get_direct(url, referer, once)
+            name = SCHOLAR_ROUTE_NAMES[route]
+            print(f"[scholar] using {name}")
+            try:
+                resp = fetch(url)
+            except Exception as exc:
+                print(f"[scholar] {name} failed: {type(exc).__name__}")
+                resp = None
+            finally:
+                self._note_response()
+            if resp is None or scholar_pages.response_needs_browser(
+                    url, resp.url or url, resp.text, resp.status_code):
+                print(f"[scholar] {name} did not return the page")
+                continue
+            if scholar_pages.lists_no_cases(url, resp.text):
+                # Usually a browser Scholar shows no case law to — not the
+                # search's answer; another browser may be shown it.
+                print(f"[scholar] {name} was shown no case law")
+                caseless = caseless or resp
+                continue
+            self._mark_browser_working()
+            return resp
+        if caseless is not None:
+            # Every browser that answered was shown no case: Scholar's answer.
+            self._mark_browser_working()
+            return caseless
+        if not self._browser_first:
+            print("[scholar] using direct requests (no browser available)")
+            return self._get_direct(url, referer, once)
+        if once:
+            raise ScholarError("the browser didn't return the page")
+        self._browser_failed = True
+        self._blocked_until = max(self._blocked_until,
+                                  time.monotonic() + _BLOCK_COOLDOWN)
+        self._save_state()
+        print(_CAPTCHA_UNANSWERED_TIP)
+        raise ScholarError("Scholar browser request blocked or unavailable")
 
     def _get_direct(self, url: str, referer: str, once: bool):
         """Send one direct attempt, following only ordinary Scholar redirects."""

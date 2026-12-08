@@ -16,8 +16,13 @@ def _google_page(url):
 
 
 class ScholarPage(QWebEnginePage):
+    refused = ""  # the host of the last page this one would not go to
+
     def acceptNavigationRequest(self, url, kind, is_main_frame):
-        return not is_main_frame or _google_page(url)
+        if not is_main_frame or _google_page(url):
+            return True
+        self.refused = url.host()
+        return False
 
 
 class LookupView(QWebEngineView):
@@ -81,7 +86,12 @@ class LookupView(QWebEngineView):
             elif nav != self.shown_navigation:
                 self._finish("blocked", "Google Scholar presented another CAPTCHA")
         elif not self.load_ok:
-            self._finish("blocked", "Google Scholar could not load the page")
+            # Scholar sends a profile not signed in to Google to sign in
+            # before it shows case law, a search or an opinion.
+            self._finish("blocked", (
+                "Google Scholar wants a signed-in Google account"
+                if self.page().refused == "accounts.google.com"
+                else "Google Scholar could not load the page"))
         elif scholar_pages.page_key(url) == self.key:
             if scholar_pages.is_search_url(self.requested):
                 ready = scholar_pages.has_search_content(html)

@@ -22,6 +22,16 @@ def available() -> bool:
         return False
 
 
+def _in_english(url):
+    """*url* asking for Scholar's English interface. In another language (the
+    one this profile's Scholar settings or location pick: German, here) Scholar
+    ignores the case-law filter and lists books and articles instead."""
+    key = scholar_pages.page_key(url)
+    if not key or any(name == "hl" for name, _ in key[1]):
+        return url
+    return url + ("&" if "?" in url else "?") + "hl=en"
+
+
 class Unavailable(Exception):
     """The browser could not start. Other configured routes may be used."""
 
@@ -71,7 +81,7 @@ class BackgroundBrowser:
         conn = self._connect()
         timeout = 55
         try:
-            conn.send((url, solve))
+            conn.send((_in_english(url), solve))
             while conn.poll(timeout):
                 status, value = conn.recv()
                 if status == "page":
