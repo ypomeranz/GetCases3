@@ -29,16 +29,19 @@ Usage:
 
 from __future__ import annotations
 
+import queue
 import re
+import threading
 import time
 from typing import Any, Generator, Iterator
-from urllib.parse import urlencode, urljoin
+from urllib.parse import urlencode, urljoin, urlsplit
 
 import case_law_reprints
 
 try:
     import requests
     from requests import Response, Session
+    from requests.adapters import HTTPAdapter
 except ImportError as exc:
     raise ImportError(
         "The 'requests' package is required. Install it with: pip install requests"
@@ -46,6 +49,108 @@ except ImportError as exc:
 
 
 BASE_URL = "https://www.courtlistener.com/api/rest/v4/"
+
+#: Seconds after a CourtListener API request was sent at which, still
+#: unanswered, a copy of it goes out.  Its server answers most requests in
+#: under a second and some only after 9–70 s — with a token or without, and
+#: from other networks too (measured December 2026) — and a copy is nearly
+#: always answered at once.  The first is not given up: a request slow every
+#: time still gets its answer, and whichever is answered first is taken.
+_RESEND_AFTER_S = (4.0, 12.0)
+
+
+def _may_send_twice(request) -> bool:
+    """A request that changes nothing, and that a copy may get answered: a
+    GET, or a citation lookup (a POST only for the length of its text) — but
+    not a search.  A search is slow because it is being worked out, not by
+    chance: a copy is no sooner answered and only adds to the work (December
+    2026: searches CourtListener had not answered before went unanswered for
+    two minutes, every copy, while its other answers came in half a
+    second)."""
+    path = urlsplit(request.url or "").path
+    if path.endswith("/search/"):
+        return False
+    if request.method == "GET":
+        return True
+    return request.method == "POST" and path.endswith("/citation-lookup/")
+
+
+class _ResendWhenSlowAdapter(HTTPAdapter):
+    """Sends a CourtListener API request that changes nothing again when it
+    has had no answer (see _RESEND_AFTER_S), and takes the first answer."""
+
+    resend_after: "tuple[float, ...]" = _RESEND_AFTER_S
+
+    def send(self, request, **kwargs):
+        if not self.resend_after or not _may_send_twice(request):
+            return super().send(request, **kwargs)
+        answers: "queue.SimpleQueue" = queue.SimpleQueue()
+        lock = threading.Lock()
+        taken = [False]
+        start = time.monotonic()
+
+        def attempt(n: int) -> None:
+            try:
+                resp = HTTPAdapter.send(self, request.copy(), **kwargs)
+            except BaseException as exc:
+                answers.put((n, None, exc))
+                return
+            with lock:
+                late, taken[0] = taken[0], True
+            if late:
+                resp.close()            # another copy was answered first
+            else:
+                answers.put((n, resp, None))
+
+        sent = failed = 0
+        first_exc: "BaseException | None" = None
+
+        def send_copy() -> None:
+            nonlocal sent
+            sent += 1
+            threading.Thread(target=attempt, args=(sent,), daemon=True,
+                             name="courtlistener-request").start()
+
+        send_copy()
+        resend_at = [start + s for s in self.resend_after]
+        path = urlsplit(request.url or "").path
+        while True:
+            wait = (max(0.0, resend_at[0] - time.monotonic())
+                    if resend_at else None)
+            try:
+                n, resp, exc = answers.get(timeout=wait)
+            except queue.Empty:
+                resend_at.pop(0)
+                print(f"[courtlistener] no answer in "
+                      f"{time.monotonic() - start:.0f} s; asked again: {path}")
+                send_copy()
+                continue
+            if resp is not None:
+                if n > 1:
+                    print(f"[courtlistener] copy {n} answered at "
+                          f"{time.monotonic() - start:.1f} s: {path}")
+                return resp
+            failed += 1
+            first_exc = first_exc or exc
+            if failed == sent:
+                # Nothing still in flight: fail as the one request would
+                # have — at once, when the connection itself failed.
+                raise first_exc
+
+
+def _mount_resend(session) -> None:
+    """Have *session* send a slow CourtListener API request again."""
+    adapter = _ResendWhenSlowAdapter()
+    for prefix in ("https://www.courtlistener.com/api/",
+                   "https://courtlistener.com/api/"):
+        session.mount(prefix, adapter)
+
+
+def api_session() -> Session:
+    """A session for CourtListener's API, sending a slow request again."""
+    s = Session()
+    _mount_resend(s)
+    return s
 
 #: A search's citation field: ``citation:(18 Wend. 79)``.
 _CITATION_FIELD_RE = re.compile(r"(\bcitation:\()([^)]*)\)", re.IGNORECASE)
@@ -100,7 +205,7 @@ class CourtListenerClient:
     """
 
     def __init__(self, api_token: str, timeout: int = 30) -> None:
-        self._session = Session()
+        self._session = api_session()
         self._session.headers.update({"Authorization": f"Token {api_token}"})
         self._timeout = timeout
 
@@ -929,7 +1034,7 @@ def find_fedcas_case(
     num_key = fed_cas.number_key(case_no)
     if num_key is None:
         return None
-    s = session or requests.Session()
+    s = session or api_session()
     url = urljoin(BASE_URL, "search/")
 
     queries = _fedcas_name_queries(name)
@@ -1136,7 +1241,7 @@ def find_recap_docket(
     ``None`` when no docket has the number."""
     import re as _re
 
-    s = session or requests.Session()
+    s = session or api_session()
     url = urljoin(BASE_URL, "search/")
     wanted = {w.lower() for w in _re.findall(r"[A-Za-z]{4,}", case_name or "")
               } - {"united", "states", "america", "people", "state",
@@ -1210,7 +1315,7 @@ def recap_docket_documents(
     """The newest *limit* documents RECAP holds on a docket, and how many it
     holds in all (see :func:`_recap_search_document` for each one's shape).
     ``(0, [])`` when it holds none or cannot be asked."""
-    s = session or requests.Session()
+    s = session or api_session()
     try:
         resp = s.get(urljoin(BASE_URL, "search/"), params={
             "type": "rd", "q": f"docket_id:{int(docket_id)}",
@@ -1271,7 +1376,7 @@ def find_recap_document(
     """
     import re as _re
 
-    s = session or requests.Session()
+    s = session or api_session()
     url = urljoin(BASE_URL, "search/")
     attempts: list[dict] = []
     if docket_number:
