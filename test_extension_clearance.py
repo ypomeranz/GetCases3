@@ -20,6 +20,7 @@ of that:
 """
 
 import json
+import sys
 import tempfile
 import time
 import unittest
@@ -380,6 +381,69 @@ class DiscoveryTests(unittest.TestCase):
             [r"C:\msedge.exe", "--profile-directory=Profile 2",
              "--no-startup-window"])
 
+    def test_the_folder_its_profiles_are_in_is_kept(self):
+        self.profile("Default", {"abc": {"path": str(EXTENSION)}})
+        (chrome,) = eng_rep_pdf.extension_browsers()
+        self.assertEqual(chrome.data, str(self.data))
+
+    def test_whether_it_is_running(self):
+        browser = eng_rep_pdf.ExtensionBrowser(
+            "Chrome", str(self.exe), "Default", 0.0, str(self.data))
+        self.data.mkdir(parents=True, exist_ok=True)
+        self.assertIsNone(eng_rep_pdf._browser_running(
+            browser._replace(data="")))
+        if sys.platform != "win32":
+            return
+        self.assertIs(eng_rep_pdf._browser_running(browser), False)
+        with _held(self.data / "lockfile"):
+            self.assertIs(eng_rep_pdf._browser_running(browser), True)
+        # Left behind by a browser that crashed.
+        self.assertIs(eng_rep_pdf._browser_running(browser), False)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows")
+    def test_not_running_it_starts_on_a_blank_window_minimized(self):
+        self.data.mkdir(parents=True, exist_ok=True)
+        browser = eng_rep_pdf.ExtensionBrowser(
+            "Chrome", str(self.exe), "Default", 0.0, str(self.data))
+        minimized = []
+        with mock.patch.object(eng_rep_pdf.subprocess, "Popen") as popen, \
+                mock.patch.object(eng_rep_pdf, "_minimize_new_windows",
+                                  side_effect=minimized.append):
+            popen.return_value.pid = 4242
+            self.assertTrue(eng_rep_pdf._launch_extension_browser(browser))
+            for _ in range(100):
+                if minimized:
+                    break
+                time.sleep(0.01)
+        popen.assert_called_once_with(
+            [str(self.exe), "--profile-directory=Default", "about:blank"])
+        self.assertEqual(minimized, [4242])
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows")
+    def test_running_it_is_asked_for_no_window(self):
+        self.data.mkdir(parents=True, exist_ok=True)
+        browser = eng_rep_pdf.ExtensionBrowser(
+            "Chrome", str(self.exe), "Default", 0.0, str(self.data))
+        with _held(self.data / "lockfile"), \
+                mock.patch.object(eng_rep_pdf.subprocess, "Popen") as popen, \
+                mock.patch.object(eng_rep_pdf, "_minimize_new_windows") as mini:
+            self.assertTrue(eng_rep_pdf._launch_extension_browser(browser))
+        popen.assert_called_once_with(
+            [str(self.exe), "--profile-directory=Default",
+             "--no-startup-window"])
+        mini.assert_not_called()
+
+    def test_a_page_to_show_opens_in_sight_whether_or_not_it_runs(self):
+        self.data.mkdir(parents=True, exist_ok=True)
+        browser = eng_rep_pdf.ExtensionBrowser(
+            "Chrome", str(self.exe), "Default", 0.0, str(self.data))
+        with mock.patch.object(eng_rep_pdf.subprocess, "Popen") as popen, \
+                mock.patch.object(eng_rep_pdf, "_minimize_new_windows") as mini:
+            self.assertTrue(eng_rep_pdf._launch_extension_browser(browser, WEB))
+        popen.assert_called_once_with(
+            [str(self.exe), "--profile-directory=Default", WEB])
+        mini.assert_not_called()
+
     def test_the_extension_s_name_is_its_manifest_s(self):
         manifest = json.loads((EXTENSION / "manifest.json").read_text(
             encoding="utf-8"))
@@ -488,6 +552,30 @@ class BridgeClearanceTests(unittest.TestCase):
         self.assertEqual((held.value, held.user_agent), ("chrome-pass", CHROME_UA))
 
 
+class _held:
+    """*path* held open as Chrome and Edge hold their "lockfile" while they
+    run: no one else may open it (Windows only)."""
+
+    def __init__(self, path):
+        self.path = path
+
+    def __enter__(self):
+        import ctypes
+        from ctypes import wintypes
+        create = ctypes.windll.kernel32.CreateFileW
+        create.restype = wintypes.HANDLE
+        GENERIC_WRITE, CREATE_ALWAYS = 0x40000000, 2
+        self.handle = create(str(self.path), GENERIC_WRITE, 0, None,
+                             CREATE_ALWAYS, 0, None)
+        if self.handle in (None, wintypes.HANDLE(-1).value):
+            raise OSError("could not hold the lockfile")
+        return self
+
+    def __exit__(self, *exc):
+        import ctypes
+        ctypes.windll.kernel32.CloseHandle(self.handle)
+
+
 class _ErrandBridge:
     """The app's bridge, as far as an errand's launcher sees it."""
 
@@ -593,6 +681,32 @@ class ErrandLaunchTests(unittest.TestCase):
         self.assertEqual(self.launch.call_args_list[-1],
                          mock.call(self.EDGE, WEB))
 
+    def test_handed_back_it_is_waited_for_again(self):
+        # Taken by a browser that had just quit, and handed back; the
+        # browser, started again out of sight, takes and opens it.
+        def extension(errand):
+            errand._move("taken")
+            time.sleep(0.05)
+            errand._untake()
+            time.sleep(0.15)
+            errand._move("taken")
+            errand._move("opened")
+        errand = self.see_through(extension)
+        self.assertEqual(errand.state, "opened")
+        self.assertNotIn(mock.call(self.EDGE, WEB), self.launch.call_args_list)
+        self.assertIn(mock.call(self.EDGE), self.launch.call_args_list)
+        self.assertNotIn("fallback", self.events)
+
+    def test_handed_back_and_never_taken_again_it_opens_the_old_way(self):
+        def extension(errand):
+            errand._move("taken")
+            time.sleep(0.05)
+            errand._untake()
+        errand = self.see_through(extension)
+        self.assertEqual(errand.state, "cancelled")
+        self.assertEqual(self.launch.call_args_list[-1],
+                         mock.call(self.EDGE, WEB))
+
 
 class ExtensionSourceTests(unittest.TestCase):
     """The extension's half, as far as Python can read it."""
@@ -607,14 +721,34 @@ class ExtensionSourceTests(unittest.TestCase):
     def test_an_errand_s_window_opens_out_of_sight(self):
         worker = (EXTENSION / "src" / "background.js").read_text(
             encoding="utf-8")
-        # Minimized beside the reader's windows; with none, a popup (never
-        # restored in place of their session), minimized as soon as it is
-        # there -- the browser makes no popup minimized.
-        self.assertIn('url: "about:blank", state: "minimized"', worker)
-        self.assertIn('type: "popup", focused: false', worker)
-        self.assertIn('chrome.windows.update(win.id, { state: "minimized" })',
-                      worker)
+        # An inactive tab in a reader's window; with none, a minimized
+        # popup (never restored in place of their session).
+        self.assertIn('url: "about:blank", active: false', worker)
+        self.assertIn('url: "about:blank", type: "popup", state: "minimized", '
+                      'focused: false', worker)
         self.assertIn("/errand?browser=", worker)
+
+    def test_the_browser_s_last_tab_is_never_closed(self):
+        worker = (EXTENSION / "src" / "background.js").read_text(
+            encoding="utf-8")
+        # Closing it would quit the browser; GetCases would start it again,
+        # in sight.  Every tab GetCases is done with goes through closeTab.
+        close = worker[worker.index("async function closeTab("):]
+        close = close[:close.index("\n}\n")]
+        self.assertIn('chrome.tabs.update(tabId, { url: "about:blank" })', close)
+        self.assertIn('state: "minimized"', close)
+        self.assertEqual(worker.count("chrome.tabs.remove("), 1)
+
+    def test_a_page_loaded_before_the_worker_listened_is_offered(self):
+        worker = (EXTENSION / "src" / "background.js").read_text(
+            encoding="utf-8")
+        listen = worker[worker.index("async function listenForErrands("):]
+        self.assertIn("handOverLoadedPages()", listen[:listen.index("for (;;)")])
+        # Read without a content script, which may not be in such a page.
+        self.assertIn("chrome.scripting.executeScript", worker)
+        manifest = json.loads((EXTENSION / "manifest.json").read_text(
+            encoding="utf-8"))
+        self.assertIn("scripting", manifest["permissions"])
 
     def _listed(self, name):
         import re

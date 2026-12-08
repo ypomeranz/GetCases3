@@ -463,18 +463,48 @@ async function siteCookies(url) {
 
 /** The page in tab *tabId* as it arrived, before anything was linked in it
  *  (content.js keeps it).  Asked a few times: the tab's content script may
- *  not be listening yet as the page finishes loading. */
+ *  not be listening yet as the page finishes loading.  A page with no
+ *  content script at all -- one that loaded as the browser started, before
+ *  this extension was running -- is read as it stands: nothing has linked
+ *  anything in it. */
 async function arrivedPage(tabId) {
+  let answered = false;
   for (let i = 0; i < 12; i++) {
     try {
       const reply = await chrome.tabs.sendMessage(tabId, { type: "pageHtml" }, { frameId: 0 });
+      answered = true;
       if (reply && reply.html) return reply.html;
     } catch (e) {
       // Not listening yet.
     }
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
-  return "";
+  if (answered) return "";
+  try {
+    const [read] = await chrome.scripting.executeScript({
+      target: { tabId, frameIds: [0] },
+      func: () => document.documentElement.outerHTML,
+    });
+    return (read && typeof read.result === "string") ? read.result : "";
+  } catch (e) {
+    return "";
+  }
+}
+
+/** Scholar pages already loaded as this worker starts listening, whose
+ *  loading it may not have seen -- one a browser GetCases started was
+ *  opened on, say: offered to GetCases as though they had just loaded.
+ *  It takes only a page it is waiting for. */
+async function handOverLoadedPages() {
+  let tabs = [];
+  try {
+    tabs = await chrome.tabs.query({ url: "*://scholar.google.com/*", status: "complete" });
+  } catch (e) {
+    return;
+  }
+  for (const tab of tabs) {
+    if (!handing.has(tab.id)) await sendClearance({ tabId: tab.id, url: tab.url }).catch(() => {});
+  }
 }
 
 /** Hand GetCases the cookies a page of a site behind a check loaded with —
@@ -515,7 +545,7 @@ async function sendClearance(details, headers) {
     const taken = await appFetch("/page", { body: { url, html }, timeout: 15000 });
     if (taken && taken.close) {
       if (errand) await finishErrand(errand);
-      else await chrome.tabs.remove(tabId);
+      else await closeTab(tabId);
     } else if (errand && taken && taken.check) {
       await showErrand(errand);
     }
@@ -594,6 +624,7 @@ function reportErrand(id, event) {
 async function listenForErrands() {
   if (listening) return;
   listening = true;
+  handOverLoadedPages().catch(() => {});
   try {
     const browser = encodeURIComponent(browserName());
     for (;;) {
@@ -698,18 +729,26 @@ async function showErrand(errand) {
   await reportErrand(errand.id, "show");
   try {
     const tab = await chrome.tabs.get(errand.tabId);
+    // Out of sight before: out of sight again once done (finishErrand).
+    errand.wasHidden = (await chrome.windows.get(tab.windowId)).state === "minimized";
+    await saveErrands();
+    // The tab first, so the window comes up on it (and is titled for it:
+    // GetCases minimizes a browser it started while it shows a blank page).
+    await chrome.tabs.update(errand.tabId, { active: true });
     await chrome.windows.update(tab.windowId, { state: "normal" });
     await chrome.windows.update(tab.windowId, {
       ...(errand.popup ? ERRAND_POPUP_SHOWN : {}),
       focused: true,
     });
-    await chrome.tabs.update(errand.tabId, { active: true });
   } catch (e) {
     // The window has gone.
   }
 }
 
-/** GetCases has what it wanted from an errand's page: close its tab. */
+/** GetCases has what it wanted from an errand's page: close its tab (see
+ *  closeTab).  A window that was out of sight until the errand needed the
+ *  reader -- the one GetCases started the browser with, say -- goes back
+ *  out of sight. */
 async function finishErrand(errand, event = "done") {
   if (!errands.delete(errand.tabId)) return;
   clearTimeout(errandTimers.get(errand.tabId));
@@ -717,10 +756,28 @@ async function finishErrand(errand, event = "done") {
   await saveErrands();
   await reportErrand(errand.id, event);
   try {
-    await chrome.tabs.remove(errand.tabId);
+    const { windowId } = await chrome.tabs.get(errand.tabId);
+    await closeTab(errand.tabId);
+    if (errand.shown && errand.wasHidden) {
+      await chrome.windows.update(windowId, { state: "minimized" });
+    }
   } catch (e) {
-    // Closed already.
+    // Closed already (its window with it).
   }
+}
+
+/** Close a tab GetCases is done with -- unless it is the browser's last.
+ *  Closing that would quit the browser, and the next page GetCases asks
+ *  for would have to start it again; it is left blank instead, and its
+ *  window minimized. */
+async function closeTab(tabId) {
+  const windows = await chrome.windows.getAll({ populate: true });
+  if (windows.some((w) => (w.tabs || []).some((t) => t.id !== tabId))) {
+    await chrome.tabs.remove(tabId);
+    return;
+  }
+  const tab = await chrome.tabs.update(tabId, { url: "about:blank" });
+  await chrome.windows.update(tab.windowId, { state: "minimized" });
 }
 
 /** Whether a page is one only the reader can get past: Google's CAPTCHA

@@ -43,6 +43,7 @@ from __future__ import annotations
 import bisect
 import json
 import secrets
+import select
 import socket
 import sys
 import threading
@@ -88,6 +89,10 @@ ERRAND_POLL = 20.0
 _LISTENING_GRACE = 3.0
 #: Finished errands kept, for a late report of one to find.
 _ERRANDS_KEPT = 32
+#: How often a held ``GET /errand`` looks to see that the extension is still
+#: on the line.  A browser that quit, or a worker the browser stopped, hangs
+#: up; its request must not take an errand it can never be sent.
+_ALIVE_CHECK = 0.5
 
 
 # ---------------------------------------------------------------------------
@@ -108,8 +113,10 @@ class Errand:
     ``"opened"`` (its window is there, minimized), ``"shown"`` (it came to
     the front for the reader), and at last ``"done"`` (the app had what it
     needed and the window closed) or ``"closed"`` (the reader closed it
-    first).  *on_event*, if given, is called with each new state, on
-    whichever thread moved it there.
+    first).  A taken errand goes back to ``"queued"`` when the extension
+    that took it had hung up before it could be sent it.  *on_event*, if
+    given, is called with each new state, on whichever thread moved it
+    there.
     """
 
     FINAL = frozenset(("done", "closed", "cancelled"))
@@ -138,6 +145,21 @@ class Errand:
         if self._on_event is not None:
             try:
                 self._on_event(state)
+            except Exception:
+                pass
+        return True
+
+    def _untake(self) -> bool:
+        """Back to ``"queued"`` from ``"taken"``: the extension that took it
+        could not be sent it (it had hung up).  Whether it went back."""
+        with self._changed:
+            if self.state != "taken":
+                return False
+            self.state, self.taken_by = "queued", ""
+            self._changed.notify_all()
+        if self._on_event is not None:
+            try:
+                self._on_event("queued")
             except Exception:
                 pass
         return True
@@ -399,14 +421,23 @@ class BrowserBridge:
                           or now - self._polled.get(name, -1e9)
                           < _LISTENING_GRACE)
 
-    def _take_errand(self, browser: str, timeout: float) -> Optional[Errand]:
+    def _take_errand(self, browser: str, timeout: float,
+                     alive: Optional[Callable[[], bool]] = None
+                     ) -> Optional[Errand]:
         """The next errand for *browser*'s extension, waiting up to *timeout*
-        seconds for one; None if none came (or the bridge is closing)."""
+        seconds for one; None if none came (or the bridge is closing).
+
+        *alive*, if given, says whether the extension asking is still
+        waiting for the answer.  Once it is not, nothing is taken for it
+        and it no longer counts as listening: a browser that has quit would
+        otherwise take the next errand and never open it."""
         deadline = time.monotonic() + timeout
         with self._errand_cond:
             self._polling[browser] = self._polling.get(browser, 0) + 1
             try:
                 while not self._closed.is_set():
+                    if alive is not None and not alive():
+                        return None
                     for errand in self._errands.values():
                         if (errand.state == "queued"
                                 and errand.browser in ("", browser)):
@@ -416,11 +447,19 @@ class BrowserBridge:
                     left = deadline - time.monotonic()
                     if left <= 0:
                         break
-                    self._errand_cond.wait(left)
+                    self._errand_cond.wait(
+                        left if alive is None else min(left, _ALIVE_CHECK))
                 return None
             finally:
                 self._polling[browser] -= 1
                 self._polled[browser] = time.monotonic()
+
+    def _untake(self, errand: Errand) -> None:
+        """Put *errand* back for another extension's request to take: the
+        one that took it was gone before it could be sent it."""
+        with self._errand_cond:
+            if errand._untake():
+                self._errand_cond.notify_all()
 
     def start(self) -> None:
         threading.Thread(target=self._run, daemon=True,
@@ -574,9 +613,30 @@ class BrowserBridge:
                 none."""
                 asked = urllib.parse.parse_qs(query)
                 browser = (asked.get("browser") or [""])[0].strip()[:40]
-                errand = bridge._take_errand(browser, ERRAND_POLL)
-                self._reply(200, {"errand": None if errand is None else {
-                    "id": errand.id, "url": errand.url}})
+                errand = bridge._take_errand(
+                    browser, ERRAND_POLL,
+                    alive=lambda: not self._hung_up())
+                try:
+                    self._reply(200, {"errand": None if errand is None else {
+                        "id": errand.id, "url": errand.url}})
+                except OSError:
+                    # Gone between the last look and the answer.
+                    self.close_connection = True
+                    if errand is not None:
+                        bridge._untake(errand)
+
+            def _hung_up(self) -> bool:
+                """Whether the client has closed this connection while its
+                request is held.  It sends nothing more until answered, so
+                anything to read is the end of the connection (or, read as
+                data, not)."""
+                try:
+                    ready, _, _ = select.select([self.connection], [], [], 0)
+                    if not ready:
+                        return False
+                    return not self.connection.recv(1, socket.MSG_PEEK)
+                except (OSError, ValueError):
+                    return True
 
             def _errand_report(self, data: dict) -> None:
                 """The extension saying how an errand went: ``opened``,
