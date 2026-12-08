@@ -122,6 +122,9 @@ BOOKS = ("<html><body><div id=\"gs_res_ccl\"><div class=\"gs_r\">"
          "A history of Pennsylvania</a></h3></div></div></body></html>")
 
 
+EMPTY_SHELL = '<html><body><div id="gs_res_ccl"></div></body></html>'
+
+
 class BackgroundBrowserTests(_FetcherFixture):
     def setUp(self):
         super().setUp()
@@ -198,6 +201,82 @@ class BackgroundBrowserTests(_FetcherFixture):
         self.fetcher._browser_get.return_value = gs._BrowserResponse(BOOKS, URL)
         self.assertEqual(self.fetcher._get(URL).text, BOOKS)
         self.assertEqual(self.fetcher._blocked_until, 0.0)
+
+    def test_a_case_law_page_with_no_case_on_it_is_scholars_answer(self):
+        # "132 F.3d 950": Scholar searched case law (so its menus say) and
+        # found only another court's opinion quoting the citation.
+        page = ('<html><body><div class="gs_hdr_drw_sec"><a class="gs_sel" '
+                'href="/scholar?as_sdt=6,33&amp;q=x">Case law</a></div>'
+                + BOOKS[len("<html><body>"):])
+        self.window.fetch.return_value = page, URL
+        self.assertEqual(self.fetcher._get(URL).text, page)
+        self.fetcher._browser_get.assert_not_called()
+
+    def test_no_case_from_every_browser_is_not_asked_again(self):
+        self.window.fetch.return_value = BOOKS, URL
+        self.fetcher._browser_get.return_value = gs._BrowserResponse(BOOKS, URL)
+        self.assertEqual(self.fetcher._get(URL).text, BOOKS)
+        # The same search again — a retry, the citation followed once more.
+        self.assertEqual(self.fetcher._get(URL).text, BOOKS)
+        self.assertEqual(self.window.fetch.call_count, 1)
+        self.assertEqual(self.fetcher._browser_get.call_count, 1)
+
+    def test_a_failed_requests_follow_ups_give_up_for_good(self):
+        # A page with nothing of Scholar's on it: no browser is set aside
+        # for it, as one is for a CAPTCHA the reader closed.
+        self.window.fetch.return_value = EMPTY_SHELL, URL
+        self.fetcher._browser_get.return_value = None
+        with self.assertRaises(ScholarError):
+            self.fetcher._get(URL)
+        self.assertTrue(self.fetcher.browsers_gave_up())
+        # However long after: the cooldown has run out.
+        self.fetcher._blocked_until = 0.0
+        with self.fetcher.following_up():
+            with self.assertRaisesRegex(ScholarError, "given up"):
+                self.fetcher._get(URL)
+        self.assertEqual(self.window.fetch.call_count, 1)
+        self.assertEqual(self.fetcher._browser_get.call_count, 1)
+
+    def test_a_new_request_tries_every_browser_again(self):
+        # A page with nothing of Scholar's on it: no browser is set aside
+        # for it, as one is for a CAPTCHA the reader closed.
+        self.window.fetch.return_value = EMPTY_SHELL, URL
+        self.fetcher._browser_get.return_value = None
+        with self.assertRaises(ScholarError):
+            self.fetcher._get(URL)
+        # Within the cooldown, what is no new request waits it out …
+        with self.assertRaisesRegex(ScholarError, "cooling down"):
+            self.fetcher._get(URL)
+        # … but the reader's next request goes through the browsers again.
+        self.fetcher.new_request()
+        self.window.fetch.return_value = RESULTS, URL
+        self.assertEqual(self.fetcher._get(URL).text, RESULTS)
+        self.assertEqual(self.window.fetch.call_count, 2)
+        self.assertFalse(self.fetcher.browsers_gave_up())
+
+    def test_a_new_request_failing_again_gives_up_its_follow_ups(self):
+        # A page with nothing of Scholar's on it: no browser is set aside
+        # for it, as one is for a CAPTCHA the reader closed.
+        self.window.fetch.return_value = EMPTY_SHELL, URL
+        self.fetcher._browser_get.return_value = None
+        with self.assertRaises(ScholarError):
+            self.fetcher._get(URL)
+        self.fetcher.new_request()
+        with self.assertRaises(ScholarError):
+            self.fetcher._get(URL)           # every browser, once more
+        self.assertEqual(self.window.fetch.call_count, 2)
+        with self.fetcher.following_up(), \
+                self.assertRaisesRegex(ScholarError, "given up"):
+            self.fetcher._get(URL)
+        with self.assertRaisesRegex(ScholarError, "cooling down"):
+            self.fetcher._get(URL)
+        self.assertEqual(self.window.fetch.call_count, 2)
+
+    def test_follow_ups_go_on_while_the_browsers_work(self):
+        with self.fetcher.following_up():
+            self.assertEqual(self.fetcher._get(URL).text, RESULTS)
+            self.assertTrue(self.fetcher.following_up_now())
+        self.assertFalse(self.fetcher.following_up_now())
 
     def test_startup_failure_can_use_an_installed_browser(self):
         self.window.fetch.side_effect = gs.scholar_window.Unavailable("missing Qt runtime")

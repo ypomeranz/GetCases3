@@ -127,6 +127,40 @@ def is_challenge(url: str, html: str) -> bool:
     return captcha_script or bool(_CHALLENGE_TEXT.search(soup.get_text(" ", strip=True)))
 
 
+def _case_law_filter(href: str) -> bool:
+    """Whether a link of Scholar's own leads to a search of case law."""
+    try:
+        parts = urlparse(href or "")
+        params = dict(parse_qsl(parts.query))
+    except (TypeError, ValueError):
+        return False
+    if parts.path.rstrip("/") != "/scholar":
+        return False
+    return params.get("as_sdt", "").split(",")[0].strip() not in ("", "0", "1")
+
+
+def searched_case_law(html: str) -> bool:
+    """Scholar's own word that the page is a search of case law: the kind of
+    search it marks as chosen ("Case law", or a set of courts) in its menus.
+
+    A page Scholar listed books and articles on, having ignored the case-law
+    filter, marks "Articles" there, or offers no case law at all.
+    """
+    if not isinstance(html, str) or not html.strip():
+        return False
+    soup = BeautifulSoup(html, "html.parser")
+    return _searched_case_law(soup)
+
+
+def _searched_case_law(soup: BeautifulSoup) -> bool:
+    chosen = [*soup.select("#gs_res_ab_tmn-d a.gs_res_ab_sel[href]"),
+              *soup.select(".gs_hdr_drw_sec a.gs_sel[href]")]
+    sidebar = soup.select_one("#gs_bdy_sb ul.gs_bdy_sb_sec")
+    if sidebar is not None:   # its first list: the kind of search
+        chosen.extend(sidebar.select("li.gs_bdy_sb_sel a[href]"))
+    return any(_case_law_filter(link["href"]) for link in chosen)
+
+
 def lists_no_cases(requested_url: str, html: str) -> bool:
     """A search for case law answered with rows none of which is a case.
 
@@ -136,6 +170,11 @@ def lists_no_cases(requested_url: str, html: str) -> bool:
     good one, so this is not a challenge: no browser should put it to the
     reader as one.  Scholar's own word that nothing matched is an answer,
     and a page with no rows at all is :func:`response_needs_browser`'s.
+
+    So is a page Scholar marks as a search of case law: the rows it found
+    are what case law has to show, though none is a case Scholar holds —
+    for "132 F.3d 950", only a copy elsewhere of another court's opinion
+    quoting the citation.
     """
     try:
         parts = urlparse(requested_url or "")
@@ -149,7 +188,8 @@ def lists_no_cases(requested_url: str, html: str) -> bool:
     if not isinstance(html, str) or not html.strip():
         return False
     soup = BeautifulSoup(html, "html.parser")
-    if not _result_titles(soup) or _empty_notice(soup):
+    if (not _result_titles(soup) or _empty_notice(soup)
+            or _searched_case_law(soup)):
         return False
     return not any("scholar_case" in link["href"]
                    for link in soup.select(".gs_r .gs_rt a[href]"))

@@ -38,6 +38,7 @@ Requires:
 from __future__ import annotations
 
 import html as _html
+import contextlib
 import json
 import math
 import random
@@ -348,6 +349,9 @@ _DEFAULT_DELAY = 3.0  # base seconds between outbound requests (jittered)
 # for this long after the search that found it answered, once per case opened.
 _QUICK_HOP_DELAY = 1.0
 _BLOCK_COOLDOWN = 180.0  # minimum pause after a challenge or refusal
+# How long a case-law search every browser was shown no case for is taken as
+# answered (see _get_serialized).
+_CASELESS_TTL = 15 * 60.0
 _BROWSER_FIRST_TTL = 6 * 3600.0  # remember the browser route across app restarts
 _DIRECT_REDIRECTS = {301, 302, 303, 307, 308}
 _MAX_DIRECT_REDIRECTS = 2
@@ -2583,6 +2587,15 @@ class GoogleScholarFetcher:
         state = self._load_state()
         self._browser_identity_applied_at = 0.0
         self._browser_failed = bool(state.get("browser_failed"))
+        # Requests the reader has made (new_request), and the one every
+        # browser last failed: its follow-ups give up, a new one tries the
+        # browsers again (see _get_serialized).
+        self._request_serial = 0
+        self._failed_serial = 0
+        self._follow_up = threading.local()
+        # Case-law searches every browser was shown no case for: Scholar's
+        # answer, not asked for again a while (url -> (monotonic, response)).
+        self._caseless_answers: dict[str, tuple[float, object]] = {}
         saved_target = state.get("persona")
         for i, p in enumerate(self._personas):
             if p.target == saved_target:
@@ -3061,6 +3074,33 @@ class GoogleScholarFetcher:
         url = self._post_search_failure
         self._post_search_failure = None
         return url
+
+    def new_request(self) -> None:
+        """The reader has asked for something new.  Browsers that all failed
+        an earlier request are tried again for this one; until then, a
+        failed request's follow-ups give up (see :meth:`_get_serialized`)."""
+        self._request_serial += 1
+
+    @contextlib.contextmanager
+    def following_up(self):
+        """Lookups made inside (on this thread) follow up a request — retry
+        it, try the case's parallel citations — and give up, rather than
+        take every browser through again, once every browser has failed."""
+        before = getattr(self._follow_up, "on", False)
+        self._follow_up.on = True
+        try:
+            yield
+        finally:
+            self._follow_up.on = before
+
+    def following_up_now(self) -> bool:
+        return bool(getattr(self._follow_up, "on", False))
+
+    def browsers_gave_up(self) -> bool:
+        """Whether every browser failed the last request that went through
+        them all, and none has answered since: a follow-up need not wait to
+        ask again."""
+        return bool(self._browser_failed)
 
     def last_fetch_absent(self) -> bool:
         """Whether the last lookup on this thread came back empty because
@@ -4085,13 +4125,37 @@ class GoogleScholarFetcher:
         no CAPTCHA to answer, the reader closes the CAPTCHA unanswered, or a
         case-law search comes back without a case on it) passes the page on
         to the next; the cooldown begins only when all of them have failed.
+        Once they all have, the request is given up: its follow-ups
+        (:meth:`following_up`) fail at once, however long after, and other
+        lookups wait out the cooldown — unless the reader has made a new
+        request since (:meth:`new_request`), which tries the browsers again.
         Direct requests serve installations without a browser route.  A
         stored-copy check (*once*) skips CAPTCHA prompts and retries.
         """
         now = time.monotonic()
-        if now < self._blocked_until and (once or self._browser_failed):
+        if not once and self._browser_failed:
+            # Every browser failed a request.  What follows from it — a
+            # retry, a parallel citation — gives up; a new request of the
+            # reader's tries them again.
+            if self.following_up_now():
+                raise ScholarError(
+                    "every browser failed this request: given up")
+            if self._request_serial != self._failed_serial:
+                print("[scholar] a new request: trying the browsers again")
+            elif now < self._blocked_until:
+                raise ScholarError(
+                    f"blocked (cooling down {int(self._blocked_until - now)}s)")
+        elif once and now < self._blocked_until:
             raise ScholarError(
                 f"blocked (cooling down {int(self._blocked_until - now)}s)")
+
+        answered = self._caseless_answers.get(url)
+        if answered is not None:
+            if now - answered[0] < _CASELESS_TTL:
+                print("[scholar] every browser was shown no case for this "
+                      "search just now: Scholar's answer")
+                return answered[1]
+            del self._caseless_answers[url]
 
         tried = False
         caseless = None
@@ -4132,8 +4196,13 @@ class GoogleScholarFetcher:
             self._mark_browser_working()
             return resp
         if caseless is not None:
-            # Every browser that answered was shown no case: Scholar's answer.
+            # Every browser that answered was shown no case: Scholar's answer,
+            # which asking again soon — a retry, the same citation followed
+            # again — would only take every browser through again to hear.
             self._mark_browser_working()
+            if len(self._caseless_answers) >= 64:
+                self._caseless_answers.clear()
+            self._caseless_answers[url] = (time.monotonic(), caseless)
             return caseless
         if not self._browser_first:
             print("[scholar] using direct requests (no browser available)")
@@ -4141,6 +4210,7 @@ class GoogleScholarFetcher:
         if once:
             raise ScholarError("the browser didn't return the page")
         self._browser_failed = True
+        self._failed_serial = self._request_serial
         self._blocked_until = max(self._blocked_until,
                                   time.monotonic() + _BLOCK_COOLDOWN)
         self._save_state()
