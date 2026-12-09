@@ -370,7 +370,8 @@ class DiscoveryTests(unittest.TestCase):
         with mock.patch.object(eng_rep_pdf.subprocess, "Popen") as popen:
             self.assertTrue(eng_rep_pdf.open_in_extension_browser(WEB, browser))
         popen.assert_called_once_with(
-            [r"C:\msedge.exe", "--profile-directory=Profile 2", WEB])
+            [r"C:\msedge.exe", "--profile-directory=Profile 2", WEB],
+            **eng_rep_pdf._BROWSER_LAUNCH)
 
     def test_started_for_an_errand_it_opens_no_window(self):
         browser = eng_rep_pdf.ExtensionBrowser("Edge", r"C:\msedge.exe",
@@ -379,7 +380,8 @@ class DiscoveryTests(unittest.TestCase):
             self.assertTrue(eng_rep_pdf._launch_extension_browser(browser))
         popen.assert_called_once_with(
             [r"C:\msedge.exe", "--profile-directory=Profile 2",
-             "--no-startup-window"])
+             "--no-startup-window"],
+            **eng_rep_pdf._BROWSER_LAUNCH)
 
     def test_the_folder_its_profiles_are_in_is_kept(self):
         self.profile("Default", {"abc": {"path": str(EXTENSION)}})
@@ -416,7 +418,8 @@ class DiscoveryTests(unittest.TestCase):
                     break
                 time.sleep(0.01)
         popen.assert_called_once_with(
-            [str(self.exe), "--profile-directory=Default", "about:blank"])
+            [str(self.exe), "--profile-directory=Default", "about:blank"],
+            **eng_rep_pdf._BROWSER_LAUNCH)
         self.assertEqual(minimized, [4242])
 
     @unittest.skipUnless(sys.platform == "win32", "Windows")
@@ -430,7 +433,8 @@ class DiscoveryTests(unittest.TestCase):
             self.assertTrue(eng_rep_pdf._launch_extension_browser(browser))
         popen.assert_called_once_with(
             [str(self.exe), "--profile-directory=Default",
-             "--no-startup-window"])
+             "--no-startup-window"],
+            **eng_rep_pdf._BROWSER_LAUNCH)
         mini.assert_not_called()
 
     def test_a_page_to_show_opens_in_sight_whether_or_not_it_runs(self):
@@ -441,8 +445,43 @@ class DiscoveryTests(unittest.TestCase):
                 mock.patch.object(eng_rep_pdf, "_minimize_new_windows") as mini:
             self.assertTrue(eng_rep_pdf._launch_extension_browser(browser, WEB))
         popen.assert_called_once_with(
-            [str(self.exe), "--profile-directory=Default", WEB])
+            [str(self.exe), "--profile-directory=Default", WEB],
+            **eng_rep_pdf._BROWSER_LAUNCH)
         mini.assert_not_called()
+
+    @unittest.skipIf(sys.platform == "win32", "macOS and Linux")
+    def test_the_browser_writes_nothing_to_the_app_s_console(self):
+        # A browser the app starts, and the Google updater it starts in
+        # turn, wrote into the app's terminal, and went with it.
+        import os
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "session"
+            browser = Path(tmp) / "browser"
+            browser.write_text(
+                f"#!{sys.executable}\n"
+                "import os, sys\n"
+                "print('browser noise'); print('updater noise', file=sys.stderr)\n"
+                f"open({str(out)!r}, 'w').write(str(os.getsid(0)))\n",
+                encoding="utf-8")
+            browser.chmod(0o755)
+            run = subprocess.run(
+                [sys.executable, "-c",
+                 "import os, sys, eng_rep_pdf\n"
+                 "b = eng_rep_pdf.ExtensionBrowser('Chrome', sys.argv[1], 'Default', 0.0)\n"
+                 "assert eng_rep_pdf._launch_extension_browser(b)\n"
+                 "print('app', os.getsid(0))\n",
+                 str(browser)],
+                capture_output=True, text=True, timeout=30,
+                cwd=str(Path(eng_rep_pdf.__file__).parent))
+            self.assertEqual(run.returncode, 0, run.stderr)
+            for _ in range(500):
+                if out.exists() and out.read_text():
+                    break
+                time.sleep(0.01)
+            self.assertNotIn("noise", run.stdout + run.stderr)
+            app_session = run.stdout.split()[-1]
+            self.assertNotEqual(out.read_text(), app_session)
 
     def test_the_extension_s_name_is_its_manifest_s(self):
         manifest = json.loads((EXTENSION / "manifest.json").read_text(

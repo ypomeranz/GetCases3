@@ -488,6 +488,13 @@ _STARTUP_WINDOW_WAIT = 15.0
 _STARTUP_WINDOW_SETTLE = 5.0
 #: How a browser's window is titled while it shows that blank page.
 _STARTUP_TITLES = ("about:blank", "Untitled")
+#: How the browser is started: apart from the app's console. A browser it
+#: starts is otherwise its child on macOS and Linux, writing into the app's
+#: terminal -- it and the Google updater it starts, whose log reads like an
+#: error -- and closed with it (the terminal closed, Ctrl+C).
+_BROWSER_LAUNCH = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
+                   "stderr": subprocess.DEVNULL,
+                   "start_new_session": sys.platform != "win32"}
 
 
 def _browser_running(browser: ExtensionBrowser) -> Optional[bool]:
@@ -595,7 +602,7 @@ def _launch_extension_browser(browser: ExtensionBrowser,
     else:
         args.append("--no-startup-window")
     try:
-        process = subprocess.Popen(args)
+        process = subprocess.Popen(args, **_BROWSER_LAUNCH)
     except Exception:
         return False
     if hidden:
