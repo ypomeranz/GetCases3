@@ -11623,6 +11623,16 @@ class CourtListenerGUI:
             command=self._show_scholar_routes_dialog,
             state="normal" if _SCHOLAR_AVAILABLE else "disabled",
         )
+        # Whether Google Scholar is searched once as the app starts, to find
+        # a browser that gets its pages (see _scholar_at_startup).
+        self._scholar_startup_var = tk.BooleanVar(
+            value=_load_config().get("scholar_startup_search") is not False)
+        settings_menu.add_checkbutton(
+            label="Warm Up Google Scholar at Startup",
+            variable=self._scholar_startup_var,
+            command=self._toggle_scholar_startup_search,
+            state="normal" if _SCHOLAR_AVAILABLE else "disabled",
+        )
         settings_menu.add_command(
             label="Spotlight Shortcut…",
             command=self._show_spotlight_shortcut_dialog,
@@ -12691,6 +12701,35 @@ class CourtListenerGUI:
                 print(f"[scholar] browser warm-up unavailable: {exc}")
 
         threading.Thread(target=run, name="scholar-warmup", daemon=True).start()
+
+    def _scholar_at_startup(self) -> None:
+        """As the app starts: search Google Scholar once, in the background,
+        to find a browser that gets its pages, so the reader's first search
+        goes straight to that browser, already started
+        (GoogleScholarFetcher.find_route).  With Settings ▸ Warm Up Google
+        Scholar at Startup turned off, only the first browser is prepared."""
+        if not _SCHOLAR_AVAILABLE:
+            return
+        if _load_config().get("scholar_startup_search") is False:
+            self._warm_scholar()
+            return
+        # The search starts the browser itself: no other warm-up meanwhile.
+        self._scholar_warmed_at = time.monotonic()
+
+        def run():
+            try:
+                self._get_scholar().find_route()
+            except Exception as exc:
+                print(f"[scholar] startup search failed: {exc}")
+
+        threading.Thread(target=run, name="scholar-startup-search",
+                         daemon=True).start()
+
+    def _toggle_scholar_startup_search(self) -> None:
+        """Settings ▸ Warm Up Google Scholar at Startup (on by default)."""
+        cfg = _load_config()
+        cfg["scholar_startup_search"] = bool(self._scholar_startup_var.get())
+        _save_config(cfg)
 
     def _warm_for_lookup(self) -> None:
         """Open connections to the case sources while the reader types.
@@ -48221,7 +48260,8 @@ def main() -> None:
     instance = app._claim_instance()
     # The browser extension's citations open here while it runs.
     bridge = app._start_browser_bridge()
-    root.after(1000, app._warm_scholar)
+    # Google Scholar searched once, to find a browser that gets its pages.
+    root.after(1000, app._scholar_at_startup)
     # Windows: the scales in the taskbar, to reach it when nothing is open.
     tray = app._start_tray_icon()
     warmers = (

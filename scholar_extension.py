@@ -58,6 +58,11 @@ _VOLATILE = frozenset(("hl", "gws_rd", "sei", "ei", "oi", "authuser",
 #: listening for the extension; None otherwise.
 bridge = None
 
+#: How long a quiet fetch (fetch_quietly) waits for its page: a little past
+#: the extension's own limit for a quiet errand (QUIET_ERRAND_WAIT, 30 s),
+#: which closes its tab and says so.
+QUIET_TIMEOUT = 35.0
+
 #: Called (from a server thread) as a page the reader answered for is handed
 #: over: the app brings its next window to the front, the reader being in
 #: the browser.
@@ -77,11 +82,13 @@ class Identity(NamedTuple):
 class _Wait:
     """A fetch waiting for the extension to hand a page over."""
 
-    def __init__(self, url: str) -> None:
+    def __init__(self, url: str, quiet: bool = False) -> None:
         self.url = url
         self.done = threading.Event()   # handed over, or its window closed
         self.html = ""
         self.final_url = ""
+        #: Never shown to the reader (fetch_quietly).
+        self.quiet = quiet
 
 
 _lock = threading.Lock()
@@ -183,7 +190,8 @@ def deliver_page(data: dict) -> dict:
         return {"ok": False, "check": True}
     wait.html, wait.final_url = html, url
     wait.done.set()
-    _tell(on_answered)
+    if not wait.quiet:
+        _tell(on_answered)          # (the reader was never in the browser)
     return {"ok": True, "close": True}
 
 
@@ -197,6 +205,67 @@ def _browser() -> "eng_rep_pdf.ExtensionBrowser":
     except Exception:
         listening = set()
     return next((b for b in browsers if b.name in listening), browsers[0])
+
+
+def listening(quiet: bool = False) -> bool:
+    """Whether the extension in Chrome or Edge is waiting for a page now --
+    with *quiet*, an extension that can be sent one quietly (1.5.4 on)."""
+    try:
+        return bool(bridge.listening(quiet=True) if quiet
+                    else bridge.listening())
+    except Exception:
+        return False
+
+
+def fetch_quietly(url: str, timeout: float = QUIET_TIMEOUT
+                  ) -> "Optional[tuple[str, str]]":
+    """Open *url* in Chrome or Edge out of sight, as :func:`fetch` does,
+    but put nothing to the reader: a page that needs them -- Google's
+    CAPTCHA or consent -- is closed by the extension instead.  For learning
+    whether the browser gets Scholar's pages by itself.  Only through an
+    extension listening now that takes quiet errands
+    (``listening(quiet=True)``).  Returns ``(html, final_url)``, or None;
+    unlike :func:`fetch`, a page not had does not keep the browser from the
+    reader's own fetches."""
+    if not available():
+        return None
+    try:
+        names = set(bridge.listening(quiet=True))
+    except Exception:
+        names = set()
+    browser = next((b for b in eng_rep_pdf.extension_browsers()
+                    if b.name in names), None)
+    if browser is None:
+        return None
+    key = page_key(url)
+    with _lock:
+        if key in _waiting:
+            return None         # the reader's own fetch of it is under way
+        wait = _waiting[key] = _Wait(url, quiet=True)
+    outcome = []
+
+    def on_event(state: str) -> None:
+        if state in ("declined", "closed", "cancelled"):
+            outcome.append(state)
+            wait.done.set()
+
+    try:
+        if not eng_rep_pdf.open_in_extension_browser(
+                url, browser, bridge, on_event, quiet=True):
+            return None
+        print(f"[scholar] asking {browser.name} for the page, out of sight "
+              "and with no CAPTCHA shown")
+        if wait.done.wait(timeout) and wait.html:
+            return wait.html, wait.final_url
+    finally:
+        with _lock:
+            _waiting.pop(key, None)
+    why = {"declined": "Google wanted a CAPTCHA answered",
+           "cancelled": "the extension did not take the page",
+           "closed": "the page did not load in time"}
+    print(f"[scholar] {browser.name} did not return the page: "
+          f"{why.get(outcome[0] if outcome else '', 'no answer in time')}")
+    return None
 
 
 def warm() -> bool:

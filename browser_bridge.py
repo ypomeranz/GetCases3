@@ -117,14 +117,22 @@ class Errand:
     that took it had hung up before it could be sent it.  *on_event*, if
     given, is called with each new state, on whichever thread moved it
     there.
+
+    A *quiet* errand is never shown: where it would come to the front, the
+    extension closes it instead and reports ``"declined"``.  Only an
+    extension that says it takes quiet errands is given one (see
+    :meth:`BrowserBridge.listening`).
     """
 
-    FINAL = frozenset(("done", "closed", "cancelled"))
+    FINAL = frozenset(("done", "closed", "cancelled", "declined"))
 
     def __init__(self, url: str, browser: str = "",
-                 on_event: Optional[Callable[[str], None]] = None) -> None:
+                 on_event: Optional[Callable[[str], None]] = None, *,
+                 quiet: bool = False) -> None:
         self.id = secrets.token_hex(8)
         self.url = url
+        #: Never to be brought to the reader (see above).
+        self.quiet = bool(quiet)
         #: The browser it is for ("Chrome", "Edge"), or "" for any.
         self.browser = browser
         #: The browser whose extension took it.
@@ -380,6 +388,9 @@ class BrowserBridge:
         self._errand_cond = threading.Condition()
         self._polling: "dict[str, int]" = {}
         self._polled: "dict[str, float]" = {}
+        # By browser: whether its extension, the last time it asked, said it
+        # takes quiet errands.
+        self._quiet_ok: "dict[str, bool]" = {}
 
     @property
     def bound(self) -> bool:
@@ -389,12 +400,14 @@ class BrowserBridge:
     # -- errands -------------------------------------------------------
 
     def errand(self, url: str, browser: str = "",
-               on_event: Optional[Callable[[str], None]] = None) -> Errand:
+               on_event: Optional[Callable[[str], None]] = None, *,
+               quiet: bool = False) -> Errand:
         """Ask the extension in *browser* ("Chrome", "Edge"; "" for any) to
         open *url* out of the reader's sight; the extension takes it the
-        next time it asks (at once, if it is listening).  See
-        :class:`Errand`."""
-        errand = Errand(url, browser, on_event)
+        next time it asks (at once, if it is listening).  A *quiet* one is
+        never shown to the reader, and only an extension that takes quiet
+        errands is given it.  See :class:`Errand`."""
+        errand = Errand(url, browser, on_event, quiet=quiet)
         with self._errand_cond:
             self._errands[errand.id] = errand
             finished = [k for k, e in self._errands.items()
@@ -411,21 +424,24 @@ class BrowserBridge:
             return errand._move("cancelled", unless=(
                 "taken", "opened", "shown"))
 
-    def listening(self) -> "list[str]":
+    def listening(self, quiet: bool = False) -> "list[str]":
         """The browsers ("Chrome", "Edge") whose extension is waiting for an
-        errand now, so would take one at once."""
+        errand now, so would take one at once -- with *quiet*, only those
+        whose extension takes quiet errands."""
         now = time.monotonic()
         with self._errand_cond:
             return sorted(name for name in set(self._polling) | set(self._polled)
-                          if self._polling.get(name)
-                          or now - self._polled.get(name, -1e9)
-                          < _LISTENING_GRACE)
+                          if (self._polling.get(name)
+                              or now - self._polled.get(name, -1e9)
+                              < _LISTENING_GRACE)
+                          and (not quiet or self._quiet_ok.get(name)))
 
     def _take_errand(self, browser: str, timeout: float,
-                     alive: Optional[Callable[[], bool]] = None
-                     ) -> Optional[Errand]:
+                     alive: Optional[Callable[[], bool]] = None,
+                     quiet: bool = False) -> Optional[Errand]:
         """The next errand for *browser*'s extension, waiting up to *timeout*
-        seconds for one; None if none came (or the bridge is closing).
+        seconds for one; None if none came (or the bridge is closing).  A
+        quiet errand only if the extension takes them (*quiet*).
 
         *alive*, if given, says whether the extension asking is still
         waiting for the answer.  Once it is not, nothing is taken for it
@@ -434,13 +450,15 @@ class BrowserBridge:
         deadline = time.monotonic() + timeout
         with self._errand_cond:
             self._polling[browser] = self._polling.get(browser, 0) + 1
+            self._quiet_ok[browser] = bool(quiet)
             try:
                 while not self._closed.is_set():
                     if alive is not None and not alive():
                         return None
                     for errand in self._errands.values():
                         if (errand.state == "queued"
-                                and errand.browser in ("", browser)):
+                                and errand.browser in ("", browser)
+                                and (quiet or not errand.quiet)):
                             errand.taken_by = browser
                             errand._move("taken")
                             return errand
@@ -610,15 +628,20 @@ class BrowserBridge:
             def _next_errand(self, query: str) -> None:
                 """The extension waiting for an errand: answered with the
                 next one for its browser, or after ERRAND_POLL seconds with
-                none."""
+                none.  ``quiet=1``: it takes quiet errands (1.5.4 on)."""
                 asked = urllib.parse.parse_qs(query)
                 browser = (asked.get("browser") or [""])[0].strip()[:40]
+                quiet = (asked.get("quiet") or [""])[0] == "1"
                 errand = bridge._take_errand(
                     browser, ERRAND_POLL,
-                    alive=lambda: not self._hung_up())
+                    alive=lambda: not self._hung_up(), quiet=quiet)
+                sent = None
+                if errand is not None:
+                    sent = {"id": errand.id, "url": errand.url}
+                    if errand.quiet:
+                        sent["quiet"] = True
                 try:
-                    self._reply(200, {"errand": None if errand is None else {
-                        "id": errand.id, "url": errand.url}})
+                    self._reply(200, {"errand": sent})
                 except OSError:
                     # Gone between the last look and the answer.
                     self.close_connection = True
@@ -641,10 +664,12 @@ class BrowserBridge:
             def _errand_report(self, data: dict) -> None:
                 """The extension saying how an errand went: ``opened``,
                 ``show`` (it is about to bring the window to the front, which
-                the app lets it), ``done`` or ``closed``."""
+                the app lets it), ``done`` or ``closed`` -- or, for a quiet
+                errand, ``declined`` (it would have had to be shown)."""
                 event = data.get("event")
                 states = {"opened": "opened", "show": "shown",
-                          "done": "done", "closed": "closed"}
+                          "done": "done", "closed": "closed",
+                          "declined": "declined"}
                 if event not in states:
                     self._reply(400, {"error": "not an errand's event"})
                     return
