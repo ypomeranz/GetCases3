@@ -31328,6 +31328,12 @@ class _ScholarTextWindow:
         self._fn_tip: Optional[tk.Toplevel] = None
         self._is_scotus = False  # set by _compute_bluebook_parts
         self._bb = self._compute_bluebook_parts()
+        # The copy of the opinion the citation was read from: another put on
+        # screen in its place is read again (see _cite_to_text_on_screen).
+        self._bb_blocks = self._blocks
+        # Each other copy's reading of the reporter its pages follow, kept
+        # with the copy it was read from (see _native_cite_for).
+        self._copy_cites: list = []
         self._citation_override_keys = citation_identity_keys(
             self._item,
             self._bb.get("cite", ""),
@@ -33925,6 +33931,9 @@ class _ScholarTextWindow:
                 prev_kind = part.kind
         txt.config(state="disabled")
         self._mode = "scholar"
+        # Scholar's pages may follow another reporter than the copy shown
+        # before them did: cite the one these follow.
+        self._cite_to_text_on_screen()
         self._sync_details_checkbox()  # back to the text view's own setting
         self._source_var.set(self._scholar_url)
         # From the Scholar view, offer the official PDF (the CourtListener text
@@ -34885,6 +34894,7 @@ class _ScholarTextWindow:
                 prev_kind = part.kind
         txt.config(state="disabled")
         self._mode = "courtlistener"
+        self._cite_to_text_on_screen()   # these pages' reporter, as above
         self._sync_details_checkbox()  # back to the text view's own setting
         source = self._primary_source_url or (
             "CourtListener (REST API)"
@@ -34964,14 +34974,26 @@ class _ScholarTextWindow:
     # Bluebook citation
     # ------------------------------------------------------------------
 
-    def _compute_bluebook_parts(self) -> dict[str, str]:
+    def _compute_bluebook_parts(
+        self, blocks: Optional[list] = None,
+    ) -> dict[str, str]:
+        """The citation's parts, as the copy of the opinion this window
+        opened on gives them — or, given ``blocks``, as that copy does: a
+        copy from another source, put on screen since (see
+        _cite_to_text_on_screen), read for the reporter its pages follow.
+        Only the window's own copy settles what the window keeps of it (its
+        parallel cites, whether it is a Supreme Court case); another copy's
+        parallel cites come back as ``_header_cites``."""
+        own = blocks is None
+        if own:
+            blocks = self._blocks
         item = self._item
         item_name = re.sub(
             r"<[^>]+>", "", item.get("caseName") or item.get("case_name") or ""
         ).strip()
         # The opened opinion owns its caption.  Search-result/API metadata is
         # only a fallback when no caption can be read from the opinion itself.
-        name = _scholar_caption_name(self._blocks) or item_name
+        name = _scholar_caption_name(blocks) or item_name
 
         # Scholar's header lists each parallel cite on its own line.  When
         # the page has star pagination, pick the reporter the stars follow
@@ -34979,12 +35001,12 @@ class _ScholarTextWindow:
         # stars, prefer a recognized national/regional reporter, the
         # Bluebook default for state cases.
         header = "  ".join(
-            b.text() for b in self._blocks[:16] if b.kind in ("center", "heading")
+            b.text() for b in blocks[:16] if b.kind in ("center", "heading")
         )
         cands: list[tuple[str, int]] = []
         header_cites: list[str] = []
         header_cite_seen: set[str] = set()
-        for b in self._blocks[:16]:
+        for b in blocks[:16]:
             if b.kind not in ("center", "heading"):
                 continue
             t = re.sub(r"\s+", " ", b.text()).strip()
@@ -35004,7 +35026,8 @@ class _ScholarTextWindow:
         # often lists two or three (U.S., S. Ct., L. Ed.).  Kept so the PDF
         # resolver can try them all before giving up (not just the one chosen
         # for the Bluebook citation below).
-        self._header_cites = header_cites
+        if own:
+            self._header_cites = header_cites
         # The star pagination may follow a reporter that isn't printed in the
         # opinion's own header — CourtListener's combined opinions carry no
         # parallel-cite header at all.  Fold in the cluster's parallel citations
@@ -35028,7 +35051,7 @@ class _ScholarTextWindow:
                 pass
         cite = ""
         first_star: Optional[int] = None
-        for b in self._blocks:
+        for b in blocks:
             for s in b.spans:
                 if s.pagenum:
                     mm = re.search(r"\d+", s.text)
@@ -35087,15 +35110,15 @@ class _ScholarTextWindow:
         # ("No. 20-794 (R46-44/OT 2020)"), or a star page's ("*2066
         # Syllabus" in Cedar Point).
         from opinion_db import decision_year_from_blocks
-        header_year = decision_year_from_blocks(self._blocks)
-        stated_year = decision_year_from_blocks(self._blocks, guess=False)
+        header_year = decision_year_from_blocks(blocks)
+        stated_year = decision_year_from_blocks(blocks, guess=False)
         if not year and header_year:
             year = header_year
 
-        if not name and self._blocks:
-            first = self._blocks[0].text().strip()
+        if not name and blocks:
+            first = blocks[0].text().strip()
             name = re.split(r",\s*\d{1,4}\s", first)[0].strip().rstrip(",")[:120]
-        opinion_body = _scholar_body_text(self._blocks)
+        opinion_body = _scholar_body_text(blocks)
         name = refine_caption_case(normal_case_caption(name), opinion_body)
         name = simplify_historical_entity_caption(name, opinion_body)
         unresolved_caption_case = caption_case_reference_tokens(
@@ -35103,11 +35126,12 @@ class _ScholarTextWindow:
 
         court_id = str(item.get("court_id") or "").strip().lower()
         if not court_id:
-            court_id = _scholar_court_id(self._blocks)
+            court_id = _scholar_court_id(blocks)
         is_scotus = "scotus" in court_id or bool(
             re.match(r"\d+\s+(U\.S\.|S\.\s?Ct\.|L\.\s?Ed\.)", cite)
         )
-        self._is_scotus = is_scotus
+        if own:
+            self._is_scotus = is_scotus
         # A search result can carry a rehearing's date, or an amendment's,
         # as the decision's — CourtListener occasionally supplies the
         # rehearing-denial date as ``date_filed``.  The year the opinion's own
@@ -35125,7 +35149,7 @@ class _ScholarTextWindow:
             # William Marbury … moved" — Marbury was decided in 1803), so a
             # prose scan would print the wrong year, which is worse than
             # printing none.
-            for b in self._blocks[:16]:
+            for b in blocks[:16]:
                 if b.kind not in ("center", "heading"):
                     continue
                 tm = re.search(
@@ -35144,7 +35168,7 @@ class _ScholarTextWindow:
                 # header — ``_scholar_court_id`` leaves those unmapped, but
                 # an F. Supp. / B.R. date parenthetical requires the court
                 # (rule 10.4(a)): "627 F. Supp. 3d 520 (M.D.N.C. 2022)".
-                court_abbr = _scholar_trial_court(self._blocks)
+                court_abbr = _scholar_trial_court(blocks)
         # Rule 10.2.1(f) needs the deciding court to finish a "People of the
         # State of …" party: its own state's courts cite it as "People v.
         # Zackowitz", everyone else's as "New York v. Zackowitz".
@@ -35197,7 +35221,7 @@ class _ScholarTextWindow:
             year = settled_year(*all_cites)
         elif (year and year == header_year
               and decision_year.term_year_uncertain(
-                  self._blocks, year, is_scotus=is_scotus)):
+                  blocks, year, is_scotus=is_scotus)):
             term_year = year
             found = decision_year.remembered_decision_year(year, *all_cites)
             if found:
@@ -35249,8 +35273,8 @@ class _ScholarTextWindow:
         # resolver, the pin cites, the star pagination) parses as a volume.
         docket_cite = docket_paren = ""
         if not cite:
-            docket_cite = _docket_cite(item, self._blocks)
-            decided = _decision_date_paren(item, self._blocks)
+            docket_cite = _docket_cite(item, blocks)
+            decided = _decision_date_paren(item, blocks)
             if docket_cite and decided:
                 court_name = "U.S." if is_scotus else court_abbr
                 docket_paren = " ".join(p for p in (court_name, decided) if p)
@@ -35264,7 +35288,7 @@ class _ScholarTextWindow:
         fm = re.match(r"\s*(\d+)\s+F(?:ed)?\.\s?Cas\.\s", display_cite or cite)
         if fm:
             fedcas_no = fed_cas.case_number_in(
-                " ".join(b.text() for b in (self._blocks or [])[:12]),
+                " ".join(b.text() for b in (blocks or [])[:12]),
                 fm.group(1))
         return {
             "name": name, "cite": cite, "display_cite": display_cite,
@@ -35284,6 +35308,8 @@ class _ScholarTextWindow:
             "_caption_case_unresolved": unresolved_caption_case,
             # The forms of an ejectment party still to be asked about.
             "_ejectment": ejectment,
+            # Every parallel cite the copy read prints above its caption.
+            "_header_cites": header_cites,
         }
 
     def _judges_named(self) -> set:
@@ -36101,26 +36127,177 @@ class _ScholarTextWindow:
         self, court: str, year: str, name: str = "", court_id: str = ""
     ) -> None:
         old_history_key = self._history_key()
+        if court_id:
+            court_id = court_id.strip().lower()
+            # Abbreviated for the reporter cited now, which is not the one
+            # asked about if the text on screen changed source meanwhile
+            # (see _cite_to_text_on_screen): "(N.C. 1935)" after 177 S.E.
+            # 796, where 207 N.C. 545 needed none.
+            court = _court_for_paren(self._bb.get("cite", ""), court_id, court)
+            self._bb["court_id"] = court_id
         self._bb["court"] = court
         self._bb["year"] = year
-        if court_id:
-            self._bb["court_id"] = court_id.strip().lower()
         # A user edit always wins, including over a metadata request that began
         # before the edit dialog was saved.
         if name and not getattr(self, "_base_citation_override", ""):
             self._bb["name"] = name
+        self._retitle_for_citation(old_history_key)
+
+    def _retitle_for_citation(self, old_history_key: str) -> None:
+        """Name the window by the citation as it now stands, and tell the
+        windows named after this case's scan that it has changed."""
         try:
             title = self._title_citation()
             if title and self._win.winfo_exists():
                 self._win.title(title)
                 # Keep the History dropdown's label in step with the
-                # enriched citation (court/year), without re-promoting it.
+                # citation (court/year, reporter), without re-promoting it.
                 app = self._app
                 if app is not None and hasattr(app, "retitle_case_view"):
                     app.retitle_case_view(old_history_key, title)
         except tk.TclError:
             pass
         self._citation_changed()
+
+    def _cited_copy(self) -> Optional[list]:
+        """The copy of the opinion the citation was last read from: the
+        one the window opened on, until another took its place."""
+        return getattr(self, "_bb_blocks", getattr(self, "_blocks", None))
+
+    def _blocks_for(self, mode: str) -> Optional[list]:
+        """The blocks *mode*'s copy of the opinion is rendered from: Google
+        Scholar's, or the other source's (CourtListener's, static.case.law's)
+        — None for a copy held only as plain text."""
+        if mode == "scholar":
+            return getattr(self, "_blocks", None)
+        if mode == "courtlistener":
+            return getattr(self, "_cl_blocks", None)
+        return None
+
+    def _copy_reading(self, blocks: list) -> Optional[dict]:
+        """The citation's parts as *blocks* — a copy of the opinion other
+        than the one the citation was read from — give them, where the copy
+        has star pages and they follow one of the case's reporters.  None
+        otherwise: a copy without pages of its own says nothing about which
+        reporter to cite.  Read once for each copy — and a copy the citation
+        was read from before another took its place keeps that citation
+        (see _cite_to_text_on_screen), pages or none."""
+        known = getattr(self, "_copy_cites", None)
+        if known is None:
+            known = self._copy_cites = []
+        for held, reading in known:
+            if held is blocks:
+                return reading
+        first_star: Optional[int] = None
+        for b in blocks:
+            for s in getattr(b, "spans", None) or ():
+                if s.pagenum:
+                    m = re.search(r"\d+", s.text)
+                    if m:
+                        first_star = int(m.group(0))
+                        break
+            if first_star is not None:
+                break
+        if first_star is None:
+            return None
+        reading = self._compute_bluebook_parts(blocks)
+        # Without a cite the stars fall just past, the reading fell back on
+        # the header's or the case's first cite — a guess, not the pages.
+        m = _CITE_PARSE_RE.match(reading.get("cite") or "")
+        if not (m and 0 <= first_star - int(m.group(3)) <= 400):
+            reading = None
+        known.append((blocks, reading))
+        return reading
+
+    def _native_cite_for(self, mode: str) -> str:
+        """The reporter cite whose pages *mode*'s copy of the opinion gives,
+        which its alignment with a scan is built against (see
+        opinion_location): two copies of one case can follow two reporters —
+        Google Scholar's the Atlantic Reporter, CourtListener's the New
+        Jersey Reports.  The citation's own for the copy it was read from,
+        and for one whose pages say no other."""
+        cite = (getattr(self, "_bb", None) or {}).get("cite", "")
+        blocks = self._blocks_for(mode)
+        if not blocks or blocks is self._cited_copy():
+            return cite
+        reading = self._copy_reading(blocks)
+        return reading["cite"] if reading else cite
+
+    def _cite_to_text_on_screen(self) -> None:
+        """Cite the case to the reporter whose pages the text on screen gives.
+
+        The citation is read off the copy of the opinion the window opened
+        on.  Another source's copy can take its place — Google Scholar's,
+        come after CourtListener's or static.case.law's went up (the reload
+        button, the Scholar switch), or the other way back — and its star
+        pages may follow another reporter: Scholar's the Atlantic Reporter's
+        where CourtListener's followed the New Jersey Reports.  A pin read
+        off those pages belongs to that reporter, so the window's title and
+        the citation copied with a passage go over to it, with what goes with
+        a reporter: the court the date parenthetical names (rule 10.4),
+        paragraph pins, a Federal Cases number.  What was worked out about
+        the case itself stays — its name, its year, the court looked up since
+        (see _enrich_citation) — and so does a citation the reader edited,
+        which is their word on how the case is cited.  A copy without star
+        pages leaves the citation as it is."""
+        blocks = self._blocks_for(self._mode)
+        if not blocks or blocks is self._cited_copy():
+            return
+        reading = self._copy_reading(blocks)
+        if reading is None:
+            return
+        # The copy going off screen keeps the citation it was read for: shown
+        # again, it is cited as it was — even one that had no pages to say.
+        outgoing = self._cited_copy()
+        known = self._copy_cites
+        if outgoing and not any(held is outgoing for held, _r in known):
+            known.append((outgoing, dict(
+                self._bb, _header_cites=list(self._header_cites))))
+        self._bb_blocks = blocks
+        # Every parallel cite either copy prints, for the title's parallels,
+        # the PDF lookups, and the keys an edited citation is saved under.
+        known = list(self._header_cites)
+        seen = {re.sub(r"\s+", "", c).lower() for c in known}
+        for c in reading.get("_header_cites") or ():
+            key = re.sub(r"\s+", "", c).lower()
+            if key not in seen:
+                seen.add(key)
+                known.append(c)
+        self._header_cites = known
+        bb = self._bb
+        if (reading.get("cite", ""), reading.get("display_cite", "")) == (
+                bb.get("cite", ""), bb.get("display_cite", "")):
+            return
+        old_history_key = self._history_key()
+        # Changed in place: a lookup still running for the citation (see
+        # _enrich_citation) lands on it all the same.
+        for key in ("cite", "display_cite", "omit_parenthetical", "pin_kind",
+                    "fedcas_no", "docket_cite", "docket_paren"):
+            bb[key] = reading.get(key, "")
+        court_id = str(reading.get("court_id") or bb.get("court_id") or "")
+        if court_id:
+            bb["court"] = _court_for_paren(
+                bb["display_cite"] or bb["cite"], court_id,
+                str(self._item.get("court") or court_id).strip())
+            bb["court_id"] = court_id
+        elif reading.get("court"):
+            bb["court"] = reading["court"]
+        if not bb.get("year") and reading.get("year"):
+            bb["year"] = reading["year"]
+            bb["_term_year"] = reading.get("_term_year", "")
+        keys = list(getattr(self, "_citation_override_keys", ()) or ())
+        for key in citation_identity_keys(
+                self._item, bb["cite"], self._header_cites,
+                getattr(self, "_scholar_url", "")):
+            if key not in keys:
+                keys.append(key)
+        self._citation_override_keys = keys
+        if not getattr(self, "_base_citation_override", ""):
+            self._base_citation_override = find_override(
+                _load_config().get("citation_overrides", {}), keys)
+        print(f"[bb] cited to {bb['cite']}, whose pages the text on screen "
+              f"gives")
+        self._retitle_for_citation(old_history_key)
 
     def _citation_changed(self) -> None:
         """Say the citation has changed to the windows that name themselves
@@ -36313,9 +36490,7 @@ class _ScholarTextWindow:
             if self._current_part is not None and self._part_start_pages:
                 start_page = self._part_start_pages[self._current_part]
             if start_page is None:
-                m = _CITE_PARSE_RE.match(self._bb["cite"])
-                if m:
-                    start_page = int(m.group(3))
+                start_page = self._first_page_cited()
         if start_page is None:
             return None
         end_page = start_page
@@ -36334,6 +36509,24 @@ class _ScholarTextWindow:
         if len(sa) == len(sb) and len(sa) > 2 and sa[:-2] == sb[:-2]:
             sb = sb[-2:]  # Bluebook: drop repetitious digits, keep last two
         return f"{sa}-{sb}"
+
+    def _first_page_cited(self) -> Optional[int]:
+        """The first page of the report the citation names — the page a pin
+        falls back on where no star page comes before the passage.
+
+        The citation's own form, which can name another report than the one
+        its pages are counted in: a copy without star pages is cited to the
+        official reports its header prints, though read against the regional
+        one (see _compute_bluebook_parts) — and a pin to 519 A.2d 820's first
+        page after "105 N.J. 95" cites a page of another book.  A citation of
+        several reports at once (Wisconsin's public-domain form) leaves that
+        to the one its pages are counted in."""
+        bb = self._bb
+        for cite in (bb.get("display_cite") or "", bb.get("cite") or ""):
+            m = _CITE_PARSE_RE.match(cite) if "," not in cite else None
+            if m:
+                return int(m.group(3))
+        return None
 
     @staticmethod
     def _format_note_numbers(nums: list[str]) -> str:
@@ -36374,12 +36567,12 @@ class _ScholarTextWindow:
             )
 
         fallback_page: Optional[int] = None
-        fallback_cite = (
-            self._mapped_copy_cite if mapped_us else self._bb["cite"]
-        )
-        m = _CITE_PARSE_RE.match(fallback_cite)
-        if m:
-            fallback_page = int(m.group(3))
+        if mapped_us:
+            m = _CITE_PARSE_RE.match(self._mapped_copy_cite)
+            if m:
+                fallback_page = int(m.group(3))
+        else:
+            fallback_page = self._first_page_cited()
 
         # Group selected notes by the page they're cited on (document order)
         page_groups: dict[Optional[int], list[str]] = {}
@@ -40404,9 +40597,10 @@ class _ScholarTextWindow:
         return _case_law_reporter_cite(url)
 
     def _location_sources(self) -> dict[str, object]:
-        """Immutable source snapshots safe to align on a worker thread."""
-        native_cite = self._bb.get("cite", "")
+        """Immutable source snapshots safe to align on a worker thread, each
+        against the reporter its own pages follow."""
         sources: dict[str, object] = {}
+        native_cite = self._native_cite_for("scholar")
         if not self._cl_primary:
             if self._parts:
                 sources["scholar"] = opinion_location.build_text_source(
@@ -40416,6 +40610,7 @@ class _ScholarTextWindow:
                 sources["scholar"] = opinion_location.build_plain_text_source(
                     self._scholar_text, native_cite=native_cite
                 )
+        native_cite = self._native_cite_for("courtlistener")
         if self._cl_parts:
             sources["courtlistener"] = opinion_location.build_text_source(
                 self._cl_parts, native_cite=native_cite
@@ -40442,7 +40637,9 @@ class _ScholarTextWindow:
                     source,
                     pages,
                     pdf_cite=pdf_cite,
-                    native_cite=self._bb.get("cite", ""),
+                    # The reporter this copy's own pages follow, read when
+                    # the source was built (see _location_sources).
+                    native_cite=getattr(source, "native_cite", ""),
                     us_cite=us_cite,
                     between_pages=_yield_to_ui,
                 )
@@ -40636,13 +40833,14 @@ class _ScholarTextWindow:
         if not sid or not self._parts:
             return
         # The native star pagination already being U.S. Reports means the
-        # opinion carries the pages itself; nothing to restore.
-        native = opinion_location.parse_reporter_cite(self._bb.get("cite", ""))
+        # opinion carries the pages itself; nothing to restore.  The pages
+        # saved are Google Scholar's copy's, so its own reporter is the one.
+        native_cite = self._native_cite_for("scholar")
+        native = opinion_location.parse_reporter_cite(native_cite)
         if native is not None and native.reporter_key == "us":
             return
         self._stored_pagination_started = True
         parts = self._parts
-        native_cite = self._bb.get("cite", "")
         app = self._app
 
         def run() -> None:
