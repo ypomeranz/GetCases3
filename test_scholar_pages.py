@@ -9,6 +9,7 @@ from scholar_pages import (
     is_search_url,
     lists_no_cases,
     response_needs_browser,
+    searched_case_law,
 )
 
 
@@ -87,6 +88,57 @@ class NoCaseLawTests(unittest.TestCase):
         html = ('<div id="gs_res_ccl">Your search - x - did not match any '
                 'articles.</div>')
         self.assertFalse(lists_no_cases(URL, html))
+
+    # Trimmed from Scholar's page for "132 F.3d 950" (2026-12-08): a search of
+    # case law, so marked in its menus, whose one row is a copy elsewhere of
+    # an opinion quoting the citation — no case Scholar holds.
+    SIDEBAR = ('<div id="gs_bdy_sb"><div id="gs_bdy_sb_in">'
+               '<ul class="gs_bdy_sb_sec">'
+               '<li class="gs_ind gs_bdy_sb_sel"><a href="/scholar?as_sdt=6,33'
+               '&amp;q=%22132+F.3d+950%22&amp;hl=en">Case law</a></li>'
+               '<li class="gs_ind"><a href="/scholar?as_sdt=3,33&amp;q=x'
+               '&amp;hl=en">Federal courts</a></li></ul></div></div>')
+    TYPE_MENU = ('<div id="gs_res_ab_tmn-d"><a href="/scholar?as_sdt=6,33'
+                 '&amp;q=x&amp;hl=en" class="gs_md_li gs_res_ab_sel" '
+                 'aria-checked="true">Case law</a><a href="/scholar?'
+                 'as_sdt=3,33&amp;q=x" class="gs_md_li">Federal courts</a>'
+                 '</div>')
+    DRAWER = ('<div class="gs_hdr_drw_sec"><a href="/scholar?as_sdt=0,33'
+              '&amp;q=x&amp;hl=en" class="gs_in_ib gs_md_li">Articles</a>'
+              '<a href="/scholar?as_sdt=6,33&amp;q=x&amp;hl=en" '
+              'class="gs_in_ib gs_md_li gs_sel">Case law</a></div>')
+    MORRISON = ('<div id="gs_res_ccl"><div class="gs_r gs_or gs_scl">'
+                '<h3 class="gs_rt"><a href="https://www.law.cornell.edu/'
+                'supct/html/99-5.ZO.html">United States v. Morrison</a></h3>'
+                '<div class="gs_a">Supreme Court, 2000 - law.cornell.edu'
+                '</div></div></div>')
+
+    def test_a_page_scholar_marks_as_case_law_is_its_answer(self):
+        for menu in (self.SIDEBAR, self.TYPE_MENU, self.DRAWER):
+            with self.subTest(menu=menu[:40]):
+                html = menu + self.MORRISON
+                self.assertTrue(searched_case_law(html))
+                self.assertFalse(lists_no_cases(URL, html))
+                self.assertFalse(response_needs_browser(URL, URL, html))
+
+    def test_a_page_marked_as_articles_still_lists_no_case(self):
+        articles = ('<div class="gs_hdr_drw_sec"><a href="/scholar?'
+                    'as_sdt=0,5&amp;q=x" class="gs_md_li gs_sel">Artikel</a>'
+                    '</div><div id="gs_bdy_sb"><ul class="gs_bdy_sb_sec">'
+                    '<li class="gs_bdy_sb_sel"><a href="/scholar?as_sdt=0,5'
+                    '&amp;q=x">Beliebige Zeit</a></li></ul></div>')
+        self.assertFalse(searched_case_law(articles + self.BOOKS))
+        self.assertTrue(lists_no_cases(URL, articles + self.BOOKS))
+
+    def test_only_the_kind_of_search_chosen_counts(self):
+        # An unchosen case-law link, or a link elsewhere, says nothing.
+        html = (self.SIDEBAR.replace(" gs_bdy_sb_sel", "")
+                + '<a class="gs_sel" href="/scholar?as_sdt=6,33&amp;q=x">'
+                'Case law</a>'
+                + '<div class="gs_hdr_drw_sec"><a class="gs_sel" '
+                'href="/scholar_settings?as_sdt=6,33">Settings</a></div>')
+        self.assertFalse(searched_case_law(html))
+        self.assertTrue(lists_no_cases(URL, html + self.MORRISON))
 
     def test_only_a_case_law_search_is_judged(self):
         for url in ("https://scholar.google.com/scholar?q=x&as_sdt=0,5",

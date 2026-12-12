@@ -573,6 +573,12 @@ async function sendClearance(details, headers) {
 // hasn't passed after a few seconds — the window comes to the front. GetCases is
 // told how it went (POST /errand): opened, shown, done, or closed by the
 // reader.
+//
+// A quiet errand (GetCases's search as it starts, to learn whether this
+// browser gets Scholar's pages without a CAPTCHA) never comes to the front:
+// where it would, its tab closes and GetCases is told it was declined.  This
+// worker says it takes quiet errands when it asks for one (quiet=1), so
+// GetCases sends none to a version that would show them.
 
 /** How long a page opened for GetCases may sit loaded before the reader is
  *  shown it: CloudFlare's check passes by itself in a few seconds, and the
@@ -580,10 +586,12 @@ async function sendClearance(details, headers) {
 const ERRAND_GRACE = 10000;
 /** How long one may take to load at all before the reader is shown it. */
 const ERRAND_LOAD = 45000;
+/** How long a quiet errand may take, all told, before its tab closes. */
+const QUIET_ERRAND_WAIT = 30000;
 /** Enough space for a CAPTCHA's pictures if the reader has to answer one. */
 const ERRAND_POPUP_SHOWN = { width: 1000, height: 820 };
 
-/** The errands under way, by their tab: { id, tabId, popup, shown }.  Kept
+/** The errands under way, by their tab: { id, tabId, popup, shown, quiet }.  Kept
  *  in the session's storage too, should the worker stop in between. */
 const errands = new Map();
 let errandsLoaded = null;
@@ -632,7 +640,7 @@ async function listenForErrands() {
       let reply;
       try {
         // GetCases holds the request for up to 20 seconds.
-        reply = await appFetch(`/errand?browser=${browser}`, { timeout: 25000 });
+        reply = await appFetch(`/errand?browser=${browser}&quiet=1`, { timeout: 25000 });
       } catch (e) {
         break;              // GetCases has gone (or knows no errands)
       }
@@ -648,7 +656,7 @@ async function listenForErrands() {
 }
 
 /** Open an errand's page out of sight. */
-async function runErrand({ id, url }) {
+async function runErrand({ id, url, quiet }) {
   if (!/^https?:/i.test(url || "")) {
     await reportErrand(id, "closed");
     return;
@@ -672,11 +680,12 @@ async function runErrand({ id, url }) {
     await reportErrand(id, "closed");
     return;
   }
-  const errand = { id, url, tabId: tab.id, popup: !reader, shown: false,
-    expires: Date.now() + 300000 };
+  quiet = quiet === true;
+  const errand = { id, url, tabId: tab.id, popup: !reader, shown: false, quiet,
+    expires: Date.now() + (quiet ? QUIET_ERRAND_WAIT : 300000) };
   errands.set(tab.id, errand);
   await saveErrands();
-  armErrand(errand, ERRAND_LOAD);
+  armErrand(errand, quiet ? QUIET_ERRAND_WAIT : ERRAND_LOAD);
   await chrome.tabs.update(tab.id, { url });
   await reportErrand(id, "opened");
 }
@@ -722,6 +731,12 @@ async function checkErrand(errand) {
  *  front of it. */
 async function showErrand(errand) {
   if (errand.shown || !errands.has(errand.tabId)) return;
+  if (errand.quiet) {
+    // Nobody asked to see this page: it closes, and GetCases learns that
+    // this browser would have needed the reader.
+    await finishErrand(errand, "declined");
+    return;
+  }
   errand.shown = true;
   clearTimeout(errandTimers.get(errand.tabId));
   errandTimers.delete(errand.tabId);

@@ -103,6 +103,15 @@ open Scholar pages in sight when the browser wasn't running — reload the
 extension after updating GetCases (1.5.3 also asks for the "scripting"
 permission, to read a Scholar page that loaded before it was running).
 
+**GetCases's startup search.** As it starts (unless Settings → Warm Up Google
+Scholar at Startup is off), GetCases searches Google Scholar once to learn
+which of its browsers gets Scholar's pages, so your first search goes
+straight to one that does. When it asks Chrome or Edge, the search opens out
+of sight as above, but never comes forward: should Google want a CAPTCHA
+answered, the tab just closes, and GetCases tries its next browser first
+until that one fails. This needs the extension from 1.5.4 on; an older copy
+is never sent the search (reload the extension after updating GetCases).
+
 The toolbar button shows whether GetCases is running ("on" on the icon), how
 many citations are linked on the page, and these settings:
 

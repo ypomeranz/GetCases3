@@ -20,6 +20,7 @@ the second is retried.  Scholar itself is stubbed: every URL asked of it is
 recorded.
 """
 
+import contextlib
 import os
 import tempfile
 import threading
@@ -511,6 +512,83 @@ class FollowingHowCitedLinksTests(unittest.TestCase):
         self.assertEqual(fetcher.fetch_by_citation.call_count, 1)
         win._status_var.set.assert_called_with(
             "Google Scholar has no copy of the cited case.")
+
+    # Every browser failed the link's request: its follow-ups give up, and a
+    # new request of the reader's tries the browsers again.
+
+    def _recording_scholar(self, gave_up=False):
+        fetcher = self._scholar(absent=False)
+        fetcher.browsers_gave_up.return_value = gave_up
+        scope = {"on": False, "seen": []}
+
+        @contextlib.contextmanager
+        def following_up():
+            scope["on"] = True
+            try:
+                yield
+            finally:
+                scope["on"] = False
+
+        fetcher.following_up = following_up
+        fetcher.fetch_by_citation.side_effect = (
+            lambda *a, **k: scope["seen"].append(scope["on"]))
+        return fetcher, scope
+
+    def test_a_clicked_link_is_a_new_request(self):
+        fetcher, scope = self._recording_scholar()
+        win = self._window(("cite", "138 Mass. 165"), fetcher)
+        win._app._scholar = fetcher
+        win._text = mock.Mock()
+        win._text.tag_ranges.return_value = ()
+        with mock.patch.object(gui.threading, "Thread", _Inline):
+            win._follow_link("lnk1")
+        fetcher.new_request.assert_called_once_with()
+        self.assertEqual(scope["seen"], [False])
+
+    def test_its_text_sought_after_the_scan_is_a_follow_up(self):
+        fetcher, scope = self._recording_scholar()
+        win = self._window(("cite", "138 Mass. 165"), fetcher)
+        win._app._scholar = fetcher
+        win._following_as_text = True
+        win._text = mock.Mock()
+        win._text.tag_ranges.return_value = ()
+        win._claim_text_load = mock.Mock()
+        with mock.patch.object(gui.threading, "Thread", _Inline):
+            win._follow_link("lnk1")
+        fetcher.new_request.assert_not_called()
+        self.assertEqual(scope["seen"], [True])
+
+    def test_retries_are_follow_ups(self):
+        fetcher, scope = self._recording_scholar()
+        win = self._window(("cite", "138 Mass. 165"), fetcher)
+        win._post = lambda fn, *args: fn(*args)
+        win._item = {}
+        with mock.patch.object(gui.threading, "Thread", _Inline), \
+                mock.patch.object(gui.time, "sleep"), \
+                mock.patch.object(gui, "_scholar_parallel_cites",
+                                  return_value=["16 Mass. 1"]):
+            win._retry_scholar_link("138 Mass. 165", "", "", "Pierce",
+                                    attempts=2)
+            win._retry_scholar_only("138 Mass. 165", "", "", "Pierce",
+                                    attempts=1)
+        self.assertEqual(scope["seen"], [True, True, True, True])
+
+    def test_retries_give_up_once_every_browser_failed(self):
+        fetcher, scope = self._recording_scholar(gave_up=True)
+        win = self._window(("cite", "138 Mass. 165"), fetcher)
+        win._post = lambda fn, *args: fn(*args)
+        win._item = {}
+        win._end_text_load = mock.Mock()
+        with mock.patch.object(gui.threading, "Thread", _Inline), \
+                mock.patch.object(gui.time, "sleep") as sleep, \
+                mock.patch.object(gui, "_scholar_parallel_cites",
+                                  return_value=["16 Mass. 1"]):
+            win._retry_scholar_link("138 Mass. 165", "", "", "Pierce")
+            win._retry_scholar_only("138 Mass. 165", "", "", "Pierce")
+        fetcher.fetch_by_citation.assert_not_called()
+        sleep.assert_not_called()
+        self.assertIn("could not be reached in any browser",
+                      win._status_var.set.call_args.args[0])
 
 
 # ---------------------------------------------------------------------------

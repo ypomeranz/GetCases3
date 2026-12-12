@@ -18,6 +18,7 @@ Token lookup order:
 from __future__ import annotations
 
 import bisect
+import contextlib
 import datetime as _dt
 import difflib
 import gc
@@ -3832,6 +3833,44 @@ def _take_page_mates(fetcher) -> list:
     except Exception:
         return []
     return mates if isinstance(mates, list) and len(mates) > 1 else []
+
+
+def _new_scholar_request(fetcher) -> None:
+    """The reader has asked for something: browsers that all failed an
+    earlier request are tried again for it (GoogleScholarFetcher.new_request).
+    """
+    mark = getattr(fetcher, "new_request", None)
+    if callable(mark):
+        try:
+            mark()
+        except Exception:
+            pass
+
+
+def _scholar_follow_up(fetcher):
+    """A scope for lookups that follow up a request — a retry, the case's
+    parallel citations, the text sought after its scan was not found — in
+    which they give up once every browser has failed it, rather than take
+    them all through again (GoogleScholarFetcher.following_up)."""
+    scope = getattr(fetcher, "following_up", None)
+    if callable(scope):
+        try:
+            manager = scope()
+        except Exception:
+            manager = None
+        if hasattr(manager, "__enter__") and hasattr(manager, "__exit__"):
+            return manager
+    return contextlib.nullcontext()
+
+
+def _scholar_gave_up(fetcher) -> bool:
+    """Whether every browser failed the request a follow-up belongs to
+    (GoogleScholarFetcher.browsers_gave_up): no use asking again."""
+    gave_up = getattr(fetcher, "browsers_gave_up", None)
+    try:
+        return callable(gave_up) and gave_up() is True
+    except Exception:
+        return False
 
 
 def _scholar_named_hit(fetcher, name: str, lookup_cite: str, year: str,
@@ -9219,6 +9258,8 @@ class _CaseOpenRace:
         when they may be wanted (Tk thread)."""
         self._log("asked for " + ", ".join(p for p in (self.name, self.cite)
                                            if p))
+        # The reader asked for the case: a new request of Scholar's browsers.
+        _new_scholar_request(self.fetcher)
         threading.Thread(target=self._speculate, daemon=True).start()
         threading.Thread(target=self._lane,
                          args=("scholar", self._run_scholar),
@@ -9720,7 +9761,7 @@ class _CaseOpenRace:
                 if state["scholar"] == "ok":
                     url, html = self._value["scholar"]
                     win._attach_scholar_version(
-                        url, html, "Google Scholar's text has come")
+                        url, html, "Google Scholar's text has arrived")
                 elif self.scholar_retry_url:
                     win._retry_scholar_link(self.cite, self.pin,
                                             self.scholar_retry_url)
@@ -11582,6 +11623,16 @@ class CourtListenerGUI:
             command=self._show_scholar_routes_dialog,
             state="normal" if _SCHOLAR_AVAILABLE else "disabled",
         )
+        # Whether Google Scholar is searched once as the app starts, to find
+        # a browser that gets its pages (see _scholar_at_startup).
+        self._scholar_startup_var = tk.BooleanVar(
+            value=_load_config().get("scholar_startup_search") is not False)
+        settings_menu.add_checkbutton(
+            label="Warm Up Google Scholar at Startup",
+            variable=self._scholar_startup_var,
+            command=self._toggle_scholar_startup_search,
+            state="normal" if _SCHOLAR_AVAILABLE else "disabled",
+        )
         settings_menu.add_command(
             label="Spotlight Shortcut…",
             command=self._show_spotlight_shortcut_dialog,
@@ -12651,6 +12702,35 @@ class CourtListenerGUI:
 
         threading.Thread(target=run, name="scholar-warmup", daemon=True).start()
 
+    def _scholar_at_startup(self) -> None:
+        """As the app starts: search Google Scholar once, in the background,
+        to find a browser that gets its pages, so the reader's first search
+        goes straight to that browser, already started
+        (GoogleScholarFetcher.find_route).  With Settings ▸ Warm Up Google
+        Scholar at Startup turned off, only the first browser is prepared."""
+        if not _SCHOLAR_AVAILABLE:
+            return
+        if _load_config().get("scholar_startup_search") is False:
+            self._warm_scholar()
+            return
+        # The search starts the browser itself: no other warm-up meanwhile.
+        self._scholar_warmed_at = time.monotonic()
+
+        def run():
+            try:
+                self._get_scholar().find_route()
+            except Exception as exc:
+                print(f"[scholar] startup search failed: {exc}")
+
+        threading.Thread(target=run, name="scholar-startup-search",
+                         daemon=True).start()
+
+    def _toggle_scholar_startup_search(self) -> None:
+        """Settings ▸ Warm Up Google Scholar at Startup (on by default)."""
+        cfg = _load_config()
+        cfg["scholar_startup_search"] = bool(self._scholar_startup_var.get())
+        _save_config(cfg)
+
     def _warm_for_lookup(self) -> None:
         """Open connections to the case sources while the reader types.
 
@@ -13226,6 +13306,7 @@ class CourtListenerGUI:
     ) -> None:
         """Expand the popup into a spotlight-style dropdown with streaming
         search results from Google Scholar and CourtListener."""
+        _new_scholar_request(getattr(self, "_scholar", None))
 
         # A fresh search retracts any dropdown still showing from the previous
         # query: bump the generation token so stale background callbacks are
@@ -15480,7 +15561,7 @@ class CourtListenerGUI:
             return
         try:
             reader._attach_scholar_version(
-                *page, "Google Scholar's text has come")
+                *page, "Google Scholar's text has arrived")
         except tk.TclError:
             pass
 
@@ -17476,6 +17557,7 @@ class CourtListenerGUI:
         if not query:
             messagebox.showwarning("Empty Query", "Please enter a search query.")
             return
+        _new_scholar_request(getattr(self, "_scholar", None))
 
         # A CourtListener token is needed for the CourtListener results only.
         # Without one, alert the user but still let Google Scholar (and the
@@ -18892,6 +18974,7 @@ class CourtListenerGUI:
         threading.Thread(target=retry, daemon=True).start()
 
     def _fetch_scholar_text(self) -> None:
+        _new_scholar_request(getattr(self, "_scholar", None))
         # A row in the Scholar results column: open it directly, unverified.
         if self._selected_scholar_result() is not None:
             self._open_selected_scholar_result()
@@ -29957,7 +30040,7 @@ class _FloatingPdfWindow:
             return "Reload with Google Scholar's text, at the same place"
         if getattr(self._reader, "_mode", "") == "scholar":
             return "Showing Google Scholar's text"
-        return "Google Scholar's text has not come"
+        return "Google Scholar's text has not arrived"
 
     def scholar_text_arrived(self) -> None:
         """Google Scholar's copy of the opinion has been handed to the reader
@@ -39235,6 +39318,12 @@ class _ScholarTextWindow:
             _open_scotus_citation(
                 self._app, self._win, value, self._status_var.set)
             return
+        # A case link the reader clicked is a new request: browsers that all
+        # failed an earlier one are tried again for it.  Its text sought once
+        # its scan was not found (as_text, below) is that request's still.
+        follow_up = getattr(self, "_following_as_text", False)
+        if not follow_up:
+            _new_scholar_request(getattr(self._app, "_scholar", None))
         # A Scholar case URL may carry a pincite, a reporter cite, and the case
         # name ("<url>\tpin=565\tcite=…\tname=…") so a failed/blocked fetch can
         # still be located on CourtListener.
@@ -39356,15 +39445,19 @@ class _ScholarTextWindow:
             # not be asked.
             absent = False
             mates: list = []
+            scope = (_scholar_follow_up(fetcher) if follow_up
+                     else contextlib.nullcontext())
             try:
-                if url_val:
-                    result = fetcher.fetch_by_url(url_val)
-                else:
-                    # The caption highlighted with the cite picks the case
-                    # when more than one begins on the cited page.
-                    result = fetcher.fetch_by_citation(cite, case_name=name)
-                    mates = _take_page_mates(fetcher)
-                absent = not result and fetcher.last_fetch_absent()
+                with scope:
+                    if url_val:
+                        result = fetcher.fetch_by_url(url_val)
+                    else:
+                        # The caption highlighted with the cite picks the
+                        # case when more than one begins on the cited page.
+                        result = fetcher.fetch_by_citation(cite,
+                                                           case_name=name)
+                        mates = _take_page_mates(fetcher)
+                    absent = not result and fetcher.last_fetch_absent()
             except Exception as exc:
                 print(f"[scholar] link fetch failed: {exc}")
                 result = None
@@ -40168,8 +40261,10 @@ class _ScholarTextWindow:
                     pass
             self._post(self._attach_scholar_version, url, html, note)
 
-        def run() -> None:
+        def ask() -> None:
             for alt in _scholar_parallel_cites(client, item, cite):
+                if _scholar_gave_up(fetcher):
+                    return
                 try:
                     result = fetcher.fetch_by_citation(
                         alt, case_name=case_name, year=year)
@@ -40180,6 +40275,9 @@ class _ScholarTextWindow:
                            f"Google Scholar version found at {alt}")
                     return
             for _ in range(attempts):
+                if _scholar_gave_up(fetcher):
+                    # Every browser failed this link: not asked again.
+                    return
                 time.sleep(delay)
                 try:
                     result = (fetcher.fetch_by_url(url_val) if url_val
@@ -40196,6 +40294,12 @@ class _ScholarTextWindow:
                     return
                 if fetcher.last_fetch_absent():
                     return
+
+        def run() -> None:
+            # Follow-ups of the link's request: given up on, not taken
+            # through every browser again, once they have all failed it.
+            with _scholar_follow_up(fetcher):
+                ask()
 
         threading.Thread(target=run, daemon=True).start()
 
@@ -40218,8 +40322,10 @@ class _ScholarTextWindow:
             self._status_var.set(message)
             self._end_text_load(cite, message)
 
-        def run() -> None:
+        def ask() -> None:
             for _ in range(attempts):
+                if _scholar_gave_up(fetcher):
+                    break
                 time.sleep(delay)
                 try:
                     result = (fetcher.fetch_by_url(url_val) if url_val
@@ -40240,8 +40346,14 @@ class _ScholarTextWindow:
                     return
             self._post(
                 gave_up,
-                "Google Scholar still unavailable for this link.",
+                "Google Scholar could not be reached in any browser — "
+                "gave up on this link." if _scholar_gave_up(fetcher)
+                else "Google Scholar still unavailable for this link.",
             )
+
+        def run() -> None:
+            with _scholar_follow_up(fetcher):
+                ask()
 
         threading.Thread(target=run, daemon=True).start()
 
@@ -48148,7 +48260,8 @@ def main() -> None:
     instance = app._claim_instance()
     # The browser extension's citations open here while it runs.
     bridge = app._start_browser_bridge()
-    root.after(1000, app._warm_scholar)
+    # Google Scholar searched once, to find a browser that gets its pages.
+    root.after(1000, app._scholar_at_startup)
     # Windows: the scales in the taskbar, to reach it when nothing is open.
     tray = app._start_tray_icon()
     warmers = (

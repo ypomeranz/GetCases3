@@ -445,10 +445,14 @@ _ERRAND_TAKEN = 1.0
 _ERRAND_WAKE = 35.0
 #: How long, once taken, the extension has to say the page's window opened.
 _ERRAND_OPENED = 15.0
+#: How long a quiet errand waits to be taken before it is withdrawn: it is
+#: sent only to an extension listening now, which takes it at once.
+_QUIET_ERRAND_TAKEN = 5.0
 
 
 def open_in_extension_browser(url: str, browser: ExtensionBrowser,
-                              bridge=None, on_event=None) -> bool:
+                              bridge=None, on_event=None, *,
+                              quiet: bool = False) -> bool:
     """Open *url* in *browser*, on the profile the extension is in, for the
     reader to pass a check for people there -- CommonLII's CloudFlare check,
     Google's CAPTCHA; the extension hands the app what passing it earns.
@@ -466,7 +470,21 @@ def open_in_extension_browser(url: str, browser: ExtensionBrowser,
     the errand's states (see Errand); "fallback" when it went the old way.
     That is settled on a thread of its own: this returns at once.
 
+    A *quiet* page is never shown, and never opened the old way: the
+    extension closes it rather than bring it to the front ("declined"), and
+    one no extension takes is withdrawn ("cancelled").  It is only for an
+    extension listening now that takes quiet errands
+    (``bridge.listening(quiet=True)``).
+
     Returns False if the browser couldn't be launched."""
+    if quiet:
+        if bridge is None or not getattr(bridge, "bound", False):
+            return False
+        errand = bridge.errand(url, browser.name, on_event=on_event,
+                               quiet=True)
+        threading.Thread(target=_withdraw_untaken, args=(errand, bridge),
+                         daemon=True, name="getcases-errand").start()
+        return True
     if bridge is not None and getattr(bridge, "bound", False) \
             and hasattr(bridge, "errand"):
         errand = bridge.errand(url, browser.name, on_event=on_event)
@@ -488,6 +506,13 @@ _STARTUP_WINDOW_WAIT = 15.0
 _STARTUP_WINDOW_SETTLE = 5.0
 #: How a browser's window is titled while it shows that blank page.
 _STARTUP_TITLES = ("about:blank", "Untitled")
+#: How the browser is started: apart from the app's console. A browser it
+#: starts is otherwise its child on macOS and Linux, writing into the app's
+#: terminal -- it and the Google updater it starts, whose log reads like an
+#: error -- and closed with it (the terminal closed, Ctrl+C).
+_BROWSER_LAUNCH = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
+                   "stderr": subprocess.DEVNULL,
+                   "start_new_session": sys.platform != "win32"}
 
 
 def _browser_running(browser: ExtensionBrowser) -> Optional[bool]:
@@ -595,13 +620,22 @@ def _launch_extension_browser(browser: ExtensionBrowser,
     else:
         args.append("--no-startup-window")
     try:
-        process = subprocess.Popen(args)
+        process = subprocess.Popen(args, **_BROWSER_LAUNCH)
     except Exception:
         return False
     if hidden:
         threading.Thread(target=_minimize_new_windows, args=(process.pid,),
                          daemon=True, name="getcases-browser-start").start()
     return True
+
+
+def _withdraw_untaken(errand, bridge) -> None:
+    """Withdraw a quiet *errand* that no extension has taken in a few
+    seconds; it is never opened in sight instead."""
+    if not errand.wait_until(("taken", "opened", "shown"),
+                             _QUIET_ERRAND_TAKEN):
+        if bridge.cancel(errand):
+            print("[browser] no extension took the quiet page; withdrawn")
 
 
 def _see_errand_through(errand, bridge, browser: ExtensionBrowser,

@@ -38,6 +38,7 @@ Requires:
 from __future__ import annotations
 
 import html as _html
+import contextlib
 import json
 import math
 import random
@@ -348,6 +349,9 @@ _DEFAULT_DELAY = 3.0  # base seconds between outbound requests (jittered)
 # for this long after the search that found it answered, once per case opened.
 _QUICK_HOP_DELAY = 1.0
 _BLOCK_COOLDOWN = 180.0  # minimum pause after a challenge or refusal
+# How long a case-law search every browser was shown no case for is taken as
+# answered (see _get_serialized).
+_CASELESS_TTL = 15 * 60.0
 _BROWSER_FIRST_TTL = 6 * 3600.0  # remember the browser route across app restarts
 _DIRECT_REDIRECTS = {301, 302, 303, 307, 308}
 _MAX_DIRECT_REDIRECTS = 2
@@ -365,6 +369,16 @@ SCHOLAR_ROUTE_NAMES = {
     "extension": "Chrome or Edge (GetCases extension)",
     "firefox": "Firefox",
 }
+
+#: What the startup search (GoogleScholarFetcher.find_route) asks Scholar
+#: for, one picked at random each start: any search of case law shows
+#: whether a browser is given Scholar's pages.
+_ROUTE_TEST_QUERIES = ("Marbury v. Madison", "McCulloch v. Maryland",
+                       "Gibbons v. Ogden", "Brown v. Board of Education",
+                       "Gideon v. Wainwright", "Miranda v. Arizona")
+#: How long the startup search waits for the extension in Chrome or Edge to
+#: look in, the browser started or woken: it does within half a minute.
+_EXTENSION_WAKE = 35.0
 
 _CAPTCHA_TIP = (
     "[scholar] Google Scholar is challenging this computer and there is no "
@@ -2576,6 +2590,13 @@ class GoogleScholarFetcher:
         self._browser_first = False
         self._browser_dead = False  # selenium/Firefox unavailable — stop trying
         self.routes = tuple(r for r in routes if r in SCHOLAR_ROUTES)
+        # The order the startup search found the browsers to answer in
+        # (find_route), with the reader's order it was found for:
+        # (routes, order), or ((), ()) for the reader's order.
+        self._learned_routes: tuple = ((), ())
+        # How many pages have been asked for (_get): the startup search gives
+        # way to the first.
+        self._asked = 0
         self._window_retry_after = 0.0
         self._window_browser = scholar_window.BackgroundBrowser()
         self._firefox_retry_after = 0.0
@@ -2583,6 +2604,15 @@ class GoogleScholarFetcher:
         state = self._load_state()
         self._browser_identity_applied_at = 0.0
         self._browser_failed = bool(state.get("browser_failed"))
+        # Requests the reader has made (new_request), and the one every
+        # browser last failed: its follow-ups give up, a new one tries the
+        # browsers again (see _get_serialized).
+        self._request_serial = 0
+        self._failed_serial = 0
+        self._follow_up = threading.local()
+        # Case-law searches every browser was shown no case for: Scholar's
+        # answer, not asked for again a while (url -> (monotonic, response)).
+        self._caseless_answers: dict[str, tuple[float, object]] = {}
         saved_target = state.get("persona")
         for i, p in enumerate(self._personas):
             if p.target == saved_target:
@@ -3061,6 +3091,33 @@ class GoogleScholarFetcher:
         url = self._post_search_failure
         self._post_search_failure = None
         return url
+
+    def new_request(self) -> None:
+        """The reader has asked for something new.  Browsers that all failed
+        an earlier request are tried again for this one; until then, a
+        failed request's follow-ups give up (see :meth:`_get_serialized`)."""
+        self._request_serial += 1
+
+    @contextlib.contextmanager
+    def following_up(self):
+        """Lookups made inside (on this thread) follow up a request — retry
+        it, try the case's parallel citations — and give up, rather than
+        take every browser through again, once every browser has failed."""
+        before = getattr(self._follow_up, "on", False)
+        self._follow_up.on = True
+        try:
+            yield
+        finally:
+            self._follow_up.on = before
+
+    def following_up_now(self) -> bool:
+        return bool(getattr(self._follow_up, "on", False))
+
+    def browsers_gave_up(self) -> bool:
+        """Whether every browser failed the last request that went through
+        them all, and none has answered since: a follow-up need not wait to
+        ask again."""
+        return bool(self._browser_failed)
 
     def last_fetch_absent(self) -> bool:
         """Whether the last lookup on this thread came back empty because
@@ -3894,9 +3951,9 @@ class GoogleScholarFetcher:
         return True
 
     def warm_browser(self) -> None:
-        """Prepare the first usable browser in the reader's order outside a
-        search."""
-        for route in self.routes:
+        """Prepare the first usable browser in the reader's order (or the
+        one the startup search found to answer) outside a search."""
+        for route in self._route_order():
             if route == "builtin" and self._builtin_usable():
                 return  # the built-in browser starts on the first actual lookup
             if self._blocked_until > time.monotonic():
@@ -3908,6 +3965,186 @@ class GoogleScholarFetcher:
             elif route == "firefox" and self._browser_usable():
                 self._warm_firefox()
                 return
+
+    def _route_order(self) -> tuple:
+        """The browsers in the order they are tried: the reader's
+        (``routes``), or the one the startup search found (find_route)
+        while the reader's order is still the one it was found for."""
+        routes, order = self._learned_routes
+        return order if order and routes == self.routes else self.routes
+
+    def _learn_route_order(self, routes: tuple, found, failed: list) -> None:
+        """Try *found* first, the browsers not yet known to fail next, and
+        those that *failed* the startup search last (each in the reader's
+        order, *routes*)."""
+        order = tuple(([found] if found else [])
+                      + [r for r in routes if r != found and r not in failed]
+                      + [r for r in routes if r in failed and r != found])
+        self._learned_routes = (routes, order) if order != routes else ((), ())
+
+    def _forget_route_order(self, route: str) -> None:
+        """*route* did not return a page.  If it is the browser the startup
+        search put first, what that search found no longer holds: back to
+        the reader's order."""
+        routes, order = self._learned_routes
+        if order and order[0] == route and routes == self.routes:
+            self._learned_routes = ((), ())
+            print(f"[scholar] {SCHOLAR_ROUTE_NAMES[route]} stopped answering: "
+                  "back to the browser order in Settings")
+
+    def find_route(self, query: str = "") -> Optional[str]:
+        """Search Scholar's case law once as the app starts, through the
+        browsers in the reader's order until one returns the page, and try
+        that browser first from then on.  The reader's first search then
+        goes straight to a browser that works, already started, rather than
+        waiting for one to start and for those before it to fail.
+
+        Nothing is put to the reader: a browser Google challenges or walls
+        off is passed over, and moves behind those not known to fail, where
+        a search of the reader's can still reach it (and its CAPTCHA).
+        Chrome or Edge is started if need be, and sent the search as a quiet
+        errand, which the extension closes rather than show (see
+        :func:`scholar_extension.fetch_quietly`); an extension from before
+        quiet errands is not sent it, and is trusted as before.  The search
+        keeps Google's pacing, is not made while requests cool down, and
+        gives way to the first page anything else asks for.
+
+        Returns the browser that answered (or was started), or None."""
+        routes = self.routes
+        if not routes:
+            return None
+        if time.monotonic() < self._blocked_until:
+            print("[scholar] no startup search: Scholar requests are "
+                  "cooling down")
+            return None
+        query = (query or random.choice(_ROUTE_TEST_QUERIES)).strip()
+        url = (f"{SCHOLAR_BASE}/scholar?q={quote_plus(query)}"
+               f"&as_sdt={scholar_jurisdiction_value()}")
+        asked = self._asked
+        found, failed, paced, stopped = None, [], False, False
+
+        def give_way() -> bool:
+            nonlocal stopped
+            if self._asked == asked:
+                return False
+            print("[scholar] the startup search gives way to a lookup")
+            stopped = True
+            return True
+
+        for route in routes:
+            if give_way():
+                break
+            name = SCHOLAR_ROUTE_NAMES[route]
+            if route == "extension":
+                ready = self._ready_extension(give_way)
+                if ready == "unusable":
+                    continue
+                if ready == "stopped":
+                    break
+                if ready != "quiet":
+                    if ready == "old":
+                        # It would show a CAPTCHA: started, and trusted.
+                        print(f"[scholar] startup: {name} is ready; its "
+                              "extension is too old to be sent the search "
+                              "unseen (reload it: 1.5.4 on)")
+                        found = route
+                    else:
+                        print(f"[scholar] startup: {name} could not be "
+                              "started, or its extension never looked in")
+                        failed.append(route)
+                    self._learn_route_order(routes, found, failed)
+                    if found:
+                        break
+                    continue
+                fetch = self._extension_get_quietly
+            else:
+                # The built-in browser and Firefox as for a stored-copy
+                # check: a CAPTCHA is not shown, and fails the browser.
+                fetch = self._route_fetch(route, once=True)
+                if not fetch:
+                    continue
+            with self._request_lock:
+                if give_way():
+                    break
+                self._browser_first = True
+                if not paced:
+                    paced = True
+                    self._throttle()
+                print(f"[scholar] startup search for {query!r} through {name}")
+                began = time.monotonic()
+                try:
+                    resp = fetch(url)
+                except Exception as exc:
+                    print(f"[scholar] {name} failed: {type(exc).__name__}")
+                    resp = None
+                finally:
+                    self._note_response()
+                if (resp is not None
+                        and not scholar_pages.response_needs_browser(
+                            url, resp.url or url, resp.text, resp.status_code)
+                        and not scholar_pages.lists_no_cases(url, resp.text)):
+                    found = route
+                    self._mark_browser_working()
+                    print(f"[scholar] startup: {name} answered in "
+                          f"{time.monotonic() - began:.1f}s")
+                    try:
+                        results = self._parse_results(resp.text, bare=True)
+                    except Exception:
+                        results = []
+                    if any(r.url for r in results):
+                        self._search_cache.setdefault((query, ()), results)
+                else:
+                    print(f"[scholar] startup: {name} did not return the page")
+                    failed.append(route)
+                # Before a lookup waiting on the lock goes through them.
+                self._learn_route_order(routes, found, failed)
+            if found:
+                break
+        if not found and not stopped:
+            # No browser answered, with every one asked: none is put before
+            # another, and the reader's searches go as they would have.
+            self._learned_routes = ((), ())
+            print("[scholar] startup: no browser returned the page; "
+                  "the reader's searches will show any CAPTCHA")
+        if self._learned_routes[1]:
+            print("[scholar] browsers now tried in this order: " + ", then ".join(
+                SCHOLAR_ROUTE_NAMES[r] for r in self._learned_routes[1]))
+        return found
+
+    def _ready_extension(self, give_way) -> str:
+        """Chrome or Edge made ready for the startup search: started if
+        need be, and its extension waited for.  "quiet" when the extension
+        is listening and takes quiet errands; "old" when it listens but
+        would show a CAPTCHA; "failed" when the browser could not be started
+        or its extension never looked in; "unusable" with no extension to
+        ask; "stopped" when *give_way* says a lookup came first."""
+        if not self._extension_usable():
+            return "unusable"
+        import scholar_extension
+        if not scholar_extension.listening():
+            if not scholar_extension.warm():
+                return "failed"
+            # A browser just started, or one whose extension it had put to
+            # sleep, looks in within half a minute.
+            deadline = time.monotonic() + _EXTENSION_WAKE
+            while not scholar_extension.listening():
+                if give_way():
+                    return "stopped"
+                if time.monotonic() >= deadline:
+                    return "failed"
+                time.sleep(0.25)
+        return "quiet" if scholar_extension.listening(quiet=True) else "old"
+
+    def _extension_get_quietly(self, url: str):
+        """Fetch *url* in Chrome or Edge with nothing shown to the reader
+        (:func:`scholar_extension.fetch_quietly`), and wear that browser's
+        identity after, as :meth:`_extension_get` does."""
+        import scholar_extension
+        got = scholar_extension.fetch_quietly(url)
+        if got is None:
+            return None
+        self._adopt_browser_identity()
+        return _BrowserResponse(*got)
 
     def _warm_firefox(self) -> None:
         import scholar_browser
@@ -4058,6 +4295,7 @@ class GoogleScholarFetcher:
         # Keep stored-copy checks separate because they cannot prompt the user.
         key = (url, once)
         with self._pending_lock:
+            self._asked += 1
             pending = self._pending_requests.get(key)
             owner = pending is None
             if owner:
@@ -4078,24 +4316,50 @@ class GoogleScholarFetcher:
                 del self._pending_requests[key]
 
     def _get_serialized(self, url: str, referer: str, once: bool):
-        """Fetch through the browsers, in the reader's order (``routes``).
+        """Fetch through the browsers, in the reader's order (``routes``),
+        or with the browser the startup search found to answer first
+        (:meth:`find_route`) until that one fails.
 
         Each browser puts a CAPTCHA to the reader and waits for it to be
         answered.  One that fails (it cannot start, Google walls it off with
         no CAPTCHA to answer, the reader closes the CAPTCHA unanswered, or a
         case-law search comes back without a case on it) passes the page on
         to the next; the cooldown begins only when all of them have failed.
+        Once they all have, the request is given up: its follow-ups
+        (:meth:`following_up`) fail at once, however long after, and other
+        lookups wait out the cooldown — unless the reader has made a new
+        request since (:meth:`new_request`), which tries the browsers again.
         Direct requests serve installations without a browser route.  A
         stored-copy check (*once*) skips CAPTCHA prompts and retries.
         """
         now = time.monotonic()
-        if now < self._blocked_until and (once or self._browser_failed):
+        if not once and self._browser_failed:
+            # Every browser failed a request.  What follows from it — a
+            # retry, a parallel citation — gives up; a new request of the
+            # reader's tries them again.
+            if self.following_up_now():
+                raise ScholarError(
+                    "every browser failed this request: given up")
+            if self._request_serial != self._failed_serial:
+                print("[scholar] a new request: trying the browsers again")
+            elif now < self._blocked_until:
+                raise ScholarError(
+                    f"blocked (cooling down {int(self._blocked_until - now)}s)")
+        elif once and now < self._blocked_until:
             raise ScholarError(
                 f"blocked (cooling down {int(self._blocked_until - now)}s)")
 
+        answered = self._caseless_answers.get(url)
+        if answered is not None:
+            if now - answered[0] < _CASELESS_TTL:
+                print("[scholar] every browser was shown no case for this "
+                      "search just now: Scholar's answer")
+                return answered[1]
+            del self._caseless_answers[url]
+
         tried = False
         caseless = None
-        for route in self.routes:
+        for route in self._route_order():
             fetch = self._route_fetch(route, once)
             if fetch is None:
                 continue
@@ -4122,6 +4386,7 @@ class GoogleScholarFetcher:
             if resp is None or scholar_pages.response_needs_browser(
                     url, resp.url or url, resp.text, resp.status_code):
                 print(f"[scholar] {name} did not return the page")
+                self._forget_route_order(route)
                 continue
             if scholar_pages.lists_no_cases(url, resp.text):
                 # Usually a browser Scholar shows no case law to — not the
@@ -4132,8 +4397,13 @@ class GoogleScholarFetcher:
             self._mark_browser_working()
             return resp
         if caseless is not None:
-            # Every browser that answered was shown no case: Scholar's answer.
+            # Every browser that answered was shown no case: Scholar's answer,
+            # which asking again soon — a retry, the same citation followed
+            # again — would only take every browser through again to hear.
             self._mark_browser_working()
+            if len(self._caseless_answers) >= 64:
+                self._caseless_answers.clear()
+            self._caseless_answers[url] = (time.monotonic(), caseless)
             return caseless
         if not self._browser_first:
             print("[scholar] using direct requests (no browser available)")
@@ -4141,6 +4411,7 @@ class GoogleScholarFetcher:
         if once:
             raise ScholarError("the browser didn't return the page")
         self._browser_failed = True
+        self._failed_serial = self._request_serial
         self._blocked_until = max(self._blocked_until,
                                   time.monotonic() + _BLOCK_COOLDOWN)
         self._save_state()
