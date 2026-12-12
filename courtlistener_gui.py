@@ -8628,6 +8628,27 @@ def _scholar_route_settings() -> tuple[list, set]:
     return order, off
 
 
+def _eng_rep_route_settings() -> tuple[list, set]:
+    """The reader's order of the browsers English Reports scans are fetched
+    through (Settings ▸ English Reports Browsers…), and those turned off."""
+    cfg = _load_config()
+    saved = cfg.get("engrep_route_order")
+    order = [r for r in (saved if isinstance(saved, list) else ())
+             if r in eng_rep_pdf.ROUTES]
+    order += [r for r in eng_rep_pdf.ROUTES if r not in order]
+    off = cfg.get("engrep_routes_off")
+    off = ({r for r in off if r in eng_rep_pdf.ROUTES}
+           if isinstance(off, list) else set())
+    return order, off
+
+
+def _eng_rep_routes() -> tuple:
+    """The browsers an English Reports scan is fetched through, in the
+    reader's order: those turned on (see eng_rep_pdf.fetch_pdf)."""
+    order, off = _eng_rep_route_settings()
+    return tuple(r for r in order if r not in off)
+
+
 #: How many of a case's parallel citations to try on static.case.law before
 #: giving up.  A cluster can carry a dozen (regional reporter, vendor series,
 #: annotation services); the ones that matter are always near the front.
@@ -11623,6 +11644,10 @@ class CourtListenerGUI:
             command=self._show_scholar_routes_dialog,
             state="normal" if _SCHOLAR_AVAILABLE else "disabled",
         )
+        settings_menu.add_command(
+            label="English Reports Browsers…",
+            command=self._show_eng_rep_routes_dialog,
+        )
         # Whether Google Scholar is searched once as the app starts, to find
         # a browser that gets its pages (see _scholar_at_startup).
         self._scholar_startup_var = tk.BooleanVar(
@@ -12392,27 +12417,81 @@ class CourtListenerGUI:
         """Settings ▸ Google Scholar Browsers…: the browsers Google Scholar is
         fetched through, the order they are tried in, and which are used at
         all (see GoogleScholarFetcher._get_serialized)."""
+        order, off = _scholar_route_settings()
+
+        def saved(order: list, off: list) -> None:
+            cfg = _load_config()
+            cfg["scholar_route_order"] = list(order)
+            cfg["scholar_routes_off"] = list(off)
+            cfg.pop("scholar_background_browser", None)
+            _save_config(cfg)
+            routes = self._scholar_routes()
+            with self._scholar_init_lock:
+                if self._scholar is not None:
+                    self._scholar.routes = routes
+            self._status_var.set(
+                "Google Scholar: " + ", then ".join(
+                    _SCHOLAR_ROUTE_NAMES[r] for r in routes))
+
+        self._show_route_order_dialog(
+            "Google Scholar Browsers", "Browsers for Google Scholar",
+            "Tried from the top.  Each shows you Google's CAPTCHA when it asks "
+            "for one;\nif a browser can't get the page, or the CAPTCHA is "
+            "closed unanswered,\nthe next one is tried.",
+            _SCHOLAR_ROUTES, _SCHOLAR_ROUTE_NAMES, order, off,
+            missing={"builtin": not self._background_browser_available},
+            on_save=saved)
+
+    def _show_eng_rep_routes_dialog(self) -> None:
+        """Settings ▸ English Reports Browsers…: the browsers an English
+        Reports scan is fetched through from CommonLII, the order they are
+        tried in, and which are used at all (see eng_rep_pdf.fetch_pdf)."""
+        order, off = _eng_rep_route_settings()
+
+        def saved(order: list, off: list) -> None:
+            cfg = _load_config()
+            cfg["engrep_route_order"] = list(order)
+            cfg["engrep_routes_off"] = list(off)
+            _save_config(cfg)
+            self._status_var.set(
+                "English Reports: " + ", then ".join(
+                    eng_rep_pdf.ROUTE_NAMES[r] for r in _eng_rep_routes()))
+
+        self._show_route_order_dialog(
+            "English Reports Browsers", "Browsers for English Reports scans",
+            "Tried from the top for a scan not already saved.  The GetCases "
+            "browser\nfetches it itself, and comes forward when CommonLII's "
+            "check wants you;\nChrome, Edge and Firefox lend the check you "
+            "passed in them.\nIf one can't get the scan, or its check is "
+            "closed unanswered, the next is tried.",
+            eng_rep_pdf.ROUTES, eng_rep_pdf.ROUTE_NAMES, order, off,
+            missing={"builtin": not eng_rep_pdf.builtin_available()},
+            on_save=saved)
+
+    def _show_route_order_dialog(self, title: str, heading: str, blurb: str,
+                                 routes, names: dict, order: list, off: set,
+                                 *, missing: dict, on_save) -> None:
+        """A Settings dialog ordering *routes* (the browsers a source is
+        fetched through, *names* naming them) and turning each on or off:
+        *order* and *off* as saved, *missing* the routes not installed here.
+        Save hands ``(order, routes turned off)`` to *on_save*."""
         dlg = _ui_toplevel(self.root)
-        dlg.title("Google Scholar Browsers")
+        dlg.title(title)
         dlg.resizable(False, False)
         dlg.transient(self.root)
         _ensure_modern_ttk_styles(dlg)
 
         outer = _ui_frame(dlg)
         outer.pack(fill="both", expand=True, padx=16, pady=14)
-        _ui_label(outer, "Browsers for Google Scholar", size=14,
+        _ui_label(outer, heading, size=14,
                   weight="bold", anchor="w").pack(fill="x")
         _ui_label(
-            outer,
-            "Tried from the top.  Each shows you Google's CAPTCHA when it asks "
-            "for one;\nif a browser can't get the page, or the CAPTCHA is "
-            "closed unanswered,\nthe next one is tried.",
-            size=11, muted=True, anchor="w",
+            outer, blurb, size=11, muted=True, anchor="w",
         ).pack(fill="x", pady=(2, 10))
 
-        order, off = _scholar_route_settings()
+        order = list(order)
         on = {r: tk.BooleanVar(master=dlg, value=r not in off)
-              for r in _SCHOLAR_ROUTES}
+              for r in routes}
         rows = _ui_frame(outer)
         rows.pack(fill="x")
 
@@ -12422,13 +12501,12 @@ class CourtListenerGUI:
             for i, route in enumerate(order):
                 row = _ui_frame(rows)
                 row.pack(fill="x", pady=(0, 6))
-                missing = (route == "builtin"
-                           and not self._background_browser_available)
+                absent = bool(missing.get(route))
                 box = _ui_checkbox(
-                    row, f"{i + 1}.  {_SCHOLAR_ROUTE_NAMES[route]}"
-                    + ("  (not installed)" if missing else ""), on[route])
+                    row, f"{i + 1}.  {names[route]}"
+                    + ("  (not installed)" if absent else ""), on[route])
                 box.pack(side="left")
-                if missing:
+                if absent:
                     box.configure(state="disabled")
                 down = _ui_button(row, "▼", width=34,
                                   command=lambda i=i: move(i, 1))
@@ -12448,26 +12526,14 @@ class CourtListenerGUI:
         def save() -> None:
             if not any(var.get() for var in on.values()):
                 messagebox.showwarning(
-                    "Google Scholar Browsers",
-                    "Leave at least one browser turned on.", parent=dlg)
+                    title, "Leave at least one browser turned on.",
+                    parent=dlg)
                 return
-            cfg = _load_config()
-            cfg["scholar_route_order"] = list(order)
-            cfg["scholar_routes_off"] = [r for r in _SCHOLAR_ROUTES
-                                         if not on[r].get()]
-            cfg.pop("scholar_background_browser", None)
-            _save_config(cfg)
-            routes = self._scholar_routes()
-            with self._scholar_init_lock:
-                if self._scholar is not None:
-                    self._scholar.routes = routes
-            self._status_var.set(
-                "Google Scholar: " + ", then ".join(
-                    _SCHOLAR_ROUTE_NAMES[r] for r in routes))
+            on_save(list(order), [r for r in routes if not on[r].get()])
             dlg.destroy()
 
         def reset() -> None:
-            order[:] = _SCHOLAR_ROUTES
+            order[:] = routes
             for var in on.values():
                 var.set(True)
             draw()
@@ -28312,6 +28378,11 @@ def _load_given_up() -> bool:
 
 
 leghist_fetch.stopped = _load_given_up
+# The English Reports scans' built-in browser says so too when its window
+# comes forward for CloudFlare's check, and closes it when the reader stops
+# waiting (see eng_rep_pdf.fetch_builtin).
+eng_rep_pdf.on_step = _load_step
+eng_rep_pdf.stopped = _load_given_up
 
 
 class _watching:
@@ -44213,16 +44284,31 @@ def _open_sec(parent: tk.Misc, spec: str,
 class _CloudflarePdfWindow(_PdfWindow):
     """A viewer for pages kept behind a CloudFlare check that admits people,
     not scripts — the English Reports on CommonLII.  The pages are fetched
-    with the clearance the reader obtained by passing the check in a
-    browser: Firefox, whose cookies the app reads itself, or Chrome or Edge
-    with the GetCases extension, which hands the browser's to the app (see
-    eng_rep_pdf).  With none CloudFlare accepts, the window asks: open the
-    page in one of them and pass the check there — the pages then load here
-    by themselves — or open it in the browser instead.  A subclass names
-    its site, says where its page is, and words the panels."""
+    by the app's built-in browser, which puts the check to the reader in a
+    window of its own, or with the clearance the reader obtained by passing
+    the check in a browser: Firefox, whose cookies the app reads itself, or
+    Chrome or Edge with the GetCases extension, which hands the browser's to
+    the app (see eng_rep_pdf).  When none of them gets the pages, the window
+    asks: open the page in one of them and pass the check there — the pages
+    then load here by themselves — or open it in the browser instead.  A
+    subclass names its site, says where its page is, says which browsers it
+    fetches through, and words the panels."""
 
     #: The site, as the reader knows it: "CommonLII".
     _SITE_NAME = ""
+    #: The built-in browser, as the panel's button names it.
+    _BUILTIN_NAME = "GetCases Browser"
+
+    def _routes(self) -> tuple:
+        """The browsers the pages are fetched through, in the order they
+        are offered (see eng_rep_pdf.ROUTES).  The built-in browser only
+        where the subclass fetches through it (_fetch_in_builtin)."""
+        return ("extension", "firefox")
+
+    def _fetch_in_builtin(self) -> None:
+        """Fetch the pages in the built-in browser, its window in sight
+        from the start: the reader asked for it."""
+        self._fetch()
 
     def _site_url(self) -> str:
         """The page to open outside the app — in a browser the app can get
@@ -44273,18 +44359,31 @@ class _CloudflarePdfWindow(_PdfWindow):
 
     def _need_clearance(self, web_url: str, refused_ua: str = "",
                         refused_by: str = "") -> None:
-        """Show the CloudFlare hand-off panel — open the page in Chrome or
-        Edge (where the GetCases extension is) or Firefox, then Retry — and
-        try again by itself the moment the app holds a new clearance.
+        """Show the CloudFlare hand-off panel — open the page in the
+        reader's browsers, in their order: the built-in one (where the
+        subclass fetches through it), Chrome or Edge (where the GetCases
+        extension is), Firefox; then Retry — and try again by itself the
+        moment the app holds a new clearance.
         *refused_ua*, *refused_by*: see eng_rep_pdf.CloudflareChallenge."""
         self._reveal()
         self._clear_body()
         self._status_var.set(f"{self._SITE_NAME} needs a CloudFlare check.")
         frame = ttk.Frame(self._body)
         frame.pack(fill="both", expand=True, padx=24, pady=24)
-        extension = self._extension_browsers()
-        has_ff = eng_rep_pdf.firefox_available()
-        names = [b.name for b in extension] + (["Firefox"] if has_ff else [])
+        # The browsers the reader has turned on, in their order.
+        routes = self._routes()
+        builtin = "builtin" in routes and eng_rep_pdf.builtin_available()
+        extension = (self._extension_browsers() if "extension" in routes
+                     else [])
+        has_ff = "firefox" in routes and eng_rep_pdf.firefox_available()
+        names = []
+        for route in routes:
+            if route == "builtin" and builtin:
+                names.append(self._BUILTIN_NAME)
+            elif route == "extension":
+                names += [b.name for b in extension]
+            elif route == "firefox" and has_ff:
+                names.append("Firefox")
         text = self._handoff_text(names)
         if refused_ua:
             # CloudFlare stops honouring a clearance long before its cookie
@@ -44299,7 +44398,8 @@ class _CloudflarePdfWindow(_PdfWindow):
                          f"{by} handed over from an earlier check: pass the "
                          f"check again in {by}"
                          + (", or in Firefox." if has_ff else "."))
-        if not extension and eng_rep_pdf.extension_browsers():
+        if ("extension" in routes and not extension
+                and eng_rep_pdf.extension_browsers()):
             # The extension is there, but the app isn't listening for it.
             text += ("\n\nThe GetCases extension in your browser can pass the "
                      "check to the app too: turn on Settings ▸ Open Citations "
@@ -44342,22 +44442,37 @@ class _CloudflarePdfWindow(_PdfWindow):
                     self._post(self._status_var.set, text)
             return said
 
-        for browser in extension:
-            ttk.Button(
-                row, text=f"Open in {browser.name}",
-                command=opener(
-                    browser.name,
-                    lambda url, b=browser: eng_rep_pdf.open_in_extension_browser(
-                        url, b, bridge, errand_said(b.name)),
-                    f"Passing the check in {browser.name}, out of sight — the "
-                    f"scan loads here then (if the check wants you, "
-                    f"{browser.name} comes to the front)."),
-            ).pack(side="left", padx=(0, 8))
-        if has_ff:
-            ttk.Button(row, text="Open in Firefox",
-                       command=opener("Firefox", lambda url:
-                                      eng_rep_pdf.open_in_firefox(url)),
-                       ).pack(side="left", padx=(0, 8))
+        def in_builtin() -> None:
+            self._clearance_watch = None
+            self._clear_body()
+            self._status_var.set(
+                f"Opening the page in the {self._BUILTIN_NAME} — pass the "
+                "check there, and the scan loads here then.")
+            self._fetch_in_builtin()
+
+        for route in routes:
+            if route == "builtin" and builtin:
+                ttk.Button(row, text=f"Open in {self._BUILTIN_NAME}",
+                           command=in_builtin,
+                           ).pack(side="left", padx=(0, 8))
+            elif route == "extension":
+                for browser in extension:
+                    ttk.Button(
+                        row, text=f"Open in {browser.name}",
+                        command=opener(
+                            browser.name,
+                            lambda url, b=browser:
+                            eng_rep_pdf.open_in_extension_browser(
+                                url, b, bridge, errand_said(b.name)),
+                            f"Passing the check in {browser.name}, out of "
+                            f"sight — the scan loads here then (if the check "
+                            f"wants you, {browser.name} comes to the front)."),
+                    ).pack(side="left", padx=(0, 8))
+            elif route == "firefox" and has_ff:
+                ttk.Button(row, text="Open in Firefox",
+                           command=opener("Firefox", lambda url:
+                                          eng_rep_pdf.open_in_firefox(url)),
+                           ).pack(side="left", padx=(0, 8))
         ttk.Button(row, text="Retry", command=retry).pack(side="left",
                                                           padx=(0, 8))
         ttk.Button(row, text="Open in browser instead",
@@ -44451,11 +44566,14 @@ class _CloudflarePdfWindow(_PdfWindow):
 class _EngRepPdfWindow(_CloudflarePdfWindow):
     """The in-app viewer for an English Reports scan from CommonLII.  Reuses the
     Statutes-at-Large PDF pane (centered, zoomable, Download/Print) but fetches
-    through :mod:`eng_rep_pdf` — disk cache first, then a ``curl_cffi`` fetch
-    using a browser's CloudFlare clearance (Firefox's, or what the GetCases
-    extension hands over from Chrome or Edge).  When there is no clearance
-    yet it shows a hand-off panel that opens the case in one of those
-    browsers and offers Retry."""
+    through :mod:`eng_rep_pdf` — disk cache first, then the browsers of
+    Settings ▸ English Reports Browsers…, in the reader's order: the app's
+    built-in browser, which fetches the scan itself and comes forward when
+    CloudFlare's check wants the reader, and a ``curl_cffi`` fetch using a
+    browser's CloudFlare clearance (what the GetCases extension hands over
+    from Chrome or Edge, or Firefox's).  When none gets the scan it shows a
+    hand-off panel that opens the case in one of those browsers and offers
+    Retry."""
 
     _SITE_NAME = "CommonLII"
 
@@ -44513,7 +44631,16 @@ class _EngRepPdfWindow(_CloudflarePdfWindow):
         else:
             app.add_bookmark(desc)
 
-    def _fetch(self) -> None:  # overrides _PdfWindow._fetch
+    def _routes(self) -> tuple:  # overrides _CloudflarePdfWindow
+        return _eng_rep_routes()
+
+    def _fetch_in_builtin(self) -> None:  # overrides _CloudflarePdfWindow
+        self._fetch(routes=("builtin",), show=True)
+
+    def _fetch(self, routes=None, show: bool = False) -> None:  # overrides _PdfWindow._fetch
+        """Fetch the scan through *routes* (the reader's browsers, in their
+        order, unless given); *show*: the built-in browser's window in sight
+        from the start."""
         try:
             import pypdfium2  # noqa: F401
             from PIL import ImageTk  # noqa: F401
@@ -44531,12 +44658,18 @@ class _EngRepPdfWindow(_CloudflarePdfWindow):
             return
         self._status_var.set("Loading the English Reports scan…")
         case = self._case
+        if routes is None:
+            routes = self._routes()
+
+        def say(text: str) -> None:             # off the Tk thread
+            self._post(self._status_var.set, text)
 
         def run() -> None:
             try:
                 with _watching(self._watch):
                     data = eng_rep_pdf.fetch_pdf(case.year, case.num,
-                                                 case.web_url)
+                                                 case.web_url, routes=routes,
+                                                 show=show, say=say)
                     meta = _measure_pdf_pages(data)
                 self._post(self._show, data, meta)
             except eng_rep_pdf.CloudflareChallenge as exc:
@@ -44622,6 +44755,12 @@ class _EngRepPdfWindow(_CloudflarePdfWindow):
             msg += ("\n\nFor in-app viewing (cached, no repeat checks), "
                     "install Firefox, or the GetCases extension in Chrome or "
                     "Edge.")
+        if "builtin" not in self._routes():
+            msg += ("\n\nOr turn the GetCases built-in browser on in "
+                    "Settings ▸ English Reports Browsers….")
+        elif not eng_rep_pdf.builtin_available():
+            msg += ("\n\nOr install Qt WebEngine for the GetCases built-in "
+                    "browser:\n\n    pip install PySide6")
         return msg
 
     def _error(self, msg: str) -> None:  # overrides _PdfWindow._error

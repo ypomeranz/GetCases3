@@ -544,12 +544,18 @@ class PanelTests(unittest.TestCase):
         win._watch_for_clearance = mock.Mock()
         win._fetch = mock.Mock()
         self.win = win
-        # Firefox here, and no extension, unless a test says otherwise.
+        # Firefox here, and no extension, unless a test says otherwise; no
+        # built-in browser; every browser turned on, in the default order.
         for name, value in (("firefox_available", True),
-                            ("extension_browsers", [])):
+                            ("extension_browsers", []),
+                            ("builtin_available", False)):
             p = mock.patch.object(eng_rep_pdf, name, return_value=value)
             p.start()
             self.addCleanup(p.stop)
+        p = mock.patch.object(gui, "_eng_rep_routes",
+                              return_value=eng_rep_pdf.ROUTES)
+        p.start()
+        self.addCleanup(p.stop)
 
     CHROME = eng_rep_pdf.ExtensionBrowser("Chrome", r"C:\chrome.exe",
                                           "Default", 2.0)
