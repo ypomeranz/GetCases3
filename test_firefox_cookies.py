@@ -495,6 +495,10 @@ class FetchTests(unittest.TestCase):
                               return_value=True),
             mock.patch.object(eng_rep_pdf, "_BROWSER_CLEARANCES", {}),
             mock.patch.object(eng_rep_pdf, "_get", side_effect=self._answer),
+            # Firefox's route only: the app's own browser, tried first by
+            # default, would go to CommonLII for real.
+            mock.patch.object(eng_rep_pdf, "builtin_available",
+                              return_value=False),
         ]
         for p in patches:
             p.start()

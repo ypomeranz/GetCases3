@@ -80,9 +80,22 @@ What the extension hands over is kept on disk beside the scans' cache and
 is a candidate like any Firefox profile's; refused, it is dropped, and the
 same cookie sent again is not taken back.
 
-All of this is optional: ``curl_cffi`` may be absent, and so may Firefox and
-the extension, in which case :func:`can_fetch` is False and the caller falls
-back to simply opening the citation in the user's browser.
+GetCases' own browser.  Before either of those, by default, the scan is
+fetched by the app's built-in browser (:mod:`commonlii_window`, Qt
+WebEngine, with a profile of its own).  It opens the case's page out of
+sight; when CloudFlare puts its check up, its window comes forward for the
+reader to pass the check there, and it then follows the page's link to the
+scan as a click does.  No clearance leaves it: the browser that passed the
+check is the one that fetches the scan.
+
+Which of the three is tried, and in what order, is the reader's choice
+(Settings ▸ English Reports Browsers…): :data:`ROUTES` names them, and
+:func:`fetch_pdf` tries them in the order it is given, each passing the scan
+on to the next when it cannot get it.
+
+All of this is optional: ``curl_cffi`` may be absent, and so may Firefox,
+the extension and Qt WebEngine, in which case :func:`can_fetch` is False and
+the caller falls back to simply opening the citation in the user's browser.
 
 No tkinter here -- the GUI drives the user-facing hand-off/retry; this module is
 the headless fetch+cache engine.  Run ``python -X utf8 eng_rep_pdf.py`` to see
@@ -113,6 +126,41 @@ from typing import NamedTuple, Optional
 CACHE_DIR = Path.home() / ".config" / "courtlistener" / "engr_cache"
 
 _TIMEOUT = 45
+
+#: The browsers a scan can be fetched through, in the order they are tried
+#: unless the reader sets another (Settings ▸ English Reports Browsers…):
+#: the app's own built-in browser, Chrome or Edge through the GetCases
+#: extension, and Firefox.
+ROUTES = ("builtin", "extension", "firefox")
+ROUTE_NAMES = {
+    "builtin": "GetCases built-in browser",
+    "extension": "Chrome or Edge (GetCases extension)",
+    "firefox": "Firefox",
+}
+
+#: Hooks the GUI sets (no tkinter here): ``on_step(text)`` says what the
+#: fetch is doing, in words for the reader -- the built-in browser's
+#: window coming forward for the check, say; ``stopped()`` says whether the
+#: reader has given the scan up, which closes that window.
+on_step = None
+stopped = None
+
+
+def _tell(text: str) -> None:
+    hook = on_step
+    if hook is not None:
+        try:
+            hook(text)
+        except Exception:
+            pass
+
+
+def _given_up() -> bool:
+    hook = stopped
+    try:
+        return bool(hook()) if hook is not None else False
+    except Exception:
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -690,14 +738,31 @@ def deps_present() -> bool:
     return _have("curl_cffi")
 
 
-def can_fetch() -> bool:
-    """True when in-app fetching is possible: curl_cffi importable, and a
-    clearance to be had -- Firefox installed, or the GetCases extension in
-    Chrome or Edge, or a clearance the extension has handed over already.
-    When False the caller links out instead."""
-    return deps_present() and (firefox_available()
-                               or bool(_browser_clearances())
-                               or bool(extension_browsers()))
+def builtin_available() -> bool:
+    """Whether the app's built-in browser can fetch a scan here: Qt
+    WebEngine is installed (see :mod:`commonlii_window`)."""
+    try:
+        import commonlii_window
+    except ImportError:
+        return False
+    return commonlii_window.available()
+
+
+def can_fetch(routes=ROUTES) -> bool:
+    """True when in-app fetching is possible through one of *routes* (see
+    :data:`ROUTES`): the built-in browser, with Qt WebEngine installed; or,
+    with curl_cffi importable, a clearance to be had -- Firefox installed,
+    or the GetCases extension in Chrome or Edge, or a clearance the
+    extension has handed over already.  When False the caller links out
+    instead."""
+    routes = set(routes)
+    if "builtin" in routes and builtin_available():
+        return True
+    if not deps_present():
+        return False
+    return (("firefox" in routes and firefox_available())
+            or ("extension" in routes and (bool(_browser_clearances())
+                                           or bool(extension_browsers()))))
 
 
 #: The target :func:`_impersonate_target` found, by browser family.
@@ -1226,13 +1291,15 @@ def _drop_browser_clearance(site: str, value: str) -> None:
             _save_browser_clearances()
 
 
-def _clearances(site: str = COMMONLII) -> "list[Clearance]":
+def _clearances(site: str = COMMONLII,
+                browsers=("extension", "firefox")) -> "list[Clearance]":
     """Every clearance the app can send for *site* -- what the extension
-    handed over from Chrome or Edge, and each Firefox profile's --
-    freshest first, the order :func:`fetch_cleared` tries them in.
-    Firefox's stores are searched only where Firefox is."""
-    out = _browser_clearances(site)
-    if firefox_available():
+    handed over from Chrome or Edge, and each Firefox profile's, of those
+    *browsers* names (routes, see :data:`ROUTES`) -- freshest first, the
+    order :func:`fetch_cleared` tries them in.  Firefox's stores are
+    searched only where Firefox is."""
+    out = _browser_clearances(site) if "extension" in browsers else []
+    if "firefox" in browsers and firefox_available():
         out += _firefox_clearances(site)
     out.sort(key=lambda c: (c.obtained, c.expiry), reverse=True)
     return out
@@ -1360,9 +1427,11 @@ def _is_pdf(data: bytes) -> bool:
     return data[:4] == b"%PDF"
 
 
-def fetch_cleared(url: str, site: str, *, referer: str, web_url: str) -> bytes:
+def fetch_cleared(url: str, site: str, *, referer: str, web_url: str,
+                  browsers=("extension", "firefox")) -> bytes:
     """GET the PDF *url* from a site behind CloudFlare under a clearance the
-    app holds for it -- *site* is the cookie host ("commonlii").
+    app holds for it -- *site* is the cookie host ("commonlii") -- from one
+    of *browsers* (routes, see :data:`ROUTES`: "extension", "firefox").
 
     Raises :class:`FetchUnavailable` when in-app fetching isn't possible (the
     caller links out), :class:`CloudflareChallenge` carrying *web_url* -- the
@@ -1384,10 +1453,10 @@ def fetch_cleared(url: str, site: str, *, referer: str, web_url: str) -> bytes:
     timestamps happen to favour.
     """
     global _LAST_GOOD
-    if not can_fetch():
+    if not can_fetch(browsers):
         raise FetchUnavailable()
 
-    candidates = _clearances(site)
+    candidates = _clearances(site, browsers)
     if not candidates:
         # No clearance anywhere -- the user has to pass the check.
         raise CloudflareChallenge(web_url)
@@ -1428,23 +1497,107 @@ def fetch_cleared(url: str, site: str, *, referer: str, web_url: str) -> bytes:
                               candidates[0].browser)
 
 
-def fetch_pdf(year: int, num: int, web_url: str) -> bytes:
+#: The app's built-in browser for CommonLII, started on the first scan it
+#: is asked for (see :func:`fetch_builtin`).
+_BUILTIN = None
+_BUILTIN_LOCK = threading.Lock()
+
+
+def _builtin_browser():
+    global _BUILTIN
+    with _BUILTIN_LOCK:
+        if _BUILTIN is None:
+            import commonlii_window
+            _BUILTIN = commonlii_window.CommonLIIBrowser()
+        return _BUILTIN
+
+
+def fetch_builtin(web_url: str, pdf_url: str, *, show: bool = False,
+                  say=None) -> Optional[bytes]:
+    """The scan *pdf_url*, fetched by the app's built-in browser from the
+    case's page *web_url*: out of sight, its window coming forward if
+    CloudFlare's check wants the reader -- from the start, with *show*.
+    *say* is told what it is doing, as :data:`on_step` is.
+
+    None when it did not bring the scan back: it could not start, the check
+    was closed or left unanswered, the reader gave the scan up, or nothing
+    came in time.  Raises :class:`OriginError` when the site answered with
+    an HTTP error that is not the check."""
+    import commonlii_window
+
+    def step(text: str) -> None:
+        _tell(text)
+        if say is not None:
+            try:
+                say(text)
+            except Exception:
+                pass
+
+    try:
+        return _builtin_browser().fetch(web_url, pdf_url, show=show,
+                                        on_step=step, stopped=_given_up)
+    except commonlii_window.Refused as exc:
+        raise OriginError(exc.status) from exc
+    except (commonlii_window.Unavailable, commonlii_window.NoScan) as exc:
+        print(f"[eng_rep_pdf] built-in browser: {exc}")
+        return None
+
+
+def fetch_pdf(year: int, num: int, web_url: str, *, routes=ROUTES,
+              show: bool = False, say=None) -> bytes:
     """Return the PDF bytes for a CommonLII case, from cache or the network.
 
-    Raises :class:`FetchUnavailable` when in-app fetching isn't possible (the
-    caller links out), :class:`CloudflareChallenge` when the user must clear the
-    check in a browser, or :class:`OriginError` on an origin HTTP error (see
-    :func:`fetch_cleared`).  Successful fetches are cached.
+    The network is tried through *routes* (see :data:`ROUTES`), in the
+    order given, until one brings the scan: the built-in browser, which
+    fetches it itself, putting CloudFlare's check to the reader in its own
+    window if it comes up (*show*: the window is in sight from the start);
+    the clearance the extension handed over from Chrome or Edge; and
+    Firefox's.  A route that can't get the scan passes it on to the next.
+    *say* is told what the built-in browser is doing (see
+    :func:`fetch_builtin`).
+
+    Raises :class:`FetchUnavailable` when in-app fetching isn't possible
+    through any of them (the caller links out), :class:`CloudflareChallenge`
+    when none got the scan and the user must clear the check in a browser,
+    or :class:`OriginError` on an origin HTTP error (see
+    :func:`fetch_cleared`), which ends the search: another browser would be
+    answered the same.  Successful fetches are cached.
     """
     cached = get_cached(year, num)
     if cached is not None:
         return cached
+    routes = [r for r in routes if r in ROUTES]
+    if not can_fetch(routes):
+        raise FetchUnavailable()
     pdf_url = re.sub(r"\.html?$", ".pdf", web_url)
-    # The Referer is the case's page: the origin Apache hotlink-blocks PDFs
-    # requested without it.
-    data = fetch_cleared(pdf_url, COMMONLII, referer=web_url, web_url=web_url)
-    _store(year, num, data)
-    return data
+    challenge: Optional[CloudflareChallenge] = None
+    for route in routes:
+        if _given_up():
+            break
+        if route == "builtin":
+            if not builtin_available():
+                continue
+            data = fetch_builtin(web_url, pdf_url, show=show, say=say)
+            if data is None:
+                continue
+        else:
+            try:
+                # The Referer is the case's page: the origin Apache
+                # hotlink-blocks PDFs requested without it.
+                data = fetch_cleared(pdf_url, COMMONLII, referer=web_url,
+                                     web_url=web_url, browsers=(route,))
+            except FetchUnavailable:
+                continue
+            except CloudflareChallenge as exc:
+                # The one that says a clearance was refused, and whose,
+                # tells the reader most.
+                if challenge is None or (exc.refused_ua
+                                         and not challenge.refused_ua):
+                    challenge = exc
+                continue
+        _store(year, num, data)
+        return data
+    raise challenge or CloudflareChallenge(web_url)
 
 
 # ---------------------------------------------------------------------------
@@ -1513,7 +1666,7 @@ def pin_page(data: bytes, start_page: int, pin: str,
 
 
 # ---------------------------------------------------------------------------
-# Live test:  python -X utf8 eng_rep_pdf.py [--fresh] [--open]
+# Live test:  python -X utf8 eng_rep_pdf.py [--fresh] [--open] [--routes=...]
 # ---------------------------------------------------------------------------
 
 if __name__ == "__main__":
@@ -1525,6 +1678,8 @@ if __name__ == "__main__":
     print("firefox exe       :", _firefox_exe())
     print("firefox UA        :", firefox_user_agent(), "(freshest profile)")
     print("deps present      :", deps_present())
+    print("built-in browser  :", builtin_available(),
+          "(Qt WebEngine; profile in ~/.cache/getcases-commonlii)")
     print("can_fetch         :", can_fetch())
     print("impersonate target:", _impersonate_target(), "(Firefox's),",
           _impersonate_target("chrome"), "(Chrome's and Edge's)")
@@ -1581,7 +1736,11 @@ if __name__ == "__main__":
           + (" from the cache -- pass --fresh to go to the network..."
              if is_cached(year, num) else " from CommonLII..."))
     try:
-        data = fetch_pdf(year, num, web)
+        # --routes=builtin,extension,firefox: those, in that order.
+        chosen = next((a.split("=", 1)[1].split(",") for a in sys.argv
+                       if a.startswith("--routes=")), ROUTES)
+        on_step = print
+        data = fetch_pdf(year, num, web, routes=chosen)
         print(f"  OK: {len(data):,} bytes, head={data[:8]!r}")
         print(f"  cached at: {cache_path(year, num)} "
               f"(exists={cache_path(year, num).exists()})")

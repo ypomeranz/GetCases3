@@ -70,6 +70,12 @@ class _Isolated(unittest.TestCase):
             p = mock.patch.object(eng_rep_pdf, name, value)
             p.start()
             self.addCleanup(p.stop)
+        # These are the clearances' routes: the app's own browser, tried
+        # first by default, would go to CommonLII for real.
+        p = mock.patch.object(eng_rep_pdf, "builtin_available",
+                              return_value=False)
+        p.start()
+        self.addCleanup(p.stop)
 
     def restart(self):
         """The app quits and starts again: nothing held in memory."""
