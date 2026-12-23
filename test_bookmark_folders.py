@@ -19,6 +19,7 @@ from unittest.mock import patch
 os.environ["GETCASES_SKIP_DEPENDENCY_PROMPT"] = "1"
 
 import courtlistener_gui
+import window_menus
 from courtlistener_gui import CourtListenerGUI
 
 
@@ -100,7 +101,7 @@ class _Base(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         # A submenu is a real Tk menu in the app; here, one more stub.
-        child = patch("courtlistener_gui._menu_child",
+        child = patch("window_menus.menu_child",
                       side_effect=lambda _menu: _Menu())
         child.start()
         self.addCleanup(child.stop)
@@ -302,14 +303,14 @@ class FolderCheckboxTests(_Base):
         self.assertFalse(self.app.is_bookmarked("scholar:9"))
 
     def test_a_new_folder_from_the_menu_takes_the_document_straight_in(self):
-        with patch("courtlistener_gui._ask_name", return_value="Indian law"):
+        with patch("window_menus.ask_name", return_value="Indian law"):
             folder = self.app.new_bookmark_folder(None, owner=self.owner)
         self.assertEqual(self.app._bookmark_folder(folder)["name"],
                          "Indian law")
         self.assertEqual(self.app.bookmark_places("scholar:9"), [folder])
 
     def test_putting_the_question_away_makes_nothing(self):
-        with patch("courtlistener_gui._ask_name", return_value=None):
+        with patch("window_menus.ask_name", return_value=None):
             self.assertIsNone(self.app.new_bookmark_folder(None, owner=self.owner))
         self.assertFalse(self.app.is_bookmarked("scholar:9"))
 
@@ -390,10 +391,10 @@ class BookmarksMenuTests(_Base):
         parent = _Menu()
         parent._filled_children = [Child(), Child()]
         kids = list(parent._filled_children)
-        courtlistener_gui._drop_menu_children(parent)
+        window_menus.drop_menu_children(parent)
         self.assertEqual((destroyed, parent._filled_children), (kids, []))
         menu = _Menu()
-        with patch("courtlistener_gui._drop_menu_children") as drop:
+        with patch("window_menus.drop_menu_children") as drop:
             self.app.populate_bookmarks_menu(menu, self.app.root)
         drop.assert_called_once_with(menu)
 

@@ -14,9 +14,9 @@ English Reports' for a page several cases share.
 
 import ast
 import unittest
-from pathlib import Path
 from unittest import mock
 
+import app_source
 try:
     import tkinter as tk
 
@@ -31,8 +31,6 @@ try:
 except ImportError:  # pragma: no cover - exercised on a bare checkout
     gui = None
 
-SRC = Path(__file__).with_name("courtlistener_gui.py").read_text(
-    encoding="utf-8")
 
 SUMMUM = "Pleasant Grove City, Utah v. Summum"
 
@@ -411,13 +409,13 @@ def _descendants(widget):
 class DropdownTests(unittest.TestCase):
 
     def test_the_dropdown_takes_every_case_at_the_citation(self):
-        tree = ast.parse(SRC)
+        tree = app_source.TREE
         body = next(n.body for n in tree.body
                     if isinstance(n, ast.ClassDef)
                     and n.name == "CourtListenerGUI")
         node = next(n for n in body if isinstance(n, ast.FunctionDef)
                     and n.name == "_show_spotlight_dropdown")
-        src = ast.get_source_segment(SRC, node)
+        src = app_source.segment(node)
         self.assertIn('entry.get("status") not in (200, 300)', src)
         self.assertIn("_scholar_bears_citation(r, c)", src)
 

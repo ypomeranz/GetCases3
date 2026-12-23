@@ -15,27 +15,26 @@ into the preceding note.
 """
 
 import ast
-import pathlib
 import typing
 import unittest
 
+import app_source
 import latex_output
 
 
 def _load(fns, methods_of=None):
-    src = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
-    tree = ast.parse(src)
+    tree = app_source.TREE
     found = {}
     for node in tree.body:
         if isinstance(node, ast.FunctionDef) and node.name in fns:
-            found[node.name] = ast.get_source_segment(src, node)
+            found[node.name] = app_source.segment(node)
     if methods_of:
         cls, names = methods_of
         body = next(n.body for n in tree.body
                     if isinstance(n, ast.ClassDef) and n.name == cls)
         for node in body:
             if isinstance(node, ast.FunctionDef) and node.name in names:
-                found[node.name] = ast.get_source_segment(src, node)
+                found[node.name] = app_source.segment(node)
     ns = {"tk": type("tk", (), {"TclError": Exception, "Text": object}),
           "Optional": typing.Optional, "ExpPara": object,
           "tk_ix": latex_output.tk_ix,

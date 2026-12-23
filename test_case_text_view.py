@@ -18,17 +18,17 @@ absent on a headless run) and driven against stubs.
 """
 
 import ast
-import pathlib
 import re
 import typing
 import unittest
 from unittest import mock
 
+import app_source
 import bylines
 
 
-SRC = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
-TREE = ast.parse(SRC)
+SRC = app_source.SRC
+TREE = app_source.TREE
 
 
 class _Tk:
@@ -39,7 +39,7 @@ class _Tk:
 def _load(cls: str, names, extra=None) -> dict:
     body = next(n.body for n in TREE.body
                 if isinstance(n, ast.ClassDef) and n.name == cls)
-    found = {n.name: ast.get_source_segment(SRC, n) for n in body
+    found = {n.name: app_source.segment(n) for n in body
              if isinstance(n, ast.FunctionDef) and n.name in names}
     missing = [n for n in names if n not in found]
     if missing:
@@ -57,14 +57,14 @@ def _module_dict(name: str):
         if isinstance(node, ast.Assign) and any(
             isinstance(t, ast.Name) and t.id == name for t in node.targets
         ):
-            return eval(ast.get_source_segment(SRC, node.value), {})  # noqa: S307
+            return eval(app_source.segment(node.value), {})  # noqa: S307
     raise AssertionError(f"module-level constant not found: {name}")
 
 
 def _load_function(name: str, extra=None):
     """Exec one module-level function into a stub namespace."""
     src = next(
-        (ast.get_source_segment(SRC, n) for n in TREE.body
+        (app_source.segment(n) for n in TREE.body
          if isinstance(n, ast.FunctionDef) and n.name == name), None)
     if src is None:
         raise AssertionError(f"module-level function not found: {name}")
@@ -79,7 +79,7 @@ def _source_of(cls: str, name: str) -> str:
                 if isinstance(n, ast.ClassDef) and n.name == cls)
     for node in body:
         if isinstance(node, ast.FunctionDef) and node.name == name:
-            return ast.get_source_segment(SRC, node)
+            return app_source.segment(node)
     raise AssertionError(f"{cls} has no {name}")
 
 
@@ -148,7 +148,7 @@ DETAILS_NS = _load(
      "_on_text_configure", "_fit_reading_column"],
     {"_CaseTabPage": type("_CaseTabPage", (), {}),
      "_EmbeddedCaseHost": type("_EmbeddedCaseHost", (), {}),
-     "_work_area": lambda _w: (0, 0, 1600, 900)},
+     "work_area": lambda _w: (0, 0, 1600, 900)},
 )
 
 

@@ -1,27 +1,24 @@
 """Headless checks for the reader-side location-map plumbing."""
 
 import ast
-import pathlib
 import re
 import textwrap
 import types
 import typing
 import unittest
 
+import app_source
 import opinion_location
 
 
 def _load_methods(class_name, names):
-    source = pathlib.Path(__file__).with_name(
-        "courtlistener_gui.py"
-    ).read_text(encoding="utf-8")
-    tree = ast.parse(source)
+    tree = app_source.TREE
     cls = next(
         node for node in tree.body
         if isinstance(node, ast.ClassDef) and node.name == class_name
     )
     found = {
-        node.name: ast.get_source_segment(source, node)
+        node.name: app_source.segment(node)
         for node in cls.body
         if isinstance(node, ast.FunctionDef) and node.name in names
     }
@@ -69,7 +66,7 @@ class PdfViewportTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         ns = _load_methods(
-            "_PdfPane", ("_page_point_y", "viewport_anchor")
+            "PdfPane", ("_page_point_y", "viewport_anchor")
         )
         cls.Pane = type("Pane", (), {
             "_LINE_LEAD_IN": 28,

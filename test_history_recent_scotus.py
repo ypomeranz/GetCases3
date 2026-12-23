@@ -16,9 +16,9 @@ from unittest.mock import Mock, patch
 
 import courtlistener_gui
 import scotus_recent
+from window_menus import menu_window
 from courtlistener_gui import (
     CourtListenerGUI,
-    _menu_window,
     _recent_scotus_menu_label,
     _recent_scotus_menu_rows,
 )
@@ -159,8 +159,8 @@ class MenuWindowTests(unittest.TestCase):
     def test_a_cascade_belongs_to_the_window_its_bar_hangs_from(self):
         window = FakeWindow()
         bar = FakeMenu(window)
-        self.assertIs(_menu_window(FakeMenu(bar)), window)
-        self.assertIs(_menu_window(FakeMenu(window)), window)
+        self.assertIs(menu_window(FakeMenu(bar)), window)
+        self.assertIs(menu_window(FakeMenu(window)), window)
 
 
 class HistoryMenuTests(unittest.TestCase):

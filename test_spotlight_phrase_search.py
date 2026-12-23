@@ -27,6 +27,7 @@ import sys
 import types
 import unittest
 
+import app_source
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import search_ranking  # noqa: E402
 from search_ranking import (  # noqa: E402
@@ -36,8 +37,7 @@ from search_ranking import (  # noqa: E402
 )
 
 
-SRC = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
-TREE = ast.parse(SRC)
+TREE = app_source.TREE
 
 
 class _Tk:
@@ -50,7 +50,7 @@ def _source_of(cls: str, name: str) -> str:
                 if isinstance(n, ast.ClassDef) and n.name == cls)
     for node in body:
         if isinstance(node, ast.FunctionDef) and node.name == name:
-            return ast.get_source_segment(SRC, node)
+            return app_source.segment(node)
     raise AssertionError(f"{cls} has no {name}")
 
 
@@ -63,7 +63,7 @@ def _nested_source(cls: str, method: str, inner: str) -> str:
                  if isinstance(n, ast.FunctionDef) and n.name == method)
     for node in ast.walk(outer):
         if isinstance(node, ast.FunctionDef) and node.name == inner:
-            return ast.get_source_segment(SRC, node)
+            return app_source.segment(node)
     raise AssertionError(f"{cls}.{method} has no {inner}")
 
 

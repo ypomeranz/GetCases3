@@ -1,6 +1,6 @@
 import unittest
-from pathlib import Path
 
+import app_source
 import requests
 import scotus_docket
 import web_session
@@ -596,7 +596,7 @@ class DocketFetchAndPanelTests(unittest.TestCase):
         ))
 
     def test_right_panel_exposes_docket_mode_and_cover_color_tags(self):
-        source = Path("courtlistener_gui.py").read_text(encoding="utf-8")
+        source = app_source.SRC
 
         # The panel now names its views in a tuple and drops the docket for
         # any court but the Supreme Court, rather than appending it.
@@ -614,7 +614,7 @@ class DocketFetchAndPanelTests(unittest.TestCase):
         self.assertIn('"docket_plain", foreground="#25232e"', source)
 
     def test_right_panel_has_a_fixed_width_and_wraps_its_entries(self):
-        source = Path("courtlistener_gui.py").read_text(encoding="utf-8")
+        source = app_source.SRC
 
         self.assertIn(
             "else self._text_frame,\n"

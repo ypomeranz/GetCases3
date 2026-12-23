@@ -13,7 +13,6 @@ downloading does not keep another volume from downloading beside it.
 """
 
 import io
-import os
 import tempfile
 import threading
 import time
@@ -23,7 +22,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import app_source
 import courtlistener_gui as gui
+import pdf_pane
 import pdf_fetch
 import load_watch
 import leghist_fetch
@@ -430,7 +431,7 @@ class PageMeasurementTests(unittest.TestCase):
         return buf.getvalue()
 
     def test_every_page_is_measured(self):
-        meta = gui._measure_pdf_pages(self.pdf(3))
+        meta = pdf_pane.measure_pdf_pages(self.pdf(3))
         self.assertEqual(len(meta), 3)
         w_pt, h_pt, frac = meta[0]
         self.assertAlmostEqual(w_pt, 612, delta=1)
@@ -438,10 +439,10 @@ class PageMeasurementTests(unittest.TestCase):
         self.assertEqual(len(frac), 4)
 
     def test_what_cannot_be_measured_is_left_to_the_pane(self):
-        self.assertIsNone(gui._measure_pdf_pages(b"not a pdf"))
+        self.assertIsNone(pdf_pane.measure_pdf_pages(b"not a pdf"))
 
     def test_the_pane_takes_measurements_it_is_handed(self):
-        src = Path(gui.__file__).read_text(encoding="utf-8")
+        src = app_source.SRC
         self.assertIn("if meta is not None and len(meta) == count:", src)
         self.assertIn("meta=page_meta)", src)
 

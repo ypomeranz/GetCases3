@@ -11,11 +11,11 @@ footnote-position lookup is lifted out of ``courtlistener_gui`` with ``ast``.
 """
 
 import ast
-import pathlib
 import re
 import typing
 import unittest
 
+import app_source
 import slip_opinion as so
 
 
@@ -172,13 +172,12 @@ class GivingWayTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 def _load_fn_marker_pos():
-    src = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
-    tree = ast.parse(src)
+    tree = app_source.TREE
     wanted = ("_fn_marker_pos", "_fn_link_map")
     found = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef) and node.name in wanted:
-            found[node.name] = ast.get_source_segment(src, node)
+            found[node.name] = app_source.segment(node)
     missing = [w for w in wanted if w not in found]
     if missing:
         raise AssertionError(f"not found: {missing}")

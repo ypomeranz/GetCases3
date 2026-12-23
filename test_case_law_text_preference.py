@@ -17,22 +17,20 @@ absent on a headless run) and driven against stubs.
 """
 
 import ast
-import pathlib
 import re
 import typing
 import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+import app_source
 import case_law_files
 from scan_names import case_law_reporter_cite
 from source_texts import item_case_law_key
 from typed_citations import case_name_and_year
 
 
-SRC = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text(
-    encoding="utf-8")
-TREE = ast.parse(SRC)
+TREE = app_source.TREE
 
 
 class _Tk:
@@ -54,7 +52,7 @@ class _Thread:
 def _load(cls: str, names, extra=None) -> dict:
     body = next(n.body for n in TREE.body
                 if isinstance(n, ast.ClassDef) and n.name == cls)
-    found = {n.name: ast.get_source_segment(SRC, n) for n in body
+    found = {n.name: app_source.segment(n) for n in body
              if isinstance(n, ast.FunctionDef) and n.name in names}
     missing = [n for n in names if n not in found]
     if missing:
@@ -361,7 +359,7 @@ class CitationListTests(unittest.TestCase):
     """A citation resolved out of a list or a brief takes the same order."""
 
     def test_static_case_law_comes_before_the_courtlistener_lookup(self):
-        src = ast.get_source_segment(SRC, next(
+        src = app_source.segment(next(
             n for c in TREE.body if isinstance(c, ast.ClassDef)
             and c.name == "CourtListenerGUI"
             for n in c.body
@@ -379,7 +377,7 @@ class CitationListTests(unittest.TestCase):
 
     @staticmethod
     def _gui_src(name):
-        return ast.get_source_segment(SRC, next(
+        return app_source.segment(next(
             n for c in TREE.body if isinstance(c, ast.ClassDef)
             and c.name == "CourtListenerGUI"
             for n in c.body
@@ -392,7 +390,7 @@ class FollowedCitationTests(unittest.TestCase):
 
     @staticmethod
     def _src(name):
-        return ast.get_source_segment(SRC, next(
+        return app_source.segment(next(
             n for c in TREE.body if isinstance(c, ast.ClassDef)
             and c.name == "_ScholarTextWindow"
             for n in c.body

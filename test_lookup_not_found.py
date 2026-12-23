@@ -13,12 +13,12 @@ The network is stubbed; the GUI pieces are lifted out of
 """
 
 import ast
-import pathlib
 import sys
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import app_source
 import ecfr
 import us_code
 
@@ -101,15 +101,13 @@ class EcfrTests(unittest.TestCase):
         self.assertNotIsInstance(ctx.exception, LookupError)
 
 
-SRC = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text(
-    encoding="utf-8")
-TREE = ast.parse(SRC)
+TREE = app_source.TREE
 
 
 def _module_function(name, ns):
     node = next(n for n in TREE.body
                 if isinstance(n, ast.FunctionDef) and n.name == name)
-    exec(ast.get_source_segment(SRC, node), ns)
+    exec(app_source.segment(node), ns)
     return ns[name]
 
 
@@ -118,7 +116,7 @@ def _method(cls, name, ns):
                 if isinstance(n, ast.ClassDef) and n.name == cls)
     node = next(n for n in body
                 if isinstance(n, ast.FunctionDef) and n.name == name)
-    exec(ast.get_source_segment(SRC, node), ns)
+    exec(app_source.segment(node), ns)
     return ns[name]
 
 
@@ -239,7 +237,7 @@ class WhereItIsAskedTests(unittest.TestCase):
                     and n.name == "CourtListenerGUI")
         node = next(n for n in body
                     if isinstance(n, ast.FunctionDef) and n.name == name)
-        return ast.get_source_segment(SRC, node)
+        return app_source.segment(node)
 
     def test_spotlight(self):
         # Spotlight reads a citation through _open_lookup_query, which the
@@ -269,7 +267,7 @@ class WhereALinkIsClickedTests(unittest.TestCase):
             if isinstance(n, ast.ClassDef) and n.name == owner))
         node = next(n for n in body
                     if isinstance(n, ast.FunctionDef) and n.name == name)
-        return ast.get_source_segment(SRC, node)
+        return app_source.segment(node)
 
     def test_a_link_in_a_case_read_as_text(self):
         src = self._source("_ScholarTextWindow", "_open_statute")

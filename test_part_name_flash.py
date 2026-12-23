@@ -9,23 +9,23 @@ writing starts at — the Court's opinion among them.  They stay while the
 pointer is there or the thumb is held, and fade out a moment after it leaves.
 This is what took the place of the hover tip that named one band at a time.
 
-``_PartNameFlash`` is lifted out of ``courtlistener_gui`` with ``ast``
+``PartNameFlash`` is lifted out of ``courtlistener_gui`` with ``ast``
 (importing it needs tkinter, absent on a headless run) and driven against
 stubs for the widgets and the clock.
 """
 
 import ast
-import pathlib
 import re
 import sys
 import typing
 import unittest
 
+import app_source
 import bylines
+import part_rail
 
 
-SRC = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
-TREE = ast.parse(SRC)
+TREE = app_source.TREE
 
 
 class _FakeLabel:
@@ -81,7 +81,7 @@ def _load_class(name: str, extra=None):
     node = next(n for n in TREE.body
                 if isinstance(n, ast.ClassDef) and n.name == name)
     ns = _base_ns(extra)
-    exec(ast.get_source_segment(SRC, node), ns)  # noqa: S102
+    exec(app_source.segment(node), ns)  # noqa: S102
     return ns[name]
 
 
@@ -89,7 +89,7 @@ def _load(cls: str, names, extra=None) -> dict:
     """Exec the named methods of *cls* into a namespace built from stubs."""
     body = next(n.body for n in TREE.body
                 if isinstance(n, ast.ClassDef) and n.name == cls)
-    found = {n.name: ast.get_source_segment(SRC, n) for n in body
+    found = {n.name: app_source.segment(n) for n in body
              if isinstance(n, ast.FunctionDef) and n.name in names}
     missing = [n for n in names if n not in found]
     if missing:
@@ -101,7 +101,7 @@ def _load(cls: str, names, extra=None) -> dict:
 
 
 def _load_functions(names, extra=None) -> dict:
-    found = {n.name: ast.get_source_segment(SRC, n) for n in TREE.body
+    found = {n.name: app_source.segment(n) for n in TREE.body
              if isinstance(n, ast.FunctionDef) and n.name in names}
     missing = [n for n in names if n not in found]
     if missing:
@@ -112,58 +112,22 @@ def _load_functions(names, extra=None) -> dict:
     return ns
 
 
-def _class_attr(cls: str, name: str):
-    body = next(n.body for n in TREE.body
-                if isinstance(n, ast.ClassDef) and n.name == cls)
-    for node in body:
-        if isinstance(node, ast.Assign) and any(
-            isinstance(t, ast.Name) and t.id == name for t in node.targets
-        ):
-            return eval(ast.get_source_segment(SRC, node.value),  # noqa: S307
-                        {"frozenset": frozenset})
-    raise AssertionError(f"{cls} has no {name}")
-
-
-def _module_value(name: str, ns=None):
-    for node in TREE.body:
-        targets = (
-            node.targets if isinstance(node, ast.Assign)
-            else [node.target] if isinstance(node, ast.AnnAssign) else []
-        )
-        if any(isinstance(t, ast.Name) and t.id == name for t in targets):
-            return eval(ast.get_source_segment(SRC, node.value),  # noqa: S307
-                        dict(ns or {}, frozenset=frozenset))
-    raise AssertionError(f"module-level constant not found: {name}")
-
-
 # ---------------------------------------------------------------------------
 # The real helpers the flash is made of
 # ---------------------------------------------------------------------------
 
-FUNCS = _load_functions(["_wash_hex", "_blend_hex"])
-WASH_HEX, BLEND_HEX = FUNCS["_wash_hex"], FUNCS["_blend_hex"]
+FUNCS = _load_functions(["wash_hex", "blend_hex"])
+WASH_HEX, BLEND_HEX = FUNCS["wash_hex"], FUNCS["blend_hex"]
 AUTHORED = bylines.AUTHORED_PART_KINDS
 FLASH_NAME = bylines.part_flash_name
 
-PART_COLORS = {
-    kind: _class_attr("_ScholarTextWindow", attr)
-    for kind, attr in (("majority", "_MAJORITY_COLOR"),
-                       ("concurrence", "_CONCUR_COLOR"),
-                       ("dissent", "_DISSENT_COLOR"),
-                       ("separate", "_SEPARATE_COLOR"))
-}
-PDF_PART_COLORS = _module_value(
-    "_PDF_PART_COLORS",
-    {"_ScholarTextWindow": type("_ScholarTextWindow", (), {
-        "_MAJORITY_COLOR": PART_COLORS["majority"],
-        "_CONCUR_COLOR": PART_COLORS["concurrence"],
-        "_DISSENT_COLOR": PART_COLORS["dissent"],
-        "_SEPARATE_COLOR": PART_COLORS["separate"]})},
-)
+PDF_PART_COLORS = part_rail.PDF_PART_COLORS
+PART_COLORS = {kind: PDF_PART_COLORS[kind] for kind in (
+    "majority", "concurrence", "dissent", "separate")}
 
 Flash = _load_class(
-    "_PartNameFlash",
-    {"_wash_hex": WASH_HEX, "_blend_hex": BLEND_HEX},
+    "PartNameFlash",
+    {"wash_hex": WASH_HEX, "blend_hex": BLEND_HEX},
 )
 
 
@@ -600,8 +564,8 @@ class FlashBindingTests(unittest.TestCase):
 
 
 PANE_NS = _load(
-    "_PdfPane", ["_flash_rows"],
-    {"_PDF_PART_COLORS": PDF_PART_COLORS, "AUTHORED_PART_KINDS": AUTHORED,
+    "PdfPane", ["_flash_rows"],
+    {"PDF_PART_COLORS": PDF_PART_COLORS, "AUTHORED_PART_KINDS": AUTHORED,
      "part_flash_name": FLASH_NAME},
 )
 
@@ -705,14 +669,14 @@ class WiringTests(unittest.TestCase):
                     if isinstance(n, ast.ClassDef) and n.name == cls)
         node = next(n for n in body
                     if isinstance(n, ast.FunctionDef) and n.name == method)
-        return line in ast.get_source_segment(SRC, node)
+        return line in app_source.segment(node)
 
     def test_the_scan_s_scrollbar_flashes_the_names(self):
-        for line in ("_PartNameFlash(", "self._part_flash.watch(vsb)"):
-            self.assertTrue(self._wires("_PdfPane", "__init__", line), line)
+        for line in ("PartNameFlash(", "self._part_flash.watch(vsb)"):
+            self.assertTrue(self._wires("PdfPane", "__init__", line), line)
 
     def test_the_text_s_scrollbar_and_rail_both_do(self):
-        for line in ("_PartNameFlash(", "self._part_flash.watch(vsb)",
+        for line in ("PartNameFlash(", "self._part_flash.watch(vsb)",
                      "self._part_flash.watch(self._partmap)"):
             self.assertTrue(
                 self._wires("_ScholarTextWindow", "_build_ui", line), line)

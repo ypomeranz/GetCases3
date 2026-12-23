@@ -34,6 +34,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+import app_source
 import citations
 import cite_forms
 import pdf_printing
@@ -56,8 +57,8 @@ from citation_overrides import (
 )
 
 
-SRC = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
-TREE = ast.parse(SRC)
+SRC = app_source.SRC
+TREE = app_source.TREE
 
 
 class _Tk:
@@ -96,7 +97,7 @@ class _Names:
 def _load(cls, names, extra=None) -> dict:
     body = next(n.body for n in TREE.body
                 if isinstance(n, ast.ClassDef) and n.name == cls)
-    found = {n.name: ast.get_source_segment(SRC, n) for n in body
+    found = {n.name: app_source.segment(n) for n in body
              if isinstance(n, ast.FunctionDef) and n.name in names}
     missing = [n for n in names if n not in found]
     if missing:
@@ -105,8 +106,8 @@ def _load(cls, names, extra=None) -> dict:
           "time": time, "threading": mock.Mock(Thread=_Thread, Lock=threading.Lock)}
     ns.update(extra or {})
     for module in ("case_law_files", "case_text", "load_watch", "pdf_fetch",
-                   "print_citation", "source_texts", "us_reports_cites",
-                   "us_reports_scans"):
+                   "pdf_pane", "print_citation", "source_texts",
+                   "us_reports_cites", "us_reports_scans"):
         ns.setdefault(module, _Names(ns))
     for name in names:
         exec(found[name], ns)
@@ -118,7 +119,7 @@ def _source_of(cls: str, name: str) -> str:
                 if isinstance(n, ast.ClassDef) and n.name == cls)
     for node in body:
         if isinstance(node, ast.FunctionDef) and node.name == name:
-            return ast.get_source_segment(SRC, node)
+            return app_source.segment(node)
     raise AssertionError(f"{cls} has no {name}")
 
 
@@ -143,7 +144,7 @@ def _load_dataclass(name: str, extra=None):
 
 def _load_function(name: str, extra=None):
     """Exec one module-level function into a stub namespace."""
-    src = next((ast.get_source_segment(SRC, n) for n in TREE.body
+    src = next((app_source.segment(n) for n in TREE.body
                 if isinstance(n, ast.FunctionDef) and n.name == name), None)
     if src is None:
         raise AssertionError(f"module-level function not found: {name}")
@@ -379,8 +380,8 @@ APP_NS = _load(
      # only the watch the app hands out records what it was told.
      "reporting_to": lambda watch: contextlib.nullcontext(watch),
      "load_step": lambda text: None,
-     "_measure_pdf_pages": lambda data: MEASURED.get(data),
-     "_PdfPane": type("_PdfPane", (), {"_MARGIN": 18}),
+     "measure_pdf_pages": lambda data: MEASURED.get(data),
+     "PdfPane": type("PdfPane", (), {"_MARGIN": 18}),
      "_FloatingPdfWindow": lambda *a, **kw: _FakeViewer(*a, **kw),
      "_follow_brief_action": lambda *a, **kw: TEXT_OPENS.append((a, kw)),
      "_open_citation_in_browser": lambda *a: None,

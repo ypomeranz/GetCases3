@@ -17,6 +17,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+import app_source
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 
 import citations
@@ -26,7 +27,7 @@ import pdf_text
 import scan_process
 
 HERE = pathlib.Path(__file__).parent
-SRC = (HERE / "courtlistener_gui.py").read_text(encoding="utf-8")
+SRC = app_source.SRC
 
 
 def _opinion_text(name="johnson_scholar.html"):
@@ -147,9 +148,9 @@ class EntryPointTests(unittest.TestCase):
         self.assertLess(switch, SRC.index("def _ensure_dependencies"))
 
     def test_the_app_starts_it(self):
-        node = next(n for n in ast.parse(SRC).body
+        node = next(n for n in app_source.TREE.body
                     if isinstance(n, ast.FunctionDef) and n.name == "main")
-        self.assertIn("scan_process.start", ast.get_source_segment(SRC, node))
+        self.assertIn("scan_process.start", app_source.segment(node))
 
 
 class LinkSliceTests(unittest.TestCase):

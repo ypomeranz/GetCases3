@@ -20,7 +20,6 @@ it needs tkinter) and driven against stubs.
 
 import ast
 import os
-import pathlib
 import re
 import sys
 import tempfile
@@ -28,9 +27,8 @@ import typing
 import unittest
 from unittest import mock
 
-
-SRC = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
-TREE = ast.parse(SRC)
+import app_source
+TREE = app_source.TREE
 
 TEX = "\\documentclass{article}\\begin{document}Opinion\\end{document}\n"
 ENGINE = ("pdflatex", "/usr/bin/pdflatex")
@@ -43,7 +41,7 @@ class _Tk:
 def _class_methods(cls: str, names) -> dict:
     body = next(n.body for n in TREE.body
                 if isinstance(n, ast.ClassDef) and n.name == cls)
-    found = {n.name: ast.get_source_segment(SRC, n) for n in body
+    found = {n.name: app_source.segment(n) for n in body
              if isinstance(n, ast.FunctionDef) and n.name in names}
     missing = [n for n in names if n not in found]
     if missing:
@@ -52,7 +50,7 @@ def _class_methods(cls: str, names) -> dict:
 
 
 def _function(name: str) -> str:
-    return next(ast.get_source_segment(SRC, n) for n in TREE.body
+    return next(app_source.segment(n) for n in TREE.body
                 if isinstance(n, ast.FunctionDef) and n.name == name)
 
 
@@ -318,15 +316,15 @@ class DialogTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 
-def _hotkey_tip():
+def hotkey_tip():
     ns = {}
-    exec(_function("_hotkey_tip"), ns)
-    return ns["_hotkey_tip"]
+    exec(_function("hotkey_tip"), ns)
+    return ns["hotkey_tip"]
 
 
 class HotkeyTipTests(unittest.TestCase):
     def setUp(self):
-        self.tip = _hotkey_tip()
+        self.tip = hotkey_tip()
 
     def test_a_lone_letter_is_called_a_hotkey(self):
         self.assertEqual(self.tip("Case Details   s"),
@@ -346,13 +344,13 @@ class HotkeyTipTests(unittest.TestCase):
     def test_the_strip_s_tips_go_through_it(self):
         src = _class_methods("_FloatingPdfWindow", ["_build_bar"])["_build_bar"]
         for label in ("_details_label", "_save_label", "_print_label"):
-            self.assertIn(f"_hotkey_tip(self.{label}())", src)
+            self.assertIn(f"hotkey_tip(self.{label}())", src)
 
     def test_while_the_right_click_menu_keeps_its_accelerator_column(self):
         src = _class_methods("_FloatingPdfWindow",
                              ["_post_bar_menu"])["_post_bar_menu"]
         self.assertIn('self._save_label().replace("   ", "\\t")', src)
-        self.assertNotIn("_hotkey_tip", src)
+        self.assertNotIn("hotkey_tip", src)
 
 
 if __name__ == "__main__":

@@ -126,7 +126,7 @@ class PanelLinkTests(unittest.TestCase):
 
 RAW, CLEAN = b"%PDF-raw", b"%PDF-clean"
 FINAL = "https://www.supremecourt.gov/opinions/final.pdf"
-#: The pages' measurements, taken on the worker thread (_measure_pdf_pages).
+#: The pages' measurements, taken on the worker thread (measure_pdf_pages).
 MEASURED = [(612.0, 792.0, (0.0, 0.0, 1.0, 1.0))]
 
 
@@ -177,7 +177,7 @@ class OpenFromTheCourtTests(unittest.TestCase):
                       side_effect=lambda data: CLEAN if cover else data), \
                 patch("courtlistener_gui.pdf_page_total",
                       side_effect=lambda data: pages[data]), \
-                patch("courtlistener_gui._measure_pdf_pages",
+                patch("pdf_pane.measure_pdf_pages",
                       return_value=MEASURED):
             CourtListenerGUI.open_supreme_court_pdf(
                 gui, "parent", url, name, citation=citation, docket=docket,
@@ -230,7 +230,7 @@ class OpenFromTheCourtTests(unittest.TestCase):
         with patch("courtlistener_gui.threading.Thread", Now), \
                 patch("pdf_fetch.fetch_pdf_bytes",
                       return_value=(RAW, FINAL)), \
-                patch("courtlistener_gui._measure_pdf_pages") as measure:
+                patch("pdf_pane.measure_pdf_pages") as measure:
             CourtListenerGUI.open_supreme_court_pdf(
                 gui, "parent", "https://www.supremecourt.gov/o.pdf", "NRSC")
         self.assertEqual(self.shown, [])

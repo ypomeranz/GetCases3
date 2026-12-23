@@ -28,9 +28,9 @@ import typing
 import unittest
 from unittest import mock
 
-
-SRC = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
-TREE = ast.parse(SRC)
+import app_source
+SRC = app_source.SRC
+TREE = app_source.TREE
 
 
 class _Tk:
@@ -39,7 +39,7 @@ class _Tk:
 
 
 def _load_functions(names, extra=None) -> dict:
-    found = {n.name: ast.get_source_segment(SRC, n) for n in TREE.body
+    found = {n.name: app_source.segment(n) for n in TREE.body
              if isinstance(n, ast.FunctionDef) and n.name in names}
     missing = [n for n in names if n not in found]
     if missing:
@@ -56,7 +56,7 @@ def _source_of(cls: str, name: str) -> str:
                 if isinstance(n, ast.ClassDef) and n.name == cls)
     for node in body:
         if isinstance(node, ast.FunctionDef) and node.name == name:
-            return ast.get_source_segment(SRC, node)
+            return app_source.segment(node)
     raise AssertionError(f"{cls} has no {name}")
 
 
@@ -586,7 +586,7 @@ class PrintRoutingTests(unittest.TestCase):
     def setUp(self):
         self.src = _source_of.__globals__["SRC"]
         self.body = next(
-            ast.get_source_segment(SRC, n) for n in TREE.body
+            app_source.segment(n) for n in TREE.body
             if isinstance(n, ast.FunctionDef) and n.name == "_print_pdf_file")
 
     def test_macos_is_asked_for_its_own_dialog_first(self):

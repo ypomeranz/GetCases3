@@ -17,20 +17,18 @@ Dartmouth College's swept-in opinion, De Lima's arguments of counsel.
 """
 
 import ast
-import pathlib
 import re
 import typing
 import unittest
 
+import app_source
 from cite_forms import CITE_PARSE_RE
 from front_matter import front_matter_section_label
 from latex_output import LATEX_PREAMBLE, latex_escape
 
 
 def _load(fns, methods_of=None):
-    src = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text(
-        encoding="utf-8")
-    tree = ast.parse(src)
+    tree = app_source.TREE
     ns = {"re": re, "Optional": typing.Optional,
           "CITE_PARSE_RE": CITE_PARSE_RE, "LATEX_PREAMBLE": LATEX_PREAMBLE,
           "latex_escape": latex_escape,
@@ -38,7 +36,7 @@ def _load(fns, methods_of=None):
     wanted = set(fns)
     for node in tree.body:
         if isinstance(node, ast.FunctionDef) and node.name in wanted:
-            exec(ast.get_source_segment(src, node), ns)
+            exec(app_source.segment(node), ns)
             wanted.discard(node.name)
     if methods_of:
         cls, method_names = methods_of
@@ -46,7 +44,7 @@ def _load(fns, methods_of=None):
                     if isinstance(n, ast.ClassDef) and n.name == cls)
         for node in body:
             if isinstance(node, ast.FunctionDef) and node.name in method_names:
-                exec(ast.get_source_segment(src, node), ns)
+                exec(app_source.segment(node), ns)
                 wanted.discard(node.name)
     if wanted:
         raise AssertionError(f"not found: {sorted(wanted)}")

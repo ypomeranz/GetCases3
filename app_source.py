@@ -1,0 +1,38 @@
+"""The source of the app's window code, for tests that read it.
+
+Some tests check a window's methods without opening one, by lifting them out
+of the source.  The code is spread over the main file and the modules split
+from it; :data:`SRC` joins them, so a test need not know which holds what.
+Used only by tests.
+"""
+
+import ast
+from pathlib import Path
+
+FILES = (
+    "courtlistener_gui.py",
+    "widgets.py",
+    "window_menus.py",
+    "strip_icons.py",
+    "reader_keys.py",
+    "text_find.py",
+    "page_images.py",
+    "part_rail.py",
+    "pdf_pane.py",
+)
+
+SRC = "\n\n".join(
+    Path(__file__).with_name(name).read_text(encoding="utf-8")
+    for name in FILES)
+TREE = ast.parse(SRC)
+_LINES = SRC.encode("utf-8").splitlines(keepends=True)
+
+
+def segment(node) -> str:
+    """The source of *node*, a node of :data:`TREE`: what
+    ``ast.get_source_segment`` answers, without splitting the whole source
+    into lines again each time."""
+    lines = _LINES[node.lineno - 1:node.end_lineno]
+    lines[-1] = lines[-1][:node.end_col_offset]
+    lines[0] = lines[0][node.col_offset:]
+    return b"".join(lines).decode("utf-8")

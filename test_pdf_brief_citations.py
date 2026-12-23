@@ -433,7 +433,7 @@ class SupremeCourtDocketDispatchTests(unittest.TestCase):
             "26A139.html")
 
     def test_it_is_tinted_as_a_case(self):
-        self.assertEqual(self.gui._brief_action_category("scotus"), "case")
+        self.assertEqual(self.gui.brief_action_category("scotus"), "case")
 
 
 if __name__ == "__main__":

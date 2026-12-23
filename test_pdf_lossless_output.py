@@ -35,6 +35,7 @@ except ImportError:  # pragma: no cover - exercised on a bare checkout
 try:  # the saved-margin tests need only pdfium (and the app's tkinter)
     import pypdfium2 as pdfium
     import courtlistener_gui as g
+    import pdf_pane
     import pdf_printing
     import running_head
     import print_citation
@@ -333,7 +334,7 @@ class SavedMarginTests(unittest.TestCase):
         # Fixed in pixels, a margin is a smaller share of a zoomed-in page;
         # the file saved is framed alike at any zoom.
         pane = SimpleNamespace(_margin=54, _base_w=900, _target_w=1800)
-        self.assertAlmostEqual(g._PdfPane._margin_ratio(pane), 54 / 792)
+        self.assertAlmostEqual(pdf_pane.PdfPane._margin_ratio(pane), 54 / 792)
 
 
 @unittest.skipUnless(_HAVE_PDFIUM, "needs pypdfium2 and tkinter")
@@ -347,8 +348,8 @@ class CourtPdfFramingTests(unittest.TestCase):
     def _viewer_boxes(self, data: bytes) -> list:
         """The boxes the viewer frames each page in, an opinion's pages
         sharing one as they do on screen."""
-        pane = SimpleNamespace(_meta=g._PdfPane.measure_pdf(data))
-        g._PdfPane._apply_uniform_crop(pane)
+        pane = SimpleNamespace(_meta=pdf_pane.PdfPane.measure_pdf(data))
+        pdf_pane.PdfPane._apply_uniform_crop(pane)
         return [m[2] for m in pane._meta]
 
     def _sizes(self, data: bytes) -> list:
@@ -471,10 +472,10 @@ def _scan_of(picture: "Image.Image", in_form: bool = False) -> bytes:
 
 def _stand_in_pane(data: bytes):
     """A PDF pane's state as exporting reads it, without its window."""
-    pane = object.__new__(g._PdfPane)
+    pane = object.__new__(pdf_pane.PdfPane)
     pane._pdf_bytes = data
     pane._doc = pdfium.PdfDocument(io.BytesIO(data))
-    pane._meta = g._PdfPane._measure(pane._doc)
+    pane._meta = pdf_pane.PdfPane._measure(pane._doc)
     pane._margin, pane._base_w = 12, 700
     return pane
 
@@ -1148,7 +1149,8 @@ class OutputMarginTests(unittest.TestCase):
         fh.close()
         self.addCleanup(os.unlink, fh.name)
         pane = _stand_in_pane(_scan_of(_bordered_picture()))
-        with mock.patch.object(g, "output_margins", return_value=margins):
+        with mock.patch.object(pdf_pane, "output_margins",
+                               return_value=margins):
             if raster:
                 pane.export_pdf(fh.name, clean_borders=True)
             else:

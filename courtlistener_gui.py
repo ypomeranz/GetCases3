@@ -17,11 +17,9 @@ Token lookup order:
 
 from __future__ import annotations
 
-import bisect
 import contextlib
 import gc
 import heapq
-import importlib.util
 import json
 import os
 import queue
@@ -138,368 +136,6 @@ if (__name__ != "__mp_main__" and not os.environ.get("GETCASES_SKIP_DEPENDENCY_P
         and not getattr(sys, "frozen", False)):
     _ensure_dependencies()
 
-# ----------------------------------------------------------------------------
-# Modern UI toolkit (CustomTkinter)
-# ----------------------------------------------------------------------------
-# CustomTkinter gives the spotlight and the pop-up windows rounded, themed
-# chrome.  It is optional: when it is not installed the same windows are built
-# with plain Tk widgets instead, so the app keeps working (just less polished).
-# The main window is deliberately left on classic Tk/ttk for now.
-if importlib.util.find_spec("customtkinter") is not None:
-    import customtkinter as ctk  # type: ignore
-else:  # pragma: no cover - exercised only where the package is absent
-    ctk = None  # type: ignore
-_CTK_AVAILABLE = ctk is not None
-
-# One cohesive light palette shared by every modernised window, so the
-# spotlight, dialogs, and viewers read as one product rather than a grab-bag of
-# Tk defaults.
-_UI = {
-    "window":      "#ffffff",  # card / window background
-    "surface":     "#f2f3f5",  # inset surfaces (search bar, toolbars)
-    "surface_alt": "#e9ebef",  # hover on inset surfaces
-    "border":      "#e2e4e9",  # hairline separators
-    # The edge of a card floating over other windows (Spotlight): dark enough
-    # to part it from a white window behind, where the hairline vanishes.
-    "float_border": "#a4a9b3",
-    "text":        "#1c1d21",  # primary text
-    "muted":       "#8b909a",  # secondary text / placeholders
-    "accent":      "#2f6bd8",  # primary action / links
-    "accent_dim":  "#255ac0",  # accent hover
-    "selection":   "#e8f0fd",  # highlighted list row
-    "badge":       "#3a5a8c",  # court badge (high courts)
-    "badge_alt":   "#737d8c",  # court badge (other courts)
-    "danger":      "#c0392b",
-}
-
-_MODERN_THEME_READY = False
-
-
-def _ensure_modern_theme() -> None:
-    """Initialise CustomTkinter once, in a light appearance that matches the
-    document-style windows.  A no-op when the package is unavailable."""
-    global _MODERN_THEME_READY
-    if not _CTK_AVAILABLE or _MODERN_THEME_READY:
-        return
-    try:
-        ctk.set_appearance_mode("light")
-        ctk.set_default_color_theme("blue")
-    except Exception:
-        pass
-    _MODERN_THEME_READY = True
-
-
-def _ui_font(size: int, weight: str = "normal"):
-    """A CTkFont at *size* when CustomTkinter is present, else a Tk font tuple.
-    Centralised so every modern window shares one type ramp."""
-    if _CTK_AVAILABLE:
-        try:
-            return ctk.CTkFont(size=size, weight=weight)
-        except Exception:
-            pass
-    return ("TkDefaultFont", size, "bold" if weight == "bold" else "normal")
-
-
-# The modifier a keyboard shortcut is spelled with in menu labels.  Tk keeps
-# Control and Command apart, so anything that shows one has to bind it too.
-_ACCEL = "Cmd" if sys.platform == "darwin" else "Ctrl"
-
-
-def _bind_recursive(widget, sequence: str, handler) -> None:
-    """Bind *handler* for *sequence* on *widget* and all of its descendants.
-
-    CustomTkinter renders each widget from nested internal canvases/labels, so a
-    single ``bind`` on a composite row misses clicks that land on those inner
-    widgets.  Binding the whole subtree makes a click (or hover) anywhere on the
-    row register regardless of which internal piece received the event."""
-    try:
-        widget.bind(sequence, handler, add="+")
-    except tk.TclError:
-        pass
-    for child in widget.winfo_children():
-        _bind_recursive(child, sequence, handler)
-
-
-# ---- Normalised widget factories -------------------------------------------
-# Each returns a CustomTkinter widget when the package is available and an
-# equivalent Tk/ttk widget otherwise, so a window is written once and still
-# works (just less styled) without CustomTkinter.  Geometry (pack/grid) is left
-# to the caller.
-
-def _ui_toplevel(parent: tk.Misc) -> tk.Toplevel:
-    """A Toplevel with the modern light background.  Kept as a plain Toplevel
-    (native title bar, reliable modality) and filled with themed widgets."""
-    win = tk.Toplevel(parent)
-    if _CTK_AVAILABLE:
-        _ensure_modern_theme()
-        try:
-            win.configure(bg=_UI["window"])
-        except tk.TclError:
-            pass
-    return win
-
-
-def _work_area(widget: tk.Misc) -> tuple[int, int, int, int]:
-    """Return the usable desktop rectangle: left, top, width, height."""
-    if sys.platform == "win32":
-        try:
-            import ctypes
-            from ctypes import wintypes
-
-            class RECT(ctypes.Structure):
-                _fields_ = [
-                    ("left", wintypes.LONG),
-                    ("top", wintypes.LONG),
-                    ("right", wintypes.LONG),
-                    ("bottom", wintypes.LONG),
-                ]
-
-            class MONITORINFO(ctypes.Structure):
-                _fields_ = [
-                    ("cbSize", wintypes.DWORD),
-                    ("rcMonitor", RECT),
-                    ("rcWork", RECT),
-                    ("dwFlags", wintypes.DWORD),
-                ]
-
-            user32 = ctypes.windll.user32
-            HMONITOR = getattr(wintypes, "HMONITOR", wintypes.HANDLE)
-            user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
-            user32.MonitorFromWindow.restype = HMONITOR
-            user32.GetMonitorInfoW.argtypes = [
-                HMONITOR, ctypes.POINTER(MONITORINFO)
-            ]
-            user32.GetMonitorInfoW.restype = wintypes.BOOL
-            hwnd = wintypes.HWND(widget.winfo_id())
-            monitor = user32.MonitorFromWindow(hwnd, 2)  # nearest monitor
-            info = MONITORINFO()
-            info.cbSize = ctypes.sizeof(MONITORINFO)
-            if monitor and user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
-                r = info.rcWork
-                return r.left, r.top, r.right - r.left, r.bottom - r.top
-        except Exception:
-            pass
-    try:
-        return (
-            widget.winfo_vrootx(),
-            widget.winfo_vrooty(),
-            widget.winfo_vrootwidth(),
-            widget.winfo_vrootheight(),
-        )
-    except tk.TclError:
-        return 0, 0, widget.winfo_screenwidth(), widget.winfo_screenheight()
-
-
-#: A window manager's geometry string, "860x620+40+30" — a position may be
-#: negative ("+-8+0") for a window reaching off the left of the screen.
-_WM_GEOMETRY_RE = re.compile(r"^(\d+)x(\d+)([+-]-?\d+)([+-]-?\d+)$")
-
-
-def _window_zoomed(win) -> bool:
-    """Whether *win* is maximized, as far as its platform says: Windows (and
-    Tk on macOS) through its state, X11 through the -zoomed attribute."""
-    try:
-        if str(win.state()) == "zoomed":
-            return True
-    except (AttributeError, tk.TclError):
-        pass
-    try:
-        if bool(win.attributes("-zoomed")):
-            return True
-    except (AttributeError, tk.TclError, TypeError, ValueError):
-        pass
-    return False
-
-
-def _fit_toplevel_geometry(
-    win: tk.Misc,
-    width: int,
-    height: int,
-    *,
-    min_width: int,
-    min_height: int,
-    bottom_gap: int = 64,
-) -> str:
-    """Geometry string that keeps a new top-level inside the usable desktop."""
-    left, top, work_w, work_h = _work_area(win)
-    w = max(min_width, min(width, max(min_width, work_w - 32)))
-    h = max(min_height, min(height, max(min_height, work_h - bottom_gap - 32)))
-    x = left + max(16, (work_w - w) // 2)
-    y = top + 20
-    return f"{w}x{h}+{x}+{y}"
-
-
-def _set_ui_button_width(button, width: int) -> None:
-    """Apply a pixel-ish width hint across CTk and ttk buttons."""
-    try:
-        if _CTK_AVAILABLE:
-            button.configure(width=width)
-        else:
-            button.configure(width=max(1, round(width / 9)))
-    except tk.TclError:
-        pass
-
-
-def _ui_frame(parent, card: bool = False, fg: Optional[str] = None):
-    """A container.  ``card=True`` gives a bordered, rounded surface."""
-    if _CTK_AVAILABLE:
-        if card:
-            return ctk.CTkFrame(parent, corner_radius=12,
-                                fg_color=fg or _UI["window"],
-                                border_width=1, border_color=_UI["border"])
-        return ctk.CTkFrame(parent, fg_color=fg or "transparent")
-    return tk.Frame(parent, bg=fg or _UI["window"])
-
-
-def _ui_label(parent, text: str = "", size: int = 13, weight: str = "normal",
-              muted: bool = False, anchor: Optional[str] = None,
-              textvariable=None):
-    color = _UI["muted"] if muted else _UI["text"]
-    if _CTK_AVAILABLE:
-        lbl = ctk.CTkLabel(parent, text=text, font=_ui_font(size, weight),
-                           text_color=color, fg_color="transparent",
-                           textvariable=textvariable)
-        if anchor:
-            lbl.configure(anchor=anchor)
-        return lbl
-    return tk.Label(parent, text=text, bg=_UI["window"], fg=color,
-                    font=("TkDefaultFont", size,
-                          "bold" if weight == "bold" else "normal"),
-                    anchor=anchor or "center", textvariable=textvariable)
-
-
-def _ui_button(parent, text: str, command=None, primary: bool = False,
-               width: Optional[int] = None):
-    if _CTK_AVAILABLE:
-        kw = dict(
-            text=text, command=command, corner_radius=8, height=34,
-            font=_ui_font(13, "bold" if primary else "normal"),
-        )
-        if primary:
-            kw.update(fg_color=_UI["accent"], hover_color=_UI["accent_dim"],
-                      text_color="#ffffff")
-        else:
-            kw.update(fg_color=_UI["surface"], hover_color=_UI["surface_alt"],
-                      text_color=_UI["text"], border_width=1,
-                      border_color=_UI["border"])
-        if width:
-            kw["width"] = width
-        return ctk.CTkButton(parent, **kw)
-    btn = ttk.Button(parent, text=text, command=command)
-    if width:
-        _set_ui_button_width(btn, width)
-    return btn
-
-
-def _style_ui_button(button, primary: bool = False) -> None:
-    """Restyle an existing shared button as primary or secondary."""
-    try:
-        if _CTK_AVAILABLE:
-            if primary:
-                button.configure(
-                    fg_color=_UI["accent"], hover_color=_UI["accent_dim"],
-                    text_color="#ffffff", border_width=0,
-                    font=_ui_font(13, "bold"),
-                )
-            else:
-                button.configure(
-                    fg_color=_UI["surface"], hover_color=_UI["surface_alt"],
-                    text_color=_UI["text"], border_width=1,
-                    border_color=_UI["border"], font=_ui_font(13, "normal"),
-                )
-    except Exception:
-        pass
-
-
-def _ui_mini_button(parent, text: str, command=None, width: int = 30,
-                    image=None):
-    """A small, quiet toolbar button, for a strip where the ordinary
-    full-height action button would dominate the window (the floating PDF
-    viewer's zoom controls, and its save and print icons)."""
-    if _CTK_AVAILABLE:
-        kwargs = dict(
-            text=text, command=command, width=width, height=22,
-            corner_radius=6, font=_ui_font(12), fg_color=_UI["window"],
-            hover_color=_UI["surface_alt"], text_color=_UI["text"],
-            border_width=1, border_color=_UI["border"],
-        )
-        if image is not None:
-            kwargs["image"] = image
-        return ctk.CTkButton(parent, **kwargs)
-    if image is not None:
-        # An icon button sizes itself to its artwork; a character width would
-        # only squeeze it.
-        return ttk.Button(parent, text=text, image=image, command=command)
-    return ttk.Button(parent, text=text, command=command,
-                      width=max(2, round(width / 9)))
-
-
-def _ui_button_enable(button, enabled: bool) -> None:
-    """Enable or grey out a shared button (CTk and ttk agree on ``state``)."""
-    button.configure(state="normal" if enabled else "disabled")
-
-
-def _history_button(app, parent_frame):
-    """The "History ▾" button case windows share: drops the app-wide list of
-    the last 15 viewed cases (see ``CourtListenerGUI.record_case_view``).
-    ``app`` may be None (a window opened without an app handle) — no button."""
-    if app is None or not hasattr(app, "post_history_menu"):
-        return None
-    btn = _ui_button(parent_frame, "History ▾", width=100)
-    btn.configure(command=lambda: app.post_history_menu(btn))
-    return btn
-
-
-def _menu_window(menu) -> "Optional[tk.Misc]":
-    """The window a menu belongs to: the first of its masters that is not a
-    menu itself — a menu bar's cascade hangs from the bar, and the bar from
-    the window (a menu is a toplevel of its own to Tk, so its
-    ``winfo_toplevel`` is no help)."""
-    widget = menu
-    while widget is not None and isinstance(widget, tk.Menu):
-        widget = getattr(widget, "master", None)
-    return widget
-
-
-def _add_bookmarks_cascade(menubar: tk.Menu, app, win: tk.Misc) -> None:
-    """Append a "Bookmarks" cascade to *menubar*: the current document's
-    bookmark/unbookmark toggle first, then the saved bookmarks ordered by
-    most-recent access.  ``win`` is the reader's host (page or window); the app
-    resolves it to the reader to build the toggle."""
-    if app is None or not hasattr(app, "populate_bookmarks_menu"):
-        return
-    bookmarks_menu = tk.Menu(menubar, tearoff=0)
-    try:
-        bookmarks_menu.configure(
-            postcommand=lambda m=bookmarks_menu, w=win:
-                app.populate_bookmarks_menu(m, w)
-        )
-    except tk.TclError:
-        pass
-    app.populate_bookmarks_menu(bookmarks_menu, win)
-    menubar.add_cascade(label="Bookmarks", menu=bookmarks_menu)
-
-
-def _menu_child(menu: tk.Menu) -> tk.Menu:
-    """A submenu of *menu* for this filling of it — gone at the next, when
-    :func:`_drop_menu_children` clears it out (a menu refilled each time it
-    opens would otherwise pile up one set of submenus per opening)."""
-    child = tk.Menu(menu, tearoff=0)
-    menu.__dict__.setdefault("_filled_children", []).append(child)
-    return child
-
-
-def _drop_menu_children(menu) -> None:
-    """Destroy the submenus :func:`_menu_child` made for *menu* last time."""
-    children = getattr(menu, "_filled_children", None) or []
-    for child in children:
-        try:
-            child.destroy()
-        except tk.TclError:
-            pass
-    if children:
-        children.clear()
-
 
 def _forget_bookmark_copy(entry: dict) -> None:
     """Delete the local copy a bookmark reopened from, once it is no longer
@@ -510,227 +146,6 @@ def _forget_bookmark_copy(entry: dict) -> None:
     if isinstance(payload, dict) and payload.get("type") in (
             "pdf", "slip", "cited"):
         bookmark_pdf_delete(str(payload.get("url") or ""))
-
-
-def _ask_name(parent, title: str, prompt: str, initial: str = "",
-              check=None) -> Optional[str]:
-    """Ask for a name in a small dialog of its own; the name, or None when
-    it is put away.  *check* may refuse a name by returning why, which the
-    dialog says and waits for another."""
-    dlg = _ui_toplevel(parent)
-    dlg.title(title)
-    try:
-        if parent is not None and parent.winfo_viewable():
-            dlg.transient(parent)
-    except tk.TclError:
-        pass
-    dlg.resizable(False, False)
-    frame = _ui_frame(dlg)
-    frame.pack(fill="both", expand=True, padx=16, pady=14)
-    ttk.Label(frame, text=prompt, justify="left").pack(fill="x", pady=(0, 8))
-    value = tk.StringVar(master=dlg, value=initial)
-    entry = ttk.Entry(frame, textvariable=value, width=40)
-    entry.pack(fill="x")
-    entry.select_range(0, "end")
-    entry.focus_set()
-    problem = tk.StringVar(master=dlg, value="")
-    ttk.Label(frame, textvariable=problem, foreground="#a31515").pack(
-        fill="x", pady=(6, 0))
-    buttons = _ui_frame(frame)
-    buttons.pack(fill="x", pady=(10, 0))
-    answer: list = [None]
-
-    def ok() -> None:
-        name = re.sub(r"\s+", " ", value.get()).strip()
-        if not name:
-            problem.set("Enter a name.")
-            return
-        refused = check(name) if check is not None else None
-        if refused:
-            problem.set(refused)
-            return
-        answer[0] = name
-        dlg.destroy()
-
-    _ui_button(buttons, "OK", command=ok, primary=True, width=86).pack(
-        side="right")
-    _ui_button(buttons, "Cancel", command=dlg.destroy, width=86).pack(
-        side="right", padx=(0, 8))
-    dlg.bind("<Return>", lambda _e: ok())
-    dlg.bind("<Escape>", lambda _e: dlg.destroy())
-    try:
-        dlg.grab_set()
-    except tk.TclError:
-        pass
-    dlg.wait_window()
-    return answer[0]
-
-
-def _build_copy_menu(master: tk.Misc, reader) -> "Optional[tk.Menu]":
-    """The copy menu for an opinion reader: the citation on its own, the
-    selectable Ctrl-C styles, and copying the selection now.
-
-    Shared by the case window's menu bar and the floating PDF viewer's Copy
-    button, which is that window's whole menu bar."""
-    if reader is None or not hasattr(reader, "on_copy_mode_chosen"):
-        return None
-    copy_menu = tk.Menu(master, tearoff=0)
-    # First, because everything below it copies *this* citation: correcting it
-    # is the thing to do before, not after.  In the PDF viewer, where the
-    # reader has no button bar of its own, this menu is the only way to it.
-    copy_menu.add_command(
-        label="Edit citation…", command=reader._edit_base_citation,
-    )
-    copy_menu.add_separator()
-    copy_menu.add_command(
-        label="Copy citation to clipboard",
-        command=reader._copy_citation_to_clipboard,
-    )
-    # …and as a textual sentence names it (rule 10.2.1(c)).
-    copy_menu.add_command(
-        label="Copy citation for use in text",
-        command=reader._copy_text_citation_to_clipboard,
-    )
-    copy_menu.add_separator()
-    for value, label in COPY_MODE_LABELS:
-        copy_menu.add_radiobutton(
-            label=label, value=value, variable=reader._copy_mode_var,
-            command=reader.on_copy_mode_chosen,
-        )
-    copy_menu.add_separator()
-    copy_menu.add_checkbutton(
-        label="Preview what was copied",
-        variable=reader._copy_preview_var,
-        command=reader.on_copy_preview_toggled,
-    )
-    copy_menu.add_separator()
-    copy_menu.add_command(
-        label=f"Copy now \t{_ACCEL}+C", command=reader._copy_formatted)
-    return copy_menu
-
-
-def _list_in_window_menu(app, win: tk.Misc) -> None:
-    """Have every Window menu list the window *win* is in, until it closes
-    (see ``CourtListenerGUI.register_document_window``)."""
-    if app is None or not hasattr(app, "register_document_window"):
-        return
-    try:
-        app.register_document_window(win)
-    except Exception as exc:
-        print(f"[window] could not list the window: {exc}")
-
-
-def _window_is_open(win) -> bool:
-    """Whether *win* is a window the reader has open — still there, and not
-    withdrawn out of sight (a minimized one is open all the same)."""
-    try:
-        return bool(win.winfo_exists()) and win.wm_state() != "withdrawn"
-    except (AttributeError, tk.TclError):
-        return False
-
-
-def _window_menu_label(win) -> str:
-    """What the Window menu calls *win*: its title, kept to a menu's width."""
-    try:
-        title = re.sub(r"\s+", " ", str(win.title() or "")).strip()
-    except (AttributeError, tk.TclError):
-        title = ""
-    title = title or "Untitled Window"
-    return title if len(title) <= 72 else title[:69] + "…"
-
-
-def _add_window_cascade(menubar: tk.Menu, app, win: tk.Misc) -> None:
-    """Append the Window menu — the actions about the window itself, and the
-    other windows open, to go to."""
-    if app is None or not hasattr(app, "populate_window_menu"):
-        return
-    window_menu = tk.Menu(menubar, tearoff=0)
-    try:
-        window_menu.configure(
-            postcommand=lambda m=window_menu, w=win:
-                app.populate_window_menu(m, w)
-        )
-    except tk.TclError:
-        pass
-    app.populate_window_menu(window_menu, win)
-    menubar.add_cascade(label="Window", menu=window_menu)
-
-
-def _add_copy_cascade(menubar: tk.Menu, reader) -> None:
-    """Append the citation-only command and selectable Ctrl-C styles."""
-    copy_menu = _build_copy_menu(menubar, reader)
-    if copy_menu is not None:
-        menubar.add_cascade(label="Copy", menu=copy_menu)
-
-
-def _install_history_menubar(app, win: tk.Misc, reader=None):
-    """Attach the shared History, Window and Bookmarks menus to case views —
-    plus the Copy styles for a view that has them (an opinion reader)."""
-    if app is None or not hasattr(app, "populate_history_menu"):
-        return None
-    menubar = tk.Menu(win)
-    history_menu = tk.Menu(menubar, tearoff=0)
-    try:
-        history_menu.configure(
-            postcommand=lambda m=history_menu: app.populate_history_menu(m)
-        )
-    except tk.TclError:
-        pass
-    app.populate_history_menu(history_menu)
-    menubar.add_cascade(label="History", menu=history_menu)
-    _add_bookmarks_cascade(menubar, app, win)
-    _add_copy_cascade(menubar, reader)
-    # Window last, at the far right: it is the one menu that is about the
-    # window rather than about the document, and it sits in the same place on
-    # every window so it can be found without looking.
-    _add_window_cascade(menubar, app, win)
-    try:
-        win.config(menu=menubar)
-    except tk.TclError:
-        return None
-    _list_in_window_menu(app, win)
-    return menubar
-
-
-def _widget_accepts_typing(widget) -> bool:
-    """True when *widget* is a focused input that consumes typed characters.
-
-    Single-key window shortcuts (e.g. "s" to toggle the side panel) must yield
-    to the keyboard while the user is typing in an entry, the Find bar, or an
-    editable text box.  Disabled and read-only fields don't take typing, so a
-    shortcut is free to fire while they hold focus.
-    """
-    if widget is None:
-        return False
-    try:
-        cls = widget.winfo_class()
-    except tk.TclError:
-        return False
-    if cls in ("Entry", "TEntry", "Text", "Spinbox", "TSpinbox", "TCombobox"):
-        try:
-            state = str(widget.cget("state"))
-        except tk.TclError:
-            state = "normal"
-        return state not in ("disabled", "readonly")
-    # CustomTkinter wraps its inputs (CTkEntry / CTkTextbox); the inner tk
-    # widget usually holds focus, but match the wrapper name defensively.
-    return cls.endswith("Entry") or cls.endswith("Textbox")
-
-
-def _install_window_menubar(app, win: tk.Misc):
-    """Attach the shared Window and Bookmarks menus to a non-case document
-    view (a statute/rule reader), so it too can be bookmarked."""
-    if app is None or not hasattr(app, "populate_window_menu"):
-        return None
-    menubar = tk.Menu(win)
-    _add_window_cascade(menubar, app, win)
-    _add_bookmarks_cascade(menubar, app, win)
-    try:
-        win.config(menu=menubar)
-    except tk.TclError:
-        return None
-    _list_in_window_menu(app, win)
-    return menubar
 
 
 class _EmbeddedCaseHost(ttk.Frame):
@@ -853,400 +268,14 @@ def _case_view_host(parent: tk.Misc, app):
     viewer, or a plain Toplevel when there is no app to ask."""
     if app is not None and hasattr(app, "new_case_view_host"):
         return app.new_case_view_host(parent)
-    return _ui_toplevel(parent)
+    return ui_toplevel(parent)
 
 
 def _secondary_view_host(parent: tk.Misc, app):
     """Host any non-modal document/tool view in a window of its own."""
     if app is not None and hasattr(app, "new_secondary_view_host"):
         return app.new_secondary_view_host(parent)
-    return _ui_toplevel(parent)
-
-
-def _ui_checkbox(parent, text: str, variable, command=None):
-    if _CTK_AVAILABLE:
-        return ctk.CTkCheckBox(parent, text=text, variable=variable,
-                               command=command, font=_ui_font(12),
-                               text_color=_UI["text"], fg_color=_UI["accent"],
-                               hover_color=_UI["accent_dim"],
-                               checkbox_width=20, checkbox_height=20,
-                               corner_radius=5)
-    return ttk.Checkbutton(parent, text=text, variable=variable,
-                           command=command)
-
-
-class _HoverTip:
-    """A lightweight hover tooltip: a moment after the pointer settles on
-    ``widget`` it pops up ``text_getter()`` in a small yellow window near the
-    cursor, and hides it on leave.  ``text_getter`` is read at show time, so a
-    live status message (whose text changes) always shows its current value.
-    Nothing pops up when the text is empty.
-
-    ``follow_motion=True`` re-arms the tip whenever the pointer moves inside
-    the widget, for a widget whose tip names whatever is *under* the pointer
-    rather than the widget as a whole (the labelled opinion-parts strip)."""
-
-    def __init__(self, widget, text_getter, *, delay: int = 450,
-                 wraplength: int = 520, follow_motion: bool = False) -> None:
-        self._widget = widget
-        self._get = text_getter
-        self._delay = delay
-        self._wrap = wraplength
-        self._after: Optional[str] = None
-        self._tip: Optional[tk.Toplevel] = None
-        widget.bind("<Enter>", self._schedule, add="+")
-        widget.bind("<Leave>", self._leave, add="+")
-        widget.bind("<Destroy>", self._leave, add="+")
-        if follow_motion:
-            widget.bind("<Motion>", self._moved, add="+")
-
-    def _moved(self, _e=None) -> None:
-        """Take any showing tip down and start the delay again, so the text
-        describes wherever the pointer has come to rest."""
-        self._hide()
-        self._schedule()
-
-    def _schedule(self, _e=None) -> None:
-        self._cancel()
-        try:
-            self._after = self._widget.after(self._delay, self._show)
-        except tk.TclError:
-            self._after = None
-
-    def _cancel(self) -> None:
-        if self._after is not None:
-            try:
-                self._widget.after_cancel(self._after)
-            except tk.TclError:
-                pass
-            self._after = None
-
-    def _leave(self, _e=None) -> None:
-        self._cancel()
-        self._hide()
-
-    def _show(self) -> None:
-        self._after = None
-        try:
-            text = (self._get() or "").strip()
-        except Exception:
-            text = ""
-        if not text:
-            return
-        self._hide()
-        try:
-            x, y = self._widget.winfo_pointerxy()
-            tip = tk.Toplevel(self._widget)
-            tip.wm_overrideredirect(True)
-            try:
-                tip.attributes("-topmost", True)
-            except tk.TclError:
-                pass
-            tk.Label(
-                tip, text=text, justify="left", wraplength=self._wrap,
-                background="#fffbe6", foreground="#000000",
-                relief="solid", borderwidth=1, padx=8, pady=5,
-            ).pack()
-            tip.wm_geometry(f"+{x + 14}+{y + 18}")
-            self._tip = tip
-        except tk.TclError:
-            self._tip = None
-
-    def _hide(self) -> None:
-        if self._tip is not None:
-            try:
-                self._tip.destroy()
-            except tk.TclError:
-                pass
-            self._tip = None
-
-
-def _hotkey_tip(label: str) -> str:
-    """A strip label as its hover tip.  The label names its key three spaces
-    after the action ("Case Details   s"), which the right-click menu tabs
-    into its accelerator column; a tip has no such column, and a lone letter
-    there reads as part of the description — so the tip calls it a hotkey:
-    "Case Details (hotkey: s)"."""
-    action, sep, key = label.rpartition("   ")
-    return f"{action} (hotkey: {key})" if sep and key.strip() else label
-
-
-def _install_status_label(parent, textvariable, *, padx=(10, 0)):
-    """The status message that sits among a case window's bottom-bar buttons.
-
-    It is packed so the *buttons* always win the horizontal space: a tiny
-    requested width means Tk lays the buttons out first, and ``fill``/``expand``
-    only lets the message spread into whatever room is left over.  When the
-    window is too narrow to show the whole message it is simply clipped — a
-    hover then pops the full text up in a tooltip (per the whole-message
-    mouse-over)."""
-    lbl = _ui_label(parent, muted=True, anchor="w", textvariable=textvariable)
-    # width=1 (1 char for the ttk label, 1 px for CTk) keeps the label's own
-    # size request negligible so no button is ever pushed off the bar.
-    try:
-        lbl.configure(width=1)
-    except tk.TclError:
-        pass
-    if _CTK_AVAILABLE and isinstance(lbl, ctk.CTkLabel):
-        # A CTkLabel is a frame whose size request tracks the text label
-        # gridded inside it, so the width=1 above caps nothing and a long
-        # message still squeezes buttons off the bar (worst in the case
-        # window, where the view/Print buttons are re-packed after this
-        # label and so lose the space contest first).  Freezing propagation
-        # makes the 1×28 request stick; the message then only spreads into
-        # leftover space and clips at the bar's edge.
-        lbl.grid_propagate(False)
-    lbl.pack(side="left", fill="x", expand=True, padx=padx)
-    _HoverTip(lbl, textvariable.get)
-    return lbl
-
-
-def _ui_entry(parent, textvariable=None, show: Optional[str] = None):
-    if _CTK_AVAILABLE:
-        kw = dict(textvariable=textvariable, corner_radius=8, height=34,
-                  border_color=_UI["border"], fg_color=_UI["window"],
-                  text_color=_UI["text"], font=_ui_font(13))
-        if show is not None:
-            kw["show"] = show
-        return ctk.CTkEntry(parent, **kw)
-    return ttk.Entry(parent, textvariable=textvariable,
-                     **({"show": show} if show is not None else {}))
-
-
-_MODERN_TTK_READY = False
-_CASE_TAB_STYLE = "CaseTabs.TNotebook"
-_CASE_TAB_IMAGES: list[tk.PhotoImage] = []
-_CASE_TAB_STYLED_INTERPRETERS: set[int] = set()
-
-
-def _ensure_modern_ttk_styles(widget: tk.Misc) -> None:
-    """Define named ttk styles ("Modern.Treeview", "Modern.Vertical.TScrollbar")
-    for the ttk widgets that stay ttk inside modernised windows (there is no
-    CustomTkinter tree).  Named — not global — so the classic main window keeps
-    its default ttk look."""
-    global _MODERN_TTK_READY
-    if not _CTK_AVAILABLE or _MODERN_TTK_READY:
-        return
-    try:
-        style = ttk.Style(widget)
-        style.configure(
-            "Modern.Treeview", background=_UI["window"],
-            fieldbackground=_UI["window"], foreground=_UI["text"],
-            borderwidth=0, rowheight=28, font=("TkDefaultFont", 11),
-        )
-        style.map(
-            "Modern.Treeview",
-            background=[("selected", _UI["selection"])],
-            foreground=[("selected", _UI["text"])],
-        )
-        style.configure(
-            "Modern.Treeview.Heading", background=_UI["surface"],
-            foreground=_UI["muted"], relief="flat",
-            font=("TkDefaultFont", 10, "bold"), padding=(6, 4),
-        )
-        style.map("Modern.Treeview.Heading",
-                  background=[("active", _UI["surface_alt"])])
-        style.configure(
-            "Modern.Vertical.TScrollbar", background=_UI["surface"],
-            troughcolor=_UI["window"], bordercolor=_UI["window"],
-            arrowcolor=_UI["muted"],
-        )
-        style.configure(
-            "Modern.TCombobox", fieldbackground=_UI["surface"],
-            background=_UI["surface"], bordercolor=_UI["border"],
-            arrowcolor=_UI["muted"], foreground=_UI["text"], padding=4,
-            relief="flat",
-        )
-        style.map("Modern.TCombobox",
-                  fieldbackground=[("readonly", _UI["surface"])],
-                  selectbackground=[("readonly", _UI["surface"])],
-                  selectforeground=[("readonly", _UI["text"])])
-        style.configure(
-            "Modern.TEntry", fieldbackground=_UI["surface"],
-            bordercolor=_UI["border"], foreground=_UI["text"], padding=5,
-            relief="flat",
-        )
-        style.configure("Modern.TLabel", background=_UI["window"],
-                        foreground=_UI["text"])
-        style.configure("ModernMuted.TLabel", background=_UI["window"],
-                        foreground=_UI["muted"])
-    except tk.TclError:
-        pass
-    _MODERN_TTK_READY = True
-
-
-_STRIP_ICON_W, _STRIP_ICON_H = 16, 14
-
-
-def _pdf_strip_icons(widget: tk.Misc, color: str = "#3f4650",
-                     greyed: str = "#b4bac2") -> dict:
-    """Save, print, history, bookmark, window, side-panel and reload artwork
-    for the floating PDF viewer's strip.
-
-    Drawn with Pillow — which the viewer already needs to put a page on screen
-    at all — at four times the size and reduced, so the strokes come out smooth
-    at 16px.  Returned as CTkImages where CustomTkinter is in use, so a
-    high-DPI display scales them; as ordinary PhotoImages otherwise.
-    """
-    import math
-
-    from PIL import Image, ImageDraw
-
-    scale = 4
-    box = (_STRIP_ICON_W * scale, _STRIP_ICON_H * scale)
-
-    def start():
-        image = Image.new("RGBA", box, (0, 0, 0, 0))
-        return image, ImageDraw.Draw(image)
-
-    def sheet(draw, left, top, right, bottom) -> None:
-        """A page, outlined."""
-        draw.rectangle(
-            (left * scale, top * scale, right * scale, bottom * scale),
-            outline=color, width=scale,
-        )
-
-    # Save: an arrow coming down into a tray.
-    save, draw = start()
-    draw.rectangle((7 * scale, 0, 8.6 * scale, 6.5 * scale), fill=color)
-    draw.polygon([(3.5 * scale, 5.5 * scale), (12 * scale, 5.5 * scale),
-                  (7.8 * scale, 10.5 * scale)], fill=color)
-    draw.line([(2 * scale, 9 * scale), (2 * scale, 12.5 * scale),
-               (13.5 * scale, 12.5 * scale), (13.5 * scale, 9 * scale)],
-              fill=color, width=scale)
-
-    # Print: a sheet going into the machine, and one coming out below it.
-    printer, draw = start()
-    sheet(draw, 4.5, 0.5, 11, 4.5)
-    body = (1.5 * scale, 4.5 * scale, 14 * scale, 9 * scale)
-    try:
-        draw.rounded_rectangle(body, radius=1.2 * scale, fill=color)
-    except AttributeError:          # Pillow older than 8.2
-        draw.rectangle(body, fill=color)
-    sheet(draw, 4.5, 9, 11, 13)
-
-    # Bookmarks: the ribbon a bookmark is drawn as, notched at its foot.
-    ribbon, draw = start()
-    draw.polygon([(4 * scale, 0.5 * scale), (12 * scale, 0.5 * scale),
-                  (12 * scale, 13.5 * scale), (8 * scale, 9.8 * scale),
-                  (4 * scale, 13.5 * scale)], fill=color)
-
-    # Window: two windows, one behind the other — the other windows there
-    # are to go to.  The one in front is cut out of the one behind, so the
-    # back window's edges stop at the front one's frame.
-    windows, draw = start()
-
-    def window(left, top, right, bottom) -> None:
-        draw.rectangle((left * scale, top * scale, right * scale,
-                        bottom * scale), outline=color, width=scale)
-        draw.rectangle((left * scale, top * scale, right * scale,
-                        (top + 2.6) * scale), fill=color)
-
-    window(5, 0.5, 15.5, 8.5)
-    draw.rectangle((0, 4 * scale, 11.5 * scale, 14 * scale),
-                   fill=(0, 0, 0, 0))
-    window(0.5, 5, 11, 13.5)
-
-    # History: a clock face whose rim turns back — open at the upper left,
-    # where an arrowhead points the way it winds — with the hands on it.
-    clock, draw = start()
-    cx, cy, r = 8.5 * scale, 7 * scale, 5.6 * scale
-    draw.arc((cx - r, cy - r, cx + r, cy + r), start=250, end=565,
-             fill=color, width=round(1.2 * scale))
-    tip_x, tip_y = cx + r * math.cos(math.radians(205)), cy + r * math.sin(
-        math.radians(205))
-    draw.polygon([(tip_x - 2.2 * scale, tip_y - 1.4 * scale),
-                  (tip_x + 2.0 * scale, tip_y - 1.4 * scale),
-                  (tip_x - 0.2 * scale, tip_y + 1.9 * scale)], fill=color)
-    draw.line([(cx, cy), (cx, cy - 3.3 * scale)], fill=color,
-              width=round(1.2 * scale))
-    draw.line([(cx, cy), (cx + 2.4 * scale, cy + 1.6 * scale)], fill=color,
-              width=round(1.2 * scale))
-
-    # Side panel: a window with a column ruled off down its right-hand side,
-    # where the panel stands — the column empty while the panel is away and
-    # filled in while it is up, so the icon says which it is.  Drawn on whole
-    # pixels of the finished icon, so its straight edges come out crisp.
-    def pixels(left, top, right, bottom) -> tuple:
-        return (left * scale, top * scale, (right + 1) * scale - 1,
-                (bottom + 1) * scale - 1)
-
-    def side_panel(showing: bool):
-        image, draw = start()
-
-        def rounded(box, **style) -> None:
-            try:
-                draw.rounded_rectangle(box, radius=1.5 * scale, **style)
-            except AttributeError:      # Pillow older than 8.2
-                draw.rectangle(box, **style)
-
-        rounded(pixels(1, 1, 14, 12), outline=color, width=scale)
-        if showing:
-            rounded(pixels(10, 1, 14, 12), fill=color)
-            draw.rectangle(pixels(10, 1, 11, 12), fill=color)
-        else:
-            draw.rectangle(pixels(10, 1, 10, 12), fill=color)
-        return image
-
-    # Reload: a ring turning clockwise, open just after the arrowhead at its
-    # top.  Also drawn greyed, for while there is nothing to reload: a
-    # disabled button leaves its image as it is.
-    def reload(tint: str):
-        image, draw = start()
-        cx, cy, r = 8 * scale, 7.5 * scale, 5 * scale
-        draw.arc((cx - r, cy - r, cx + r, cy + r), start=-30, end=265,
-                 fill=tint, width=round(1.3 * scale))
-        draw.polygon([(cx + 2.4 * scale, cy - r),
-                      (cx - 0.6 * scale, cy - r - 2.3 * scale),
-                      (cx - 0.6 * scale, cy - r + 2.3 * scale)], fill=tint)
-        return image
-
-    def finish(image):
-        small = image.resize((_STRIP_ICON_W, _STRIP_ICON_H), Image.LANCZOS)
-        if _CTK_AVAILABLE:
-            try:
-                return ctk.CTkImage(
-                    light_image=small, size=(_STRIP_ICON_W, _STRIP_ICON_H))
-            except Exception:
-                pass
-        from PIL import ImageTk
-        return ImageTk.PhotoImage(small, master=widget)
-
-    return {"save": finish(save), "print": finish(printer),
-            "bookmarks": finish(ribbon), "windows": finish(windows),
-            "history": finish(clock),
-            "panel": finish(side_panel(False)),
-            "panel_showing": finish(side_panel(True)),
-            "reload": finish(reload(color)),
-            "reload_off": finish(reload(greyed))}
-
-
-def _folder_icon(master: tk.Misc, color: str = "#3f4650"):
-    """A small folder, drawn as the strip's icons are, for a bookmark folder
-    on the Bookmarks menu and in the Organize Bookmarks window — both Tk
-    widgets that take a plain PhotoImage.  None where it cannot be drawn."""
-    try:
-        from PIL import Image, ImageDraw, ImageTk
-        scale = 4
-        # Wider than the artwork by a margin on its right: the space between
-        # the folder and its name, which a menu entry does not put there.
-        width = _STRIP_ICON_W + 4
-        image = Image.new("RGBA", (width * scale, _STRIP_ICON_H * scale),
-                          (0, 0, 0, 0))
-        draw = ImageDraw.Draw(image)
-        # The tab, then the body below it.
-        draw.polygon([(1 * scale, 2 * scale), (6 * scale, 2 * scale),
-                      (7.5 * scale, 4 * scale), (1 * scale, 4 * scale)],
-                     fill=color)
-        draw.rectangle((1 * scale, 4 * scale, 15 * scale, 12.5 * scale),
-                       outline=color, width=scale)
-        draw.rectangle((1 * scale, 4 * scale, 15 * scale, 6 * scale),
-                       fill=color)
-        small = image.resize((width, _STRIP_ICON_H), Image.LANCZOS)
-        return ImageTk.PhotoImage(small, master=master)
-    except Exception as exc:
-        print(f"[bookmarks] the folder icon could not be drawn: {exc}")
-        return None
+    return ui_toplevel(parent)
 
 
 from bluebook_names import (
@@ -1301,7 +330,6 @@ import sec_decisions
 import state_statutes
 import statutes_at_large
 import us_code
-from pdfium_lock import PDFIUM_LOCK
 import scan_process
 from scan_process import (
     detect_links as detect_brief_links,
@@ -1312,6 +340,81 @@ import scholar_window
 import us_reports_pdf
 import brief_reader
 import browser_links
+import pdf_pane
+import widgets
+import window_menus
+from page_images import (
+    dispose_photo,
+    flush_tk_image_graveyard,
+    make_safe_photo,
+)
+from part_rail import (
+    PartNameFlash,
+    PDF_PART_COLORS,
+    rail_bands,
+    wash_hex,
+)
+from pdf_pane import (
+    brief_action_category,
+    BRIEF_TINTS,
+    PdfPane,
+)
+from reader_keys import (
+    accel_sequences,
+    bind_find_keys,
+    bind_reader_page_keys,
+    bind_reader_scroll_keys,
+    bind_text_scroll_keys,
+    forward_wheel,
+    widget_accepts_typing,
+)
+from strip_icons import (
+    folder_icon,
+    pdf_strip_icons,
+)
+from text_find import (
+    TextFinder,
+)
+from widgets import (
+    ACCEL,
+    beside_geometry,
+    bind_recursive,
+    ctk,
+    ensure_modern_theme,
+    ensure_modern_ttk_styles,
+    fit_toplevel_geometry,
+    hotkey_tip,
+    HoverTip,
+    install_status_label,
+    set_ui_button_width,
+    style_ui_button,
+    toplevel_path,
+    UI,
+    ui_button,
+    ui_button_enable,
+    ui_checkbox,
+    ui_entry,
+    ui_font,
+    ui_frame,
+    ui_label,
+    ui_mini_button,
+    ui_toplevel,
+    window_zoomed,
+    WM_GEOMETRY_RE,
+    work_area,
+)
+from window_menus import (
+    add_bookmarks_cascade,
+    add_window_cascade,
+    build_copy_menu,
+    history_button,
+    install_history_menubar,
+    install_window_menubar,
+    list_in_window_menu,
+    menu_window,
+    window_is_open,
+    window_menu_label,
+)
 import pdf_printing
 from pdf_printing import (
     macos_print_dialog,
@@ -1321,13 +424,6 @@ from pdf_printing import (
     send_pdf_to_printer,
     system_printers,
     two_sided_supported,
-)
-from running_head import (
-    box_at_edge,
-    draw_header_citation,
-    header_citation_fit,
-    header_redaction_box,
-    print_header_font,
 )
 import case_records
 import print_citation
@@ -1623,27 +719,13 @@ import oyez
 import slip_opinion
 import opinion_location
 from pdf_pages import (
-    BORDER_SCAN_DPI,
-    crop_pdf_to_content,
-    ink_on_white,
-    lay_out_scan_pages,
-    mask_boxes,
-    ocr_text_block,
-    page_fully_redacted,
-    page_has_scan_background,
-    page_is_scan,
-    paint_out_pdf_redactions,
-    pdf_ink_on_white,
     pdf_link_page_index,
     pdf_page_total,
-    scan_border_mask,
     strip_preliminary_print_cover,
-    whiten_pdf_redactions,
 )
 from pdf_text import (
     citation_links_from_visible_pdf_text,
     extract_pdf_text_and_style,
-    union_line_runs,
 )
 from citations import (
     TEXT_CITE_RE as _TEXT_CITE_RE,
@@ -2827,13 +1909,13 @@ class _SpotlightList:
     }
 
     def __init__(self, parent: tk.Misc, width: int) -> None:
-        self.modern = _CTK_AVAILABLE
+        self.modern = widgets.CTK_AVAILABLE
         self.geo = self._MODERN if self.modern else self._PLAIN
         if self.modern:
             self.colors = {
-                "bg": _UI["window"], "row": _UI["window"],
-                "selected": _UI["selection"], "name": _UI["text"],
-                "detail": _UI["muted"], "snippet": _UI["muted"],
+                "bg": UI["window"], "row": UI["window"],
+                "selected": UI["selection"], "name": UI["text"],
+                "detail": UI["muted"], "snippet": UI["muted"],
             }
         else:
             self.colors = {
@@ -2880,7 +1962,7 @@ class _SpotlightList:
     def _font(self, size: int, weight: str):
         if self.modern:
             try:
-                return _ui_font(size, weight).create_scaled_tuple(self.scale)
+                return ui_font(size, weight).create_scaled_tuple(self.scale)
             except Exception:
                 pass
         return ("TkDefaultFont", size, weight) if weight else (
@@ -2932,7 +2014,7 @@ class _SpotlightList:
             big = Image.new("RGBA", (w * k, h * k), (0, 0, 0, 0))
             ImageDraw.Draw(big).rounded_rectangle(
                 (0, 0, w * k - 1, h * k - 1), radius=r * k, fill=color)
-            image = _make_safe_photo(big.reduce(k))
+            image = make_safe_photo(big.reduce(k))
         except Exception as exc:
             print(f"[spotlight] rounded rows fall back to polygons: {exc}")
             self._images_ok = False
@@ -3136,11 +2218,11 @@ class _SpotlightList:
             return
         # Free the shared shape images now, on the Tk thread, rather than
         # whenever (and on whatever thread) the last reference to the list
-        # happens to go — see the image lifecycle note at _make_safe_photo.
+        # happens to go — see the image lifecycle note at make_safe_photo.
         images, self._images = self._images, {}
         self._images_ok = False
         for image in images.values():
-            _dispose_photo(image)
+            dispose_photo(image)
 
 
 class CourtListenerGUI:
@@ -3561,7 +2643,7 @@ class CourtListenerGUI:
 
     def _open_recent_scotus_row(self, row: dict, menu: tk.Misc) -> None:
         """Open one of the History menu's Supreme Court opinions."""
-        parent = _menu_window(menu)
+        parent = menu_window(menu)
         try:
             if parent is None or not parent.winfo_exists():
                 parent = self.root
@@ -3910,7 +2992,7 @@ class CourtListenerGUI:
         is showing put straight into it, when there is one.  Returns the new
         folder's id, or None when the question was put away."""
         parent = self._current_window(view) or getattr(self, "root", None)
-        name = _ask_name(parent, "New Folder", "Name the new bookmark folder:")
+        name = window_menus.ask_name(parent, "New Folder", "Name the new bookmark folder:")
         folder = self.create_bookmark_folder(name or "")
         if folder is not None and owner is not None:
             self.set_bookmark_in_folder(owner, folder, True)
@@ -4065,8 +3147,8 @@ class CourtListenerGUI:
             if data is None:
                 self._post_root(look_up)
                 return
-            # Measured here, off the Tk thread (see _measure_pdf_pages).
-            meta = _measure_pdf_pages(data)
+            # Measured here, off the Tk thread (see pdf_pane.measure_pdf_pages).
+            meta = pdf_pane.measure_pdf_pages(data)
             if watch.cancelled:
                 return
             self._post_root(lambda: self._show_cited_case_pdf(
@@ -4102,7 +3184,7 @@ class CourtListenerGUI:
             menu.delete(0, "end")
         except tk.TclError:
             return
-        _drop_menu_children(menu)
+        window_menus.drop_menu_children(menu)
         viewer = owner
         if viewer is None and view is not None:
             viewer = self._viewer_for_host(view)
@@ -4122,14 +3204,14 @@ class CourtListenerGUI:
             else:
                 menu.add_command(label=f"Bookmark This {noun}",
                                  command=viewer._toggle_bookmark)
-            places = _menu_child(menu)
+            places = window_menus.menu_child(menu)
             self._fill_bookmark_places_menu(places, viewer, current_key, view)
             menu.add_cascade(label=f"Bookmark This {noun} In", menu=places)
             menu.add_separator()
         folders = self.bookmark_folders()
         icon = self._bookmark_folder_icon()
         for folder in folders:
-            sub = _menu_child(menu)
+            sub = window_menus.menu_child(menu)
             if not self._add_bookmark_entries(
                     sub, self.bookmarks_in(folder["id"]), current_key):
                 sub.add_command(label="Empty", state="disabled")
@@ -4195,7 +3277,7 @@ class CourtListenerGUI:
         icon = getattr(self, "_folder_icon_image", None)
         if icon is None:
             # False, once it has failed: it is not tried again.
-            icon = _folder_icon(getattr(self, "root", None)) or False
+            icon = folder_icon(getattr(self, "root", None)) or False
             self._folder_icon_image = icon
         return icon or None
 
@@ -4237,7 +3319,7 @@ class CourtListenerGUI:
             if win is current:
                 choice.set(str(index))
             menu.add_radiobutton(
-                label=_window_menu_label(win), value=str(index),
+                label=window_menu_label(win), value=str(index),
                 variable=choice,
                 command=lambda w=win: self.bring_window_forward(w))
 
@@ -4274,7 +3356,7 @@ class CourtListenerGUI:
         if root is not None and not getattr(self, "_root_hidden", False):
             windows.append(root)
         windows.extend(getattr(self, "_document_windows", []))
-        return [w for w in windows if _window_is_open(w)]
+        return [w for w in windows if window_is_open(w)]
 
     def _current_window(self, view):
         """The window a Window menu belongs to — or, for the search window's
@@ -4363,7 +3445,7 @@ class CourtListenerGUI:
         its scan could not be found (see _LoadWatch.to_text) — taken up by
         the lookup now starting to find that text, which says how it ends
         (end_text_load).  None when no load is waiting on it."""
-        path = _toplevel_path(parent)
+        path = toplevel_path(parent)
         for watch in self._load_watches:
             if (watch.phase == "text" and not watch.done
                     and not watch.claimed and watch.cite == cite
@@ -4387,7 +3469,7 @@ class CourtListenerGUI:
     def _take_text_watch(self, parent) -> "Optional[_LoadWatch]":
         """The load a text window now opening from *parent*'s window answers:
         the oldest of those from there still waiting on text."""
-        path = _toplevel_path(parent)
+        path = toplevel_path(parent)
         for watch in self._load_watches:
             if (watch.phase == "text" and not watch.done
                     and watch.anchor_path == path):
@@ -4414,7 +3496,7 @@ class CourtListenerGUI:
 
     def new_secondary_view_host(self, parent: tk.Misc):
         """Host a new non-modal view: a window of its own, owned by the app."""
-        return _ui_toplevel(self.window_master(parent))
+        return ui_toplevel(self.window_master(parent))
 
     def register_secondary_window(
         self, owner, view, key: str, label: str, reopen,
@@ -4509,7 +3591,7 @@ class CourtListenerGUI:
         lookup_menu = tk.Menu(menubar, tearoff=0)
         menubar.add_cascade(label="Look Up", menu=lookup_menu)
         lookup_menu.add_command(
-            label="U.S. Code / C.F.R. Section…", accelerator=f"{_ACCEL}+L",
+            label="U.S. Code / C.F.R. Section…", accelerator=f"{ACCEL}+L",
             command=self._show_statute_lookup,
         )
         lookup_menu.add_command(
@@ -4529,7 +3611,7 @@ class CourtListenerGUI:
         brief_menu = tk.Menu(menubar, tearoff=0)
         menubar.add_cascade(label="Brief", menu=brief_menu)
         brief_menu.add_command(
-            label="Open Brief (highlight citations)…", accelerator=f"{_ACCEL}+B",
+            label="Open Brief (highlight citations)…", accelerator=f"{ACCEL}+B",
             command=self._open_brief,
         )
         brief_menu.add_command(
@@ -4561,15 +3643,15 @@ class CourtListenerGUI:
         # be reopened straight from the main window.  The root window is not a
         # document view, so this one lists the saved bookmarks without the
         # "Bookmark This …" toggle the readers show first.
-        _add_bookmarks_cascade(menubar, self, self.root)
+        add_bookmarks_cascade(menubar, self, self.root)
         # …and the Window menu, at the far right as on every other window, to
         # go from here to any document open.
-        _add_window_cascade(menubar, self, self.root)
+        add_window_cascade(menubar, self, self.root)
         # The Mac modifier is Cmd, and Tk keeps the two apart — the same
-        # reason Ctrl-F alone never opened the find bar there (_bind_find_keys).
+        # reason Ctrl-F alone never opened the find bar there (bind_find_keys).
         for key, command in (("l", self._show_statute_lookup),
                              ("b", self._open_brief)):
-            for seq in _accel_sequences(key):
+            for seq in accel_sequences(key):
                 self.root.bind(seq, lambda _e, c=command: c())
 
         # --- Search frame ---
@@ -5302,47 +4384,47 @@ class CourtListenerGUI:
         fetched through, *names* naming them) and turning each on or off:
         *order* and *off* as saved, *missing* the routes not installed here.
         Save hands ``(order, routes turned off)`` to *on_save*."""
-        dlg = _ui_toplevel(self.root)
+        dlg = ui_toplevel(self.root)
         dlg.title(title)
         dlg.resizable(False, False)
         dlg.transient(self.root)
-        _ensure_modern_ttk_styles(dlg)
+        ensure_modern_ttk_styles(dlg)
 
-        outer = _ui_frame(dlg)
+        outer = ui_frame(dlg)
         outer.pack(fill="both", expand=True, padx=16, pady=14)
-        _ui_label(outer, heading, size=14,
-                  weight="bold", anchor="w").pack(fill="x")
-        _ui_label(
+        ui_label(outer, heading, size=14,
+                 weight="bold", anchor="w").pack(fill="x")
+        ui_label(
             outer, blurb, size=11, muted=True, anchor="w",
         ).pack(fill="x", pady=(2, 10))
 
         order = list(order)
         on = {r: tk.BooleanVar(master=dlg, value=r not in off)
               for r in routes}
-        rows = _ui_frame(outer)
+        rows = ui_frame(outer)
         rows.pack(fill="x")
 
         def draw() -> None:
             for child in rows.winfo_children():
                 child.destroy()
             for i, route in enumerate(order):
-                row = _ui_frame(rows)
+                row = ui_frame(rows)
                 row.pack(fill="x", pady=(0, 6))
                 absent = bool(missing.get(route))
-                box = _ui_checkbox(
+                box = ui_checkbox(
                     row, f"{i + 1}.  {names[route]}"
                     + ("  (not installed)" if absent else ""), on[route])
                 box.pack(side="left")
                 if absent:
                     box.configure(state="disabled")
-                down = _ui_button(row, "▼", width=34,
-                                  command=lambda i=i: move(i, 1))
+                down = ui_button(row, "▼", width=34,
+                                 command=lambda i=i: move(i, 1))
                 down.pack(side="right")
-                up = _ui_button(row, "▲", width=34,
-                                command=lambda i=i: move(i, -1))
+                up = ui_button(row, "▲", width=34,
+                               command=lambda i=i: move(i, -1))
                 up.pack(side="right", padx=(0, 4))
-                _ui_button_enable(up, i > 0)
-                _ui_button_enable(down, i < len(order) - 1)
+                ui_button_enable(up, i > 0)
+                ui_button_enable(down, i < len(order) - 1)
 
         def move(i: int, step: int) -> None:
             j = i + step
@@ -5366,14 +4448,14 @@ class CourtListenerGUI:
             draw()
 
         draw()
-        btns = _ui_frame(dlg)
+        btns = ui_frame(dlg)
         btns.pack(fill="x", padx=16, pady=(0, 14))
-        _ui_button(btns, "Save", command=save, primary=True,
-                   width=88).pack(side="right")
-        _ui_button(btns, "Cancel", command=dlg.destroy, width=88).pack(
+        ui_button(btns, "Save", command=save, primary=True,
+                  width=88).pack(side="right")
+        ui_button(btns, "Cancel", command=dlg.destroy, width=88).pack(
             side="right", padx=(0, 8))
-        _ui_button(btns, "Reset to Default", command=reset,
-                   width=132).pack(side="left")
+        ui_button(btns, "Reset to Default", command=reset,
+                  width=132).pack(side="left")
         dlg.bind("<Return>", lambda _e: save())
         dlg.bind("<Escape>", lambda _e: dlg.destroy())
         dlg.after(50, dlg.focus_force)
@@ -5807,7 +4889,7 @@ class CourtListenerGUI:
             open_case=self._open_suggested_case,
             fill=fill, row=row, resize=resize,
             make_list=lambda frame: _SpotlightList(frame, width=width - 4),
-            background=_UI["window"] if _CTK_AVAILABLE else "#f0f0f0",
+            background=UI["window"] if widgets.CTK_AVAILABLE else "#f0f0f0",
             pack={"fill": "both", "expand": True, "padx": 2, "pady": (0, 8)})
 
         pending = [None]
@@ -5871,30 +4953,30 @@ class CourtListenerGUI:
 
         entry_var = tk.StringVar()
 
-        if _CTK_AVAILABLE:
+        if widgets.CTK_AVAILABLE:
             # Modern spotlight: a rounded, themed card with a large search
             # field.  `border` is the card into which the results dropdown packs
             # itself later, mirroring the plain-Tk layout below.
-            _ensure_modern_theme()
+            ensure_modern_theme()
             pw, ph = 600, 66
-            popup.configure(bg=_UI["window"])
+            popup.configure(bg=UI["window"])
             self._spot_knockout_corners(popup)
             border = ctk.CTkFrame(
-                popup, corner_radius=16, fg_color=_UI["window"],
-                border_width=2, border_color=_UI["float_border"],
+                popup, corner_radius=16, fg_color=UI["window"],
+                border_width=2, border_color=UI["float_border"],
             )
             border.pack(fill="both", expand=True)
-            bar = ctk.CTkFrame(border, corner_radius=12, fg_color=_UI["surface"])
+            bar = ctk.CTkFrame(border, corner_radius=12, fg_color=UI["surface"])
             bar.pack(fill="x", padx=12, pady=12)
             ctk.CTkLabel(
-                bar, text="⚖", font=_ui_font(20), text_color=_UI["muted"],
+                bar, text="⚖", font=ui_font(20), text_color=UI["muted"],
                 width=26,
             ).pack(side="left", padx=(12, 0))
             entry = ctk.CTkEntry(
-                bar, textvariable=entry_var, font=_ui_font(17),
+                bar, textvariable=entry_var, font=ui_font(17),
                 placeholder_text="Search cases, citations, statutes…",
                 border_width=0, fg_color="transparent",
-                text_color=_UI["text"], height=42,
+                text_color=UI["text"], height=42,
             )
             entry.pack(side="left", fill="x", expand=True, padx=(4, 12), pady=6)
             focus_target = entry._entry
@@ -6313,22 +5395,22 @@ class CourtListenerGUI:
             toast = tk.Toplevel(self.root)
             toast.overrideredirect(True)
             toast.attributes("-topmost", True)
-            pw, ph = (600, 64) if _CTK_AVAILABLE else (520, 48)
+            pw, ph = (600, 64) if widgets.CTK_AVAILABLE else (520, 48)
             sx = toast.winfo_screenwidth()
             sy = toast.winfo_screenheight()
             toast.geometry(f"{pw}x{ph}+{(sx - pw) // 2}+{sy // 3}")
-            if _CTK_AVAILABLE:
-                _ensure_modern_theme()
-                toast.configure(bg=_UI["window"])
+            if widgets.CTK_AVAILABLE:
+                ensure_modern_theme()
+                toast.configure(bg=UI["window"])
                 self._spot_knockout_corners(toast)
                 card = ctk.CTkFrame(
-                    toast, corner_radius=16, fg_color=_UI["window"],
-                    border_width=2, border_color=_UI["float_border"],
+                    toast, corner_radius=16, fg_color=UI["window"],
+                    border_width=2, border_color=UI["float_border"],
                 )
                 card.pack(fill="both", expand=True)
                 ctk.CTkLabel(
-                    card, text=message, font=_ui_font(14),
-                    text_color=_UI["muted"], anchor="center",
+                    card, text=message, font=ui_font(14),
+                    text_color=UI["muted"], anchor="center",
                 ).pack(fill="both", expand=True, padx=16, pady=12)
             else:
                 toast.configure(bg="#888888")
@@ -6347,7 +5429,7 @@ class CourtListenerGUI:
                     pass
                 self._mac_return_focus()
 
-            _bind_recursive(toast, "<Button-1>", dismiss)
+            bind_recursive(toast, "<Button-1>", dismiss)
             toast.after(duration_ms, dismiss)
         except tk.TclError:
             pass
@@ -6356,7 +5438,7 @@ class CourtListenerGUI:
     def _spot_tier_color(court_id: str) -> str:
         """Badge colour: the Supreme Court gets the deep navy accent, every
         other court a quieter slate, so SCOTUS results stand out at a glance."""
-        return _UI["badge"] if court_id == "scotus" else _UI["badge_alt"]
+        return UI["badge"] if court_id == "scotus" else UI["badge_alt"]
 
     @staticmethod
     def _spot_court_label(court_id: str) -> str:
@@ -6394,7 +5476,7 @@ class CourtListenerGUI:
         # court hierarchy can return a dozen rows, so a long list must stay
         # reachable by wheel or arrow keys instead of spilling off-screen.
         max_rows = 10
-        pw = 600 if _CTK_AVAILABLE else 580
+        pw = 600 if widgets.CTK_AVAILABLE else 580
         sx = popup.winfo_screenwidth()
         sy = popup.winfo_screenheight()
         pos_x = (sx - pw) // 2
@@ -6403,10 +5485,10 @@ class CourtListenerGUI:
         # Results below the search bar.  The rows are drawn on one canvas (see
         # _SpotlightList), which scrolls when the list outgrows the screen; the
         # "Searching…" status stays pinned at the bottom of `results_frame`.
-        if _CTK_AVAILABLE:
-            results_frame = ctk.CTkFrame(border, fg_color=_UI["window"])
+        if widgets.CTK_AVAILABLE:
+            results_frame = ctk.CTkFrame(border, fg_color=UI["window"])
             results_frame.pack(fill="both", expand=True, padx=2, pady=(0, 8))
-            canvas_bg = _UI["window"]
+            canvas_bg = UI["window"]
         else:
             results_frame = tk.Frame(border, bg="#f0f0f0")
             results_frame.pack(fill="both", expand=True, padx=2, pady=(0, 2))
@@ -6419,7 +5501,7 @@ class CourtListenerGUI:
         results_canvas = spot.canvas
         results_vsb = ttk.Scrollbar(
             scroll_area, orient="vertical", command=results_canvas.yview,
-            style="Modern.Vertical.TScrollbar" if _CTK_AVAILABLE
+            style="Modern.Vertical.TScrollbar" if widgets.CTK_AVAILABLE
             else "Vertical.TScrollbar",
         )
         results_canvas.configure(yscrollcommand=results_vsb.set)
@@ -6515,7 +5597,7 @@ class CourtListenerGUI:
         def _detail_text(cite: str, source_label: str) -> str:
             detail = f"{cite}" if cite else ""
             if source_label:
-                sep = "  ·  " if _CTK_AVAILABLE else "  — "
+                sep = "  ·  " if widgets.CTK_AVAILABLE else "  — "
                 detail = (f"{detail}{sep}{source_label}"
                           if detail else source_label)
             return detail
@@ -6871,10 +5953,10 @@ class CourtListenerGUI:
 
         # Status label, pinned at the bottom so the result rows above it stay
         # put as results stream in.
-        if _CTK_AVAILABLE:
+        if widgets.CTK_AVAILABLE:
             status_lbl = ctk.CTkLabel(
                 results_frame, text=searching, fg_color="transparent",
-                text_color=_UI["muted"], font=_ui_font(11), anchor="w",
+                text_color=UI["muted"], font=ui_font(11), anchor="w",
             )
             status_lbl.pack(side="bottom", fill="x", padx=14, pady=(6, 8))
         else:
@@ -7981,7 +7063,7 @@ class CourtListenerGUI:
             data, final_url = fetched
             # Measured here rather than as the viewer opens on the Tk thread,
             # where a long scan would hold up every window for seconds.
-            meta = _measure_pdf_pages(data)
+            meta = pdf_pane.measure_pdf_pages(data)
             if watch.cancelled:
                 return
             # An order picked off a page of them is named for its own case;
@@ -8174,8 +7256,8 @@ class CourtListenerGUI:
                 first = max(0, first - (pdf_page_total(data)
                                         - pdf_page_total(clean)))
                 data = clean
-            # Measured here, off the Tk thread (see _measure_pdf_pages).
-            meta = _measure_pdf_pages(data)
+            # Measured here, off the Tk thread (see pdf_pane.measure_pdf_pages).
+            meta = pdf_pane.measure_pdf_pages(data)
             self._post_root(lambda: self._show_cited_case_pdf(
                 parent, data, final_url, cite, "", name, ("cite", cite),
                 name, status, cl_item=item, decided=decided,
@@ -8262,14 +7344,14 @@ class CourtListenerGUI:
         the scan (see _LoadWatch): a case the reader stopped waiting for is
         let go, and one slow enough to have had a status window opens in its
         place.  ``page_meta``, the pages' measurements taken on the worker
-        thread (see _measure_pdf_pages).  ``race``: the opening the scan won
+        thread (see pdf_pane.measure_pdf_pages).  ``race``: the opening the scan won
         (see _CaseOpenRace), whose text lanes are already under way — the
         text behind T is theirs, not fetched a second time."""
         if watch is not None and watch.cancelled:
             return
         geometry = (watch.hand_off() if watch is not None else None) or ""
         title = f"{name} — {cite}" if name and cite else (cite or name or "PDF")
-        margin = _PdfPane._MARGIN * 3 if is_us_reports_pdf(url) else None
+        margin = PdfPane._MARGIN * 3 if is_us_reports_pdf(url) else None
         host = self.root if parent is None else parent
         try:
             host = host.winfo_toplevel()
@@ -9563,47 +8645,47 @@ class CourtListenerGUI:
         every decent match — the many-results counterpart of the spotlight's
         single strict English Reports row.  Modeless: opening a case leaves
         the box up for the next search."""
-        dlg = _ui_toplevel(self.root)
-        _ensure_modern_ttk_styles(dlg)
+        dlg = ui_toplevel(self.root)
+        ensure_modern_ttk_styles(dlg)
         dlg.title("Search English Reports")
-        dlg.geometry(_fit_toplevel_geometry(dlg, 720, 460,
-                                            min_width=520, min_height=300))
+        dlg.geometry(fit_toplevel_geometry(dlg, 720, 460,
+                                           min_width=520, min_height=300))
         dlg.minsize(520, 300)
 
-        top = _ui_frame(dlg)
+        top = ui_frame(dlg)
         top.pack(fill="x", padx=14, pady=(12, 0))
         query_var = tk.StringVar()
-        entry = _ui_entry(top, textvariable=query_var)
+        entry = ui_entry(top, textvariable=query_var)
         entry.pack(side="left", fill="x", expand=True)
-        search_btn = _ui_button(top, "Search", primary=True, width=92)
+        search_btn = ui_button(top, "Search", primary=True, width=92)
         search_btn.pack(side="left", padx=(8, 0))
 
-        box = _ui_frame(dlg, card=True)
+        box = ui_frame(dlg, card=True)
         box.pack(fill="both", expand=True, padx=12, pady=(10, 8))
-        sb_style = ("Modern.Vertical.TScrollbar" if _CTK_AVAILABLE
+        sb_style = ("Modern.Vertical.TScrollbar" if widgets.CTK_AVAILABLE
                     else "Vertical.TScrollbar")
         lb_kw = dict(activestyle="dotbox", borderwidth=0, highlightthickness=0)
-        if _CTK_AVAILABLE:
-            lb_kw.update(bg=_UI["window"], fg=_UI["text"],
-                         selectbackground=_UI["selection"],
-                         selectforeground=_UI["text"],
+        if widgets.CTK_AVAILABLE:
+            lb_kw.update(bg=UI["window"], fg=UI["text"],
+                         selectbackground=UI["selection"],
+                         selectforeground=UI["text"],
                          font=("TkDefaultFont", 11))
         lb = tk.Listbox(box, **lb_kw)
         sb = ttk.Scrollbar(box, orient="vertical", command=lb.yview,
                            style=sb_style)
         lb.configure(yscrollcommand=sb.set)
-        pad = 8 if _CTK_AVAILABLE else 0
+        pad = 8 if widgets.CTK_AVAILABLE else 0
         sb.pack(side="right", fill="y", pady=pad, padx=(0, pad))
         lb.pack(side="left", fill="both", expand=True, padx=(pad, 0), pady=pad)
 
-        btns = _ui_frame(dlg)
+        btns = ui_frame(dlg)
         btns.pack(fill="x", padx=14, pady=(0, 12))
-        open_btn = _ui_button(btns, "Open", primary=True, width=92)
+        open_btn = ui_button(btns, "Open", primary=True, width=92)
         open_btn.pack(side="right")
         status_var = tk.StringVar(
             value="Case name (e.g. Hadley v Baxendale) or citation "
                   "(156 Eng. Rep. 145).")
-        _install_status_label(btns, status_var, padx=(0, 10))
+        install_status_label(btns, status_var, padx=(0, 10))
 
         results: "list[eng_rep.ERCase]" = []   # rows behind the listbox lines
         gen = [0]                    # search generation; stale results dropped
@@ -10094,18 +9176,18 @@ class CourtListenerGUI:
 
         if sys.platform != "darwin":
             self._stop_global_hotkey()
-        dlg = _ui_toplevel(self.root)
+        dlg = ui_toplevel(self.root)
         dlg.title("Spotlight Shortcut")
-        dlg.geometry("500x190" if _CTK_AVAILABLE else "480x170")
+        dlg.geometry("500x190" if widgets.CTK_AVAILABLE else "480x170")
         dlg.resizable(False, False)
         dlg.grab_set()
         dlg.transient(self.root)
 
-        outer = _ui_frame(dlg)
+        outer = ui_frame(dlg)
         outer.pack(fill="both", expand=True, padx=16, pady=14)
-        _ui_label(outer, "Press the new shortcut", size=14, weight="bold",
-                  anchor="w").pack(fill="x")
-        _ui_label(
+        ui_label(outer, "Press the new shortcut", size=14, weight="bold",
+                 anchor="w").pack(fill="x")
+        ui_label(
             outer,
             "Use a modifier combo such as Ctrl+Alt+K, or a function key.",
             size=11, muted=True, anchor="w",
@@ -10113,7 +9195,7 @@ class CourtListenerGUI:
         current_var = tk.StringVar(
             value=f"Current: {display_hotkey(self._spotlight_hotkey)}"
         )
-        _ui_label(outer, size=12, anchor="w", textvariable=current_var).pack(
+        ui_label(outer, size=12, anchor="w", textvariable=current_var).pack(
             fill="x", pady=(0, 6)
         )
         status_var = tk.StringVar(
@@ -10122,8 +9204,8 @@ class CourtListenerGUI:
                 if sys.platform == "darwin" else "Waiting for keys..."
             )
         )
-        _ui_label(outer, size=11, muted=True, anchor="w",
-                  textvariable=status_var).pack(fill="x")
+        ui_label(outer, size=11, muted=True, anchor="w",
+                 textvariable=status_var).pack(fill="x")
 
         def close(restart: bool = True) -> None:
             try:
@@ -10158,16 +9240,16 @@ class CourtListenerGUI:
                 status_var.set("That shortcut could not be registered.")
             return "break"
 
-        btn_frame = _ui_frame(dlg)
+        btn_frame = ui_frame(dlg)
         btn_frame.pack(fill="x", padx=16, pady=(0, 14))
-        _ui_button(
+        ui_button(
             btn_frame, "Reset to Default", width=132,
             command=lambda: (
                 self._apply_spotlight_hotkey(default_spotlight_hotkey()),
                 close(restart=False),
             ),
         ).pack(side="left")
-        _ui_button(btn_frame, "Cancel", command=close, width=88).pack(
+        ui_button(btn_frame, "Cancel", command=close, width=88).pack(
             side="right"
         )
 
@@ -10189,17 +9271,17 @@ class CourtListenerGUI:
         cropped PDF are when it is saved or printed — the sides, and the top
         and foot — as multiples of the margin the viewer shows on screen
         (see :func:`output_margins`)."""
-        dlg = _ui_toplevel(self.root)
+        dlg = ui_toplevel(self.root)
         dlg.title("Print & Download Margins")
         dlg.resizable(False, False)
         dlg.transient(self.root)
-        _ensure_modern_ttk_styles(dlg)
+        ensure_modern_ttk_styles(dlg)
 
-        outer = _ui_frame(dlg)
+        outer = ui_frame(dlg)
         outer.pack(fill="both", expand=True, padx=16, pady=14)
-        _ui_label(outer, "Margins of saved and printed pages", size=14,
-                  weight="bold", anchor="w").pack(fill="x")
-        _ui_label(
+        ui_label(outer, "Margins of saved and printed pages", size=14,
+                 weight="bold", anchor="w").pack(fill="x")
+        ui_label(
             outer,
             "For PDFs cropped to their text: opinions, the U.S. Reports, "
             "the Statutes at Large.\nEach is a multiple of the margin the "
@@ -10213,15 +9295,15 @@ class CourtListenerGUI:
         variables = []
         for title, value in (("Side margins", sides),
                              ("Top and bottom margins", ends)):
-            row = _ui_frame(outer)
+            row = ui_frame(outer)
             row.pack(fill="x", pady=(0, 8))
-            _ui_label(row, title, anchor="w").pack(side="left")
+            ui_label(row, title, anchor="w").pack(side="left")
             var = tk.StringVar(master=dlg,
                                value=self._margin_choice_label(value))
             ttk.Combobox(
                 row, textvariable=var, values=labels, state="readonly",
                 width=18,
-                style="Modern.TCombobox" if _CTK_AVAILABLE else "TCombobox",
+                style="Modern.TCombobox" if widgets.CTK_AVAILABLE else "TCombobox",
             ).pack(side="right")
             variables.append(var)
 
@@ -10240,14 +9322,14 @@ class CourtListenerGUI:
             for var, value in zip(variables, OUTPUT_MARGINS_DEFAULT):
                 var.set(self._margin_choice_label(value))
 
-        btns = _ui_frame(dlg)
+        btns = ui_frame(dlg)
         btns.pack(fill="x", padx=16, pady=(0, 14))
-        _ui_button(btns, "Save", command=save, primary=True,
-                   width=88).pack(side="right")
-        _ui_button(btns, "Cancel", command=dlg.destroy, width=88).pack(
+        ui_button(btns, "Save", command=save, primary=True,
+                  width=88).pack(side="right")
+        ui_button(btns, "Cancel", command=dlg.destroy, width=88).pack(
             side="right", padx=(0, 8))
-        _ui_button(btns, "Reset to Default", command=reset,
-                   width=132).pack(side="left")
+        ui_button(btns, "Reset to Default", command=reset,
+                  width=132).pack(side="left")
         dlg.bind("<Return>", lambda _e: save())
         dlg.bind("<Escape>", lambda _e: dlg.destroy())
         dlg.after(50, dlg.focus_force)
@@ -10288,15 +9370,15 @@ class CourtListenerGUI:
 
         The entry edits a dialog-local variable, so the app's live token
         changes only once a token has been saved."""
-        dlg = _ui_toplevel(self.root)
+        dlg = ui_toplevel(self.root)
         dlg.title("CourtListener API Token" if first_run else "Settings")
         if first_run:
-            dw, dh = (540, 400) if _CTK_AVAILABLE else (520, 350)
+            dw, dh = (540, 400) if widgets.CTK_AVAILABLE else (520, 350)
         else:
-            dw, dh = (480, 240) if _CTK_AVAILABLE else (460, 205)
+            dw, dh = (480, 240) if widgets.CTK_AVAILABLE else (460, 205)
         # Centre it ourselves: on the first run the root window is usually
         # still withdrawn, so there is no parent for the WM to centre over.
-        _ax, _ay, _aw, _ah = _work_area(dlg)
+        _ax, _ay, _aw, _ah = work_area(dlg)
         dlg.geometry(
             f"{dw}x{dh}+{_ax + max(0, (_aw - dw) // 2)}"
             f"+{_ay + max(0, (_ah - dh) // 3)}"
@@ -10315,11 +9397,11 @@ class CourtListenerGUI:
         show_var = tk.BooleanVar(master=dlg, value=False)
         checking = {"busy": False}
 
-        outer = _ui_frame(dlg)
+        outer = ui_frame(dlg)
         outer.pack(fill="both", expand=True, padx=16, pady=14)
-        _ui_label(outer, "CourtListener API Token", size=14, weight="bold",
-                  anchor="w").pack(fill="x")
-        _ui_label(
+        ui_label(outer, "CourtListener API Token", size=14, weight="bold",
+                 anchor="w").pack(fill="x")
+        ui_label(
             outer,
             "GetCases reads case law through CourtListener, which needs a\n"
             "free API token.  Create an account, copy the token from your\n"
@@ -10331,25 +9413,25 @@ class CourtListenerGUI:
             size=11, muted=True, anchor="w",
         ).pack(fill="x", pady=(2, 10))
 
-        entry = _ui_entry(outer, textvariable=token_var, show="*")
+        entry = ui_entry(outer, textvariable=token_var, show="*")
         entry.pack(fill="x")
 
         def _toggle() -> None:
             entry.configure(show="" if show_var.get() else "*")
 
-        row = _ui_frame(outer)
+        row = ui_frame(outer)
         row.pack(fill="x", pady=(8, 0))
-        _ui_checkbox(row, "Show token", show_var, _toggle).pack(side="left")
-        _ui_button(
+        ui_checkbox(row, "Show token", show_var, _toggle).pack(side="left")
+        ui_button(
             row, "Get a token…", width=120,
             command=lambda: webbrowser.open(self._TOKEN_SIGNUP_URL),
         ).pack(side="right")
 
-        _ui_label(outer, textvariable=status_var, size=11, muted=True,
-                  anchor="w").pack(fill="x", pady=(8, 0))
+        ui_label(outer, textvariable=status_var, size=11, muted=True,
+                 anchor="w").pack(fill="x", pady=(8, 0))
 
         if first_run:
-            _ui_checkbox(outer, "Don't ask again", suppress_var).pack(
+            ui_checkbox(outer, "Don't ask again", suppress_var).pack(
                 anchor="w", pady=(6, 0))
 
         def close() -> None:
@@ -10369,7 +9451,7 @@ class CourtListenerGUI:
         def checked(token: str, error: Optional[str]) -> None:
             checking["busy"] = False
             try:
-                _ui_button_enable(save_btn, True)
+                ui_button_enable(save_btn, True)
                 entry.configure(state="normal")
             except Exception:
                 return  # dialog closed under us
@@ -10399,7 +9481,7 @@ class CourtListenerGUI:
                 return
             checking["busy"] = True
             status_var.set("Checking the token with CourtListener…")
-            _ui_button_enable(save_btn, False)
+            ui_button_enable(save_btn, False)
             entry.configure(state="disabled")  # commit what was checked
 
             def run() -> None:
@@ -10411,13 +9493,13 @@ class CourtListenerGUI:
 
             threading.Thread(target=run, daemon=True).start()
 
-        btn_frame = _ui_frame(dlg)
+        btn_frame = ui_frame(dlg)
         btn_frame.pack(fill="x", padx=16, pady=(0, 14))
-        save_btn = _ui_button(
+        save_btn = ui_button(
             btn_frame, "Save & Close", primary=True, width=120, command=save,
         )
         save_btn.pack(side="right")
-        _ui_button(
+        ui_button(
             btn_frame, "Skip for now" if first_run else "Cancel",
             command=close, width=110 if first_run else 88,
         ).pack(side="right", padx=8)
@@ -12508,8 +11590,8 @@ class _BookmarkOrganizer:
             spec = f"{self._W}x{self._H}+{x}+{y}"
         except (AttributeError, tk.TclError):
             pass
-        self._win = _ui_toplevel(app.window_master(parent))
-        _ensure_modern_ttk_styles(self._win)
+        self._win = ui_toplevel(app.window_master(parent))
+        ensure_modern_ttk_styles(self._win)
         self._win.title("Organize Bookmarks")
         self._win.minsize(460, 300)
         try:
@@ -12526,16 +11608,16 @@ class _BookmarkOrganizer:
         self._build()
         app._bookmark_listeners.append(self._refresh)
         self._win.bind("<Destroy>", self._on_destroy, add="+")
-        _list_in_window_menu(app, self._win)
+        list_in_window_menu(app, self._win)
         self._refresh()
 
     # -- building ----------------------------------------------------------
 
     def _build(self) -> None:
-        outer = _ui_frame(self._win)
+        outer = ui_frame(self._win)
         outer.pack(fill="both", expand=True, padx=14, pady=12)
         copy_key = "Option" if sys.platform == "darwin" else "Ctrl"
-        hint = _ui_label(
+        hint = ui_label(
             outer, size=12, muted=True, anchor="w",
             text=("Drag a bookmark onto a folder to move it there — hold "
                   f"{copy_key} as you drop it to add it there as well. A "
@@ -12545,25 +11627,25 @@ class _BookmarkOrganizer:
         except (tk.TclError, ValueError):
             pass
         hint.pack(fill="x", pady=(0, 8))
-        body = _ui_frame(outer)
+        body = ui_frame(outer)
         body.pack(fill="both", expand=True)
-        side = _ui_frame(body)
+        side = ui_frame(body)
         side.pack(side="right", fill="y", padx=(12, 0))
-        tree_box = _ui_frame(body)
+        tree_box = ui_frame(body)
         tree_box.pack(side="left", fill="both", expand=True)
-        style = "Modern.Treeview" if _CTK_AVAILABLE else "Treeview"
+        style = "Modern.Treeview" if widgets.CTK_AVAILABLE else "Treeview"
         tree = ttk.Treeview(tree_box, show="tree", selectmode="browse",
                             style=style)
         bar = ttk.Scrollbar(tree_box, orient="vertical", command=tree.yview)
         tree.configure(yscrollcommand=bar.set)
         bar.pack(side="right", fill="y")
         tree.pack(side="left", fill="both", expand=True)
-        tree.tag_configure("empty", foreground=_UI["muted"])
-        tree.tag_configure("drop", background=_UI["selection"])
+        tree.tag_configure("empty", foreground=UI["muted"])
+        tree.tag_configure("drop", background=UI["selection"])
         self._tree = tree
 
         def button(text, command):
-            btn = _ui_button(side, text, command=command, width=128)
+            btn = ui_button(side, text, command=command, width=128)
             btn.pack(fill="x", pady=(0, 6))
             return btn
 
@@ -12575,7 +11657,7 @@ class _BookmarkOrganizer:
         self._add_btn = button("Also Add To ▾", lambda: self._post_places(
             self._add_btn, move=False))
         self._remove_btn = button("Remove", self._remove)
-        _ui_button(side, "Close", command=self._win.destroy, width=128).pack(
+        ui_button(side, "Close", command=self._win.destroy, width=128).pack(
             side="bottom", fill="x")
 
         tree.bind("<<TreeviewSelect>>", lambda _e: self._sync_buttons())
@@ -12591,7 +11673,7 @@ class _BookmarkOrganizer:
             tree.bind(seq, self._context_menu)
         tree.bind("<<TreeviewOpen>>", lambda _e: self._folded(False))
         tree.bind("<<TreeviewClose>>", lambda _e: self._folded(True))
-        for seq in ("<Escape>",) + _accel_sequences("w"):
+        for seq in ("<Escape>",) + accel_sequences("w"):
             try:
                 self._win.bind(seq, lambda _e: self._win.destroy())
             except tk.TclError:
@@ -12662,7 +11744,7 @@ class _BookmarkOrganizer:
                         (self._move_btn, is_mark),
                         (self._add_btn, is_mark),
                         (self._remove_btn, is_mark or is_folder)):
-            _ui_button_enable(btn, on)
+            ui_button_enable(btn, on)
         try:
             self._remove_btn.configure(
                 text="Delete Folder" if is_folder else "Remove")
@@ -12717,8 +11799,9 @@ class _BookmarkOrganizer:
                 return f"There is already a folder called “{other['name']}”."
             return None
 
-        name = _ask_name(self._win, "Rename Folder", "Rename the folder:",
-                         found["name"], check=taken)
+        name = window_menus.ask_name(
+            self._win, "Rename Folder", "Rename the folder:",
+            found["name"], check=taken)
         if name:
             self._app.rename_bookmark_folder(folder, name)
 
@@ -12954,29 +12037,30 @@ class _CourtPickerDialog:
         self._labels: dict[str, str] = {}        # tree iid → bare label
         self._group_leaves: dict[str, set[str]] = {}  # group iid → descendant ids
 
-        win = _ui_toplevel(parent)
+        win = ui_toplevel(parent)
         self._win = win
         win.title("Select Courts")
         win.geometry("440x560")
         win.minsize(360, 400)
         win.transient(parent)
         win.grab_set()
-        _ensure_modern_ttk_styles(win)
+        ensure_modern_ttk_styles(win)
 
-        header = _ui_label(win, "Select Courts to Search", size=15, weight="bold",
-                           anchor="w")
+        header = ui_label(
+            win, "Select Courts to Search", size=15, weight="bold",
+            anchor="w")
         header.pack(fill="x", padx=16, pady=(14, 0))
-        _ui_label(win, "Clicking a group toggles everything under it.",
-                  size=11, muted=True, anchor="w").pack(fill="x", padx=16,
+        ui_label(win, "Clicking a group toggles everything under it.",
+                 size=11, muted=True, anchor="w").pack(fill="x", padx=16,
                                                         pady=(2, 8))
 
-        tree_frame = _ui_frame(win, card=True)
+        tree_frame = ui_frame(win, card=True)
         tree_frame.pack(fill="both", expand=True, padx=12, pady=(0, 8))
-        tree_style = "Modern.Treeview" if _CTK_AVAILABLE else "Treeview"
-        pad = 8 if _CTK_AVAILABLE else 0
+        tree_style = "Modern.Treeview" if widgets.CTK_AVAILABLE else "Treeview"
+        pad = 8 if widgets.CTK_AVAILABLE else 0
         self._tree = ttk.Treeview(tree_frame, show="tree", selectmode="none",
                                   style=tree_style)
-        sb_style = "Modern.Vertical.TScrollbar" if _CTK_AVAILABLE else "Vertical.TScrollbar"
+        sb_style = "Modern.Vertical.TScrollbar" if widgets.CTK_AVAILABLE else "Vertical.TScrollbar"
         vsb = ttk.Scrollbar(tree_frame, orient="vertical", command=self._tree.yview,
                             style=sb_style)
         self._tree.configure(yscrollcommand=vsb.set)
@@ -12991,15 +12075,15 @@ class _CourtPickerDialog:
         self._refresh_glyphs()
         self._tree.bind("<Button-1>", self._on_click)
 
-        bot = _ui_frame(win)
+        bot = ui_frame(win)
         bot.pack(fill="x", padx=16, pady=(0, 14))
         self._count_var = tk.StringVar()
-        _ui_label(bot, muted=True, textvariable=self._count_var).pack(side="left")
-        _ui_button(bot, "Apply", command=self._apply, primary=True,
-                   width=92).pack(side="right")
-        _ui_button(bot, "Cancel", command=win.destroy, width=88).pack(
+        ui_label(bot, muted=True, textvariable=self._count_var).pack(side="left")
+        ui_button(bot, "Apply", command=self._apply, primary=True,
+                  width=92).pack(side="right")
+        ui_button(bot, "Cancel", command=win.destroy, width=88).pack(
             side="right", padx=8)
-        _ui_button(bot, "Clear", command=self._clear, width=80).pack(side="right")
+        ui_button(bot, "Clear", command=self._clear, width=80).pack(side="right")
         self._update_count()
 
     # -- tree construction ---------------------------------------------------
@@ -13081,26 +12165,26 @@ class _DbMatchDialog:
         self._app = app
         self._candidates = list(candidates)
         self._busy = False
-        win = _ui_toplevel(parent)
+        win = ui_toplevel(parent)
         self._win = win
         win.title("Opinions in Database")
         win.geometry("680x440")
         win.minsize(440, 280)
-        _ensure_modern_ttk_styles(win)
-        frame = _ui_frame(win)
+        ensure_modern_ttk_styles(win)
+        frame = ui_frame(win)
         frame.pack(fill="both", expand=True, padx=14, pady=12)
         heading = ("1 opinion found" if len(candidates) == 1
                    else f"{len(candidates)} opinions match — choose one")
-        _ui_label(
+        ui_label(
             frame, heading, size=14, weight="bold", anchor="w",
         ).pack(anchor="w", fill="x")
-        card = _ui_frame(frame, card=True)
+        card = ui_frame(frame, card=True)
         card.pack(fill="both", expand=True, pady=(8, 6))
-        pad = 8 if _CTK_AVAILABLE else 0
+        pad = 8 if widgets.CTK_AVAILABLE else 0
         cols = ("name", "cite", "court", "year")
         tree = ttk.Treeview(
             card, columns=cols, show="headings", selectmode="browse", height=8,
-            style="Modern.Treeview" if _CTK_AVAILABLE else "Treeview",
+            style="Modern.Treeview" if widgets.CTK_AVAILABLE else "Treeview",
         )
         for col, title, width in (
             ("name", "Case", 320), ("cite", "Citation", 150),
@@ -13117,19 +12201,19 @@ class _DbMatchDialog:
         tree.pack(fill="both", expand=True, padx=pad, pady=pad)
         self._tree = tree
         self._status_var = tk.StringVar(value="")
-        _ui_label(frame, muted=True, anchor="w",
-                  textvariable=self._status_var).pack(fill="x", pady=(0, 6))
-        btns = _ui_frame(frame)
+        ui_label(frame, muted=True, anchor="w",
+                 textvariable=self._status_var).pack(fill="x", pady=(0, 6))
+        btns = ui_frame(frame)
         btns.pack(fill="x")
-        _ui_button(btns, "Open", command=self._open, primary=True,
-                   width=92).pack(side="right")
-        _ui_button(btns, "Cancel", command=win.destroy, width=88).pack(
+        ui_button(btns, "Open", command=self._open, primary=True,
+                  width=92).pack(side="right")
+        ui_button(btns, "Cancel", command=win.destroy, width=88).pack(
             side="right", padx=(0, 8)
         )
-        _ui_button(btns, "Delete", command=self._delete, width=88).pack(
+        ui_button(btns, "Delete", command=self._delete, width=88).pack(
             side="left")
-        _ui_button(btns, "Refresh Opinion", command=self._refresh,
-                   width=136).pack(side="left", padx=(8, 0))
+        ui_button(btns, "Refresh Opinion", command=self._refresh,
+                  width=136).pack(side="left", padx=(8, 0))
         tree.bind("<Double-1>", lambda _e: self._open())
         if candidates:
             tree.selection_set("0")
@@ -13303,7 +12387,7 @@ def _ask_print_text(parent) -> Optional[str]:
     """Print, on an opinion's text, where LaTeX is installed to typeset it:
     make the PDF now ("pdf"), or save the LaTeX source to edit first and make
     the PDF from that ("tex").  None when the dialog is put away."""
-    dlg = _ui_toplevel(parent)
+    dlg = ui_toplevel(parent)
     dlg.title("Print Opinion")
     try:
         if parent is not None and parent.winfo_viewable():
@@ -13311,7 +12395,7 @@ def _ask_print_text(parent) -> Optional[str]:
     except tk.TclError:
         pass
     dlg.resizable(False, False)
-    frame = _ui_frame(dlg)
+    frame = ui_frame(dlg)
     frame.pack(fill="both", expand=True, padx=16, pady=14)
     ttk.Label(
         frame, justify="left", wraplength=400,
@@ -13319,7 +12403,7 @@ def _ask_print_text(parent) -> Optional[str]:
               "the LaTeX source first, to edit it before it is made into the "
               "PDF?"),
     ).pack(fill="x", pady=(0, 12))
-    buttons = _ui_frame(frame)
+    buttons = ui_frame(frame)
     buttons.pack(fill="x")
     answer: list = [None]
 
@@ -13327,11 +12411,11 @@ def _ask_print_text(parent) -> Optional[str]:
         answer[0] = choice
         dlg.destroy()
 
-    _ui_button(buttons, "Save as PDF…", command=lambda: pick("pdf"),
-               primary=True, width=120).pack(side="right")
-    _ui_button(buttons, "Edit LaTeX First…", command=lambda: pick("tex"),
-               width=150).pack(side="right", padx=(0, 8))
-    _ui_button(buttons, "Cancel", command=dlg.destroy, width=86).pack(
+    ui_button(buttons, "Save as PDF…", command=lambda: pick("pdf"),
+              primary=True, width=120).pack(side="right")
+    ui_button(buttons, "Edit LaTeX First…", command=lambda: pick("tex"),
+              width=150).pack(side="right", padx=(0, 8))
+    ui_button(buttons, "Cancel", command=dlg.destroy, width=86).pack(
         side="left")
     dlg.bind("<Return>", lambda _e: pick("pdf"))
     dlg.bind("<Escape>", lambda _e: dlg.destroy())
@@ -13350,7 +12434,7 @@ def _latex_edit_window(parent, tex_path: str, make_pdf) -> None:
     and may be pressed again after further edits; Open Source opens it again
     should the editor have been closed.  Not modal — the reader works in the
     editor meanwhile — and gone with the window it was opened from."""
-    dlg = _ui_toplevel(parent)
+    dlg = ui_toplevel(parent)
     dlg.title("Edit the LaTeX, Then Make the PDF")
     try:
         if parent is not None and parent.winfo_viewable():
@@ -13358,7 +12442,7 @@ def _latex_edit_window(parent, tex_path: str, make_pdf) -> None:
     except tk.TclError:
         pass
     dlg.resizable(False, False)
-    frame = _ui_frame(dlg)
+    frame = ui_frame(dlg)
     frame.pack(fill="both", expand=True, padx=16, pady=14)
     pdf_name = os.path.splitext(os.path.basename(tex_path))[0] + ".pdf"
     ttk.Label(
@@ -13368,7 +12452,7 @@ def _latex_edit_window(parent, tex_path: str, make_pdf) -> None:
               f"written beside it, as {pdf_name}; press Make PDF again after "
               "further edits to make it afresh."),
     ).pack(fill="x", pady=(0, 12))
-    buttons = _ui_frame(frame)
+    buttons = ui_frame(frame)
     buttons.pack(fill="x")
 
     def open_source() -> None:
@@ -13378,11 +12462,11 @@ def _latex_edit_window(parent, tex_path: str, make_pdf) -> None:
             messagebox.showerror("Could Not Open the Source", str(exc),
                                  parent=dlg)
 
-    _ui_button(buttons, "Make PDF", command=make_pdf, primary=True,
-               width=110).pack(side="right")
-    _ui_button(buttons, "Open Source", command=open_source, width=110).pack(
+    ui_button(buttons, "Make PDF", command=make_pdf, primary=True,
+              width=110).pack(side="right")
+    ui_button(buttons, "Open Source", command=open_source, width=110).pack(
         side="right", padx=(0, 8))
-    _ui_button(buttons, "Close", command=dlg.destroy, width=86).pack(
+    ui_button(buttons, "Close", command=dlg.destroy, width=86).pack(
         side="left")
     dlg.bind("<Escape>", lambda _e: dlg.destroy())
 
@@ -13487,2865 +12571,6 @@ def _scaled_panel_font_size(widget: tk.Misc, base_size: int) -> int:
                               int(round(base_size * _screen_text_scale(widget)))))
 
 
-def _reader_scroll_key_owns(widget) -> bool:
-    """Whether a reader may consume an arrow key from the focused *widget*.
-
-    Arrow keys belong to text fields, selectors, lists, trees, scales, and
-    scrollbars when one of those has focus.  Buttons, labels, the document
-    surface, and the window itself have no useful arrow-key action, so the
-    visible reader may use them to scroll — and, Left and Right, to turn the
-    pages of a PDF.
-    """
-    try:
-        cls = str(widget.winfo_class() or "").lower()
-    except Exception:
-        return True
-    return not any(name in cls for name in (
-        "entry", "spinbox", "combobox", "listbox", "treeview",
-        "scale", "scrollbar",
-    ))
-
-
-def _bind_reader_scroll_keys(win: tk.Misc, scroll_cb) -> None:
-    """Route Up/Down to a reader's visible text or PDF surface.
-
-    ``scroll_cb`` receives ``-1`` for Up and ``+1`` for Down.  Returning
-    ``False`` means there is not yet a surface to scroll (for example while a
-    PDF is loading), in which case the key is left alone.
-    """
-    def handler(event, direction: int):
-        if not _reader_scroll_key_owns(getattr(event, "widget", None)):
-            return None
-        # A secondary Text widget in the same reader (such as the case-details
-        # panel) should scroll itself rather than the main opinion behind it.
-        target = getattr(event, "widget", None)
-        try:
-            if str(target.winfo_class()).lower() == "text":
-                target.yview_scroll(direction, "units")
-                return "break"
-        except (AttributeError, tk.TclError):
-            pass
-        try:
-            handled = scroll_cb(direction)
-        except tk.TclError:
-            return None
-        return None if handled is False else "break"
-
-    win.bind(
-        "<KeyPress-Up>",
-        lambda event: handler(event, -1),
-        add="+",
-    )
-    win.bind(
-        "<KeyPress-Down>",
-        lambda event: handler(event, 1),
-        add="+",
-    )
-
-
-def _bind_reader_page_keys(win: tk.Misc, turn_cb) -> None:
-    """Route Left/Right to the pages of the PDF a window is showing.
-
-    ``turn_cb`` receives ``-1`` for Left and ``+1`` for Right, and returns
-    ``False`` when there is no PDF on screen to turn — a window on its text
-    side, or one whose scan has not arrived yet — in which case the key is
-    left alone.  It is left alone for a text widget with the keyboard as well:
-    there the arrows are the caret's, and a reader moving through a quotation
-    would not thank us for turning the page under them.
-    """
-    def handler(event, direction: int):
-        widget = getattr(event, "widget", None)
-        if not _reader_scroll_key_owns(widget):
-            return None
-        try:
-            if str(widget.winfo_class()).lower() == "text":
-                return None
-        except (AttributeError, tk.TclError):
-            pass
-        try:
-            handled = turn_cb(direction)
-        except tk.TclError:
-            return None
-        return None if handled is False else "break"
-
-    win.bind("<KeyPress-Left>", lambda event: handler(event, -1), add="+")
-    win.bind("<KeyPress-Right>", lambda event: handler(event, 1), add="+")
-
-
-def _forward_wheel(widget: tk.Misc, target: tk.Misc) -> None:
-    """Have the mouse wheel over *widget* — a margin beside *target* —
-    scroll *target*, by exactly what its own bindings scroll it: the event is
-    generated on it.  <MouseWheel> on Windows and macOS, buttons 4 and 5 on
-    X11."""
-    def wheel(event):
-        try:
-            target.event_generate("<MouseWheel>", delta=event.delta)
-        except tk.TclError:
-            pass
-        return "break"
-
-    def button(number: int):
-        def press(_event):
-            try:
-                target.event_generate(f"<Button-{number}>")
-            except tk.TclError:
-                pass
-            return "break"
-        return press
-
-    widget.bind("<MouseWheel>", wheel, add="+")
-    widget.bind("<Button-4>", button(4), add="+")
-    widget.bind("<Button-5>", button(5), add="+")
-
-
-def _bind_text_scroll_keys(win: tk.Misc, txt: tk.Text, scroll_cb=None,
-                           window_keys: bool = True) -> None:
-    """Give a reader Text widget and its surrounding window Up/Down scrolling.
-
-    ``window_keys=False`` binds the Text alone, for an opinion embedded in a
-    window that routes the arrow keys itself because it has a second surface to
-    send them to (the floating PDF viewer's text mode; see
-    ``_FloatingPdfWindow``).
-    """
-    def scroll_text(direction: int) -> bool:
-        txt.yview_scroll(direction, "units")
-        return True
-
-    # The widget-level binding runs before Tk's Text class binding, preventing
-    # an editable insertion cursor from moving as a side effect.  The window
-    # binding below covers clicks that left focus on a toolbar button.
-    txt.bind(
-        "<KeyPress-Up>",
-        lambda _event: scroll_text(-1) and "break",
-        add="+",
-    )
-    txt.bind(
-        "<KeyPress-Down>",
-        lambda _event: scroll_text(1) and "break",
-        add="+",
-    )
-    if window_keys:
-        _bind_reader_scroll_keys(win, scroll_cb or scroll_text)
-
-
-def _accel_sequences(*keys: str) -> tuple:
-    """The event patterns for Ctrl+*key* — and, on macOS only, Cmd+*key*.
-
-    ``<Command-…>`` must never be bound off macOS.  Tk aliases ``Command`` to
-    ``Mod1``, and Tk's Windows port sets Mod1 from the **Num Lock** toggle
-    (``TkWinGetModifierState`` in tkWinX.c), so on a Windows keyboard with Num
-    Lock on — the usual state — *every* plain keypress arrives carrying Mod1.
-    A ``<Command-s>`` binding then matches a bare "s" and, being the more
-    specific pattern, out-scores the window's own ``<KeyPress-s>``: the case
-    saved itself instead of opening the panel beside it, and a bare "w" closed
-    the window.  Binding the Mac patterns only where Cmd exists is the fix, and
-    costs a Mac keyboard nothing.
-    """
-    seqs = [f"<Control-{key}>" for key in keys]
-    if sys.platform == "darwin":
-        seqs.extend(f"<Command-{key}>" for key in keys)
-    return tuple(seqs)
-
-
-def _bind_find_keys(win: tk.Misc, open_cb, next_cb, prev_cb) -> None:
-    """Bind the find accelerators a reader would actually press.
-
-    Ctrl-F / F3 / Shift-F3 everywhere.  On macOS the find key is Cmd-F, not
-    Ctrl-F, and Tk does not fold the two — a Ctrl-F-only binding leaves a Mac
-    keyboard with no way into the find bar at all — so Cmd-F and the Mac
-    find-again pair Cmd-G / Cmd-Shift-G are bound alongside it.
-    """
-    def wrap(cb):
-        def handler(_e=None):
-            cb()
-            return "break"
-        return handler
-
-    win.bind("<Control-f>", wrap(open_cb))
-    win.bind("<F3>", wrap(next_cb))
-    win.bind("<Shift-F3>", wrap(prev_cb))
-    if sys.platform == "darwin":
-        win.bind("<Command-f>", wrap(open_cb))
-        win.bind("<Command-g>", wrap(next_cb))
-        # Shift turns the keysym into "G"; bind both spellings so the pattern
-        # matches whichever the Tk build reports.
-        win.bind("<Command-Shift-G>", wrap(prev_cb))
-        win.bind("<Command-Shift-g>", wrap(prev_cb))
-
-
-def _text_index_key(index: str) -> "tuple[int, int]":
-    """A Text widget's "line.char" index as numbers, to sort and compare
-    without asking Tk."""
-    line, _, col = str(index).partition(".")
-    return int(line), int(col or 0)
-
-
-def _find_pattern(needle: str) -> str:
-    """*needle* as a Tk (Tcl) regular expression that matches it literally,
-    save that each space matches an ordinary or a non-breaking one."""
-    out = []
-    for ch in needle:
-        if ch in " \u00a0":
-            out.append("[ \u00a0]")
-        elif ch in "\\.^$*+?()[]{}|":
-            out.append("\\" + ch)
-        else:
-            out.append(ch)
-    return "".join(out)
-
-
-class _TextFinder:
-    """Ctrl-F find bar for a Text widget: highlights every match, steps
-    through them with Enter / Shift+Enter (also F3 / Shift+F3), and
-    closes with Escape.  Case-insensitive plain-text search.
-
-    ``bind_keys=False`` leaves the find accelerators alone, for a window that
-    shows more than one kind of view and has to route them itself (the opinion
-    reader, which switches between this text view and a PDF pane)."""
-
-    def __init__(self, win: tk.Misc, txt: tk.Text,
-                 before_widget: tk.Misc, bind_keys: bool = True) -> None:
-        self._win, self._txt = win, txt
-        self._before = before_widget
-        self._visible = False
-        self._matches: list[tuple[str, str]] = []
-        self._cur = -1
-        self._pending: Optional[str] = None  # debounce timer id
-        self._tagging: Optional[str] = None  # the next batch of highlights
-
-        txt.tag_configure("findmatch", background="#fff3b0")
-        txt.tag_configure("findcur", background="#ffb347")
-        bar = self._bar = ttk.Frame(win)
-        ttk.Label(bar, text="Find:").pack(side="left", padx=(8, 4))
-        self._var = tk.StringVar()
-        self._entry = ttk.Entry(bar, textvariable=self._var, width=28)
-        self._entry.pack(side="left")
-        ttk.Button(bar, text="▼", width=2,
-                   command=lambda: self.step(+1)).pack(side="left", padx=2)
-        ttk.Button(bar, text="▲", width=2,
-                   command=lambda: self.step(-1)).pack(side="left")
-        self._count_var = tk.StringVar()
-        ttk.Label(bar, textvariable=self._count_var,
-                  foreground="gray").pack(side="left", padx=8)
-        ttk.Button(bar, text="✕", width=2,
-                   command=self.close).pack(side="right", padx=(0, 4))
-
-        self._entry.bind("<Return>", lambda _e: self.step(+1))
-        self._entry.bind("<Shift-Return>", lambda _e: self.step(-1))
-        self._entry.bind("<KeyRelease>", self._on_key)
-        self._entry.bind("<Escape>", lambda _e: self.close())
-        if bind_keys:
-            _bind_find_keys(win, self.toggle,
-                            lambda: self.step(+1), lambda: self.step(-1))
-        win.bind("<Escape>", lambda _e: self.close() if self._visible
-                 else None)
-
-    def is_open(self) -> bool:
-        return self._visible
-
-    def toggle(self) -> None:
-        """What the find key does: open the bar, or put away the one already
-        showing.  The same key that asked for it takes it back."""
-        if self._visible:
-            self.close()
-        else:
-            self.open()
-
-    def open(self) -> None:
-        if not self._visible:
-            # The find bar anchors above the text view.  When that view is hidden
-            # — e.g. the opinion reader is showing its PDF instead, so the text
-            # frame is pack_forget'd — there's nothing to find here, and packing
-            # "before" an unpacked widget raises TclError.  Bail out quietly.
-            try:
-                if not self._before.winfo_ismapped():
-                    return
-                self._bar.pack(fill="x", padx=8, pady=(4, 0),
-                               before=self._before)
-            except tk.TclError:
-                return
-            self._visible = True
-        self._entry.focus_set()
-        self._entry.select_range(0, "end")
-        if self._var.get():
-            self.refresh()
-
-    def close(self) -> None:
-        if not self._visible:
-            return
-        self._bar.pack_forget()
-        self._visible = False
-        self._clear_tags()
-        self._count_var.set("")
-        self._txt.focus_set()
-
-    def _clear_tags(self) -> None:
-        if self._tagging is not None:
-            try:
-                self._win.after_cancel(self._tagging)
-            except tk.TclError:
-                pass
-            self._tagging = None
-        self._txt.tag_remove("findmatch", "1.0", "end")
-        self._txt.tag_remove("findcur", "1.0", "end")
-
-    #: Matches highlighted at a time.  A letter or two in a long opinion
-    #: matches tens of thousands of times, and highlighting them all at once
-    #: held the window up for half a second; a batch at a time, the reader
-    #: types on in between.
-    _TAG_BATCH = 2000
-
-    def _highlight(self, spans: list) -> None:
-        """Highlight *spans* (``[(start, end), …]``): the first batch now,
-        the rest a batch at a time as the window has a moment."""
-        batch, rest = spans[:self._TAG_BATCH], spans[self._TAG_BATCH:]
-        self._tagging = None
-        if batch:
-            self._txt.tag_add("findmatch",
-                              *(i for span in batch for i in span))
-        if rest:
-            try:
-                self._tagging = self._win.after(
-                    1, lambda: self._highlight(rest))
-            except tk.TclError:
-                pass
-
-    def _on_key(self, event) -> None:
-        if event.keysym in ("Return", "Escape", "F3"):
-            return
-        if self._pending:
-            self._win.after_cancel(self._pending)
-        self._pending = self._win.after(250, self.refresh)
-
-    def refresh(self) -> None:
-        """Re-run the search (also called after the text is re-rendered).
-
-        The whole text is searched in one call to Tk, and what it finds is
-        highlighted in one more.  A long opinion holds tens of thousands of
-        matches for a letter or two, and asked for one at a time, each then
-        tagged on its own, they froze the window: 13 seconds for "t" in Dred
-        Scott, the first key typed."""
-        self._pending = None
-        if not self._visible:
-            return
-        self._clear_tags()
-        self._matches, self._cur = [], -1
-        needle = self._var.get()
-        if not needle:
-            self._count_var.set("")
-            return
-        txt = self._txt
-        # A space typed finds a non-breaking one too, as the text binds a
-        # section or paragraph sign to its number with one: "§ 1983", "¶ 12".
-        spaced = " " in needle or "\u00a0" in needle
-        if spaced:
-            needle = _find_pattern(needle)
-        counts = tk.Variable(txt)
-        args = ["-all", "-nocase", "-count", str(counts)]
-        if spaced:
-            args.append("-regexp")
-        try:
-            found = txt.tk.splitlist(txt.tk.call(
-                txt._w, "search", *args, "--", needle, "1.0", "end"))
-            lengths = txt.tk.splitlist(txt.tk.globalgetvar(str(counts)))
-        except tk.TclError:
-            found, lengths = (), ()
-        # A match lies within its line (the needle has no newline), so its
-        # end is so many index positions along that line.
-        for start, length in zip(found, lengths):
-            line, col = _text_index_key(start)
-            n = int(length)
-            if n:
-                self._matches.append((f"{line}.{col}", f"{line}.{col + n}"))
-        if self._matches:
-            # start at the first match at or below the current view
-            top = _text_index_key(txt.index("@0,0"))
-            first = bisect.bisect_left(
-                [_text_index_key(s) for s, _e in self._matches], top)
-            if first >= len(self._matches):
-                first = 0
-            # Those from the view on are highlighted first.
-            self._highlight(self._matches[first:] + self._matches[:first])
-            self._goto(first)
-        else:
-            self._count_var.set("no matches")
-
-    def step(self, delta: int) -> None:
-        if not self._visible:
-            self.open()
-            return
-        if self._pending:
-            # Enter pressed before typing paused: search for what was typed
-            # (not step through what was found for the word before it).
-            try:
-                self._win.after_cancel(self._pending)
-            except tk.TclError:
-                pass
-            self.refresh()
-            return
-        if not self._matches:
-            self.refresh()
-            return
-        self._goto((self._cur + delta) % len(self._matches))
-
-    def _goto(self, i: int) -> None:
-        self._cur = i
-        start, end = self._matches[i]
-        txt = self._txt
-        txt.tag_remove("findcur", "1.0", "end")
-        txt.tag_add("findcur", start, end)
-        txt.see(start)
-        self._count_var.set(f"{i + 1} of {len(self._matches)}")
-
-
-class _ProvisionalMeta(list):
-    """Page measurements of which only the first ``measured`` pages' crop
-    was read; the rest are a guess the pane replaces once it has read them
-    (see _PdfPane.measure_pdf)."""
-
-    def __init__(self, items, measured: int) -> None:
-        super().__init__(items)
-        self.measured = measured
-
-
-def _measure_pdf_pages(data: bytes) -> "Optional[list]":
-    """The pages' measurements a PDF pane takes as it opens (see
-    _PdfPane.measure_pdf), taken on the calling worker thread instead, so
-    the Tk thread — every window's — is not held while a long scan is
-    measured.  Only the first pages' crop is read now (the rest follow once
-    the window is up); a window going up meanwhile comes first.  None when
-    they could not be taken; the pane then takes them itself."""
-    try:
-        load_step("Preparing the pages…")
-        yield_to_ui()
-        return _PdfPane.measure_pdf(data, first=_PdfPane._MEASURE_FIRST)
-    except Exception as exc:
-        print(f"[pdf] measuring the pages failed: {exc}")
-        return None
-
-
-# ---------------------------------------------------------------------------
-# Main-thread-only Tk image lifecycle.
-#
-# Tcl/Tk may only be touched from the thread running the Tcl interpreter —
-# the main thread.  The panes below honor that (workers hand results to the
-# main thread via ``after``), but Python's *cyclic* garbage collector runs
-# finalizers on whichever thread happens to trigger a collection, and
-# ``ImageTk.PhotoImage.__del__`` calls Tcl's ``image delete``.  So a page
-# image that dies inside a reference cycle (a closed viewer window, say) can
-# fire a Tcl call from a PDF-scanning worker thread.  That call blocks the
-# worker — while it holds ``PDFIUM_LOCK`` — until the main loop services it;
-# if the main thread is itself waiting on ``PDFIUM_LOCK`` to render a page,
-# the app deadlocks, and the tangle ends in
-# ``Fatal Python error: PyEval_RestoreThread``.
-#
-# Two rules keep it safe:
-#   • page images are :func:`_make_safe_photo` instances, whose finalizer
-#     never calls Tcl off the main thread — it just parks the Tcl image name
-#     in :data:`_TK_IMAGE_GRAVEYARD` (a plain list append) for the main
-#     thread to delete later;
-#   • the pane frees images deterministically on the main thread (page
-#     scrolled away, re-render, pane destroyed) via :func:`_dispose_photo`,
-#     so images normally never reach the garbage collector at all.
-# ``main()`` additionally disables automatic GC and collects on a main-thread
-# timer, which protects every other Tcl-calling finalizer (``Variable``,
-# ``font.Font``, …) the same way.
-# ---------------------------------------------------------------------------
-
-_TK_IMAGE_GRAVEYARD: list = []   # [(tkapp, image_name), …] pending `image delete`
-_SAFE_PHOTO_CLS = None           # built lazily — PIL may not be installed
-
-
-def _flush_tk_image_graveyard() -> None:
-    """Delete the Tcl images parked by finalizers that ran off the main
-    thread.  Main thread only; cheap when nothing is parked."""
-    while _TK_IMAGE_GRAVEYARD:
-        try:
-            tkapp, name = _TK_IMAGE_GRAVEYARD.pop()
-        except IndexError:
-            break
-        try:
-            tkapp.call("image", "delete", name)
-        except Exception:
-            pass
-
-
-def _make_safe_photo(img):
-    """An ``ImageTk.PhotoImage`` of ``img`` whose finalizer is safe on any
-    thread (see the lifecycle note above)."""
-    global _SAFE_PHOTO_CLS
-    if _SAFE_PHOTO_CLS is None:
-        from PIL import ImageTk
-
-        class _SafePhotoImage(ImageTk.PhotoImage):
-            def __del__(self) -> None:
-                if threading.current_thread() is threading.main_thread():
-                    super().__del__()
-                    return
-                # Off the main thread (cyclic GC): no Tcl calls allowed.
-                # Park the name for the main thread and disarm the inner
-                # tkinter.PhotoImage's own Tcl-calling __del__.
-                inner = getattr(self, "_PhotoImage__photo", None)
-                name = getattr(inner, "name", None)
-                tkapp = getattr(inner, "tk", None)
-                if inner is not None:
-                    inner.name = None
-                if name and tkapp is not None:
-                    _TK_IMAGE_GRAVEYARD.append((tkapp, name))
-
-        _SAFE_PHOTO_CLS = _SafePhotoImage
-    return _SAFE_PHOTO_CLS(img)
-
-
-def _dispose_photo(photo) -> None:
-    """Free a page PhotoImage now — main thread only — and disarm its
-    finalizers, so whenever (and on whatever thread) the garbage collector
-    eventually finds the husk there is nothing left to do."""
-    if photo is None:
-        return
-    inner = getattr(photo, "_PhotoImage__photo", None)
-    try:
-        # PIL's PhotoImage.__del__ starts with `self.__photo.name`; with the
-        # attribute gone it returns immediately, calling no Tcl.
-        del photo._PhotoImage__photo
-    except AttributeError:
-        pass
-    if inner is None:
-        return
-    name = getattr(inner, "name", None)
-    inner.name = None               # tkinter.Image.__del__ → no-op
-    if name:
-        try:
-            inner.tk.call("image", "delete", name)
-        except Exception:
-            pass
-
-
-def _wash_hex(color: str, toward_white: float) -> str:
-    """*color* blended ``toward_white`` (0..1) — a pale version of a part's own
-    color, for a band that has to stay behind the marker drawn on top of it."""
-    text = (color or "").lstrip("#")
-    try:
-        rgb = [int(text[i:i + 2], 16) for i in (0, 2, 4)]
-    except (ValueError, IndexError):
-        return "#eeeeee"
-    f = max(0.0, min(1.0, toward_white))
-    return "#" + "".join(
-        f"{int(round(v + (255 - v) * f)):02x}" for v in rgb
-    )
-
-
-def _rail_bands(tops, height: float, min_h: float) -> list:
-    """``[(top, bottom), …]`` for the bands of a parts rail *height* px tall:
-    each writing's band runs from where it begins (*tops*, in rail px) to
-    where the next one does, and the last to the foot of the rail.
-
-    None is left thinner than *min_h*, so a short writing — a paragraph of
-    concurrence between two long opinions, or a dissent of a page at the very
-    end — still gives the pointer something to land on.  The room comes out
-    of its neighbours: the bands are pushed apart down the rail, then packed
-    back up from its foot where that has carried the last of them off the
-    end.  A rail too short to give every band *min_h* shares it out evenly."""
-    count = len(tops)
-    if not count:
-        return []
-    height = float(height)
-    first = max(0.0, min(height, float(tops[0])))
-    min_h = max(0.0, min(float(min_h), (height - first) / count))
-    edges = [first]
-    edges += [max(first, min(height, float(top))) for top in tops[1:]]
-    edges.append(height)
-    for i in range(1, count):
-        edges[i] = max(edges[i], edges[i - 1] + min_h)
-    for i in range(count - 1, 0, -1):
-        edges[i] = min(edges[i], edges[i + 1] - min_h)
-    return list(zip(edges, edges[1:]))
-
-
-def _blend_hex(color: str, toward: str, f: float) -> str:
-    """*color* mixed *f* (0..1) of the way to *toward* — the step a fading
-    name takes back toward the page it is drawn over."""
-    def rgb(text: str, fallback: list) -> list:
-        text = (text or "").lstrip("#")
-        try:
-            return [int(text[i:i + 2], 16) for i in (0, 2, 4)]
-        except (ValueError, IndexError):
-            return fallback
-    a = rgb(color, [102, 102, 102])
-    b = rgb(toward, [255, 255, 255])
-    f = max(0.0, min(1.0, f))
-    return "#" + "".join(
-        f"{int(round(v + (w - v) * f)):02x}" for v, w in zip(a, b)
-    )
-
-
-class _PartNameFlash:
-    """The writers' names beside the scrollbar, for as long as it is in use.
-
-    The parts rail says in colour where each writing begins, but not whose it
-    is.  Taking the pointer to the scrollbar — or to the rail beside it —
-    names them all at once: each surname in caps, in its part's own colour,
-    set against the band that writing starts at, so a reader reaching for the
-    thumb can aim for THOMAS rather than for "the red one".  They stay for as
-    long as the pointer is there or the thumb is held, then fade out a moment
-    after it leaves and give the page back to the opinion.
-
-    ``rows()`` is read at flash time and answers ``[(y, name, colour), …]`` —
-    each writing's name and where it begins, in the coordinates of the strip
-    ``anchor()`` returns (the rail, which comes and goes with the parts).
-    """
-
-    _FONT = ("TkDefaultFont", 9, "bold")
-    _LINGER_MS = 1400    # how long the names stay once the scrolling stops
-    _FADE_STEPS = 6      # …and how the fade that follows is stepped out
-    _FADE_MS = 55
-    _GAP = 4             # between a name and the strip it is set against
-    _PADX = 5            # inside a name's own box
-    _MIN_GAP = 3         # least clear space between two stacked names
-    _BOX_WASH = 0.88     # how pale a name's box is against its own colour
-    _EDGE_WASH = 0.55    # …and the hairline drawn round it
-
-    def __init__(self, host, rows, anchor, *,
-                 backdrop: str = "#ffffff") -> None:
-        self._host = host
-        self._rows = rows
-        self._anchor = anchor
-        self._backdrop = backdrop
-        self._labels: list = []
-        self._colors: list = []
-        self._shown = None      # what is on screen: (rows, x, top, height)
-        self._after: Optional[str] = None
-        self._step = 0          # how far into the fade-out we are
-        self._held = False      # the scrollbar is under the button right now
-        self._over = False      # …or simply under the pointer
-
-    # ------------------------------------------------------------------
-    # What counts as using the scrollbar
-    # ------------------------------------------------------------------
-
-    def watch(self, widget) -> None:
-        """Flash the names whenever *widget* is scrolled with, or merely
-        pointed at — the scrollbar itself, and the rail beside it, which
-        scrolls the document too."""
-        if widget is None:
-            return
-        widget.bind("<Enter>", self._over_strip, add="+")
-        widget.bind("<Motion>", self._over_strip, add="+")
-        widget.bind("<Leave>", self._left_strip, add="+")
-        widget.bind("<Button-1>", self._pressed, add="+")
-        widget.bind("<B1-Motion>", self._dragged, add="+")
-        widget.bind("<ButtonRelease-1>", self._released, add="+")
-        for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
-            widget.bind(seq, self._wheeled, add="+")
-
-    # Tk runs these before the scrollbar's own class bindings; each returns
-    # None so the drag, the page jump and the wheel still happen.
-    def _over_strip(self, _e=None) -> None:
-        """The pointer has come to the scrollbar: the names are up before the
-        reader has taken hold of anything, and stay while it is there."""
-        self._over = True
-        self.show()
-
-    def _left_strip(self, _e=None) -> None:
-        """It has gone again — leave them a moment longer, then fade.  Not
-        while the thumb is held: a drag carries the pointer off the scrollbar
-        and back, and the names must not go with it."""
-        self._over = False
-        if self._labels and not self._held:
-            self._linger()
-
-    def _pressed(self, _e=None) -> None:
-        self._held = True
-        self.show()
-
-    def _dragged(self, _e=None) -> None:
-        self.show()
-
-    def _released(self, _e=None) -> None:
-        self._held = False
-        self.flash()
-
-    def _wheeled(self, _e=None) -> None:
-        self.flash()
-
-    def _entered(self, _e=None) -> None:
-        """A name is in the reader's way only for a moment: the pointer
-        arriving on one takes them all down rather than swallowing the click
-        underneath it.  Not mid-drag — Tk holds the pointer for the scrollbar
-        then, so this is somebody who has finished scrolling."""
-        if not self._held:
-            self.hide()
-
-    # ------------------------------------------------------------------
-    # Showing them
-    # ------------------------------------------------------------------
-
-    def flash(self) -> None:
-        """Show the names, and start the clock that takes them away — unless
-        the reader is still on the scrollbar, or still holding it."""
-        self.show()
-        if not (self._held or self._over):
-            self._linger()
-
-    def show(self) -> None:
-        """Every name on screen at full strength, and staying there."""
-        self._cancel()
-        plan = self._plan()
-        if plan is None:
-            self.hide()
-            return
-        if plan != self._shown:
-            self._build(*plan)
-        elif self._step:
-            self._paint(0)      # a fade was under way: back to full strength
-        self._step = 0
-
-    def hide(self) -> None:
-        self._cancel()
-        for lbl in self._labels:
-            try:
-                lbl.destroy()
-            except tk.TclError:
-                pass
-        self._labels, self._colors, self._shown = [], [], None
-        self._step = 0
-
-    def showing(self) -> bool:
-        return bool(self._labels)
-
-    def _plan(self):
-        """``(rows, x, top, height)`` for the names as they stand — the strip
-        they are set against, and what the caller wants named.  ``None`` when
-        there is nothing to name (no rail, or a document of one writing)."""
-        anchor = self._anchor()
-        if anchor is None:
-            return None
-        try:
-            rows = [(float(y), str(name), str(color))
-                    for y, name, color in (self._rows() or [])]
-        except (TypeError, ValueError, tk.TclError):
-            return None
-        if not rows:
-            return None
-        try:
-            x = int(anchor.winfo_x()) - self._GAP
-            top = int(anchor.winfo_y())
-            height = int(anchor.winfo_height())
-        except (tk.TclError, TypeError, ValueError):
-            return None
-        if x <= 0 or height <= 1:
-            return None     # the strip has no place on screen yet
-        return (rows, x, top, height)
-
-    def _build(self, rows, x, top, height) -> None:
-        """Lay the names out afresh: one box each, none overlapping another,
-        every one of them inside the strip's own run."""
-        self.hide()
-        labels = []
-        for _y, name, color in rows:
-            labels.append(tk.Label(
-                self._host, text=name, font=self._FONT, fg=color,
-                bg=_wash_hex(color, self._BOX_WASH),
-                padx=self._PADX, pady=0, bd=0, highlightthickness=1,
-                highlightbackground=_wash_hex(color, self._EDGE_WASH),
-                takefocus=0,
-            ))
-        heights = [max(1, int(lbl.winfo_reqheight())) for lbl in labels]
-        ys = self._stack([top + y for y, _n, _c in rows], heights,
-                         top, top + height, self._MIN_GAP)
-        for lbl, y in zip(labels, ys):
-            lbl.bind("<Enter>", self._entered, add="+")
-            lbl.place(x=x, y=y, anchor="ne")
-            lbl.lift()
-        self._labels = labels
-        self._colors = [c for _y, _n, c in rows]
-        self._shown = (rows, x, top, height)
-
-    @staticmethod
-    def _stack(ys, heights, top, bottom, gap):
-        """Where the names go once they are kept off one another: pushed down
-        the strip in order, then the run packed up from its foot when that has
-        carried the last of them off the end — a dissent of two lines at the
-        very end of the opinion is exactly the name that would have gone."""
-        out: list[float] = []
-        for i, (y, h) in enumerate(zip(ys, heights)):
-            y = max(top, y)
-            if out:
-                y = max(y, out[-1] + heights[i - 1] + gap)
-            out.append(y)
-        limit = bottom
-        for i in range(len(out) - 1, -1, -1):
-            if out[i] + heights[i] > limit:
-                out[i] = limit - heights[i]
-            limit = out[i] - gap
-        return [max(top, y) for y in out]
-
-    # ------------------------------------------------------------------
-    # Taking them away again
-    # ------------------------------------------------------------------
-
-    def _linger(self) -> None:
-        self._cancel()
-        self._after = self._call_after(self._LINGER_MS, self._fade)
-
-    def _fade(self) -> None:
-        self._after = None
-        self._step += 1
-        if self._step > self._FADE_STEPS or not self._labels:
-            self.hide()
-            return
-        self._paint(self._step)
-        self._after = self._call_after(self._FADE_MS, self._fade)
-
-    def _paint(self, step: int) -> None:
-        """The names *step* of the way back into the page behind them."""
-        f = max(0.0, min(1.0, step / self._FADE_STEPS))
-        for lbl, color in zip(self._labels, self._colors):
-            try:
-                lbl.configure(
-                    fg=_blend_hex(color, self._backdrop, f),
-                    bg=_blend_hex(_wash_hex(color, self._BOX_WASH),
-                                  self._backdrop, f),
-                    highlightbackground=_blend_hex(
-                        _wash_hex(color, self._EDGE_WASH), self._backdrop, f),
-                )
-            except tk.TclError:
-                pass
-
-    def _call_after(self, ms: int, fn):
-        try:
-            return self._host.after(ms, fn)
-        except tk.TclError:
-            return None
-
-    def _cancel(self) -> None:
-        if self._after is not None:
-            try:
-                self._host.after_cancel(self._after)
-            except tk.TclError:
-                pass
-            self._after = None
-
-
-class _PdfPane(ttk.Frame):
-    """A scrollable, lazily-rendered view of a PDF, embedded in the opinion
-    window (pypdfium2 + Pillow).
-
-    Pages are rendered to images only as they scroll near the viewport, and
-    pages that scroll far away are released again, so even a long opinion stays
-    light on memory.  Construction raises ImportError when pypdfium2/Pillow are
-    not installed — the caller then offers to open the PDF in a browser.
-    """
-
-    _PAD = 12        # vertical gap between pages (px)
-    _SCROLL_PX = 60  # wheel-notch scroll distance (px); canvas uses 1px units
-    _MARGIN = 18     # small even margin drawn around the cropped page (px)
-    # Kept above a line scrolled to mid-page, so the reader can see the tail of
-    # what precedes it and knows they are not at the top of the page.
-    _LINE_LEAD_IN = 28
-    # How far the view may sit off a page's top and still count as being at it
-    # (see turn_page) — the rounding a fractional scroll leaves behind.
-    _PAGE_TOP_SLOP = 3
-    _BBOX_SCALE = 0.6   # low-res render scale used to detect the content box
-    _MEASURE_FIRST = 6  # pages whose crop is read before a scan is shown
-    _INK_THRESH = 185   # grayscale < this counts as "ink" (ignores scan bg)
-    _PROFILE_MIN = 2    # min avg ink (0-255) for a row/col to count as content
-    _PAD_FRAC = 0.006   # tiny expansion of the detected box so glyphs aren't clipped
-    _ZOOM_STEP = 1.25   # render-width multiplier per zoom notch
-    _ZOOM_MIN_W = 240   # narrowest page render width (px)
-    _ZOOM_MAX_W = 3200  # widest page render width (px)
-
-    #: Glyph color used for citation links in ``link_style="recolor"`` mode —
-    #: a light, readable blue standing in for the black ink.
-    _RECOLOR_RGB = (47, 111, 214)
-
-    # The opinion-parts rail beside the scrollbar (see set_section_marks).
-    _RAIL_W = 13        # rail width (px)
-    _RAIL_TICK_H = 3    # solid marker drawn at a part's first line (px)
-    _RAIL_MIN_BAND_H = 14   # thinnest band, so a short part can be clicked (px)
-    _RAIL_BG = "#f0f1f3"
-    _RAIL_EDGE = "#cdd0d5"
-    _RAIL_BAND_WASH = 0.80   # how far a part's band is blended toward white
-    _PANE_BG = "#d9d9d9"     # the desk the pages lie on — what a name fades into
-
-    # A resize this small is a hairline shift, not a reader asking for a
-    # different page size; autofit ignores it (and its re-render).
-    _AUTOFIT_SLOP = 3
-    _AUTOFIT_DELAY = 120   # ms of quiet before an autofit re-layout (px drag)
-
-    def __init__(self, parent: tk.Misc, pdf_bytes: bytes, width: int = 800,
-                 margin: Optional[int] = None,
-                 link_style: str = "tint",
-                 uniform_crop: bool = False,
-                 autofit: bool = False, on_zoom=None,
-                 meta: "Optional[list]" = None) -> None:
-        super().__init__(parent)
-        self._disposed = False
-        # Told the new percentage whenever the zoom changes, however it was
-        # changed — a host showing the level (the floating viewer's strip) has
-        # to follow Ctrl-wheel over the page too, not just its own buttons.
-        self._on_zoom = on_zoom
-        import pypdfium2 as pdfium
-        from PIL import ImageTk  # noqa: F401  (availability check at construct)
-        _flush_tk_image_graveyard()
-
-        self._pdf_bytes = pdf_bytes   # kept for the lossless text-preserving export
-        # How citation links are shown: "tint" draws translucent highlight
-        # boxes (the brief viewer); "recolor" repaints the citation's own
-        # glyphs light blue and adds no box at all — the slip-opinion viewer,
-        # where highlights would be intrusive.  Clicks in recolor mode are
-        # hit-tested at the canvas level, since there is no overlay item.
-        self._link_style = link_style
-        self._doc = pdfium.PdfDocument(pdf_bytes)
-        # White margin drawn around each cropped page; US Reports scans get a
-        # roomier margin (their official typography sits in a small block).
-        self._margin = self._MARGIN if margin is None else max(0, int(margin))
-        self._base_w = max(240, int(width))    # the fit-to-window width (zoom 1.0)
-        self._target_w = self._base_w          # current render width (zoom applied)
-        self._page_x = self._PAD               # left x of each page; centered later
-        self._photos: dict[int, object] = {}   # page → PhotoImage (kept alive)
-        self._img_ids: dict[int, int] = {}      # page → canvas image id
-        # Optional citation-link overlay (set via set_citation_links): per-page
-        # clickable rectangles drawn on top of the rendered pages.
-        self._cite_links: dict[int, list] = {}  # page → [(rect_pts, action, snippet)]
-        self._overlay_ids: dict[int, list] = {}  # page → [canvas rectangle ids]
-        self._cite_on_left = None
-        self._cite_on_right = None
-        # Pages whose links are *quiet*: clickable but drawn with no tint and
-        # no recoloring (OCR-over-scan text, whose glyph boxes are imprecise).
-        self._quiet_pages: set[int] = set()
-        # Optional text find (enabled via enable_find): per-page char data, the
-        # current match list, and the page→highlight-ids map.
-        self._search_pages: Optional[list] = None
-        self._search_matches: list = []   # [(page_index, [rect_pts, …]), …]
-        self._search_cur: int = -1
-        self._search_ids: dict[int, list] = {}
-        self._find_bar = None
-        self._find_showing = False
-        self._find_after = None     # the search waiting for typing to pause
-        # Mouse text selection (enabled with the text layer, see enable_find):
-        # the anchor and range are (page_index, char_index) pairs.
-        self._sel_bound = False
-        self._sel_anchor: Optional[tuple[int, int]] = None
-        self._sel_range: Optional[tuple] = None
-        self._sel_ids: dict[int, list] = {}
-        # Optional opinion-parts rail beside the scrollbar (set_section_marks):
-        # the detected parts and, once drawn, their (y0, y1, part) rail bands.
-        self._rail = None
-        self._sections: list = []
-        self._rail_spans: list = []
-        # How fit-to-window tracks the room the pages actually have, re-measured
-        # whenever the canvas is resized.  ``autofit`` fills that room, whatever
-        # it is — for a window that is nothing but the page.  Otherwise the
-        # caller's *width* is a cap: the pages are narrowed when there is less
-        # room than that (a window narrower than the caller could guess, or a
-        # strip packed beside them) and widened back up to it, never past it.
-        self._autofit = bool(autofit)
-        self._fit_cap: Optional[int] = None if autofit else self._base_w
-        self._refit_after: Optional[str] = None
-
-        # The canvas lives in a body frame so a find bar can sit above it.
-        body = ttk.Frame(self)
-        body.pack(side="top", fill="both", expand=True)
-        self._body = body
-        # Both scroll increments are 1px, so a wheel notch or an arrow key moves
-        # the same distance on either axis (see _SCROLL_PX).
-        canvas = tk.Canvas(body, bg=self._PANE_BG, highlightthickness=0,
-                           yscrollincrement=1, xscrollincrement=1)
-        vsb = ttk.Scrollbar(body, orient="vertical", command=canvas.yview)
-        canvas.configure(yscrollcommand=self._on_yview)
-        vsb.pack(side="right", fill="y")
-        # A zoomed-in page is wider than the viewport, so it needs a horizontal
-        # scrollbar to be reachable at all — but only then: it is packed and
-        # unpacked by _update_scrollregion, so a page that fits shows nothing.
-        hsb = ttk.Scrollbar(body, orient="horizontal", command=canvas.xview)
-        canvas.configure(xscrollcommand=hsb.set)
-        canvas.pack(side="left", fill="both", expand=True)
-        self._canvas, self._vsb, self._hsb = canvas, vsb, hsb
-        self._hsb_on = False
-        # Using the scrollbar names every writing the rail maps, beside the
-        # band it begins at, for as long as the scrolling lasts.
-        self._part_flash = _PartNameFlash(
-            body, self._flash_rows, lambda: self._rail,
-            backdrop=self._PANE_BG)
-        self._part_flash.watch(vsb)
-
-        # Detect each page's content box once with a quick low-resolution render
-        # (independent of zoom), so the wide blank margins of court PDFs are
-        # cropped to a small, even margin.  The layout is (re)built from this
-        # cached metadata whenever the window resizes or the zoom changes.
-        # Rendering every page takes a while on a long scan — seconds, all of
-        # it with the Tk thread held — so a caller that fetched the pages on a
-        # worker thread measures them there (``meta``, see measure_pdf) and
-        # hands the answer over; only one that did not is measured here.
-        with PDFIUM_LOCK:
-            count = len(self._doc)
-        # How many pages' crop the measurements read for real; the rest are
-        # provisional, read in the background once the pane is up.
-        measured = count
-        if meta is not None and len(meta) == count:
-            self._meta: list[tuple] = [tuple(m) for m in meta]
-            measured = getattr(meta, "measured", count)
-        else:
-            self._meta = self._measure(self._doc)
-        # As measured, before any shared crop is applied over it.
-        self._raw_meta: list[tuple] = list(self._meta)
-        if uniform_crop:
-            self._apply_uniform_crop()
-
-        self._rect_ids: list[int] = []
-        self._slots: list[tuple] = []  # (y, slot_h, frac_box, render_scale)
-        self._content_h = self._PAD
-        self._layout()
-        if measured < count:
-            self._finish_measuring(measured, uniform_crop)
-
-        canvas.bind("<Configure>", lambda _e: self._on_configure())
-        canvas.bind("<MouseWheel>", self._on_wheel)            # Windows / macOS
-        canvas.bind("<Button-4>", lambda _e: self._wheel(-1))  # X11 wheel up
-        canvas.bind("<Button-5>", lambda _e: self._wheel(1))   # X11 wheel down
-        # Ctrl + wheel zooms the page (matches the reader's Ctrl-wheel binding).
-        canvas.bind("<Control-MouseWheel>",
-                    lambda e: self.zoom(1 if e.delta > 0 else -1) or "break")
-        canvas.bind("<Control-Button-4>", lambda _e: self.zoom(1) or "break")
-        canvas.bind("<Control-Button-5>", lambda _e: self.zoom(-1) or "break")
-        # Shift + wheel pans a zoomed page sideways, as does a trackpad's own
-        # sideways swipe (X11 reports those as buttons 6 and 7 — a button number
-        # Tk 8.6 refuses outright, so those two are bound only where they take).
-        canvas.bind("<Shift-MouseWheel>", self._on_shift_wheel)
-        canvas.bind("<Shift-Button-4>", lambda _e: self._shift_wheel(-1))
-        canvas.bind("<Shift-Button-5>", lambda _e: self._shift_wheel(1))
-        for seq, step in (("<Button-6>", -1), ("<Button-7>", 1)):
-            try:
-                canvas.bind(seq, lambda _e, s=step: self._hwheel(s))
-            except tk.TclError:
-                pass
-        canvas.bind("<KeyPress-Up>",
-                    lambda _e: self.scroll_key(-1) and "break")
-        canvas.bind("<KeyPress-Down>",
-                    lambda _e: self.scroll_key(1) and "break")
-        # Left and Right turn the pages, as they do in every other PDF reader;
-        # panning a zoomed-in page sideways moves to Shift with them (where the
-        # wheel's own sideways pan already lives).
-        canvas.bind("<KeyPress-Left>",
-                    lambda _e: self.turn_page(-1) and "break")
-        canvas.bind("<KeyPress-Right>",
-                    lambda _e: self.turn_page(1) and "break")
-        canvas.bind("<Shift-KeyPress-Left>", lambda _e: self._hwheel(-1))
-        canvas.bind("<Shift-KeyPress-Right>", lambda _e: self._hwheel(1))
-        # Take keyboard focus only when the reader intentionally clicks in the
-        # PDF.  Focusing on hover can make some platforms raise this window just
-        # because the pointer crossed it.
-        canvas.bind("<Button-1>", lambda _e: canvas.focus_set(), add="+")
-        # Release the page images/document even when the toplevel dies at the
-        # Tcl level (window-manager close), where Python-side destroy() never
-        # cascades down to this frame.
-        self.bind("<Destroy>", lambda _e: self._dispose(), add="+")
-        self.after(60, self._render_visible)
-
-    # ------------------------------------------------------------------
-    # Layout / zoom
-    # ------------------------------------------------------------------
-
-    def zoom_percent(self) -> int:
-        """Current zoom level as a whole-number percentage of fit-to-window."""
-        return int(round(100 * self._target_w / self._base_w))
-
-    def zoom(self, delta: int) -> None:
-        """Zoom in (delta > 0), out (delta < 0), or reset to fit (delta == 0).
-        Re-lays out from cached page metadata, so only the render width changes
-        — the (expensive) content-box detection is not repeated."""
-        if delta == 0:
-            new_w = self._base_w
-        else:
-            factor = self._ZOOM_STEP if delta > 0 else 1 / self._ZOOM_STEP
-            new_w = int(round(self._target_w * factor))
-        new_w = max(self._ZOOM_MIN_W, min(self._ZOOM_MAX_W, new_w))
-        if new_w == self._target_w:
-            return
-        try:
-            top_frac = self._canvas.yview()[0]
-        except tk.TclError:
-            top_frac = 0.0
-        x_center = self._x_center()
-        self._target_w = new_w
-        self._layout()
-        try:
-            self._canvas.yview_moveto(top_frac)  # keep the same place in the doc
-        except tk.TclError:
-            pass
-        # …and the same column of it: zooming in on a page wider than the view
-        # should magnify what is in the middle, not jump to the left margin.
-        self._center_x_at(x_center)
-        self._render_visible()
-        self._notify_zoom()
-
-    def _notify_zoom(self) -> None:
-        if self._on_zoom is None:
-            return
-        try:
-            self._on_zoom(self.zoom_percent())
-        except Exception as exc:
-            print(f"[pdf] zoom callback failed: {exc}")
-
-    def fit_to_view(self) -> None:
-        """Re-measure fit-to-window from the room the pages actually have.
-
-        The width the caller passed is only its estimate of the window it was
-        building; the canvas can turn out narrower (a small screen, a resize, a
-        strip packed beside the pages), and a page sized to the estimate is then
-        clipped at the canvas edge.  Re-measuring keeps 100% meaning "as wide as
-        fits", and keeps the reader's zoom ratio on top of it.  A no-op when the
-        fit is already right, so it is cheap to call speculatively."""
-        try:
-            view_w = self._canvas.winfo_width()
-        except tk.TclError:
-            return
-        if view_w <= 1:
-            return          # not laid out yet — nothing to measure against
-        want = max(self._ZOOM_MIN_W, view_w - 2 * self._PAD)
-        if self._fit_cap is not None:
-            want = min(want, self._fit_cap)
-        if abs(want - self._base_w) <= self._AUTOFIT_SLOP:
-            return
-        self._refit_by(want - self._base_w)
-
-    def _refit_by(self, delta: int) -> None:
-        """Move the fit-to-window width by *delta* px, keeping the current zoom
-        ratio, and re-lay the pages out at the same place in the document."""
-        if not delta or self._base_w <= 0:
-            return
-        ratio = self._target_w / self._base_w
-        self._base_w = max(self._ZOOM_MIN_W, self._base_w + delta)
-        self._target_w = max(
-            self._ZOOM_MIN_W,
-            min(self._ZOOM_MAX_W, int(round(self._base_w * ratio))),
-        )
-        try:
-            top_frac = self._canvas.yview()[0]
-        except tk.TclError:
-            top_frac = 0.0
-        self._layout()
-        try:
-            self._canvas.yview_moveto(top_frac)
-        except tk.TclError:
-            pass
-        self._render_visible()
-        self._notify_zoom()   # the ratio held, but rounding may have moved it
-
-    def _page_left(self) -> int:
-        """Left x for each page so it's centred when the canvas is wider than
-        the page, and flush at the gutter otherwise."""
-        try:
-            view_w = self._canvas.winfo_width()
-        except tk.TclError:
-            view_w = 0
-        full_w = self._target_w + 2 * self._PAD
-        if view_w > full_w:
-            return (view_w - self._target_w) // 2
-        return self._PAD
-
-    def _update_scrollregion(self) -> None:
-        try:
-            view_w = self._canvas.winfo_width()
-        except tk.TclError:
-            view_w = 0
-        # Span the viewport when the page is narrower than it, so the centred
-        # page stays put with no spurious horizontal scrolling.
-        content_w = self._target_w + 2 * self._PAD
-        width = max(view_w, content_w)
-        self._canvas.configure(scrollregion=(0, 0, width, self._content_h))
-        self._show_hsb(view_w > 1 and content_w > view_w)
-
-    def _show_hsb(self, needed: bool) -> None:
-        """Pack the horizontal scrollbar only while the page overflows the
-        viewport, so a page that fits is framed by nothing but its own margin.
-
-        Decided from the layout numbers rather than from the scroll callback:
-        packing a scrollbar changes the viewport, and a bar that hid or showed
-        itself from inside its own ``xscrollcommand`` could oscillate."""
-        needed = bool(needed)
-        if needed == self._hsb_on:
-            return
-        self._hsb_on = needed
-        try:
-            if needed:
-                # Before the canvas in the packing order, so the two scrollbars
-                # meet in the corner instead of one running under the other.
-                self._hsb.pack(side="bottom", fill="x", before=self._canvas)
-            else:
-                self._hsb.pack_forget()
-                self._canvas.xview_moveto(0.0)   # nothing left to pan to
-        except tk.TclError:
-            pass
-
-    def _x_overflow(self) -> bool:
-        """Whether the page is wider than the viewport at the current zoom."""
-        return self._hsb_on
-
-    def _center_x_at(self, center: float) -> None:
-        """Pan so *center* (a fraction of the page's width) sits in the middle
-        of the viewport — how a zoom keeps looking at the same column."""
-        try:
-            first, last = self._canvas.xview()
-            span = last - first
-            self._canvas.xview_moveto(
-                max(0.0, min(1.0 - span, center - span / 2))
-            )
-        except (tk.TclError, ValueError):
-            pass
-
-    def _x_center(self) -> float:
-        """The fraction of the page's width currently in the middle of view."""
-        try:
-            first, last = self._canvas.xview()
-        except (tk.TclError, ValueError):
-            return 0.5
-        return (first + last) / 2
-
-    def _layout(self) -> None:
-        """(Re)build one white slot per page at the current zoom, centred."""
-        c = self._canvas
-        c.delete("all")
-        self._rect_ids = []
-        self._slots = []
-        for photo in self._photos.values():
-            _dispose_photo(photo)
-        self._photos.clear()
-        self._img_ids.clear()
-        self._overlay_ids.clear()
-        self._search_ids.clear()
-        self._sel_ids.clear()
-        self._inner_w = max(1, self._target_w - 2 * self._margin)
-        self._page_x = self._page_left()
-        y = self._PAD
-        for (w_pt, h_pt, frac) in self._meta:
-            fl, ft, fr, fb = frac
-            cw_pt = max(1.0, (fr - fl) * w_pt)
-            ch_pt = max(1.0, (fb - ft) * h_pt)
-            render_scale = self._inner_w / cw_pt
-            slot_h = int(round(ch_pt * render_scale)) + 2 * self._margin
-            rid = c.create_rectangle(
-                self._page_x, y, self._page_x + self._target_w, y + slot_h,
-                fill="white", outline="#b8b8b8")
-            self._rect_ids.append(rid)
-            self._slots.append((y, slot_h, frac, render_scale))
-            y += slot_h + self._PAD
-        self._content_h = y
-        self._update_scrollregion()
-        # Every part moved with the pages (a zoom rebuilds the layout).
-        if getattr(self, "_rail", None) is not None:
-            self._draw_section_rail()
-
-    def _on_configure(self) -> None:
-        """Recentre on resize without a full re-render when the zoom is steady."""
-        new_x = self._page_left()
-        if new_x != self._page_x:
-            dx = new_x - self._page_x
-            self._page_x = new_x
-            for rid in self._rect_ids:
-                self._canvas.move(rid, dx, 0)
-            for iid in self._img_ids.values():
-                self._canvas.move(iid, dx, 0)
-            for ids in self._overlay_ids.values():
-                for oid in ids:
-                    self._canvas.move(oid, dx, 0)
-            for ids in self._search_ids.values():
-                for oid in ids:
-                    self._canvas.move(oid, dx, 0)
-            for ids in self._sel_ids.values():
-                for oid in ids:
-                    self._canvas.move(oid, dx, 0)
-        self._update_scrollregion()
-        self._render_visible()
-        self._schedule_refit()
-
-    def _schedule_refit(self) -> None:
-        """Coalesce the resizes of a window drag into one re-fit."""
-        if self._refit_after is not None:
-            try:
-                self.after_cancel(self._refit_after)
-            except tk.TclError:
-                pass
-            self._refit_after = None
-        try:
-            self._refit_after = self.after(self._AUTOFIT_DELAY,
-                                           self._run_refit)
-        except tk.TclError:
-            pass
-
-    def _run_refit(self) -> None:
-        self._refit_after = None
-        self.fit_to_view()
-
-    @classmethod
-    def _measure(cls, doc, first: Optional[int] = None, start: int = 0,
-                 between_pages=None) -> list:
-        """(width pt, height pt, content box) for every page of *doc* from
-        *start* on, from a quick low-resolution render.  PDFium's lock is
-        taken a page at a time — the renders on other threads go on between
-        them — and the ink profile is read outside it.
-
-        ``first``: render only that many pages; the rest are sized, and their
-        box left None, for :meth:`measure_pdf` to fill in provisionally.
-        ``between_pages`` is called before each page (see yield_to_ui)."""
-        full = (0.0, 0.0, 1.0, 1.0)
-        meta: list[tuple] = []
-        with PDFIUM_LOCK:
-            count = len(doc)
-        for i in range(start, count):
-            if between_pages is not None:
-                between_pages()
-            if first is not None and i >= first:
-                # A page's size is read without decoding its image.
-                with PDFIUM_LOCK:
-                    page = doc[i]
-                    try:
-                        w_pt, h_pt = page.get_size()
-                    finally:
-                        page.close()
-                meta.append((w_pt, h_pt, None))
-                continue
-            lo = None
-            with PDFIUM_LOCK:
-                page = doc[i]
-                try:
-                    w_pt, h_pt = page.get_size()
-                    try:
-                        lo = page.render(scale=cls._BBOX_SCALE).to_pil()
-                    except Exception:
-                        lo = None
-                finally:
-                    page.close()
-            try:
-                frac = cls._content_frac(lo) if lo is not None else full
-            except Exception:
-                frac = full
-            meta.append((w_pt, h_pt, frac))
-        return meta
-
-    @classmethod
-    def measure_pdf(cls, pdf_bytes: bytes,
-                    first: Optional[int] = None) -> list:
-        """The measurements a pane takes of *pdf_bytes* as it opens (see
-        _measure), taken on whatever thread calls this — a worker's, so the
-        pane that shows the pages need not take them on the Tk thread.
-
-        ``first``: read only the first so many pages' crop — every page of a
-        long scan has its image decoded to find it, three seconds' worth on
-        a ninety-page Library of Congress scan, all before the window opens.
-        The rest are given a provisional crop (:meth:`_provisional`) and the
-        answer says so (:class:`_ProvisionalMeta`); the pane showing them
-        reads them for real in the background (see _finish_measuring)."""
-        import pypdfium2 as pdfium
-
-        with PDFIUM_LOCK:
-            doc = pdfium.PdfDocument(pdf_bytes)
-        try:
-            meta = cls._measure(doc, first=first)
-        finally:
-            with PDFIUM_LOCK:
-                doc.close()
-        if first is None or all(m[2] is not None for m in meta):
-            return meta
-        return _ProvisionalMeta(cls._provisional(meta), measured=first)
-
-    @staticmethod
-    def _provisional(meta: list) -> list:
-        """*meta* with every page not yet read given the box the pages read
-        so far share — the box _apply_uniform_crop would make of them, which
-        on the same-template pages of one opinion is what the rest will come
-        to — or, where the pages differ in size or none was read with
-        confidence, the whole page."""
-        full = (0.0, 0.0, 1.0, 1.0)
-        widths = [m[0] for m in meta]
-        heights = [m[1] for m in meta]
-        boxes = [m[2] for m in meta if m[2] is not None and m[2] != full]
-        guess = full
-        if (boxes and max(widths) > 0 and max(heights) > 0
-                and (max(widths) - min(widths)) / max(widths) <= 0.03
-                and (max(heights) - min(heights)) / max(heights) <= 0.03):
-            guess = (min(b[0] for b in boxes), min(b[1] for b in boxes),
-                     max(b[2] for b in boxes), max(b[3] for b in boxes))
-        return [(w, h, frac if frac is not None else guess)
-                for w, h, frac in meta]
-
-    def _finish_measuring(self, start: int, uniform_crop: bool) -> None:
-        """Read, in the background, the crop of the pages measure_pdf left
-        provisional — page *start* on — and lay the pages out again if that
-        changes anything, the reader kept where they were."""
-        data = self._pdf_bytes
-
-        def run() -> None:
-            import pypdfium2 as pdfium
-            yield_to_ui()
-            try:
-                with PDFIUM_LOCK:
-                    doc = pdfium.PdfDocument(data)
-                try:
-                    rest = type(self)._measure(doc, start=start,
-                                               between_pages=yield_to_ui)
-                finally:
-                    with PDFIUM_LOCK:
-                        doc.close()
-            except Exception as exc:
-                print(f"[pdf] measuring the rest of the pages failed: {exc}")
-                return
-            try:
-                self.after(0, self._take_measured, start, rest, uniform_crop)
-            except (RuntimeError, tk.TclError):
-                pass        # the pane has gone
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _take_measured(self, start: int, rest: list,
-                       uniform_crop: bool) -> None:
-        """The pages from *start* on, measured: their crop replaces the
-        provisional one, and the pages are laid out again only if that moved
-        anything."""
-        if self._disposed or start + len(rest) != len(self._meta):
-            return
-        self._raw_meta = list(self._raw_meta[:start]) + list(rest)
-        was = list(self._meta)
-        self._meta = list(self._raw_meta)
-        if uniform_crop:
-            self._apply_uniform_crop()
-        if self._meta == was:
-            return
-        anchor = self._view_anchor()
-        try:
-            self._layout()
-            self._restore_anchor(anchor)
-        except tk.TclError:
-            return
-        self._render_visible()
-
-    def _view_anchor(self) -> "Optional[tuple[int, float]]":
-        """The page at the top of the view, and how far into it the view
-        begins (a fraction of the page) — what keeps the reader's place
-        across a new layout."""
-        try:
-            view_top = self._canvas.canvasy(0)
-        except tk.TclError:
-            return None
-        for i, slot in enumerate(self._slots):
-            y, slot_h = slot[0], slot[1]
-            if view_top < y + slot_h + self._PAD:
-                return i, (view_top - y) / max(1, slot_h)
-        return None
-
-    def _restore_anchor(self, anchor) -> None:
-        if anchor is None or self._content_h <= 0:
-            return
-        i, into = anchor
-        if not 0 <= i < len(self._slots):
-            return
-        y, slot_h = self._slots[i][0], self._slots[i][1]
-        self._canvas.yview_moveto(
-            max(0.0, (y + into * slot_h) / self._content_h))
-
-    @classmethod
-    def _content_frac(cls, img) -> tuple:
-        """Fractional content box (l, t, r, b in 0..1) of `img` — the area
-        holding actual text/figures, found from row/column ink projections so
-        scanner speckle in the margins doesn't defeat the crop.  Returns the
-        full page when nothing plausible is found."""
-        from PIL import Image
-        full = (0.0, 0.0, 1.0, 1.0)
-        W, H = img.size
-        if W < 8 or H < 8:
-            return full
-        mask = img.convert("L").point(
-            lambda p: 255 if p < cls._INK_THRESH else 0)
-        cols = mask.resize((W, 1), Image.BOX).tobytes()  # avg ink per column
-        rows = mask.resize((1, H), Image.BOX).tobytes()  # avg ink per row
-
-        def span(profile, n):
-            idx = [k for k, v in enumerate(profile) if v > cls._PROFILE_MIN]
-            return (idx[0], idx[-1] + 1) if idx else (0, n)
-
-        l, r = span(cols, W)
-        t, b = span(rows, H)
-        fl, ft = l / W - cls._PAD_FRAC, t / H - cls._PAD_FRAC
-        fr, fb = r / W + cls._PAD_FRAC, b / H + cls._PAD_FRAC
-        fl, ft = max(0.0, fl), max(0.0, ft)
-        fr, fb = min(1.0, fr), min(1.0, fb)
-        # Ignore implausible crops (blank page, or so tight it's likely noise).
-        if (fr - fl) < 0.15 or (fb - ft) < 0.15:
-            return full
-        # Redacted case.law scans can contain full-height/full-width black bars
-        # plus sparse text at the opposite edge.  Projection cropping may then
-        # look confident while cutting off edge characters. Treat those one-side
-        # crops as uncertain and leave the page whole.
-        if (ft <= cls._PAD_FRAC and fb >= 1.0 - cls._PAD_FRAC
-                and (fl > 0.03 or fr < 0.97)):
-            return full
-        if (fl <= cls._PAD_FRAC and fr >= 1.0 - cls._PAD_FRAC
-                and (ft > 0.03 or fb < 0.97)):
-            return full
-        return (fl, ft, fr, fb)
-
-    def _apply_uniform_crop(self) -> None:
-        """Use one shared crop box for confident same-template opinion pages."""
-        if len(self._meta) < 2:
-            return
-        widths = [m[0] for m in self._meta]
-        heights = [m[1] for m in self._meta]
-        max_w, max_h = max(widths), max(heights)
-        if max_w <= 0 or max_h <= 0:
-            return
-        if ((max_w - min(widths)) / max_w > 0.03
-                or (max_h - min(heights)) / max_h > 0.03):
-            return
-        full = (0.0, 0.0, 1.0, 1.0)
-        boxes = [m[2] for m in self._meta if m[2] != full]
-        if not boxes:
-            return
-        fl = max(0.0, min(b[0] for b in boxes))
-        ft = max(0.0, min(b[1] for b in boxes))
-        fr = min(1.0, max(b[2] for b in boxes))
-        fb = min(1.0, max(b[3] for b in boxes))
-        if (fr - fl) < 0.15 or (fb - ft) < 0.15:
-            return
-        common = (fl, ft, fr, fb)
-        # A full-page box means detection was not confident for that page
-        # (blank, noisy, or real content spanning the page). Do not force the
-        # shared crop onto those pages; that can cut off text on case.law scans.
-        self._meta = [
-            (w_pt, h_pt, common if frac != full else full)
-            for w_pt, h_pt, frac in self._meta
-        ]
-
-    def _on_yview(self, first: str, last: str) -> None:
-        self._vsb.set(first, last)
-        self._render_visible()
-
-    def _on_wheel(self, e) -> None:
-        self._wheel(-1 if e.delta > 0 else 1)
-
-    def _wheel(self, direction: int) -> None:
-        self._canvas.yview_scroll(direction * self._SCROLL_PX, "units")
-
-    def _shift_wheel(self, direction: int) -> str:
-        """Shift + wheel pans a zoomed page sideways; with nothing to pan it
-        scrolls the document, exactly as the unmodified wheel would."""
-        if self._hwheel(direction) is None:
-            self._wheel(direction)
-        return "break"
-
-    def _on_shift_wheel(self, e) -> str:
-        return self._shift_wheel(-1 if getattr(e, "delta", 0) > 0 else 1)
-
-    def _hwheel(self, direction: int):
-        """Pan sideways, or return None when the page has no width to spare."""
-        if not self._x_overflow():
-            return None      # nothing to pan; leave the event to the window
-        try:
-            self._canvas.xview_scroll(direction * self._SCROLL_PX, "units")
-        except tk.TclError:
-            return None
-        self._render_visible()
-        return "break"
-
-    def take_focus(self) -> None:
-        """Give the page canvas the keyboard.  For a window whose only content
-        is the PDF: the arrow keys — Up/Down scrolling, Left/Right turning the
-        pages, Shift with them panning a zoomed page — then work without the
-        reader having to click the page first."""
-        try:
-            self._canvas.focus_set()
-        except tk.TclError:
-            pass
-
-    def scroll_key(self, direction: int) -> bool:
-        """Scroll one keyboard step; shared by the canvas and its host window."""
-        if self._disposed:
-            return False
-        self._wheel(-1 if direction < 0 else 1)
-        return True
-
-    def _render_visible(self) -> None:
-        _flush_tk_image_graveyard()
-        c = self._canvas
-        try:
-            top = c.canvasy(0)
-            view_h = c.winfo_height()
-        except tk.TclError:
-            return
-        lo, hi = top - view_h, top + 2 * view_h   # ~one screen of buffer
-        for i, (y, slot_h, _frac, _scale) in enumerate(self._slots):
-            near = (y + slot_h) >= lo and y <= hi
-            if near and i not in self._img_ids:
-                self._render_page(i)
-            elif not near and i in self._img_ids:
-                c.delete(self._img_ids.pop(i))
-                _dispose_photo(self._photos.pop(i, None))
-                for oid in self._overlay_ids.pop(i, []):
-                    c.delete(oid)
-                for oid in self._search_ids.pop(i, []):
-                    c.delete(oid)
-                for oid in self._sel_ids.pop(i, []):
-                    c.delete(oid)
-
-    def _render_page(self, i: int) -> None:
-        from PIL import Image
-        y, slot_h, frac, scale = self._slots[i]
-        with PDFIUM_LOCK:
-            page = self._doc[i]
-            try:
-                full = page.render(scale=scale).to_pil()
-            finally:
-                page.close()
-        fl, ft, fr, fb = frac
-        W, H = full.size
-        content = full.crop((int(fl * W), int(ft * H),
-                             int(round(fr * W)), int(round(fb * H))))
-        if self._link_style == "recolor" and self._cite_links.get(i):
-            content = self._recolor_citations(content, i, scale,
-                                              int(fl * W), int(ft * H))
-        # Snap to the exact content box so every page lines up with a uniform
-        # margin, then mount it on a white page of the slot's size.
-        inner_h = max(1, slot_h - 2 * self._margin)
-        if content.size != (self._inner_w, inner_h):
-            content = content.resize((self._inner_w, inner_h), Image.LANCZOS)
-        canvas_img = Image.new("RGB", (self._target_w, slot_h), "white")
-        canvas_img.paste(content, (self._margin, self._margin))
-        photo = _make_safe_photo(canvas_img)
-        self._photos[i] = photo
-        self._img_ids[i] = self._canvas.create_image(
-            self._page_x, y, anchor="nw", image=photo)
-        # Search highlights and the text selection sit just above the page
-        # image; citation overlays are drawn last so they stay clickable on
-        # top of any overlapping highlight.
-        self._draw_search(i)
-        self._draw_selection(i)
-        self._draw_overlays(i)
-
-    # ------------------------------------------------------------------
-    # Citation-link overlay
-    # ------------------------------------------------------------------
-
-    def set_citation_links(self, page_links: dict,
-                           on_left=None, on_right=None,
-                           quiet_pages: "Optional[set[int]]" = None) -> None:
-        """Attach clickable citation overlays.  ``page_links`` maps a page index
-        to ``[(rect_pts, action, snippet), …]`` (see
-        :func:`detect_pdf_citation_links`).  ``on_left(action, snippet)`` fires
-        on a left click, ``on_right(action, snippet)`` on a right click.
-        Links on a page in ``quiet_pages`` (OCR-over-scan text, whose glyph
-        boxes are imprecise) are drawn with no tint or recoloring at all but
-        stay clickable, dispatched at the canvas level.  Redraws the overlays
-        on every page currently on screen (in recolor mode the pages
-        themselves are re-rendered, since the link color is baked into the
-        page image)."""
-        self._cite_links = page_links or {}
-        self._cite_on_left = on_left
-        self._cite_on_right = on_right
-        self._quiet_pages = set(quiet_pages or ())
-        if self._link_style == "recolor":
-            self._bind_recolor_events()
-            c = self._canvas
-            for i in list(self._img_ids):   # drop stale renders; re-render blue
-                c.delete(self._img_ids.pop(i))
-                _dispose_photo(self._photos.pop(i, None))
-            self._render_visible()
-            return
-        if self._quiet_pages:
-            self._bind_recolor_events()   # canvas-level clicks for quiet links
-        for i in list(self._img_ids):
-            self._draw_overlays(i)
-
-    def _recolor_citations(self, content, i: int, scale: float,
-                           crop_x: int, crop_y: int):
-        """Repaint the ink of page *i*'s citation spans light blue on the
-        cropped page image.  Only dark (glyph) pixels inside each citation
-        rectangle are recolored, so the shapes stay crisp and the paper stays
-        white — the text simply *is* blue, with no highlight box."""
-        from PIL import Image
-        if i in self._quiet_pages:
-            return content   # OCR page: leave the scan untouched (quiet links)
-        _w_pt, h_pt, _frac = self._meta[i]
-        if content.mode != "RGB":
-            content = content.convert("RGB")
-        W, H = content.size
-        blue = Image.new("RGB", (1, 1), self._RECOLOR_RGB)
-        for rect, _action, _snippet in self._cite_links.get(i, ()):
-            l, b, r, t = rect
-            x0 = int(l * scale) - crop_x - 1
-            x1 = int(round(r * scale)) - crop_x + 1
-            y0 = int((h_pt - t) * scale) - crop_y - 1
-            y1 = int(round((h_pt - b) * scale)) - crop_y + 1
-            x0, y0 = max(0, x0), max(0, y0)
-            x1, y1 = min(W, x1), min(H, y1)
-            if x1 <= x0 or y1 <= y0:
-                continue
-            box = (x0, y0, x1, y1)
-            region = content.crop(box)
-            mask = region.convert("L").point(
-                lambda p: 255 if p < 160 else 0)
-            content.paste(blue.resize(region.size), box, mask)
-        return content
-
-    def _bind_recolor_events(self) -> None:
-        """Canvas-level hover/click dispatch for recolor mode, where the links
-        have no overlay items to bind to."""
-        if getattr(self, "_recolor_bound", False):
-            return
-        self._recolor_bound = True
-        c = self._canvas
-        c.bind("<Motion>", self._on_recolor_motion, add="+")
-        c.bind("<Button-1>", lambda e: self._on_recolor_click(e, left=True),
-               add="+")
-        c.bind("<Button-3>", lambda e: self._on_recolor_click(e, left=False),
-               add="+")
-
-    def _link_at(self, event) -> "Optional[tuple]":
-        """The (action, snippet) under a mouse event, or None.  In tint mode
-        only the *quiet* pages' links are canvas-dispatched — the tinted
-        rectangles have their own item bindings."""
-        try:
-            x = self._canvas.canvasx(event.x)
-            y = self._canvas.canvasy(event.y)
-        except tk.TclError:
-            return None
-        for i in list(self._img_ids):
-            if self._link_style != "recolor" and i not in self._quiet_pages:
-                continue
-            for rect, action, snippet in self._cite_links.get(i, ()):
-                x0, y0, x1, y1 = self._rect_to_canvas(i, rect)
-                if x0 - 1 <= x <= x1 + 1 and y0 - 1 <= y <= y1 + 1:
-                    return action, snippet
-        return None
-
-    def _over_overlay_item(self) -> bool:
-        """True when the pointer sits on a tinted overlay rectangle (whose
-        own item bindings handle the cursor and the click)."""
-        try:
-            return "cite_ov" in self._canvas.gettags("current")
-        except tk.TclError:
-            return False
-
-    def _on_recolor_motion(self, event) -> None:
-        if self._over_overlay_item():
-            return
-        try:
-            self._canvas.config(
-                cursor="hand2" if self._link_at(event) else "")
-        except tk.TclError:
-            pass
-
-    def _on_recolor_click(self, event, left: bool):
-        if self._over_overlay_item():
-            return None
-        hit = self._link_at(event)
-        if not hit:
-            return None
-        cb = self._cite_on_left if left else self._cite_on_right
-        if cb is not None:
-            cb(*hit)
-        return "break"
-
-    def _page_point_y(self, i: int, y_pt: float) -> float:
-        """Canvas y of the PDF-point height *y_pt* on page *i* — the vertical
-        half of :meth:`_rect_to_canvas`, for callers with a height but no box."""
-        y, _slot_h, frac, scale = self._slots[i]
-        _fl, ft, _fr, _fb = frac
-        _w_pt, h_pt, _ = self._meta[i]
-        return y + self._margin + scale * h_pt * (1.0 - ft) - scale * y_pt
-
-    def scroll_to_page(self, i: int, y_pt: "Optional[float]" = None) -> None:
-        """Scroll so page *i* starts at the top of the view, or — given *y_pt*,
-        a height on that page in PDF points — so the line at that height does.
-        A little of what precedes it is left showing, so the reader can see
-        they have landed inside the page rather than at its top."""
-        if not (0 <= i < len(self._slots)) or self._content_h <= 0:
-            return
-        top = self._slots[i][0] - self._PAD
-        if y_pt is not None:
-            try:
-                top = self._page_point_y(i, y_pt) - self._LINE_LEAD_IN
-            except (IndexError, TypeError, ValueError):
-                pass
-        try:
-            self._canvas.yview_moveto(max(0.0, top / self._content_h))
-        except tk.TclError:
-            pass
-        self._render_visible()
-
-    def turn_page(self, direction: int) -> bool:
-        """Turn to the next page (*direction* > 0) or back to the one before —
-        Right and Left, on every view that shows a PDF.
-
-        Forward lands on the first page beginning below the top of the view,
-        back on the last one beginning above it.  So a page read part-way down
-        goes back to its own top before it goes to the page before it, and
-        neither key can skip a page the reader has not seen.  At either end of
-        the document the key is still the pane's — it simply has nowhere left
-        to go.  False only when there are no pages at all, which leaves the
-        key to whatever else in the window wants it.
-        """
-        if self._disposed or not self._slots:
-            return False
-        try:
-            view_top = self._canvas.canvasy(0)
-        except tk.TclError:
-            return False
-        # Where each page begins, in canvas pixels: what scroll_to_page puts
-        # at the top of the view.
-        tops = [slot[0] - self._PAD for slot in self._slots]
-        if direction > 0:
-            target = next((i for i, y in enumerate(tops)
-                           if y > view_top + self._PAGE_TOP_SLOP),
-                          len(tops) - 1)
-        else:
-            target = next((i for i in reversed(range(len(tops)))
-                           if tops[i] < view_top - self._PAGE_TOP_SLOP), 0)
-        self.scroll_to_page(target)
-        return True
-
-    # ------------------------------------------------------------------
-    # Opinion-parts rail (beside the scrollbar)
-    # ------------------------------------------------------------------
-
-    def set_section_marks(self, sections: list) -> None:
-        """Map the opinion's parts onto a slim rail beside the scrollbar, so a
-        reader dragging the thumb can see how far down a concurrence or dissent
-        begins — and click straight to it.
-
-        ``sections`` is what :func:`slip_opinion.detect_sections` returned: each
-        part contributes a washed band covering the stretch of the document it
-        occupies — widened to ``_RAIL_MIN_BAND_H`` where that is too short to
-        click — with its kind's color, and a solid marker on its first line.
-        Fewer than two parts is nothing to navigate between, and takes an
-        existing rail away again.  Deciding *which* documents deserve a rail is
-        the caller's: a PDF with no separate writing does not need one.
-        """
-        sections = [s for s in (sections or [])
-                    if getattr(s, "start_page", None) is not None]
-        if len(sections) < 2:
-            self._sections = []
-            self._rail_spans = []
-            if self._rail is not None:
-                self._part_flash.hide()
-                self._rail.destroy()
-                self._rail = None
-                self.after_idle(self.fit_to_view)  # pages get the room back
-            return
-        self._sections = sections
-        if self._rail is None:
-            rail = tk.Canvas(self._body, width=self._RAIL_W, bg=self._RAIL_BG,
-                             highlightthickness=0, cursor="hand2",
-                             takefocus=0)
-            # Packed after the scrollbar so it sits just inside it, sharing the
-            # full height its thumb travels over.
-            rail.pack(side="right", fill="y", after=self._vsb)
-            rail.bind("<Configure>", lambda _e: self._draw_section_rail())
-            rail.bind("<Button-1>", self._on_rail_click)
-            self._rail = rail
-            # No hover tip naming one band at a time: pointing at the rail (or
-            # at the scrollbar) names every writing at once instead.
-            self._part_flash.watch(rail)
-            # The rail takes its column out of the page area; re-fit the pages
-            # to what is left rather than leaving one clipped by the strip that
-            # just appeared.  The canvas resize behind it re-fits again, and
-            # both compute the same absolute width, so the two agree.
-            self.after_idle(self.fit_to_view)
-        self._draw_section_rail()
-
-    def has_section_marks(self) -> bool:
-        return self._rail is not None
-
-    def _section_doc_y(self, sec) -> float:
-        """Where *sec* begins, in canvas y — its opening line when the part
-        starts partway down a page, else the top of that page."""
-        page = max(0, min(int(getattr(sec, "start_page", 0) or 0),
-                          len(self._slots) - 1))
-        start_at = getattr(sec, "start_at", None)
-        if start_at:
-            page = max(0, min(int(start_at[0]), len(self._slots) - 1))
-            try:
-                return float(self._page_point_y(page, float(start_at[1])))
-            except (IndexError, TypeError, ValueError):
-                pass
-        return float(self._slots[page][0] - self._PAD)
-
-    def _draw_section_rail(self) -> None:
-        """(Re)draw the bands and markers for the current layout — the rail is
-        rebuilt from scratch after a zoom, which moves every part."""
-        rail = self._rail
-        if rail is None:
-            return
-        rail.delete("all")
-        self._rail_spans = []
-        if not (self._sections and self._slots and self._content_h > 0):
-            return
-        h = max(1, rail.winfo_height())
-        w = self._RAIL_W
-        rail.create_line(0, 0, 0, h, fill=self._RAIL_EDGE)
-        bands = _rail_bands(
-            [self._section_doc_y(sec) / self._content_h * h
-             for sec in self._sections],
-            h, self._RAIL_MIN_BAND_H)
-        for (y0, y1), sec in zip(bands, self._sections):
-            color = _PDF_PART_COLORS.get(getattr(sec, "kind", ""), "#666666")
-            rail.create_rectangle(
-                2, y0, w, y1, width=0,
-                fill=_wash_hex(color, self._RAIL_BAND_WASH))
-            rail.create_rectangle(
-                1, y0, w, min(y0 + self._RAIL_TICK_H, y1), width=0, fill=color)
-            self._rail_spans.append((y0, y1, sec))
-
-    def _flash_rows(self) -> list:
-        """Every writing the rail maps, named for the flash beside it: the
-        surname in caps, in the part's own colour, at the top of its band.
-
-        A syllabus is nobody's writing and is left unnamed — its band is what
-        the Court's opinion begins under, and that one is named."""
-        rows = []
-        for y0, _y1, sec in self._rail_spans:
-            kind = getattr(sec, "kind", "")
-            if kind not in AUTHORED_PART_KINDS:
-                continue
-            rows.append((
-                y0,
-                part_flash_name(getattr(sec, "label", "") or "", kind),
-                _PDF_PART_COLORS.get(kind, "#666666"),
-            ))
-        return rows
-
-    def _section_at_rail_y(self, y: float):
-        """The part whose band covers rail height *y*, or the nearest one."""
-        spans = self._rail_spans
-        if not spans:
-            return None
-        if y < spans[0][0]:
-            return spans[0][2]
-        for y0, y1, sec in spans:
-            if y0 <= y < y1:
-                return sec
-        return spans[-1][2]
-
-    def _on_rail_click(self, event) -> None:
-        sec = self._section_at_rail_y(event.y)
-        if sec is None:
-            return
-        start_at = getattr(sec, "start_at", None)
-        if start_at:
-            self.scroll_to_page(int(start_at[0]), float(start_at[1]))
-        else:
-            self.scroll_to_page(int(getattr(sec, "start_page", 0) or 0))
-
-    def viewport_anchor(self) -> "Optional[tuple[int, float]]":
-        """Return the PDF page and point-height nearest the reading position.
-
-        ``scroll_to_page`` deliberately leaves a small lead-in above a matched
-        line.  Add that lead-in back here so the two operations are inverses,
-        even when the PDF pane is zoomed or its pages have been cropped.
-        """
-        if not self._slots:
-            return None
-        try:
-            target_y = self._canvas.canvasy(0) + self._LINE_LEAD_IN
-        except tk.TclError:
-            return None
-        # Pick the slot containing the reading line. In a gap between pages,
-        # use the closest page edge instead of dropping the location.
-        page_i = min(
-            range(len(self._slots)),
-            key=lambda i: (
-                0.0
-                if self._slots[i][0]
-                <= target_y
-                <= self._slots[i][0] + self._slots[i][1]
-                else min(
-                    abs(target_y - self._slots[i][0]),
-                    abs(target_y - (self._slots[i][0] + self._slots[i][1])),
-                )
-            ),
-        )
-        y, _slot_h, frac, scale = self._slots[page_i]
-        _fl, ft, _fr, _fb = frac
-        _w_pt, h_pt, _ = self._meta[page_i]
-        if not scale:
-            return page_i, h_pt
-        y_pt = h_pt * (1.0 - ft) - (
-            target_y - y - self._margin
-        ) / scale
-        return page_i, max(0.0, min(float(h_pt), float(y_pt)))
-
-    def _rect_to_canvas(self, i: int, rect: tuple) -> tuple:
-        """Map a PDF-point box ``(l, b, r, t)`` on page *i* to canvas coordinates
-        ``(x0, y0, x1, y1)`` using the same scale/crop the page image used."""
-        y, _slot_h, frac, scale = self._slots[i]
-        fl, ft, _fr, _fb = frac
-        w_pt, h_pt, _ = self._meta[i]
-        x_off = self._page_x + self._margin - scale * fl * w_pt
-        y_off = y + self._margin + scale * h_pt * (1.0 - ft)
-        l, b, r, t = rect
-        return (x_off + scale * l, y_off - scale * t,
-                x_off + scale * r, y_off - scale * b)
-
-    def _draw_overlays(self, i: int) -> None:
-        """(Re)draw the clickable citation rectangles for page *i* on top of its
-        rendered image.  Recolor mode draws nothing — the links are painted
-        into the page image and clicks are canvas-level."""
-        if self._link_style == "recolor":
-            return
-        c = self._canvas
-        for oid in self._overlay_ids.pop(i, []):
-            c.delete(oid)
-        links = self._cite_links.get(i)
-        if not links or i >= len(self._slots):
-            return
-        if i in self._quiet_pages:
-            return   # quiet page: no tint; clicks are canvas-dispatched
-        ids: list = []
-        for rect, action, snippet in links:
-            x0, y0, x1, y1 = self._rect_to_canvas(i, rect)
-            cat = _brief_action_category(action[0])
-            oid = c.create_rectangle(
-                x0, y0, x1, y1, width=0, tags=("cite_ov",),
-                fill=_BRIEF_TINTS.get(cat, "#cfe2ff"), stipple="gray50",
-                activefill=_BRIEF_TINTS.get(cat, "#cfe2ff"), activestipple="gray25",
-            )
-            c.tag_bind(oid, "<Enter>",
-                       lambda _e: c.config(cursor="hand2"))
-            c.tag_bind(oid, "<Leave>", lambda _e: c.config(cursor=""))
-            c.tag_bind(oid, "<Button-1>",
-                       lambda _e, a=action, s=snippet: self._fire_cite(
-                           self._cite_on_left, a, s))
-            c.tag_bind(oid, "<Button-3>",
-                       lambda _e, a=action, s=snippet: self._fire_cite(
-                           self._cite_on_right, a, s))
-            ids.append(oid)
-        self._overlay_ids[i] = ids
-
-    @staticmethod
-    def _fire_cite(cb, action, snippet):
-        if cb is not None:
-            cb(action, snippet)
-        return "break"
-
-    # ------------------------------------------------------------------
-    # Text find (search the PDF's text layer; highlight matches on the page)
-    # ------------------------------------------------------------------
-
-    _SEARCH_FILL = "#fff15a"        # all matches: pale yellow
-    _SEARCH_FILL_CUR = "#ff9632"    # current match: orange
-
-    def enable_find(self, pages: list, bind_keys: bool = True) -> None:
-        """Turn on the text layer using ``pages`` (the extracted per-page
-        char data from :func:`extract_pdf_text_pages`): Ctrl-F text search
-        and mouse text selection (drag to select, Ctrl-C to copy).  A no-op
-        when ``pages`` is empty (a scan with no text layer).
-
-        ``bind_keys=False`` skips binding the find accelerators on the
-        containing window — for panes embedded in a window that routes those
-        keys itself, because it also has a text view to search (the opinion
-        reader; see ``_ScholarTextWindow._find_open``) — while selection, which binds
-        only on the pane's own canvas, stays on."""
-        if not pages:
-            return
-        self._search_pages = pages
-        self._enable_selection()
-        if not bind_keys:
-            return
-        _bind_find_keys(self.winfo_toplevel(), self._toggle_find,
-                        lambda: self._find_step(1),
-                        lambda: self._find_step(-1))
-
-    def has_find(self) -> bool:
-        return bool(self._search_pages)
-
-    def find_is_open(self) -> bool:
-        """Whether the find bar is showing — recorded rather than read off the
-        widget, since a pane that is built but not packed (the scan behind an
-        opinion the reader has not left yet) reports nothing as mapped."""
-        return bool(self._find_showing)
-
-    def _toggle_find(self) -> str:
-        """What the find key does: open the bar, or put away the one already
-        showing."""
-        return self._close_find() if self.find_is_open() else self._open_find()
-
-    def _open_find(self) -> str:
-        if not self._search_pages:
-            return "break"
-        if self._find_bar is None:
-            bar = ttk.Frame(self, padding=(6, 3))
-            ttk.Label(bar, text="Find:").pack(side="left")
-            self._find_var = tk.StringVar()
-            ent = ttk.Entry(bar, textvariable=self._find_var, width=30)
-            ent.pack(side="left", padx=4)
-            ent.bind("<Return>", lambda _e: self._find_step(1))
-            ent.bind("<Shift-Return>", lambda _e: self._find_step(-1))
-            ent.bind("<Escape>", lambda _e: self._close_find())
-            ent.bind("<KeyRelease>", self._on_find_key)
-            self._find_entry = ent
-            ttk.Button(bar, text="▲", width=2,
-                       command=lambda: self._find_step(-1)).pack(side="left")
-            ttk.Button(bar, text="▼", width=2,
-                       command=lambda: self._find_step(1)).pack(side="left",
-                                                                padx=(2, 6))
-            self._find_count = tk.StringVar(value="")
-            ttk.Label(bar, textvariable=self._find_count,
-                      foreground="gray").pack(side="left")
-            ttk.Button(bar, text="✕", width=2,
-                       command=self._close_find).pack(side="right")
-            self._find_bar = bar
-        self._find_bar.pack(side="top", fill="x", before=self._body)
-        self._find_showing = True
-        self._find_entry.focus_set()
-        self._find_entry.selection_range(0, "end")
-        return "break"
-
-    def _close_find(self) -> str:
-        self._cancel_pending_find()
-        self._search_matches = []
-        self._search_cur = -1
-        self._redraw_search()
-        self._find_showing = False
-        if self._find_bar is not None:
-            self._find_bar.pack_forget()
-        try:
-            self._canvas.focus_set()
-        except tk.TclError:
-            pass
-        return "break"
-
-    #: How long typing must pause before the pages are searched.
-    _FIND_DELAY_MS = 250
-
-    def _on_find_key(self, event: tk.Event) -> None:
-        if event.keysym in ("Return", "Escape", "Up", "Down",
-                             "Shift_L", "Shift_R"):
-            return
-        # Searched once the reader pauses, not at every key: every page of a
-        # long scan is searched, and its first letter or two match
-        # thousands of times over.
-        self._cancel_pending_find()
-        try:
-            self._find_after = self.after(self._FIND_DELAY_MS, self._run_find)
-        except tk.TclError:
-            self._find_after = None
-
-    def _cancel_pending_find(self) -> bool:
-        """Drop the search waiting for typing to pause; whether there was
-        one."""
-        pending, self._find_after = getattr(self, "_find_after", None), None
-        if pending is None:
-            return False
-        try:
-            self.after_cancel(pending)
-        except tk.TclError:
-            pass
-        return True
-
-    def _run_find(self) -> None:
-        self._find_after = None
-        query = self._find_var.get() if self._find_bar is not None else ""
-        self._search_matches = self._compute_matches(query)
-        self._search_cur = 0 if self._search_matches else -1
-        self._update_find_count()
-        self._redraw_search()
-        if self._search_cur >= 0:
-            self._scroll_to_match(self._search_cur)
-
-    def _compute_matches(self, query: str) -> list:
-        """Whitespace-flexible, case-insensitive search of every page's text;
-        returns ``[(page_index, [rect_pts, …]), …]`` in document order.  A match
-        that wraps across a line becomes one rectangle per line."""
-        qn = re.sub(r"\s+", " ", query or "").strip().lower()
-        if not qn or not self._search_pages:
-            return []
-        matches: list = []
-        for pi, (ntext, idxmap) in enumerate(self._search_text()):
-            chars = self._search_pages[pi]
-            start = 0
-            while True:
-                k = ntext.find(qn, start)
-                if k < 0:
-                    break
-                boxes = [chars[idxmap[j]][1] for j in range(k, k + len(qn))
-                         if chars[idxmap[j]][1] is not None]
-                rects = union_line_runs(boxes) if boxes else []
-                if rects:
-                    matches.append((pi, rects))
-                start = k + len(qn)
-        return matches
-
-    def _search_text(self) -> list:
-        """Each page's text as find reads it — a run of white space as one
-        space, in lower case — with, for each of its characters, where it
-        stands among the page's own: ``[(text, index_map), …]``.  Worked out
-        once for the document, not at every search: a long scan's pages are
-        a few hundred thousand characters to go through."""
-        pages = self._search_pages or []
-        cached = getattr(self, "_search_norm", None)
-        if cached is not None and cached[0] is pages:
-            return cached[1]
-        out: list = []
-        for chars in pages:
-            norm: list = []        # normalized chars
-            idxmap: list = []      # normalized index -> original char index
-            prev_ws = False
-            for li, (ch, _bx) in enumerate(chars):
-                if ch and ch.isspace():
-                    if not prev_ws:
-                        norm.append(" ")
-                        idxmap.append(li)
-                    prev_ws = True
-                elif ch:
-                    norm.append(ch)
-                    idxmap.append(li)
-                    prev_ws = False
-            out.append(("".join(norm).lower(), idxmap))
-        self._search_norm = (pages, out)
-        return out
-
-    def _draw_search(self, i: int) -> None:
-        """(Re)draw the search-match highlights for page *i*; the current match
-        is drawn in a stronger colour.  Citation overlays are raised back on top
-        so they stay clickable."""
-        c = self._canvas
-        for oid in self._search_ids.pop(i, []):
-            c.delete(oid)
-        if not self._search_matches or i >= len(self._slots):
-            return
-        ids: list = []
-        for mi, (pi, rects) in enumerate(self._search_matches):
-            if pi != i:
-                continue
-            fill = self._SEARCH_FILL_CUR if mi == self._search_cur \
-                else self._SEARCH_FILL
-            for rect in rects:
-                x0, y0, x1, y1 = self._rect_to_canvas(i, rect)
-                ids.append(c.create_rectangle(
-                    x0, y0, x1, y1, width=0, fill=fill, stipple="gray50"))
-        self._search_ids[i] = ids
-        c.tag_raise("cite_ov")
-
-    def _redraw_search(self) -> None:
-        for i in list(self._img_ids):
-            self._draw_search(i)
-
-    def _update_find_count(self) -> None:
-        if not hasattr(self, "_find_count"):
-            return
-        n = len(self._search_matches)
-        if not n:
-            q = self._find_var.get().strip() if self._find_bar is not None else ""
-            self._find_count.set("No matches" if q else "")
-        else:
-            self._find_count.set(f"{self._search_cur + 1} of {n}")
-
-    def _find_step(self, direction: int) -> str:
-        if self._cancel_pending_find():
-            # Enter pressed before typing paused: search for what was typed,
-            # and show its first match.
-            self._run_find()
-            return "break"
-        if not self._search_matches:
-            return "break"
-        self._search_cur = (self._search_cur + direction) % len(self._search_matches)
-        self._update_find_count()
-        self._scroll_to_match(self._search_cur)
-        self._redraw_search()
-        return "break"
-
-    def _scroll_to_match(self, mi: int) -> None:
-        """Scroll the current match into view (about a third down the viewport),
-        then render and re-highlight the now-visible pages."""
-        if not (0 <= mi < len(self._search_matches)):
-            return
-        pi, rects = self._search_matches[mi]
-        if pi >= len(self._slots) or not rects:
-            return
-        x0, y0, x1, _y1 = self._rect_to_canvas(pi, rects[0])
-        try:
-            view_h = self._canvas.winfo_height() or 1
-        except tk.TclError:
-            return
-        target = max(0.0, y0 - view_h / 3.0)
-        self._canvas.yview_moveto(min(1.0, target / max(1, self._content_h)))
-        self._scroll_x_into_view(x0, x1)
-        self._render_visible()
-        self._redraw_search()
-
-    def _scroll_x_into_view(self, x0: float, x1: float) -> None:
-        """Pan the least amount that brings the canvas span x0..x1 on screen —
-        for a find match on a zoomed page scrolled off to one side."""
-        if not self._x_overflow():
-            return
-        try:
-            view_w = self._canvas.winfo_width() or 1
-            left = self._canvas.canvasx(0)
-        except tk.TclError:
-            return
-        right = left + view_w
-        if x0 >= left and x1 <= right:
-            return
-        if x1 - x0 >= view_w:
-            new_left = x0 - self._PAD          # wider than the view: show its start
-        elif x0 < left:
-            new_left = x0 - self._PAD
-        else:
-            new_left = x1 - view_w + self._PAD
-        total = max(1.0, float(self._target_w + 2 * self._PAD))
-        try:
-            self._canvas.xview_moveto(max(0.0, min(1.0, new_left / total)))
-        except tk.TclError:
-            pass
-
-    # ------------------------------------------------------------------
-    # Text selection (drag over the page to select; Ctrl-C copies) — uses
-    # the same extracted char boxes as the find bar, so it's available
-    # whenever the PDF has a text layer.
-    # ------------------------------------------------------------------
-
-    _SEL_FILL = "#4a90e2"   # translucent (stippled) selection blue
-
-    def _enable_selection(self) -> None:
-        if self._sel_bound:
-            return
-        self._sel_bound = True
-        c = self._canvas
-        c.bind("<Button-1>", self._on_sel_press, add="+")
-        c.bind("<B1-Motion>", self._on_sel_drag, add="+")
-        for seq in _accel_sequences("c"):
-            c.bind(seq, self._copy_selection, add="+")
-
-    def _on_sel_press(self, event) -> None:
-        # Take keyboard focus so Ctrl-C reaches the canvas binding.
-        try:
-            self._canvas.focus_set()
-        except tk.TclError:
-            pass
-        if self._sel_range is not None:
-            self._sel_range = None
-            self._redraw_selection()
-        # A press on a citation link is a click, not a selection start.
-        self._sel_anchor = None if self._link_at(event) else self._char_at(event)
-
-    def _on_sel_drag(self, event) -> None:
-        if self._sel_anchor is None:
-            return
-        cur = self._char_at(event)
-        if cur is None:
-            return
-        a, b = self._sel_anchor, cur
-        self._sel_range = (a, b) if a <= b else (b, a)
-        self._redraw_selection()
-
-    def _char_at(self, event) -> Optional[tuple[int, int]]:
-        """The (page index, char index) nearest a mouse event — same line
-        preferred, then nearest horizontally — or None without a text layer."""
-        pages = self._search_pages
-        if not pages or not self._slots:
-            return None
-        try:
-            x = self._canvas.canvasx(event.x)
-            y = self._canvas.canvasy(event.y)
-        except tk.TclError:
-            return None
-        pi, best_d = 0, None
-        for i, (sy, slot_h, _frac, _scale) in enumerate(self._slots):
-            if i >= len(pages):
-                break
-            if sy <= y <= sy + slot_h:
-                pi = i
-                break
-            d = min(abs(y - sy), abs(y - (sy + slot_h)))
-            if best_d is None or d < best_d:
-                pi, best_d = i, d
-        if pi >= len(pages):
-            return None
-        # Canvas point -> PDF points on page `pi` (inverse of _rect_to_canvas)
-        sy, _slot_h, frac, scale = self._slots[pi]
-        fl, ft, _fr, _fb = frac
-        w_pt, h_pt, _ = self._meta[pi]
-        x_off = self._page_x + self._margin - scale * fl * w_pt
-        y_off = sy + self._margin + scale * h_pt * (1.0 - ft)
-        x_pt = (x - x_off) / scale
-        y_pt = (y_off - y) / scale
-        best = None
-        best_key = None
-        for idx, (ch, box) in enumerate(pages[pi]):
-            if box is None or (ch and ch in "\r\n"):
-                continue
-            l, b, r, t = box
-            dy = 0.0 if b <= y_pt <= t else min(abs(y_pt - b), abs(y_pt - t))
-            dx = 0.0 if l <= x_pt <= r else min(abs(x_pt - l), abs(x_pt - r))
-            key = (dy, dx)
-            if best_key is None or key < best_key:
-                best_key, best = key, (pi, idx)
-        return best
-
-    def _draw_selection(self, i: int) -> None:
-        c = self._canvas
-        for oid in self._sel_ids.pop(i, []):
-            c.delete(oid)
-        rng = self._sel_range
-        if rng is None or i >= len(self._slots) or not self._search_pages:
-            return
-        (p0, i0), (p1, i1) = rng
-        if not (p0 <= i <= p1) or i >= len(self._search_pages):
-            return
-        chars = self._search_pages[i]
-        lo = i0 if i == p0 else 0
-        hi = i1 if i == p1 else len(chars) - 1
-        boxes = [b for ch, b in chars[lo:hi + 1]
-                 if b is not None and (not ch or ch not in "\r\n")]
-        ids: list = []
-        for rect in union_line_runs(boxes):
-            x0, y0, x1, y1 = self._rect_to_canvas(i, rect)
-            ids.append(c.create_rectangle(
-                x0, y0, x1, y1, width=0, fill=self._SEL_FILL,
-                stipple="gray50"))
-        if ids:
-            self._sel_ids[i] = ids
-        c.tag_raise("cite_ov")
-
-    def _redraw_selection(self) -> None:
-        for i in list(self._img_ids):
-            self._draw_selection(i)
-
-    def selected_text(self) -> str:
-        """The currently selected text, page breaks as newlines; "" without
-        a selection."""
-        rng = self._sel_range
-        if rng is None or not self._search_pages:
-            return ""
-        (p0, i0), (p1, i1) = rng
-        parts: list[str] = []
-        for pi in range(p0, min(p1, len(self._search_pages) - 1) + 1):
-            chars = self._search_pages[pi]
-            lo = i0 if pi == p0 else 0
-            hi = i1 if pi == p1 else len(chars) - 1
-            parts.append("".join(ch for ch, _b in chars[lo:hi + 1] if ch))
-        text = "\n".join(parts).replace("\r\n", "\n").replace("\r", "\n")
-        return text
-
-    def _copy_selection(self, _event=None):
-        text = self.selected_text()
-        if not text.strip():
-            return None   # nothing selected: let the window's Ctrl-C run
-        try:
-            self.clipboard_clear()
-            self.clipboard_append(text)
-        except tk.TclError:
-            return None
-        return "break"
-
-    def export_pdf(self, path: str, dpi: int = 150,
-                   whiten_redactions: bool = False,
-                   header_cite: str = "", *, clean_borders: bool = False,
-                   black_and_white: bool = False) -> int:
-        """Write a PDF that matches what's shown — each page cropped to its
-        content box and re-centered on a clean white page with the viewer's
-        uniform margin — rather than the original scan with its wide, uneven
-        borders.  Rendered as images at `dpi` (text becomes raster).
-
-        ``whiten_redactions=True`` additionally erases the solid black
-        redaction rectangles the case.law scans carry (see
-        :func:`whiten_pdf_redactions`) — for printing, where they'd waste
-        ink.  ``header_cite`` is then drawn centered on each page's whitened
-        running-head line (whose redaction took the reporter citation with
-        it), at one size for the whole document: the erased bars vary a
-        little page to page, so each page's line is measured and every page
-        gets the largest fit any of them would choose.  A page the redaction
-        left with nothing but boxes and its page number (see
-        :func:`page_fully_redacted`) is omitted from the output altogether.
-        ``clean_borders`` paints out a scan's black border and crops to what
-        it framed (see :meth:`_scan_plan`); ``black_and_white`` makes its
-        paper white and its print black (see :func:`ink_on_white`).
-        Returns how many rectangles were erased (0 without the flag)."""
-        from PIL import Image, ImageDraw
-        scale = dpi / 72.0
-        # Keep the same margin-to-content proportion the viewer displays,
-        # widened as the reader chose (see output_margins).
-        margin_ratio = self._margin_ratio()
-        sides, ends = output_margins()
-        whitened = 0
-        omitted = 0
-        pages: list = []
-        borders = self._scan_plan() if clean_borders else []
-        try:
-            # Pass 1 — render and whiten, keeping each page's header line.
-            rendered: list = []   # [(full image, frac box, header box), …]
-            for i, (w_pt, h_pt, frac) in enumerate(self._meta):
-                with PDFIUM_LOCK:
-                    page = self._doc[i]
-                    try:
-                        full = page.render(scale=scale).to_pil().convert("RGB")
-                        page_text = ""
-                        if whiten_redactions:
-                            try:
-                                tp = page.get_textpage()
-                                try:
-                                    page_text = tp.get_text_range()
-                                finally:
-                                    tp.close()
-                            except Exception:
-                                page_text = ""
-                    finally:
-                        page.close()
-                if black_and_white:
-                    full = ink_on_white(full).convert("RGB")
-                border = borders[i] if i < len(borders) else None
-                if border and border["boxes"]:
-                    W, H = full.size
-                    draw = ImageDraw.Draw(full)
-                    for fl, ft, fr, fb in border["boxes"]:
-                        draw.rectangle((fl * W - 1, ft * H - 1,
-                                        fr * W + 1, fb * H + 1),
-                                       fill="white")
-                    frac = border["frac"] or frac
-                hbox = None
-                if whiten_redactions:
-                    boxes = whiten_pdf_redactions(full)
-                    whitened += len(boxes)
-                    if page_fully_redacted(page_text, boxes, full.size):
-                        omitted += 1
-                        continue
-                    if header_cite:
-                        hbox = header_redaction_box(boxes, full.size)
-                rendered.append((full, frac, hbox))
-            # One size fits all: the largest (fullest text on ties) any
-            # page's own line would choose.
-            if header_cite:
-                fits = [header_citation_fit(header_cite, hbox)
-                        for _full, _frac, hbox in rendered if hbox]
-                if fits:
-                    text, size = max(fits, key=lambda fs: (fs[1], len(fs[0])))
-                    font = print_header_font(size)
-                    for full, _frac, hbox in rendered:
-                        if hbox:
-                            draw_header_citation(full, hbox, text, font)
-            # Pass 2 — crop each page to its content box and mount it.
-            for idx in range(len(rendered)):
-                full, frac, _hbox = rendered[idx]
-                rendered[idx] = None   # free the full render as we go
-                fl, ft, fr, fb = frac
-                W, H = full.size
-                content = full.crop((int(fl * W), int(ft * H),
-                                     int(round(fr * W)), int(round(fb * H))))
-                m = max(1, content.width * margin_ratio)
-                side, end = int(round(m * sides)), int(round(m * ends))
-                sheet = Image.new(
-                    "RGB",
-                    (content.width + 2 * side, content.height + 2 * end),
-                    "white")
-                sheet.paste(content, (side, end))
-                pages.append(sheet)
-            if not pages:
-                raise ValueError("the PDF has no pages")
-            pages[0].save(path, "PDF", resolution=float(dpi),
-                          save_all=True, append_images=pages[1:])
-            if whitened:
-                print(f"[pdf] whitened {whitened} redaction boxes for printing")
-            if omitted:
-                print(f"[pdf] omitted {omitted} fully-redacted page(s)")
-            return whitened
-        finally:
-            for p in pages:
-                try:
-                    p.close()
-                except Exception:
-                    pass
-
-    def has_text_layer(self) -> bool:
-        """True when the PDF carries a real selectable text layer (born-digital,
-        not a bare scan) — the case where a lossless, text-preserving crop is
-        worth doing instead of the raster export."""
-        any_text = False
-        try:
-            with PDFIUM_LOCK:
-                for i in range(len(self._doc)):
-                    page = self._doc[i]
-                    try:
-                        if page_has_scan_background(page):
-                            return False
-                        tp = page.get_textpage()
-                        try:
-                            if tp.count_chars() > 0:
-                                any_text = True
-                        finally:
-                            tp.close()
-                    finally:
-                        page.close()
-        except Exception:
-            return False
-        return any_text
-
-    #: Resolution the redaction bars are looked for at.  The detector averages
-    #: the page down 4× anyway, so this only has to be enough to tell a solid
-    #: block from a line of type.
-    _REDACT_SCAN_DPI = 110
-
-    def _redaction_plan(self, header_cite: str = "") -> list:
-        """Where each page's redaction bars are, as fractions of the page.
-
-        The bars are part of the scan's own bitmap, so the only way to find
-        them is to look at a render — but recorded as fractions they can be
-        painted out on the page itself, which is what keeps the text layer
-        (see :func:`paint_out_pdf_redactions`)."""
-        plan: list = []
-        scale = self._REDACT_SCAN_DPI / 72.0
-        for i in range(len(self._meta)):
-            entry: dict = {"boxes": (), "head": None, "drop": False}
-            try:
-                with PDFIUM_LOCK:
-                    page = self._doc[i]
-                    try:
-                        img = page.render(scale=scale).to_pil().convert("RGB")
-                        try:
-                            tp = page.get_textpage()
-                            try:
-                                text = tp.get_text_range()
-                            finally:
-                                tp.close()
-                        except Exception:
-                            text = ""
-                    finally:
-                        page.close()
-                boxes = whiten_pdf_redactions(img)
-                size = img.size
-                img.close()
-            except Exception as exc:
-                print(f"[pdf] reading page {i + 1} for redactions: {exc}")
-                plan.append(entry)
-                continue
-            W, H = size
-            if page_fully_redacted(text, boxes, size):
-                entry["drop"] = True
-                plan.append(entry)
-                continue
-            head = header_redaction_box(boxes, size) if header_cite else None
-            entry["boxes"] = tuple(
-                (l / W, t / H, r / W, b / H) for l, t, r, b in boxes)
-            if head:
-                entry["head"] = (head[0] / W, head[1] / H,
-                                 head[2] / W, head[3] / H)
-            plan.append(entry)
-        return plan
-
-    #: How far past the OCR layer's block of print the ink may run and still
-    #: be the print's — a rule, an italic's overhang — as a share of the
-    #: page.  Farther out it is a reader's note, a mark, a leftover shadow.
-    _BLOCK_INK_REACH = 0.04
-
-    def _scan_plan(self) -> list:
-        """What saving makes of each scanned page: ``{"boxes": its black
-        border as fractions of the page (see :func:`scan_border_mask`) —
-        () where it has none, "frac": its content box without it, "block":
-        its block of print (see :func:`ocr_text_block`), or None}`` — and
-        None for a page typeset rather than scanned, which is left as it
-        is."""
-        from PIL import ImageChops
-
-        plan: list = []
-        scale = BORDER_SCAN_DPI / 72.0
-        reach = self._BLOCK_INK_REACH
-        for i in range(len(self._meta)):
-            try:
-                with PDFIUM_LOCK:
-                    page = self._doc[i]
-                    try:
-                        scan = page_is_scan(page)
-                        gray = (page.render(scale=scale).to_pil().convert("L")
-                                if scan else None)
-                        block = ocr_text_block(page) if scan else None
-                    finally:
-                        page.close()
-                mask = scan_border_mask(gray) if gray is not None else None
-            except Exception as exc:
-                print(f"[pdf] reading page {i + 1} as a scan: {exc}")
-                gray = None
-            if gray is None:
-                plan.append(None)
-                continue
-            # What the border framed — the thin lines of the paper's edge
-            # go with it.
-            frac = self._content_frac(
-                ImageChops.lighter(gray, mask) if mask is not None else gray)
-            full = frac == (0.0, 0.0, 1.0, 1.0)
-            if block is None and not full:
-                block = frac
-            elif block is not None and not full:
-                # The print's own ink a little past what the OCR read; and
-                # nothing past the ink, where the recognizer misplaced a
-                # word or two ("87)," beyond the column of K.H. ex rel.
-                # Murphy v. Morgan, 914 F.2d 846, 848).
-                block = (frac[0] if frac[0] >= block[0] - reach else block[0],
-                         frac[1] if frac[1] >= block[1] - reach else block[1],
-                         frac[2] if frac[2] <= block[2] + reach else block[2],
-                         frac[3] if frac[3] <= block[3] + reach else block[3])
-            plan.append({
-                "boxes": mask_boxes(mask) if mask is not None else (),
-                "frac": frac, "block": block})
-        found = sum(1 for p in plan if p and p["boxes"])
-        if found:
-            print(f"[pdf] a scan border on {found} of {len(plan)} pages")
-        return plan
-
-    def export_cropped_pdf(self, path: str, *, whiten_redactions: bool = False,
-                           header_cite: str = "", clean_borders: bool = False,
-                           black_and_white: bool = False) -> None:
-        """Write a PDF cropped to each page's content with the selectable text
-        layer preserved (see :func:`crop_pdf_to_content`).  The viewer's
-        ink-detected boxes are passed as the per-page fallback so scanned pages
-        still crop.
-
-        ``whiten_redactions`` paints out a case.law scan's black bars and
-        letters ``header_cite`` back on to the running head they took the
-        citation from — drawn on to the page, so the crop stays lossless and
-        the text survives.  ``clean_borders`` paints out a scan's black
-        border the same way, cuts each scanned page down to its block of
-        print and sets the blocks on pages of one size, with even margins
-        (see :meth:`_scan_plan`, :func:`lay_out_scan_pages`) — the
-        running head's citation lettered at a reading size where its box
-        would hold it only small.  ``black_and_white`` makes the scan's
-        paper white and its print black, its text layer kept (see
-        :func:`pdf_ink_on_white`).  The margins are the reader's choice
-        (see :func:`output_margins`)."""
-        data = self._pdf_bytes
-        frac_boxes = [m[2] for m in self._meta]
-        sides, ends = output_margins()
-        if black_and_white:
-            data = pdf_ink_on_white(data)
-        plan = (self._redaction_plan(header_cite) if whiten_redactions
-                else [{"boxes": (), "head": None, "drop": False}
-                      for _ in frac_boxes])
-        scans = self._scan_plan() if clean_borders else []
-        for i, scan in enumerate(scans):
-            if scan and i < len(plan):
-                # The redactions stand in for print, so the block reaches
-                # over them, as if cut down before they were painted out.
-                # Left to the print alone, a page whose headnotes beside
-                # the opinion were blacked out came out one column, set
-                # in the middle of its page and its page number cut off
-                # (K.H. ex rel. Murphy v. Morgan, 914 F.2d 846, 847).
-                fl, ft, fr, fb = (v + d for v, d in zip(
-                    scan["frac"], (-0.01, -0.01, 0.01, 0.01)))
-                for l, t, r, b in plan[i]["boxes"] if scan["block"] else ():
-                    if (fl <= l and ft <= t and r <= fr and b <= fb
-                            and not box_at_edge((l, t, r, b), (1, 1))):
-                        bl, bt, br, bb = scan["block"]
-                        scan["block"] = (min(bl, l), min(bt, t),
-                                         max(br, r), max(bb, b))
-                plan[i]["boxes"] = tuple(plan[i]["boxes"]) + scan["boxes"]
-                frac_boxes[i] = scan["frac"] or frac_boxes[i]
-        lay_out = any(scan and scan["block"] for scan in scans)
-        if whiten_redactions or any(entry["boxes"] for entry in plan):
-            data, frac_boxes = paint_out_pdf_redactions(
-                data, plan, frac_boxes,
-                header_text="" if lay_out else header_cite)
-        if lay_out:
-            # The pages the redaction left, as paint_out_pdf_redactions
-            # left them.
-            kept = [i for i, entry in enumerate(plan)
-                    if not entry.get("drop")]
-            blocks = [scans[i]["block"] if i < len(scans) and scans[i]
-                      else None for i in kept]
-            data = lay_out_scan_pages(
-                data, blocks, heads=[plan[i].get("head") for i in kept],
-                header_text=header_cite, margin_ratio=self._margin_ratio(),
-                side_scale=sides, end_scale=ends)
-            # A page laid out is boxed already; the rest crop as before.
-            frac_boxes = [None if block else frac
-                          for block, frac in zip(blocks, frac_boxes)]
-        out = crop_pdf_to_content(data, frac_boxes=frac_boxes,
-                                   margin_ratio=self._margin_ratio(),
-                                   side_scale=sides, end_scale=ends)
-        with open(path, "wb") as fh:
-            fh.write(out)
-
-    def _margin_ratio(self) -> float:
-        """The margin this viewer draws around a page, as a share of the
-        page's content width — at its fit-to-window width, so the file saved
-        is framed alike at any zoom.  A margin is fixed in pixels while the
-        page grows with the zoom, so at the zoomed width the share would
-        shrink as the reader zooms in."""
-        return self._margin / max(1, self._base_w - 2 * self._margin)
-
-    def export_best(self, path: str) -> None:
-        """Save the cropped PDF the user expects: a lossless crop that keeps the
-        text selectable when the source has a text layer, otherwise the raster
-        crop (which normalizes a scan's page sizes and margins).  Either way the
-        wide blank borders are removed."""
-        if self.has_text_layer():
-            try:
-                self.export_cropped_pdf(path)
-                return
-            except Exception as exc:
-                print(f"[pdf] lossless crop failed ({exc}); using raster export")
-        self.export_pdf(path)
-
-    def _dispose(self) -> None:
-        """Free the page images and the PDFium document.  Idempotent; main
-        thread only.  Runs from destroy() and from the <Destroy> binding, so
-        the images are released deterministically instead of waiting — full
-        of live Tcl handles — for the garbage collector (see the Tk-image
-        lifecycle note above)."""
-        if getattr(self, "_disposed", True):
-            return
-        self._disposed = True
-        photos = getattr(self, "_photos", None)  # absent if __init__ raised
-        if photos:
-            for photo in photos.values():
-                _dispose_photo(photo)
-            photos.clear()
-        _flush_tk_image_graveyard()
-        # Under the PDFium lock: closing the document is a PDFium call and may
-        # overlap the citation-scan worker (which holds its own document) if the
-        # window is closed mid-scan.
-        doc = getattr(self, "_doc", None)
-        if doc is not None:
-            try:
-                with PDFIUM_LOCK:
-                    doc.close()
-            except Exception:
-                pass
-
-    def destroy(self) -> None:
-        self._dispose()
-        super().destroy()
-
-
-def _beside_geometry(win: tk.Misc, anchor: "Optional[tk.Misc]", width: int,
-                     height: int, min_width: int, min_height: int) -> str:
-    """Where a document window opens: beside the window it was opened from
-    rather than over it.  The left of the desktop is where it goes — to that
-    window's left when there is room there, to its right when there is not,
-    and against the left edge when neither side can hold it.
-
-    Ask it before the window it places is made.  Measuring *anchor* brings
-    Tk's pending work up to date, and a window made but not yet given its
-    place is put on screen as it stands by that: an empty square at the
-    system's default spot, left there while the window is built, before it
-    jumps to where this says.  *win* is any window on the desktop meant —
-    the application's root will do."""
-    left, top, work_w, work_h = _work_area(win)
-    w = max(min_width, min(width, max(min_width, work_w - 32)))
-    h = max(min_height, min(height, max(min_height, work_h - 72)))
-    x = left + 16
-    y = top + 24
-    try:
-        if anchor is not None and anchor.winfo_exists():
-            anchor.update_idletasks()
-            ax, aw = anchor.winfo_rootx(), anchor.winfo_width()
-            if ax - left >= w + 24:
-                x = ax - w - 12           # room to the reader's left
-            elif left + work_w - (ax + aw) >= w + 24:
-                x = ax + aw + 12          # …or to its right
-            y = max(top + 16,
-                    min(anchor.winfo_rooty(), top + work_h - h - 24))
-    except tk.TclError:
-        pass
-    return f"{w}x{h}+{int(x)}+{int(y)}"
-
-
 # ---------------------------------------------------------------------------
 # A document on its way: what it is doing — and, when it is slow, a window of
 # its own saying so, standing where the document will open
@@ -16367,14 +12592,6 @@ leghist_fetch.stopped = load_given_up
 # waiting (see eng_rep_pdf.fetch_builtin).
 eng_rep_pdf.on_step = load_step
 eng_rep_pdf.stopped = load_given_up
-
-
-def _toplevel_path(widget) -> str:
-    """The Tk path of the window *widget* is in ("" for none)."""
-    try:
-        return str(widget.winfo_toplevel()) if widget is not None else ""
-    except (AttributeError, tk.TclError):
-        return ""
 
 
 def _size_label(n: int) -> str:
@@ -16430,7 +12647,7 @@ class _LoadWatch:
         # The window it was asked for from: where this one stands beside, and
         # how a text window opening from there is known to be this load's.
         self._parent = parent
-        self.anchor_path = _toplevel_path(parent)
+        self.anchor_path = toplevel_path(parent)
         self.phase = "scan"
         self.done = False
         self.cancelled = False
@@ -16547,7 +12764,7 @@ class _LoadWatch:
     def _geometry(self) -> str:
         """Where the document will open (see _FloatingPdfWindow._beside),
         stepped down and across from any other load's window already there.
-        Asked before the window is made (see _beside_geometry)."""
+        Asked before the window is made (see beside_geometry)."""
         # Beside the window it was asked for from — the main window included,
         # as a viewer with no other anchor stands beside the application's
         # root — or, that window gone, beside the root.
@@ -16558,12 +12775,12 @@ class _LoadWatch:
                 anchor = parent.winfo_toplevel()
         except (AttributeError, tk.TclError):
             anchor = self._root
-        spec = _beside_geometry(
+        spec = beside_geometry(
             self._root, anchor, _FloatingPdfWindow._W, _FloatingPdfWindow._H,
             _FloatingPdfWindow._MIN_W, _FloatingPdfWindow._MIN_H)
         showing = sum(1 for w in getattr(self._app, "_load_watches", ())
                       if w is not self and w._win is not None and not w.done)
-        match = _WM_GEOMETRY_RE.match(spec)
+        match = WM_GEOMETRY_RE.match(spec)
         if showing and match is not None:
             step = self._CASCADE * min(showing, 6)
             x = int(match.group(3).lstrip("+")) + step
@@ -16586,8 +12803,8 @@ class _LoadWatch:
             # Placed before it is made: made first, it flashed up empty at
             # the system's default spot while its place was being found.
             spec = self._geometry()
-            win = _ui_toplevel(self._root)
-            _ensure_modern_ttk_styles(win)
+            win = ui_toplevel(self._root)
+            ensure_modern_ttk_styles(win)
             win.title(f"Opening {self.label}")
             win.geometry(spec)
             win.minsize(_FloatingPdfWindow._MIN_W, _FloatingPdfWindow._MIN_H)
@@ -16624,12 +12841,12 @@ class _LoadWatch:
         for key in ("heading", "now", "bytes", "tried_head", "tried",
                     "footer", "elapsed"):
             self._vars[key] = tk.StringVar(master=win, value="")
-        card = _ui_frame(win)
+        card = ui_frame(win)
         card.pack(fill="both", expand=True, padx=28, pady=(28, 16))
 
         def label(key, *, size=12, weight="normal", muted=True, pady=(0, 0)):
-            lbl = _ui_label(card, size=size, weight=weight, muted=muted,
-                            anchor="w", textvariable=self._vars[key])
+            lbl = ui_label(card, size=size, weight=weight, muted=muted,
+                           anchor="w", textvariable=self._vars[key])
             try:
                 lbl.configure(wraplength=self._WRAP, justify="left")
             except (tk.TclError, ValueError):
@@ -16638,8 +12855,8 @@ class _LoadWatch:
             return lbl
 
         label("heading")
-        title = _ui_label(card, text=self.label, size=15, weight="bold",
-                          anchor="w")
+        title = ui_label(card, text=self.label, size=15, weight="bold",
+                         anchor="w")
         try:
             title.configure(wraplength=self._WRAP, justify="left")
         except (tk.TclError, ValueError):
@@ -16654,10 +12871,10 @@ class _LoadWatch:
         label("tried")
         label("footer", pady=(16, 0))
         label("elapsed", pady=(4, 0))
-        row = _ui_frame(win)
+        row = ui_frame(win)
         row.pack(fill="x", side="bottom", padx=28, pady=(0, 20))
-        self._button = _ui_button(row, "Stop waiting",
-                                  command=self._stop_clicked, width=130)
+        self._button = ui_button(row, "Stop waiting",
+                                 command=self._stop_clicked, width=130)
         self._button.pack(side="right")
 
     def _refresh(self) -> None:
@@ -16866,7 +13083,7 @@ class _FloatingPdfWindow:
         self._on_build_text = on_build_text
         self._url = url
         self._bytes = data
-        self._pane: Optional[_PdfPane] = None
+        self._pane: Optional[PdfPane] = None
         self._analysed_url = ""   # the URL whose links/text layer are attached
         self._closing = False
         # "pdf" or "text".  Switching hides one surface and shows the other;
@@ -16901,12 +13118,12 @@ class _FloatingPdfWindow:
         # its place (see _LoadWatch); anywhere else, beside the reader.  That
         # is settled before the window is made: made first, it went up empty
         # at the system's default spot while the reader was measured, and
-        # stayed there, small, while it was built (see _beside_geometry).
-        if not _WM_GEOMETRY_RE.match(geometry or ""):
+        # stayed there, small, while it was built (see beside_geometry).
+        if not WM_GEOMETRY_RE.match(geometry or ""):
             geometry = self._beside(
                 parent, anchor if anchor is not None else parent)
-        self._win = _ui_toplevel(parent)
-        _ensure_modern_ttk_styles(self._win)
+        self._win = ui_toplevel(parent)
+        ensure_modern_ttk_styles(self._win)
         self._win.title(title or "PDF")
         try:
             self._win.geometry(geometry)
@@ -16925,33 +13142,33 @@ class _FloatingPdfWindow:
         self._body = ttk.Frame(self._win)
         self._body.pack(side="left", fill="both", expand=True)
         # A window of its own, so the other windows' Window menus list it.
-        _list_in_window_menu(app, self._win)
+        list_in_window_menu(app, self._win)
 
         # Cmd and Control are separate modifiers in Tk, so a Mac keyboard needs
         # its own bindings for the same accelerators — and only a Mac keyboard
         # may have them: off macOS a Cmd pattern would swallow the bare "s"
-        # bound further down (see _accel_sequences).
+        # bound further down (see accel_sequences).
         # The same keys serve both surfaces: on the scan they zoom the page, on
         # the opinion they size the type, exactly as the −/+ buttons do.
-        for seq in _accel_sequences("plus", "equal", "KP_Add"):
+        for seq in accel_sequences("plus", "equal", "KP_Add"):
             self._win.bind(seq, lambda _e: self._bigger())
-        for seq in _accel_sequences("minus", "KP_Subtract"):
+        for seq in accel_sequences("minus", "KP_Subtract"):
             self._win.bind(seq, lambda _e: self._smaller())
-        for seq in _accel_sequences("0"):
+        for seq in accel_sequences("0"):
             self._win.bind(seq, lambda _e: self._reset_scale())
-        for seq in _accel_sequences("w"):
+        for seq in accel_sequences("w"):
             self._win.bind(seq, lambda _e: self.close())
-        for seq in _accel_sequences("s"):
+        for seq in accel_sequences("s"):
             self._win.bind(seq, lambda _e: self._save())
-        for seq in _accel_sequences("p"):
+        for seq in accel_sequences("p"):
             self._win.bind(seq, lambda _e: self._print())
-        _bind_reader_scroll_keys(self._win, self._scroll_key)
-        _bind_reader_page_keys(self._win, self._page_key)
+        bind_reader_scroll_keys(self._win, self._scroll_key)
+        bind_reader_page_keys(self._win, self._page_key)
         # Find belongs to the window, not to either surface: whichever is
         # showing is what Ctrl/Cmd-F searches.
-        _bind_find_keys(self._win, self._find_open,
-                        lambda: self._find_step(+1),
-                        lambda: self._find_step(-1))
+        bind_find_keys(self._win, self._find_open,
+                       lambda: self._find_step(+1),
+                       lambda: self._find_step(-1))
         # Bare "s" opens the case's details beside the pages — over the pages
         # as much as over the text, since it is the same case either way.
         self._win.bind("<KeyPress-s>", self._details_shortcut)
@@ -16988,41 +13205,41 @@ class _FloatingPdfWindow:
         page from covering the text is the point of the mode.  The left of the
         desktop is where it goes: to the reader's left when there is room
         there, to its right when there is not, and against the left edge when
-        neither side of the reader can hold it (see _beside_geometry, which a
+        neither side of the reader can hold it (see beside_geometry, which a
         slow document's status window uses too, so that the document opens
         where it stood).  Asked before the window is made, so *master* — the
         window it will belong to — says which desktop is meant."""
-        return _beside_geometry(
+        return beside_geometry(
             master, anchor, self._W, self._H, self._MIN_W, self._MIN_H)
 
     def _build_bar(self) -> None:
         """The one piece of chrome: save and print, then the zoom controls,
         the History, Bookmarks and Window menus and the side panel's switch at
         the right, a hairline under it and nothing else."""
-        if _CTK_AVAILABLE:
-            bar = ctk.CTkFrame(self._win, fg_color=_UI["surface"],
+        if widgets.CTK_AVAILABLE:
+            bar = ctk.CTkFrame(self._win, fg_color=UI["surface"],
                                corner_radius=0, height=self._BAR_H)
             bar.pack(side="top", fill="x")
             bar.pack_propagate(False)   # a strip of fixed, minimal height
         else:
             # Plain ttk buttons are taller; let the strip size to them.
-            bar = tk.Frame(self._win, bg=_UI["surface"])
+            bar = tk.Frame(self._win, bg=UI["surface"])
             bar.pack(side="top", fill="x")
         self._bar = bar
         # Tk drops an image nothing refers to, so the strip's artwork is kept
         # on the window.
-        self._strip_icons = _pdf_strip_icons(bar)
+        self._strip_icons = pdf_strip_icons(bar)
         # The case's details stand against the window's right-hand edge, so
         # the icon that brings them takes the strip's last place, over where
         # they appear — set a little apart from the menus, being a switch
         # rather than one of them.  The same switch as the "s" key, and on the
         # strip only where there is a case to have details of (see
         # _place_details_btn, which _sync_bar asks again as that changes).
-        self._details_btn = _ui_mini_button(
+        self._details_btn = ui_mini_button(
             bar, "", self.toggle_details, width=30,
             image=self._strip_icons["panel"])
-        _HoverTip(self._details_btn,
-                  lambda: _hotkey_tip(self._details_label()), delay=450)
+        HoverTip(self._details_btn,
+                 lambda: hotkey_tip(self._details_label()), delay=450)
         self._place_details_btn()
         # The menus a document window carries on its menu bar and this one
         # has no bar for, as icons at the strip's far end — words would crowd
@@ -17045,59 +13262,59 @@ class _FloatingPdfWindow:
             "populate_history_menu", padx=(4, 0))
         # Save and print lead the strip, as icons: the two things a reader does
         # with a scan besides look at it.
-        save_btn = _ui_mini_button(bar, "", self._save, width=30,
-                                   image=self._strip_icons["save"])
+        save_btn = ui_mini_button(bar, "", self._save, width=30,
+                                  image=self._strip_icons["save"])
         save_btn.pack(side="left", padx=(8, 0), pady=4)
-        _HoverTip(save_btn, lambda: _hotkey_tip(self._save_label()),
-                  delay=450)
-        print_btn = _ui_mini_button(bar, "", self._print, width=30,
-                                    image=self._strip_icons["print"])
+        HoverTip(save_btn, lambda: hotkey_tip(self._save_label()),
+                 delay=450)
+        print_btn = ui_mini_button(bar, "", self._print, width=30,
+                                   image=self._strip_icons["print"])
         print_btn.pack(side="left", padx=(4, 0), pady=4)
-        _HoverTip(print_btn, lambda: _hotkey_tip(self._print_label()),
-                  delay=450)
-        _ui_mini_button(bar, "−", self._smaller).pack(
+        HoverTip(print_btn, lambda: hotkey_tip(self._print_label()),
+                 delay=450)
+        ui_mini_button(bar, "−", self._smaller).pack(
             side="left", padx=(12, 0), pady=4)
-        _ui_mini_button(bar, "+", self._bigger).pack(
+        ui_mini_button(bar, "+", self._bigger).pack(
             side="left", padx=(4, 0), pady=4)
         # T shows the opinion's text in place of the scan; P puts the scan
         # back.  One button, because it is one switch.
-        self._mode_btn = _ui_mini_button(bar, "T", self._toggle_mode, width=30)
+        self._mode_btn = ui_mini_button(bar, "T", self._toggle_mode, width=30)
         self._mode_btn.pack(side="left", padx=(6, 0), pady=4)
-        _HoverTip(self._mode_btn, self._mode_button_tip, delay=450)
+        HoverTip(self._mode_btn, self._mode_button_tip, delay=450)
         # Beside P, on the text side only: Google Scholar's copy in place of
         # another source's, once it has come (see _reload_text).  Greyed
         # until then (_sync_reload_btn).
-        self._reload_btn = _ui_mini_button(
+        self._reload_btn = ui_mini_button(
             bar, "", self._reload_text, width=30,
             image=self._strip_icons["reload_off"])
-        _HoverTip(self._reload_btn, self._reload_button_tip, delay=450)
+        HoverTip(self._reload_btn, self._reload_button_tip, delay=450)
         # Fit belongs to the page; the Copy styles belong to the text.  Whichever
         # is on screen takes this slot.
-        self._fit_btn = _ui_mini_button(bar, "Fit", lambda: self.zoom(0),
-                                        width=38)
-        self._copy_btn = _ui_mini_button(bar, "Copy ▾", self._post_copy_menu,
-                                         width=60)
+        self._fit_btn = ui_mini_button(bar, "Fit", lambda: self.zoom(0),
+                                       width=38)
+        self._copy_btn = ui_mini_button(bar, "Copy ▾", self._post_copy_menu,
+                                        width=60)
         self._fit_btn.pack(side="left", padx=(6, 0), pady=4)
-        zoom_lbl = _ui_label(bar, size=11, muted=True, anchor="w",
-                             textvariable=self._zoom_var)
+        zoom_lbl = ui_label(bar, size=11, muted=True, anchor="w",
+                            textvariable=self._zoom_var)
         zoom_lbl.pack(side="left", padx=(8, 0))
         self._zoom_label = zoom_lbl
-        if not _CTK_AVAILABLE:
-            zoom_lbl.configure(bg=_UI["surface"])  # match the strip, not a card
+        if not widgets.CTK_AVAILABLE:
+            zoom_lbl.configure(bg=UI["surface"])  # match the strip, not a card
         # The case is named in the window's own title bar, in the reporter
         # these pages print — there is nothing for the strip to repeat.
-        if _CTK_AVAILABLE:
-            rule = ctk.CTkFrame(self._win, fg_color=_UI["border"],
+        if widgets.CTK_AVAILABLE:
+            rule = ctk.CTkFrame(self._win, fg_color=UI["border"],
                                 corner_radius=0, height=1)
         else:
-            rule = tk.Frame(self._win, bg=_UI["border"], height=1)
+            rule = tk.Frame(self._win, bg=UI["border"], height=1)
         rule.pack(side="top", fill="x")
         # The strip's own actions, also on a right-click.  This window carries
         # no menu bar, so what a document window keeps up there — History and
         # Bookmarks — is here instead.
         menu = tk.Menu(self._win, tearoff=0)
-        menu.add_command(label=f"Save As…\t{_ACCEL}+S", command=self._save)
-        menu.add_command(label=f"Print…\t{_ACCEL}+P", command=self._print)
+        menu.add_command(label=f"Save As…\t{ACCEL}+S", command=self._save)
+        menu.add_command(label=f"Print…\t{ACCEL}+P", command=self._print)
         self._bar_menu = menu
         # Everything past here is rebuilt each time the menu is posted; the
         # submenu is made once and re-attached, since deleting a cascade
@@ -17105,7 +13322,7 @@ class _FloatingPdfWindow:
         self._bar_menu_fixed = menu.index("end")
         self._recent_menu = self._bar_submenu("populate_history_menu")
         for seq in ("<Button-3>", "<Button-2>"):  # Button-2 is the Mac right-click
-            _bind_recursive(bar, seq, self._post_bar_menu)
+            bind_recursive(bar, seq, self._post_bar_menu)
 
     def _strip_menu_button(self, bar, icon: str, tip: str, command,
                            filler: str, padx):
@@ -17114,10 +13331,10 @@ class _FloatingPdfWindow:
         app = self._app
         if app is None or not hasattr(app, filler):
             return None
-        btn = _ui_mini_button(bar, "", command, width=30,
-                              image=self._strip_icons[icon])
+        btn = ui_mini_button(bar, "", command, width=30,
+                             image=self._strip_icons[icon])
         btn.pack(side="right", padx=padx, pady=4)
-        _HoverTip(btn, lambda: tip, delay=450)
+        HoverTip(btn, lambda: tip, delay=450)
         return btn
 
     def _post_window_menu(self) -> None:
@@ -17247,7 +13464,7 @@ class _FloatingPdfWindow:
                 pass
         try:
             menu.add_separator()
-            menu.add_command(label=f"Close\t{_ACCEL}+W", command=self.close)
+            menu.add_command(label=f"Close\t{ACCEL}+W", command=self.close)
         except tk.TclError:
             pass
 
@@ -17329,7 +13546,7 @@ class _FloatingPdfWindow:
         """Show *data* here, replacing whatever was on screen — a second click
         on the PDF button (or another reporter's scan) reuses this window
         instead of stacking another one on top of it.  ``page_meta`` is the
-        pages' measurements taken off the Tk thread (see _measure_pdf_pages),
+        pages' measurements taken off the Tk thread (see pdf_pane.measure_pdf_pages),
         when the caller has them."""
         old, self._pane = self._pane, None
         if old is not None:
@@ -17356,9 +13573,9 @@ class _FloatingPdfWindow:
         # every resize of it afterwards.  Being one page, sized to its window,
         # is what this viewer is for.
         width = max((avail or self._W) - 30, self._MIN_W - 40)
-        pane = _PdfPane(self._body, data, width=width, margin=margin,
-                        link_style="recolor", uniform_crop=True, autofit=True,
-                        on_zoom=self._show_zoom, meta=page_meta)
+        pane = PdfPane(self._body, data, width=width, margin=margin,
+                       link_style="recolor", uniform_crop=True, autofit=True,
+                       on_zoom=self._show_zoom, meta=page_meta)
         pane.pack(fill="both", expand=True)
         pane.take_focus()   # the page is all there is here: the keys are its own
         self._pane = pane
@@ -17499,7 +13716,7 @@ class _FloatingPdfWindow:
             return ("No scan of this case could be found"
                     if self._scan_search is False
                     else "Looking for the scanned pages…")
-        return _hotkey_tip("Show the scanned pages   p" if self.showing_text()
+        return hotkey_tip("Show the scanned pages   p" if self.showing_text()
                            else "Show the opinion text   t")
 
     def attach_scan(self, data: bytes, url: str, title: str = "",
@@ -17540,10 +13757,10 @@ class _FloatingPdfWindow:
         try:
             # Built, but not packed: the opinion is what is on screen, and
             # stays there until the reader presses P.
-            self._pane = _PdfPane(self._body, data, width=width, margin=margin,
-                                  link_style="recolor", uniform_crop=True,
-                                  autofit=True, on_zoom=self._show_zoom,
-                                  meta=page_meta)
+            self._pane = PdfPane(self._body, data, width=width, margin=margin,
+                                 link_style="recolor", uniform_crop=True,
+                                 autofit=True, on_zoom=self._show_zoom,
+                                 meta=page_meta)
         except Exception as exc:
             print(f"[pdf-window] the scan that arrived could not be shown: {exc}")
             self._bytes = None
@@ -17579,7 +13796,7 @@ class _FloatingPdfWindow:
             focused = self._win.focus_get()
         except (KeyError, tk.TclError):
             focused = None
-        if _widget_accepts_typing(focused):
+        if widget_accepts_typing(focused):
             return None
         if self.showing_text() != text:
             self._toggle_mode()
@@ -17687,7 +13904,7 @@ class _FloatingPdfWindow:
             focused = self._win.focus_get()
         except (KeyError, tk.TclError):
             focused = None
-        if _widget_accepts_typing(focused):
+        if widget_accepts_typing(focused):
             return None
         self.toggle_details()
         return "break"
@@ -17846,7 +14063,7 @@ class _FloatingPdfWindow:
         ``_ScholarTextWindow._details_panel``).  Built once, and not packed
         here — _open_details says when it stands in the window."""
         side = ttk.Frame(self._win)
-        rule = tk.Frame(side, width=self._DETAILS_RULE_W, bg=_UI["border"])
+        rule = tk.Frame(side, width=self._DETAILS_RULE_W, bg=UI["border"])
         rule.pack(side="left", fill="y")
         host = ttk.Frame(side)
         host.pack(side="left", fill="both", expand=True)
@@ -17864,8 +14081,8 @@ class _FloatingPdfWindow:
         reader._refresh_details_view()
         # Esc with the panel in hand puts it away, as it did the window the
         # panel used to stand in; "s" and the close keys are the window's.
-        _bind_recursive(side, "<Escape>",
-                        lambda _e: self._hide_details() or "break")
+        bind_recursive(side, "<Escape>",
+                       lambda _e: self._hide_details() or "break")
         return side
 
     def _pack_details(self, on: bool) -> None:
@@ -17928,12 +14145,12 @@ class _FloatingPdfWindow:
         The window grows to the right.  Where that would run past the
         desktop's right-hand edge — the panel opening out of sight — the
         window steps left, just far enough to keep it in view; the pages move
-        with it, whole and unchanged.  A window on a screen _work_area does
+        with it, whole and unchanged.  A window on a screen work_area does
         not describe (a second monitor it cannot see) simply grows.  The
         window manager's own geometry string is kept to, as the case window
         keeps to it: one rebuilt from winfo_x/y drifts by the title bar."""
         win = self._win
-        if _window_zoomed(win):
+        if window_zoomed(win):
             return None
         try:
             spec = str(win.wm_geometry())
@@ -17941,13 +14158,13 @@ class _FloatingPdfWindow:
             rootx = win.winfo_rootx()
         except (AttributeError, tk.TclError):
             return None
-        match = _WM_GEOMETRY_RE.match(spec)
+        match = WM_GEOMETRY_RE.match(spec)
         if not match or current <= 1:
             return None
         new_width = current + width
         x, y = match.group(3), match.group(4)
         shift = 0
-        left, _top, work_w, _work_h = _work_area(win)
+        left, _top, work_w, _work_h = work_area(win)
         if left - self._DETAILS_SLACK <= rootx < left + work_w:
             if new_width > work_w:
                 return None
@@ -17965,18 +14182,18 @@ class _FloatingPdfWindow:
         nothing to give back until it is restored."""
         width, shift, put = grew
         win = self._win
-        if _window_zoomed(win):
+        if window_zoomed(win):
             return None
         try:
             spec = str(win.wm_geometry())
             current = win.winfo_width()
         except (AttributeError, tk.TclError):
             return None
-        match = _WM_GEOMETRY_RE.match(spec)
+        match = WM_GEOMETRY_RE.match(spec)
         if not match or current <= 1:
             return None
         x, y = match.group(3), match.group(4)
-        placed = _WM_GEOMETRY_RE.match(put)
+        placed = WM_GEOMETRY_RE.match(put)
         if (shift and placed is not None and x.startswith("+")
                 and (x, y) == (placed.group(3), placed.group(4))):
             x = f"+{int(x[1:]) + shift}"
@@ -18140,7 +14357,7 @@ class _FloatingPdfWindow:
         """The Copy styles, under the button that replaces Fit in text mode —
         the same menu the case window carries on its menu bar."""
         reader = self._reader
-        menu = _build_copy_menu(self._win, reader)
+        menu = build_copy_menu(self._win, reader)
         if menu is None:
             return
         btn = self._copy_btn
@@ -18298,12 +14515,12 @@ class _FloatingPdfWindow:
     # ------------------------------------------------------------------
 
     def _save_label(self) -> str:
-        return (f"Save as Rich Text…   {_ACCEL}+S" if self.showing_text()
-                else f"Save PDF As…   {_ACCEL}+S")
+        return (f"Save as Rich Text…   {ACCEL}+S" if self.showing_text()
+                else f"Save PDF As…   {ACCEL}+S")
 
     def _print_label(self) -> str:
-        return (f"Print — typeset with LaTeX…   {_ACCEL}+P"
-                if self.showing_text() else f"Print…   {_ACCEL}+P")
+        return (f"Print — typeset with LaTeX…   {ACCEL}+P"
+                if self.showing_text() else f"Print…   {ACCEL}+P")
 
     def _save(self) -> None:
         if self.showing_text():
@@ -18547,16 +14764,17 @@ class _ScholarTextWindow:
     #: — so only the difference is added (see _apply_leading).
     _LINE_HEIGHT = 1.5
     _LINK_COLOR = "#1a56b0"
-    _DISSENT_COLOR = "#a31515"   # dark red — top-of-window label & RTF headings
-    _CONCUR_COLOR = "#1a7a3c"    # dark green
+    # Top-of-window label & RTF headings.
+    _DISSENT_COLOR = PDF_PART_COLORS["dissent"]
+    _CONCUR_COLOR = PDF_PART_COLORS["concurrence"]
     _DISSENT_BG = "#fbeeee"      # very light red — full-view box behind a dissent
     _CONCUR_BG = "#eef7f0"       # very light green — box behind a concurrence
-    _SEPARATE_COLOR = "#59636f"  # neutral slate: role is not reliably known
+    _SEPARATE_COLOR = PDF_PART_COLORS["separate"]
     _SEPARATE_BG = "#f1f3f5"     # neutral gray: neither assent nor disagreement
     # In the full-opinion view the region behind a concurrence/dissent gets a
     # light background tint; the body text itself stays black and the active
     # part is named, in color, at the top of the window.
-    _MAJORITY_COLOR = "#1a3e72"  # dark blue — the main opinion on the part map
+    _MAJORITY_COLOR = PDF_PART_COLORS["majority"]  # the main opinion
     _PART_BOX_TAGS = {
         "dissent": "box-dissent", "concurrence": "box-concurrence",
         "separate": "box-separate",
@@ -18855,7 +15073,7 @@ class _ScholarTextWindow:
             # case's own view, not a second rendering of one already showing.
             self._standalone_embed = bool(
                 getattr(self._win, "_standalone", False))
-        _ensure_modern_ttk_styles(self._win)
+        ensure_modern_ttk_styles(self._win)
         self._win.title(
             self._title_citation() or (
                 f"{self._primary_source_label} Opinion Text" if self._cl_primary
@@ -18876,7 +15094,7 @@ class _ScholarTextWindow:
         # A chromeless reader has no menu bar to hang menus from — the viewer
         # it is embedded in offers the copy styles on its own Copy button.
         self._history_menubar = None if self._chromeless else (
-            _install_history_menubar(self._app, self._win, reader=self))
+            install_history_menubar(self._app, self._win, reader=self))
         # SCOTUS cases open the Oyez "Case details" panel by default (wired up
         # in _build_ui); widen the window by the panel's width so the opinion
         # text keeps its usual room with the panel added to the right of it.
@@ -18885,7 +15103,7 @@ class _ScholarTextWindow:
         )
         win_w = 860 + (self._details_panel_w if self._is_scotus else 0)
         self._win.geometry(
-            _fit_toplevel_geometry(
+            fit_toplevel_geometry(
                 self._win, win_w, 680, min_width=430, min_height=300
             )
         )
@@ -19119,13 +15337,13 @@ class _ScholarTextWindow:
 
     def _build_ui(self) -> None:
         win = self._win
-        muted_style = "ModernMuted.TLabel" if _CTK_AVAILABLE else "TLabel"
-        entry_style = "Modern.TEntry" if _CTK_AVAILABLE else "TEntry"
+        muted_style = "ModernMuted.TLabel" if widgets.CTK_AVAILABLE else "TLabel"
+        entry_style = "Modern.TEntry" if widgets.CTK_AVAILABLE else "TEntry"
 
         # The source bar (a read-only field naming where this text came from)
         # starts hidden; the Window menu's "Show Source Bar" item packs it in
         # above the opinion via _apply_source_bar_visibility.
-        url_frame = _ui_frame(win)
+        url_frame = ui_frame(win)
         self._source_bar = url_frame
         self._source_bar_var = tk.BooleanVar(value=False)
         self._win._source_bar_control = self
@@ -19208,7 +15426,7 @@ class _ScholarTextWindow:
                         lambda _e: self._fit_reading_column(), add="+")
         # The margins scroll the opinion as the text itself does.
         for margin in (self._column_left, self._column_right, self._pagecol):
-            _forward_wheel(margin, txt)
+            forward_wheel(margin, txt)
         self._partmap.bind("<Button-1>", self._on_partmap_click)
         self._partmap.bind("<Enter>", lambda _e: self._partmap.config(cursor="hand2"))
         self._partmap.bind("<Leave>", lambda _e: self._partmap.config(cursor=""))
@@ -19217,14 +15435,14 @@ class _ScholarTextWindow:
             # alone does not distinguish a dissent from a concurrence — so
             # resting on a part there names it in full, with its page.  The
             # rail that replaces it chromeless needs no such tip: pointing at
-            # the scrollbar names every writing at once (see _PartNameFlash).
-            _HoverTip(self._partmap, self._partmap_tip_text, delay=320,
-                      follow_motion=True)
+            # the scrollbar names every writing at once (see PartNameFlash).
+            HoverTip(self._partmap, self._partmap_tip_text, delay=320,
+                     follow_motion=True)
         self._text_frame, self._vsb = text_frame, vsb
         # Using the scrollbar — or the rail beside it, which scrolls the
         # opinion too — names every writing the rail maps, against the band it
-        # begins at, for as long as the scrolling lasts (see _PartNameFlash).
-        self._part_flash = _PartNameFlash(
+        # begins at, for as long as the scrolling lasts (see PartNameFlash).
+        self._part_flash = PartNameFlash(
             text_frame, self._flash_part_rows, lambda: self._partmap)
         self._part_flash.watch(vsb)
         self._part_flash.watch(self._partmap)
@@ -19290,17 +15508,17 @@ class _ScholarTextWindow:
         txt.tag_configure(self._JUSTIFY_HIDE_TAG, elide=True)
         # This window shows either the text view or a PDF pane, so the find
         # keys are routed by _find_open/_find_step rather than owned by either.
-        self._finder = _TextFinder(win, txt, text_frame, bind_keys=False)
+        self._finder = TextFinder(win, txt, text_frame, bind_keys=False)
         # Chromeless, the window-level keys belong to the viewer around us: it
         # has the scan to route them to as well, and one owner per key beats
         # two handlers racing to answer the same press.  The Text keeps its own
         # arrow keys either way.
         if not self._chromeless:
-            _bind_find_keys(win, self._find_open,
-                            lambda: self._find_step(+1),
-                            lambda: self._find_step(-1))
-        _bind_text_scroll_keys(win, txt, self._scroll_reader,
-                               window_keys=not self._chromeless)
+            bind_find_keys(win, self._find_open,
+                           lambda: self._find_step(+1),
+                           lambda: self._find_step(-1))
+        bind_text_scroll_keys(win, txt, self._scroll_reader,
+                              window_keys=not self._chromeless)
 
         # Chromeless, this bar is built but never shown — the viewer's own
         # strip carries its controls — so it is made of plain ttk widgets,
@@ -19316,8 +15534,8 @@ class _ScholarTextWindow:
 
             btn_frame = ttk.Frame(win)
         else:
-            button, checkbox = _ui_button, _ui_checkbox
-            btn_frame = _ui_frame(win)
+            button, checkbox = ui_button, ui_checkbox
+            btn_frame = ui_frame(win)
             btn_frame.pack(fill="x", padx=12, pady=(2, 10))
         self._btn_frame = btn_frame  # PDF/text panes pack just above this
         # (Copy-with-citation lives on Ctrl-C / Cmd-C; no button needed.)
@@ -19395,7 +15613,7 @@ class _ScholarTextWindow:
             # the opinion written out as Rich Text, the first thing the Export
             # menu offers.  Chromeless, the key is the viewer's, whose own save
             # already comes here (see _FloatingPdfWindow._save).
-            for seq in _accel_sequences("s"):
+            for seq in accel_sequences("s"):
                 try:
                     win.bind(seq, lambda _e: self._export_rtf() or "break")
                 except tk.TclError:
@@ -19420,7 +15638,7 @@ class _ScholarTextWindow:
         # citation" box is checked, else the selection alone (the plain default
         # copy is suppressed either way); the find bar's entry keeps native
         # copy since this is bound to the text widget only.
-        for seq in _accel_sequences("c"):
+        for seq in accel_sequences("c"):
             try:
                 txt.bind(seq, lambda _e: self._copy_formatted() or "break")
             except tk.TclError:
@@ -19431,7 +15649,7 @@ class _ScholarTextWindow:
             ttk.Label(btn_frame, textvariable=self._status_var).pack(
                 side="left")
         else:
-            _install_status_label(btn_frame, self._status_var)
+            install_status_label(btn_frame, self._status_var)
         self._button_bar_compact: Optional[bool] = None
         btn_frame.bind("<Configure>", self._on_button_bar_configure)
 
@@ -19510,11 +15728,11 @@ class _ScholarTextWindow:
             )
             return
 
-        dlg = _ui_toplevel(host)
+        dlg = ui_toplevel(host)
         dlg.title("Edit Base Citation")
         dlg.transient(host)
         dlg.resizable(True, False)
-        frame = _ui_frame(dlg)
+        frame = ui_frame(dlg)
         frame.pack(fill="both", expand=True, padx=16, pady=14)
         ttk.Label(
             frame,
@@ -19533,7 +15751,7 @@ class _ScholarTextWindow:
         entry.select_range(0, "end")
         entry.focus_set()
 
-        buttons = _ui_frame(frame)
+        buttons = ui_frame(frame)
         buttons.pack(fill="x", pady=(14, 0))
 
         def save() -> None:
@@ -19547,11 +15765,11 @@ class _ScholarTextWindow:
             self._set_base_citation_override(edited)
             dlg.destroy()
 
-        _ui_button(buttons, "Save", command=save, primary=True, width=86).pack(side="right")
-        _ui_button(buttons, "Cancel", command=dlg.destroy, width=86).pack(
+        ui_button(buttons, "Save", command=save, primary=True, width=86).pack(side="right")
+        ui_button(buttons, "Cancel", command=dlg.destroy, width=86).pack(
             side="right", padx=(0, 8)
         )
-        _ui_button(
+        ui_button(
             buttons, "Use Automatic",
             command=lambda: (self._set_base_citation_override(""), dlg.destroy()),
             width=116,
@@ -19617,8 +15835,8 @@ class _ScholarTextWindow:
             (self._edit_citation_btn, 108, 88),
         )
         for btn, normal, small in widths:
-            _set_ui_button_width(btn, small if compact else normal)
-            if _CTK_AVAILABLE:
+            set_ui_button_width(btn, small if compact else normal)
+            if widgets.CTK_AVAILABLE:
                 try:
                     btn.configure(height=30 if compact else 34)
                 except tk.TclError:
@@ -19915,7 +16133,7 @@ class _ScholarTextWindow:
         try:
             tip = tk.Toplevel(self._text)
             tip.wm_overrideredirect(True)
-            tip.configure(bg=_UI["border"])
+            tip.configure(bg=UI["border"])
         except tk.TclError:
             return
         for attempt in (("-topmost", True), ("-alpha", 0.97)):
@@ -19924,11 +16142,11 @@ class _ScholarTextWindow:
             except tk.TclError:
                 pass
 
-        frame = tk.Frame(tip, bg=_UI["window"])
+        frame = tk.Frame(tip, bg=UI["window"])
         frame.pack(padx=1, pady=1)          # the 1px border is the Toplevel bg
         tk.Label(
             frame, text=caption, anchor="w", justify="left",
-            bg=_UI["window"], fg=_UI["muted"],
+            bg=UI["window"], fg=UI["muted"],
             font=(self._family, max(self._base_size - 4, 7)),
             padx=12, pady=0,
         ).pack(fill="x", pady=(8, 2))
@@ -19936,7 +16154,7 @@ class _ScholarTextWindow:
         size = max(self._base_size - 3, 8)
         body = tk.Text(
             frame, width=self._PREVIEW_WIDTH_CHARS, height=1, wrap="word",
-            bg=_UI["window"], fg=_UI["text"], relief="flat",
+            bg=UI["window"], fg=UI["text"], relief="flat",
             highlightthickness=0, borderwidth=0, padx=12, pady=0,
             cursor="arrow", spacing1=1, spacing3=2,
             font=(self._family, size),
@@ -19995,7 +16213,7 @@ class _ScholarTextWindow:
         body.tag_configure("indent", lmargin1=18, lmargin2=18, rmargin=18)
         body.tag_configure("pagenum", foreground="#8e44ad")
         body.tag_configure(
-            "elision", foreground=_UI["muted"], justify="center")
+            "elision", foreground=UI["muted"], justify="center")
 
     @staticmethod
     def _insert_preview_runs(body: tk.Text, runs) -> None:
@@ -20022,7 +16240,7 @@ class _ScholarTextWindow:
         x = txt.winfo_rootx() + txt.winfo_width() - w - margin
         y = txt.winfo_rooty() + txt.winfo_height() - h - margin
         try:
-            left, top, area_w, area_h = _work_area(tip)
+            left, top, area_w, area_h = work_area(tip)
         except Exception:
             left, top = 0, 0
             area_w, area_h = tip.winfo_screenwidth(), tip.winfo_screenheight()
@@ -21425,7 +17643,7 @@ class _ScholarTextWindow:
         self._source_var.set(self._scholar_url)
         # From the Scholar view, offer the official PDF (the CourtListener text
         # is invariably worse, so it's no longer offered here).
-        _style_ui_button(self._toggle_btn, primary=True)
+        style_ui_button(self._toggle_btn, primary=True)
         self._toggle_btn.configure(
             text="Finding PDF...", command=self._view_pdf, state="disabled",
         )
@@ -22172,7 +18390,7 @@ class _ScholarTextWindow:
         """The parts as washed bands on a slim rail, each covering the stretch
         of the opinion it occupies — the scrollbar's own companion, and all the
         width the opinion can spare.  A writing too short to click on at that
-        scale is given a band of ``_PdfPane._RAIL_MIN_BAND_H`` instead.
+        scale is given a band of ``PdfPane._RAIL_MIN_BAND_H`` instead.
 
         What comes before the first writing — the caption and the syllabus —
         is a band too, as the syllabus is on a scan: the top of the rail goes
@@ -22200,24 +18418,24 @@ class _ScholarTextWindow:
             # Its band runs down to the first writing, so a headmatter part
             # after the caption is taken in with it.
             marks.insert(0, (head, parts[p].kind, parts[p].label))
-        width = _PdfPane._RAIL_W
+        width = PdfPane._RAIL_W
         canvas.config(width=width)
         try:
             height = canvas.winfo_height() or self._text.winfo_height()
         except tk.TclError:
             height = self._text.winfo_height()
-        canvas.create_line(0, 0, 0, height, fill=_PdfPane._RAIL_EDGE)
-        bands = _rail_bands(
+        canvas.create_line(0, 0, 0, height, fill=PdfPane._RAIL_EDGE)
+        bands = rail_bands(
             [self._ypixels(start) / total * height for start, _k, _l in marks],
-            height, _PdfPane._RAIL_MIN_BAND_H)
+            height, PdfPane._RAIL_MIN_BAND_H)
         rows: list[tuple] = []
         for (top, bottom), (start, kind, label) in zip(bands, marks):
             color = self._PARTMAP_COLORS.get(kind, "#666666")
             canvas.create_rectangle(
                 2, top, width, bottom, width=0,
-                fill=_wash_hex(color, _PdfPane._RAIL_BAND_WASH))
+                fill=wash_hex(color, PdfPane._RAIL_BAND_WASH))
             canvas.create_rectangle(
-                1, top, width, min(top + _PdfPane._RAIL_TICK_H, bottom),
+                1, top, width, min(top + PdfPane._RAIL_TICK_H, bottom),
                 width=0, fill=color)
             rows.append((top, bottom, start, label, kind))
         self._partmap_rows = rows
@@ -22389,7 +18607,7 @@ class _ScholarTextWindow:
             else self._primary_source_label
         )
         self._source_var.set(source)
-        _style_ui_button(self._toggle_btn, primary=False)
+        style_ui_button(self._toggle_btn, primary=False)
         self._toggle_btn.configure(
             text="Scholar", command=self._toggle_source,
             state="normal" if self._scholar_url else "disabled",
@@ -22436,7 +18654,7 @@ class _ScholarTextWindow:
             else self._primary_source_label
         )
         self._source_var.set(source)
-        _style_ui_button(self._toggle_btn, primary=False)
+        style_ui_button(self._toggle_btn, primary=False)
         self._toggle_btn.configure(
             text="Scholar", command=self._toggle_source,
             state="normal" if self._scholar_url else "disabled",
@@ -24099,7 +20317,7 @@ class _ScholarTextWindow:
 
     def _cycle_copy_mode(self, _event=None):
         """Advance to the next Ctrl-C style and briefly identify it."""
-        if _widget_accepts_typing(self._focused_widget()):
+        if widget_accepts_typing(self._focused_widget()):
             return None
         current = self.copy_mode()
         mode = next_copy_mode(current)
@@ -24609,7 +20827,7 @@ class _ScholarTextWindow:
         """Drop the export-format menu under the Export button."""
         menu = tk.Menu(self._win, tearoff=0)
         menu.add_command(
-            label=f"Rich Text (.rtf) — two columns…\t{_ACCEL}+S",
+            label=f"Rich Text (.rtf) — two columns…\t{ACCEL}+S",
             command=self._export_rtf)
         menu.add_command(label="PDF (.pdf) — typeset with LaTeX…",
                          command=self._export_pdf_latex)
@@ -25015,10 +21233,10 @@ class _ScholarTextWindow:
             # Text-size control for this panel, top-right opposite the heading —
             # the side panel is otherwise fixed-size and can read small on
             # high-resolution screens (e.g. a Retina Mac).
-            _ui_button(header, "A+", command=lambda: self._zoom_details(+1),
-                       width=40).pack(side="right")
-            _ui_button(header, "A−", command=lambda: self._zoom_details(-1),
-                       width=40).pack(side="right", padx=(0, 4))
+            ui_button(header, "A+", command=lambda: self._zoom_details(+1),
+                      width=40).pack(side="right")
+            ui_button(header, "A−", command=lambda: self._zoom_details(-1),
+                      width=40).pack(side="right", padx=(0, 4))
 
             # What the panel shows: the case details (Oyez line-up/summary,
             # falling back to CourtListener's cluster record, then to whatever
@@ -25040,12 +21258,12 @@ class _ScholarTextWindow:
                 mode_row.pack(fill="x", padx=6, pady=(0, 2))
                 ttk.Label(
                     mode_row, text="Show",
-                    style="ModernMuted.TLabel" if _CTK_AVAILABLE else "TLabel",
+                    style="ModernMuted.TLabel" if widgets.CTK_AVAILABLE else "TLabel",
                 ).pack(side="left")
                 self._details_mode_combo = ttk.Combobox(
                     mode_row, state="readonly", width=16,
                     values=tuple(mode_values),
-                    style="Modern.TCombobox" if _CTK_AVAILABLE else "TCombobox",
+                    style="Modern.TCombobox" if widgets.CTK_AVAILABLE else "TCombobox",
                 )
                 self._details_mode_combo.current(0)
                 self._details_mode_combo.pack(side="left", padx=(6, 0))
@@ -25159,7 +21377,7 @@ class _ScholarTextWindow:
         Ignored while focus is in a field that accepts typed text, so "s"
         types normally in the Find bar and similar inputs.
         """
-        if _widget_accepts_typing(self._focused_widget()):
+        if widget_accepts_typing(self._focused_widget()):
             return None
         self._details_var.set(not self._details_var.get())
         self._toggle_details()
@@ -25321,7 +21539,7 @@ class _ScholarTextWindow:
         except (AttributeError, tk.TclError, TypeError):
             pass
         try:                                       # macOS says neither
-            _left, _top, work_w, _work_h = _work_area(win)
+            _left, _top, work_w, _work_h = work_area(win)
             return win.winfo_width() >= work_w - 16
         except (AttributeError, tk.TclError):
             return False
@@ -26473,25 +22691,25 @@ class _ScholarTextWindow:
     def _build_citing_bar(self) -> ttk.Frame:
         """The order the list is in (Scholar's own, by relevance, or newest
         first), the years it spans and the courts it is narrowed to."""
-        muted = "ModernMuted.TLabel" if _CTK_AVAILABLE else "TLabel"
+        muted = "ModernMuted.TLabel" if widgets.CTK_AVAILABLE else "TLabel"
         bar = ttk.Frame(self._details_frame)
         top = ttk.Frame(bar)
         top.pack(fill="x")
         ttk.Label(top, text="Sort", style=muted).pack(side="left")
         sort = ttk.Combobox(
             top, state="readonly", width=9, values=("Relevance", "Date"),
-            style="Modern.TCombobox" if _CTK_AVAILABLE else "TCombobox")
+            style="Modern.TCombobox" if widgets.CTK_AVAILABLE else "TCombobox")
         sort.current(0)
         sort.pack(side="left", padx=(6, 0))
         sort.bind("<<ComboboxSelected>>",
                   lambda _e: self._citing_sort_chosen())
-        courts = _ui_mini_button(top, self._citing_courts_label(),
-                                 command=self._citing_pick_courts, width=104)
+        courts = ui_mini_button(top, self._citing_courts_label(),
+                                command=self._citing_pick_courts, width=104)
         courts.pack(side="right")
         years = ttk.Frame(bar)
         years.pack(fill="x", pady=(4, 0))
         ttk.Label(years, text="Years", style=muted).pack(side="left")
-        entry_style = "Modern.TEntry" if _CTK_AVAILABLE else "TEntry"
+        entry_style = "Modern.TEntry" if widgets.CTK_AVAILABLE else "TEntry"
         self._citing_from_var = tk.StringVar(master=bar)
         self._citing_to_var = tk.StringVar(master=bar)
         for i, var in enumerate((self._citing_from_var, self._citing_to_var)):
@@ -26503,8 +22721,8 @@ class _ScholarTextWindow:
             entry.pack(side="left", padx=(6, 0) if not i else 0)
             entry.bind("<Return>", lambda _e: self._citing_years_entered())
             entry.bind("<FocusOut>", lambda _e: self._citing_years_entered())
-        clear = _ui_mini_button(years, "Clear",
-                                command=self._citing_clear_filters, width=52)
+        clear = ui_mini_button(years, "Clear",
+                               command=self._citing_clear_filters, width=52)
         clear.pack(side="right")
         self._citing_sort_combo = sort
         self._citing_courts_btn = courts
@@ -27826,7 +24044,7 @@ class _ScholarTextWindow:
         # (If the PDF is up, its button is left alone — the Scholar text is
         # picked up when the reader returns to the text view.)
         if self._mode == "courtlistener":
-            _style_ui_button(self._toggle_btn, primary=False)
+            style_ui_button(self._toggle_btn, primary=False)
             self._toggle_btn.configure(
                 text="Scholar", command=self._toggle_source,
                 state="normal",
@@ -28817,7 +25035,7 @@ class _ScholarTextWindow:
         btn = getattr(self, "_cl_btn", None)
         if btn is None:
             return
-        _style_ui_button(btn, primary=False)
+        style_ui_button(btn, primary=False)
         if self._can_show_courtlistener():
             if not btn.winfo_ismapped():
                 btn.pack(side="right", padx=4)
@@ -28843,13 +25061,13 @@ class _ScholarTextWindow:
                 choices = getattr(self, "_case_law_pdf_choices", []) or []
                 label = "PDF ▾" if len(choices) > 1 else "PDF"
                 command = self._post_pdf_menu if len(choices) > 1 else self._view_pdf
-                _style_ui_button(btn, primary=True)
+                style_ui_button(btn, primary=True)
                 btn.configure(state="normal", text=label, command=command)
             elif self._pdf_located is False:
-                _style_ui_button(btn, primary=False)
+                style_ui_button(btn, primary=False)
                 btn.configure(state="disabled", text="No PDF")
             else:
-                _style_ui_button(btn, primary=False)
+                style_ui_button(btn, primary=False)
                 btn.configure(state="disabled", text="Finding PDF...")
             self._apply_button_bar_compact()
         except tk.TclError:
@@ -28908,10 +25126,10 @@ class _ScholarTextWindow:
                         if self._standalone_embed:
                             # The pages go into the window the reader is
                             # reading: measured here, not on the Tk thread
-                            # (see _measure_pdf_pages), and kept with the
+                            # (see pdf_pane.measure_pdf_pages), and kept with the
                             # very bytes they measure.
                             self._pdf_prefetch_meta = (
-                                data, _measure_pdf_pages(data))
+                                data, pdf_pane.measure_pdf_pages(data))
                         self._pdf_prefetch = (data, final_url)
                         self._pdf_url = final_url
                 except ImportError:
@@ -29014,7 +25232,7 @@ class _ScholarTextWindow:
                 pass
             return
         data, url = self._pdf_prefetch
-        margin = _PdfPane._MARGIN * 3 if is_us_reports_pdf(url) else None
+        margin = PdfPane._MARGIN * 3 if is_us_reports_pdf(url) else None
         measured = getattr(self, "_pdf_prefetch_meta", None)
         page_meta = measured[1] if measured and measured[0] is data else None
         try:
@@ -29153,7 +25371,7 @@ class _ScholarTextWindow:
         self._pdf_url = url
         self._pdf_bytes = data
         self._pdf_located = True
-        margin = _PdfPane._MARGIN * 3 if is_us_reports_pdf(url) else None
+        margin = PdfPane._MARGIN * 3 if is_us_reports_pdf(url) else None
         title = self._scan_window_title(url)
         win = self._pdf_float_win
         if win is not None and not win.alive():
@@ -29200,7 +25418,7 @@ class _ScholarTextWindow:
         self._refresh_pdf_button()
         self._status_var.set(
             "Showing the official PDF in its own window "
-            f"({_ACCEL}+W closes it)."
+            f"({ACCEL}+W closes it)."
         )
         self._active_pdf_analysis_key = self._request_pdf_analysis(
             data, url,
@@ -29337,7 +25555,7 @@ class _ScholarTextWindow:
             print(f"[pdf] header citation failed: {exc}")
         return True, ""
 
-    def _download_pdf(self, pane: "Optional[_PdfPane]" = None) -> None:
+    def _download_pdf(self, pane: "Optional[PdfPane]" = None) -> None:
         """Save the PDF being viewed — the pages as the viewer shows them,
         cropped and re-centred, redactions whitened, which is the same file
         Print produces.  ``pane`` names the rendering when it is not this
@@ -29366,7 +25584,7 @@ class _ScholarTextWindow:
             return
         self._safe_status(f"Saved PDF to {path}")
 
-    def _print_pdf(self, pane: "Optional[_PdfPane]" = None) -> None:
+    def _print_pdf(self, pane: "Optional[PdfPane]" = None) -> None:
         """Print the PDF currently being viewed — the re-spaced/centered
         rendering shown on screen, falling back to the original scan.  A
         redacted case.law scan gets its black redaction boxes whitened so
@@ -29641,30 +25859,30 @@ def _choose_case_law_page_opinion(
     """Ask which CAP case to open when several begin on one reporter page.
     *bring_to_front* puts the dialog before whatever is in front — a
     citation clicked in Chrome leaves the app behind the browser."""
-    dlg = _ui_toplevel(parent)
-    _ensure_modern_ttk_styles(dlg)
+    dlg = ui_toplevel(parent)
+    ensure_modern_ttk_styles(dlg)
     dlg.title("Choose Case")
     dlg.geometry("640x330")
     if parent.winfo_viewable():
         dlg.transient(parent)
-    _ui_label(
+    ui_label(
         dlg,
         f"{len(opinions)} cases begin at {title}. Pick the case to open:",
         size=13, weight="bold", anchor="w",
     ).pack(anchor="w", fill="x", padx=14, pady=(12, 0))
-    box = _ui_frame(dlg, card=True)
+    box = ui_frame(dlg, card=True)
     box.pack(fill="both", expand=True, padx=12, pady=(8, 8))
     lb_kw = dict(activestyle="dotbox", borderwidth=0, highlightthickness=0)
-    if _CTK_AVAILABLE:
+    if widgets.CTK_AVAILABLE:
         lb_kw.update(
-            bg=_UI["window"], fg=_UI["text"],
-            selectbackground=_UI["selection"],
-            selectforeground=_UI["text"], font=("TkDefaultFont", 11),
+            bg=UI["window"], fg=UI["text"],
+            selectbackground=UI["selection"],
+            selectforeground=UI["text"], font=("TkDefaultFont", 11),
         )
     lb = tk.Listbox(box, **lb_kw)
     sb = ttk.Scrollbar(box, orient="vertical", command=lb.yview)
     lb.configure(yscrollcommand=sb.set)
-    pad = 8 if _CTK_AVAILABLE else 0
+    pad = 8 if widgets.CTK_AVAILABLE else 0
     sb.pack(side="right", fill="y", pady=pad, padx=(0, pad))
     lb.pack(side="left", fill="both", expand=True, padx=(pad, 0), pady=pad)
     for i, opinion in enumerate(opinions, 1):
@@ -29686,12 +25904,12 @@ def _choose_case_law_page_opinion(
         dlg.destroy()
 
     lb.bind("<Double-Button-1>", lambda _e: finish(True))
-    buttons = _ui_frame(dlg)
+    buttons = ui_frame(dlg)
     buttons.pack(fill="x", padx=14, pady=(0, 12))
-    _ui_button(
+    ui_button(
         buttons, "Open", command=lambda: finish(True), primary=True, width=92,
     ).pack(side="right")
-    _ui_button(
+    ui_button(
         buttons, "Cancel", command=lambda: finish(False), width=88,
     ).pack(side="right", padx=8)
     dlg.bind("<Return>", lambda _e: finish(True))
@@ -29782,7 +26000,7 @@ class _PdfWindow:
         # A bookmarked case scan reopens from this saved copy (no refetch).
         self._local_pdf = local_pdf
         self._bytes: Optional[bytes] = None
-        self._pane: Optional[_PdfPane] = None
+        self._pane: Optional[PdfPane] = None
         self._text_source: Optional[CasePdfTextSource] = None
         self._pdf_text_pages: Optional[list] = None
         self._pdf_text_italics: list = []
@@ -29808,7 +26026,7 @@ class _PdfWindow:
         # Owned by the application, like the viewer it hands the pages to:
         # closing the window this scan was opened from must not take the
         # scan with it.
-        self._win = _ui_toplevel(getattr(app, "root", parent))
+        self._win = ui_toplevel(getattr(app, "root", parent))
         self._win.title(title)
         if self._reporter:
             try:
@@ -29826,44 +26044,45 @@ class _PdfWindow:
         # show the pages itself (see CourtListenerGUI._viewer_for_host).
         self._win._secondary_owner = self
         self._history_menubar = (
-            _install_history_menubar(self._app, self._win)
+            install_history_menubar(self._app, self._win)
             if self._is_case else
-            _install_window_menubar(self._app, self._win)
+            install_window_menubar(self._app, self._win)
         )
         self._win.geometry(
-            _fit_toplevel_geometry(
+            fit_toplevel_geometry(
                 self._win, 820, 900, min_width=500, min_height=320,
                 bottom_gap=72,
             )
         )
         self._win.minsize(500, 320)
 
-        top = _ui_frame(self._win)
+        top = ui_frame(self._win)
         top.pack(fill="x", padx=12, pady=(12, 4))
-        _ui_label(top, title, size=14, weight="bold", anchor="w").pack(side="left")
+        ui_label(top, title, size=14, weight="bold", anchor="w").pack(side="left")
 
-        btns = _ui_frame(self._win)
+        btns = ui_frame(self._win)
         btns.pack(fill="x", side="bottom", padx=12, pady=(0, 10))
-        _ui_button(btns, "Download PDF", primary=True, width=124,
-                   command=self._download).pack(side="right")
-        _ui_button(btns, "Print…", width=96,
-                   command=self._print).pack(side="right", padx=(0, 6))
+        ui_button(btns, "Download PDF", primary=True, width=124,
+                  command=self._download).pack(side="right")
+        ui_button(btns, "Print…", width=96,
+                  command=self._print).pack(side="right", padx=(0, 6))
         self._text_btn = None
         if self._can_discover_text:
-            self._text_btn = _ui_button(
+            self._text_btn = ui_button(
                 btns, "Finding Text...", width=142,
                 command=self._open_discovered_text,
             )
             self._text_btn.configure(state="disabled")
             self._text_btn.pack(side="right", padx=(0, 6))
-        _ui_button(btns, "−", width=42,
-                   command=lambda: self._zoom(-1)).pack(side="left")
-        _ui_button(btns, "+", width=42,
-                   command=lambda: self._zoom(+1)).pack(side="left", padx=(6, 10))
+        ui_button(btns, "−", width=42,
+                  command=lambda: self._zoom(-1)).pack(side="left")
+        ui_button(
+            btns, "+", width=42,
+            command=lambda: self._zoom(+1)).pack(side="left", padx=(6, 10))
         self._status_var = tk.StringVar(value="Loading PDF…")
-        _install_status_label(btns, self._status_var)
+        install_status_label(btns, self._status_var)
 
-        self._body = _ui_frame(self._win)
+        self._body = ui_frame(self._win)
         self._body.pack(fill="both", expand=True)
 
         for seq in ("<Control-plus>", "<Control-equal>", "<Control-KP_Add>"):
@@ -29874,19 +26093,19 @@ class _PdfWindow:
         # Ctrl/Cmd+S saves the scan, as it does in the floating viewer —
         # this window shows the pages itself whenever it is not handing
         # them over.
-        for seq in _accel_sequences("s"):
+        for seq in accel_sequences("s"):
             try:
                 self._win.bind(seq, lambda _e: self._download() or "break")
             except tk.TclError:
                 pass    # modifier not supported on this platform
-        _bind_reader_scroll_keys(
+        bind_reader_scroll_keys(
             self._win,
             lambda direction: (
                 self._pane.scroll_key(direction)
                 if self._pane is not None else False
             ),
         )
-        _bind_reader_page_keys(
+        bind_reader_page_keys(
             self._win,
             lambda direction: (
                 self._pane.turn_page(direction)
@@ -30233,7 +26452,7 @@ class _PdfWindow:
                         saved = b""
                     if saved.startswith(b"%PDF"):
                         self._post(self._show, saved,
-                                   _measure_pdf_pages(saved))
+                                   pdf_pane.measure_pdf_pages(saved))
                         return
                 client = (
                     getattr(self._app, "_client", None)
@@ -30246,8 +26465,8 @@ class _PdfWindow:
                                      "isn't a PDF")
                 data, final_url = fetched
                 self._url = final_url
-                # Measured here, off the Tk thread (see _measure_pdf_pages).
-                self._post(self._show, data, _measure_pdf_pages(data))
+                # Measured here, off the Tk thread (see pdf_pane.measure_pdf_pages).
+                self._post(self._show, data, pdf_pane.measure_pdf_pages(data))
             except Exception as exc:
                 self._post(self._error, str(exc))
 
@@ -30474,7 +26693,7 @@ class _PdfWindow:
             return
         self._end_watch()
         try:
-            pane = _PdfPane(
+            pane = PdfPane(
                 self._body, data, width=760,
                 link_style="recolor" if self._is_case else "tint",
                 uniform_crop=self._is_case, meta=meta,
@@ -30698,48 +26917,48 @@ class _PrintDialog:
         self._path = path
         self._status = status
         owner = _dialog_owner(parent)
-        win = _ui_toplevel(owner if owner is not None else parent)
+        win = ui_toplevel(owner if owner is not None else parent)
         self._win = win
         win.title("Print")
         win.minsize(360, 200)
-        _ensure_modern_ttk_styles(win)
+        ensure_modern_ttk_styles(win)
         if owner is not None:
             try:
                 win.transient(owner)
             except tk.TclError:
                 pass
-        frame = _ui_frame(win)
+        frame = ui_frame(win)
         frame.pack(fill="both", expand=True, padx=16, pady=14)
-        _ui_label(frame, "Print", size=14, weight="bold",
-                  anchor="w").pack(anchor="w", fill="x")
-        _ui_label(frame, os.path.basename(path), muted=True, anchor="w").pack(
+        ui_label(frame, "Print", size=14, weight="bold",
+                 anchor="w").pack(anchor="w", fill="x")
+        ui_label(frame, os.path.basename(path), muted=True, anchor="w").pack(
             anchor="w", fill="x", pady=(0, 10))
-        _ui_label(frame, "Printer", anchor="w").pack(anchor="w", fill="x")
+        ui_label(frame, "Printer", anchor="w").pack(anchor="w", fill="x")
         self._printer_var = tk.StringVar(
             master=win, value=default or (printers[0] if printers else ""))
         combo = ttk.Combobox(
             frame, textvariable=self._printer_var, values=printers,
             state="readonly",
-            style="Modern.TCombobox" if _CTK_AVAILABLE else "TCombobox",
+            style="Modern.TCombobox" if widgets.CTK_AVAILABLE else "TCombobox",
         )
         combo.pack(fill="x", pady=(2, 10))
         self._two_sided = tk.BooleanVar(master=win, value=False)
         if two_sided_supported():
-            _ui_checkbox(frame, "Print on both sides",
-                         self._two_sided).pack(anchor="w", pady=(0, 6))
+            ui_checkbox(frame, "Print on both sides",
+                        self._two_sided).pack(anchor="w", pady=(0, 6))
         self._status_var = tk.StringVar(master=win, value="")
-        _ui_label(frame, muted=True, anchor="w",
-                  textvariable=self._status_var).pack(fill="x", pady=(0, 8))
-        btns = _ui_frame(frame)
+        ui_label(frame, muted=True, anchor="w",
+                 textvariable=self._status_var).pack(fill="x", pady=(0, 8))
+        btns = ui_frame(frame)
         btns.pack(fill="x")
-        _ui_button(btns, "Print", command=self._print, primary=True,
-                   width=92).pack(side="right")
-        _ui_button(btns, "Cancel", command=win.destroy, width=88).pack(
+        ui_button(btns, "Print", command=self._print, primary=True,
+                  width=92).pack(side="right")
+        ui_button(btns, "Cancel", command=win.destroy, width=88).pack(
             side="right", padx=(0, 8))
-        _ui_button(btns, "Printer Settings…",
-                   command=self._settings, width=148).pack(side="left")
-        _ui_button(btns, "Open in Viewer", command=self._open_viewer,
-                   width=124).pack(side="left", padx=(8, 0))
+        ui_button(btns, "Printer Settings…",
+                  command=self._settings, width=148).pack(side="left")
+        ui_button(btns, "Open in Viewer", command=self._open_viewer,
+                  width=124).pack(side="left", padx=(8, 0))
         combo.focus_set()
         win.bind("<Return>", lambda _e: self._print())
         win.bind("<Escape>", lambda _e: win.destroy())
@@ -30933,7 +27152,7 @@ class _LegHistPdfWindow(_PdfWindow):
                 with reporting_to(self._watch):
                     pages = leghist_fetch.fetch(spec)
                     # Measured here, off the Tk thread.
-                    meta = _measure_pdf_pages(pages.data)
+                    meta = pdf_pane.measure_pdf_pages(pages.data)
             except leghist_fetch.Unavailable as exc:
                 self._post(self._unavailable, str(exc), exc.browser_url)
                 return
@@ -31425,7 +27644,7 @@ class _EngRepPdfWindow(_CloudflarePdfWindow):
                     data = eng_rep_pdf.fetch_pdf(case.year, case.num,
                                                  case.web_url, routes=routes,
                                                  show=show, say=say)
-                    meta = _measure_pdf_pages(data)
+                    meta = pdf_pane.measure_pdf_pages(data)
                 self._post(self._show, data, meta)
             except eng_rep_pdf.CloudflareChallenge as exc:
                 self._post(self._need_clearance, exc.web_url, exc.refused_ua,
@@ -31536,8 +27755,8 @@ def _choose_eng_rep_case(parent: tk.Misc,
                          cases: "list[eng_rep.ERCase]") -> "eng_rep.ERCase | None":
     """Several cases share one E.R. page — let the user pick.  Returns the chosen
     case, or None if cancelled."""
-    dlg = _ui_toplevel(parent)
-    _ensure_modern_ttk_styles(dlg)
+    dlg = ui_toplevel(parent)
+    ensure_modern_ttk_styles(dlg)
     dlg.title(f"{cases[0].er_cite} — {len(cases)} cases")
     dlg.geometry("640x380")
     # Only tie the dialog to the parent when the parent is actually on screen.
@@ -31546,21 +27765,21 @@ def _choose_eng_rep_case(parent: tk.Misc,
     # invisible / raises "grab failed: window not viewable".
     if parent.winfo_viewable():
         dlg.transient(parent)
-    _ui_label(dlg, f"{len(cases)} cases are reported at {cases[0].er_cite}. "
+    ui_label(dlg, f"{len(cases)} cases are reported at {cases[0].er_cite}. "
                    "Pick one:", size=13, weight="bold", anchor="w").pack(
         anchor="w", fill="x", padx=14, pady=(12, 0))
-    box = _ui_frame(dlg, card=True)
+    box = ui_frame(dlg, card=True)
     box.pack(fill="both", expand=True, padx=12, pady=(8, 8))
-    sb_style = "Modern.Vertical.TScrollbar" if _CTK_AVAILABLE else "Vertical.TScrollbar"
+    sb_style = "Modern.Vertical.TScrollbar" if widgets.CTK_AVAILABLE else "Vertical.TScrollbar"
     lb_kw = dict(activestyle="dotbox", borderwidth=0, highlightthickness=0)
-    if _CTK_AVAILABLE:
-        lb_kw.update(bg=_UI["window"], fg=_UI["text"],
-                     selectbackground=_UI["selection"],
-                     selectforeground=_UI["text"], font=("TkDefaultFont", 11))
+    if widgets.CTK_AVAILABLE:
+        lb_kw.update(bg=UI["window"], fg=UI["text"],
+                     selectbackground=UI["selection"],
+                     selectforeground=UI["text"], font=("TkDefaultFont", 11))
     lb = tk.Listbox(box, **lb_kw)
     sb = ttk.Scrollbar(box, orient="vertical", command=lb.yview, style=sb_style)
     lb.configure(yscrollcommand=sb.set)
-    pad = 8 if _CTK_AVAILABLE else 0
+    pad = 8 if widgets.CTK_AVAILABLE else 0
     sb.pack(side="right", fill="y", pady=pad, padx=(0, pad))
     lb.pack(side="left", fill="both", expand=True, padx=(pad, 0), pady=pad)
     for c in cases:
@@ -31579,10 +27798,10 @@ def _choose_eng_rep_case(parent: tk.Misc,
         dlg.destroy()
 
     lb.bind("<Double-Button-1>", lambda _e: ok())
-    btns = _ui_frame(dlg)
+    btns = ui_frame(dlg)
     btns.pack(fill="x", padx=14, pady=(0, 12))
-    _ui_button(btns, "Open", command=ok, primary=True, width=92).pack(side="right")
-    _ui_button(btns, "Cancel", command=cancel, width=88).pack(side="right", padx=8)
+    ui_button(btns, "Open", command=ok, primary=True, width=92).pack(side="right")
+    ui_button(btns, "Cancel", command=cancel, width=88).pack(side="right", padx=8)
     dlg.bind("<Return>", lambda _e: ok())
     dlg.bind("<Escape>", lambda _e: cancel())
     # Make sure the dialog is mapped and focused before grabbing — with the main
@@ -31617,8 +27836,8 @@ def _choose_cited_case(parent: tk.Misc, cite: str,
     or closed."""
     unmatched = bool(name) and not any(
         answers_to_name(name, case["name"]) for case in cases)
-    dlg = _ui_toplevel(parent)
-    _ensure_modern_ttk_styles(dlg)
+    dlg = ui_toplevel(parent)
+    ensure_modern_ttk_styles(dlg)
     dlg.title(f"{cite} — no exact match" if unmatched
               else f"{cite} — {len(cases)} cases")
     dlg.geometry("640x380")
@@ -31634,29 +27853,29 @@ def _choose_cited_case(parent: tk.Misc, cite: str,
                 (f"The following case{'s' if some else ''} "
                  f"{'have' if some else 'has'} this citation, {cite}. "
                  "Open one, or cancel:", 12, (2, 0), {"muted": True})):
-            label = _ui_label(dlg, text, size=size, anchor="w", **style)
+            label = ui_label(dlg, text, size=size, anchor="w", **style)
             # A caption runs long ("Butchers' Benevolent Ass'n of New
             # Orleans v. Crescent City Live-Stock Landing & …").
             label.configure(wraplength=600, justify="left")
             label.pack(anchor="w", fill="x", padx=14, pady=pady)
     else:
-        _ui_label(dlg, f"{len(cases)} cases are reported at {cite}. "
-                       "Pick one:",
-                  size=13, weight="bold", anchor="w").pack(
+        ui_label(dlg, f"{len(cases)} cases are reported at {cite}. "
+                      "Pick one:",
+                 size=13, weight="bold", anchor="w").pack(
             anchor="w", fill="x", padx=14, pady=(12, 0))
-    box = _ui_frame(dlg, card=True)
+    box = ui_frame(dlg, card=True)
     box.pack(fill="both", expand=True, padx=12, pady=(8, 8))
-    sb_style = ("Modern.Vertical.TScrollbar" if _CTK_AVAILABLE
+    sb_style = ("Modern.Vertical.TScrollbar" if widgets.CTK_AVAILABLE
                 else "Vertical.TScrollbar")
     lb_kw = dict(activestyle="dotbox", borderwidth=0, highlightthickness=0)
-    if _CTK_AVAILABLE:
-        lb_kw.update(bg=_UI["window"], fg=_UI["text"],
-                     selectbackground=_UI["selection"],
-                     selectforeground=_UI["text"], font=("TkDefaultFont", 11))
+    if widgets.CTK_AVAILABLE:
+        lb_kw.update(bg=UI["window"], fg=UI["text"],
+                     selectbackground=UI["selection"],
+                     selectforeground=UI["text"], font=("TkDefaultFont", 11))
     lb = tk.Listbox(box, **lb_kw)
     sb = ttk.Scrollbar(box, orient="vertical", command=lb.yview, style=sb_style)
     lb.configure(yscrollcommand=sb.set)
-    pad = 8 if _CTK_AVAILABLE else 0
+    pad = 8 if widgets.CTK_AVAILABLE else 0
     sb.pack(side="right", fill="y", pady=pad, padx=(0, pad))
     lb.pack(side="left", fill="both", expand=True, padx=(pad, 0), pady=pad)
     for case in cases:
@@ -31675,10 +27894,10 @@ def _choose_cited_case(parent: tk.Misc, cite: str,
         dlg.destroy()
 
     lb.bind("<Double-Button-1>", lambda _e: ok())
-    btns = _ui_frame(dlg)
+    btns = ui_frame(dlg)
     btns.pack(fill="x", padx=14, pady=(0, 12))
-    _ui_button(btns, "Open", command=ok, primary=True, width=92).pack(side="right")
-    _ui_button(btns, "Cancel", command=cancel, width=88).pack(side="right", padx=8)
+    ui_button(btns, "Open", command=ok, primary=True, width=92).pack(side="right")
+    ui_button(btns, "Cancel", command=cancel, width=88).pack(side="right", padx=8)
     dlg.bind("<Return>", lambda _e: ok())
     dlg.bind("<Escape>", lambda _e: cancel())
     dlg.update_idletasks()
@@ -31713,13 +27932,13 @@ class _SlipTextWindow:
         # bookmarks it.
         self._bookmarks = bookmarks
         win = _secondary_view_host(parent, app)
-        _ensure_modern_ttk_styles(win)
+        ensure_modern_ttk_styles(win)
         win.title(f"{title} — Text")
-        win.geometry(_fit_toplevel_geometry(win, 760, 680,
-                                            min_width=420, min_height=300))
+        win.geometry(fit_toplevel_geometry(win, 760, 680,
+                                           min_width=420, min_height=300))
         win.minsize(420, 300)
         self._win = win
-        self._window_menubar = _install_window_menubar(app, win)
+        self._window_menubar = install_window_menubar(app, win)
 
         frame = ttk.Frame(win)
         frame.pack(fill="both", expand=True, padx=8, pady=(8, 4))
@@ -31732,14 +27951,14 @@ class _SlipTextWindow:
         body.insert("1.0", text)
         body.config(state="disabled")  # selectable & copyable, not editable
         self._text = body
-        _bind_text_scroll_keys(win, body)
+        bind_text_scroll_keys(win, body)
 
-        btns = _ui_frame(win)
+        btns = ui_frame(win)
         btns.pack(fill="x", padx=12, pady=(0, 10))
-        _ui_button(btns, "Copy All", primary=True, width=100,
-                   command=self._copy_all).pack(side="right")
+        ui_button(btns, "Copy All", primary=True, width=100,
+                  command=self._copy_all).pack(side="right")
         self._status_var = tk.StringVar(value=f"{len(text):,} characters")
-        _install_status_label(btns, self._status_var, padx=(0, 0))
+        install_status_label(btns, self._status_var, padx=(0, 0))
         win.bind("<Control-a>", self._select_all)
         if app is not None and hasattr(app, "register_secondary_window"):
             def reopen(parent=None, app=app, source=self) -> None:
@@ -31774,18 +27993,6 @@ class _SlipTextWindow:
             pass
 
 
-# Colors for a PDF's detected opinion parts — the same palette the text
-# view's part map uses (_ScholarTextWindow._PARTMAP_COLORS), so the strip
-# reads identically beside a PDF and beside the CourtListener/Scholar text.
-_PDF_PART_COLORS = {
-    "syllabus": "#555555",
-    "majority": _ScholarTextWindow._MAJORITY_COLOR,
-    "concurrence": _ScholarTextWindow._CONCUR_COLOR,
-    "dissent": _ScholarTextWindow._DISSENT_COLOR,
-    "separate": _ScholarTextWindow._SEPARATE_COLOR,
-}
-
-
 def _build_pdf_parts_nav(parent, sections: list, goto) -> ttk.Frame:
     """A slim strip listing a PDF's detected opinion parts (from
     slip_opinion.detect_sections), each colored by kind; clicking a label
@@ -31802,7 +28009,7 @@ def _build_pdf_parts_nav(parent, sections: list, goto) -> ttk.Frame:
         lbl = tk.Label(
             nav, text=sec.label, anchor="w", justify="left",
             wraplength=150, cursor="hand2",
-            foreground=_PDF_PART_COLORS.get(sec.kind, "#333333"),
+            foreground=PDF_PART_COLORS.get(sec.kind, "#333333"),
             font=("TkDefaultFont", 9, "underline"),
         )
         lbl.pack(fill="x", pady=2)
@@ -31840,42 +28047,42 @@ class _SlipOpinionWindow:
         self._bytes: Optional[bytes] = None
         self._pages: Optional[list] = None   # extracted glyph data
         self._clean_text: Optional[str] = None
-        self._pane: Optional[_PdfPane] = None
+        self._pane: Optional[PdfPane] = None
 
         win = _case_view_host(parent, app)
-        _ensure_modern_ttk_styles(win)
+        ensure_modern_ttk_styles(win)
         win.title(f"{title} — Slip Opinion")
-        win.geometry(_fit_toplevel_geometry(win, 980, 900,
-                                            min_width=560, min_height=360))
+        win.geometry(fit_toplevel_geometry(win, 980, 900,
+                                           min_width=560, min_height=360))
         win.minsize(560, 360)
         self._win = win
-        self._history_menubar = _install_history_menubar(app, win)
+        self._history_menubar = install_history_menubar(app, win)
 
-        top = _ui_frame(win)
+        top = ui_frame(win)
         top.pack(fill="x", padx=12, pady=(12, 4))
-        _ui_label(top, title, size=14, weight="bold", anchor="w").pack(
+        ui_label(top, title, size=14, weight="bold", anchor="w").pack(
             side="left", fill="x", expand=True)
 
-        btns = _ui_frame(win)
+        btns = ui_frame(win)
         btns.pack(fill="x", side="bottom", padx=12, pady=(0, 10))
-        _ui_button(btns, "Download PDF", primary=True, width=124,
-                   command=self._download).pack(side="right")
-        _ui_button(btns, "Show as Text…", width=124,
-                   command=self._show_text).pack(side="right", padx=(0, 6))
-        _ui_button(btns, "Print…", width=90,
-                   command=self._print).pack(side="right", padx=(0, 6))
-        _ui_button(btns, "−", width=42,
-                   command=lambda: self._zoom(-1)).pack(side="left")
-        _ui_button(btns, "+", width=42,
-                   command=lambda: self._zoom(+1)).pack(side="left",
+        ui_button(btns, "Download PDF", primary=True, width=124,
+                  command=self._download).pack(side="right")
+        ui_button(btns, "Show as Text…", width=124,
+                  command=self._show_text).pack(side="right", padx=(0, 6))
+        ui_button(btns, "Print…", width=90,
+                  command=self._print).pack(side="right", padx=(0, 6))
+        ui_button(btns, "−", width=42,
+                  command=lambda: self._zoom(-1)).pack(side="left")
+        ui_button(btns, "+", width=42,
+                  command=lambda: self._zoom(+1)).pack(side="left",
                                                         padx=(6, 10))
-        hist_btn = _history_button(app, btns)
+        hist_btn = history_button(app, btns)
         if hist_btn is not None:
             hist_btn.pack(side="left", padx=(0, 8))
         self._status_var = tk.StringVar(value="Loading the slip opinion…")
-        _install_status_label(btns, self._status_var)
+        install_status_label(btns, self._status_var)
 
-        body = _ui_frame(win)
+        body = ui_frame(win)
         body.pack(fill="both", expand=True)
         self._body = body
         # The parts strip is packed on the right once sections are detected.
@@ -31886,14 +28093,14 @@ class _SlipOpinionWindow:
         for seq in ("<Control-minus>", "<Control-KP_Subtract>"):
             win.bind(seq, lambda _e: self._zoom(-1))
         win.bind("<Control-0>", lambda _e: self._zoom(0))
-        _bind_reader_scroll_keys(
+        bind_reader_scroll_keys(
             win,
             lambda direction: (
                 self._pane.scroll_key(direction)
                 if self._pane is not None else False
             ),
         )
-        _bind_reader_page_keys(
+        bind_reader_page_keys(
             win,
             lambda direction: (
                 self._pane.turn_page(direction)
@@ -32046,7 +28253,7 @@ class _SlipOpinionWindow:
         except tk.TclError:
             width = 800
         try:
-            pane = _PdfPane(
+            pane = PdfPane(
                 self._body, data, width=width,
                 link_style="recolor", uniform_crop=True,
             )
@@ -32107,7 +28314,7 @@ class _SlipOpinionWindow:
         if len(sections) > 1:
             bits.append(f"{len(sections)} opinion parts")
         if pages:
-            bits.append(f"{_ACCEL}-F to search; drag to select text")
+            bits.append(f"{ACCEL}-F to search; drag to select text")
         self._status_var.set("; ".join(bits) or "Slip opinion loaded.")
 
     def _build_nav(self, sections: list) -> None:
@@ -32282,14 +28489,6 @@ def _open_eng_rep_case(parent: tk.Misc, case: "eng_rep.ERCase",
 # These mirror _ScholarTextWindow._follow_link but stand alone so the brief
 # viewer (text or PDF) can open the same statute/regulation/rule/constitution
 # viewers and the same case reader.
-
-#: Categories used to colour-code highlights by what the citation points at.
-def _brief_action_category(kind: str) -> str:
-    if kind in ("cite", "url", "engrep", "recap", "fedcas", "scotus", "sec"):
-        return "case"  # English Reports, RECAP, Federal Cases, SEC decisions
-    if kind == "const":
-        return "const"
-    return "statute"
 
 
 def _open_citation_in_browser(action: tuple[str, str], text: str = "") -> None:
@@ -32748,11 +28947,6 @@ def _follow_brief_action(app: "CourtListenerGUI", parent: tk.Misc,
     threading.Thread(target=run, daemon=True).start()
 
 
-# Background tints for highlighted citations in the brief reader,
-# keyed by category (see _brief_action_category).
-_BRIEF_TINTS = {"case": "#cfe2ff", "statute": "#d6f0d6", "const": "#fff3bf"}
-
-
 class _BriefTextWindow:
     """Renders a brief's text (extracted from PDF, Word, RTF or plain text) with
     every detected citation highlighted (by category) and clickable — cases open
@@ -32771,7 +28965,7 @@ class _BriefTextWindow:
         self._win.title(f"Brief — {name}")
         self._win.geometry("860x720")
         self._win.minsize(500, 320)
-        self._window_menubar = _install_window_menubar(app, self._win)
+        self._window_menubar = install_window_menubar(app, self._win)
         self._build_ui()
         self._render()
         if hasattr(app, "register_secondary_window"):
@@ -32787,16 +28981,16 @@ class _BriefTextWindow:
 
     def _build_ui(self) -> None:
         win = self._win
-        legend = _ui_frame(win)
+        legend = ui_frame(win)
         legend.pack(fill="x", padx=12, pady=(12, 0))
-        _ui_label(legend, "Citations are highlighted and clickable:",
-                  muted=True).pack(side="left")
+        ui_label(legend, "Citations are highlighted and clickable:",
+                 muted=True).pack(side="left")
         for cat, label in (("case", "Cases"), ("statute", "Statutes / Rules"),
                            ("const", "Constitution")):
-            tk.Label(legend, text=f" {label} ", background=_BRIEF_TINTS[cat],
+            tk.Label(legend, text=f" {label} ", background=BRIEF_TINTS[cat],
                      foreground="#222222").pack(side="left", padx=(8, 0))
 
-        text_frame = _ui_frame(win)
+        text_frame = ui_frame(win)
         text_frame.pack(fill="both", expand=True, padx=12, pady=8)
         base = tkfont.Font(family="Georgia", size=_OPINION_FONT_PT)
         txt = tk.Text(text_frame, wrap="word", font=base, padx=14, pady=10)
@@ -32805,27 +28999,27 @@ class _BriefTextWindow:
         txt.configure(yscrollcommand=vsb.set)
         vsb.pack(side="right", fill="y")
         txt.pack(side="left", fill="both", expand=True)
-        for cat, color in _BRIEF_TINTS.items():
+        for cat, color in BRIEF_TINTS.items():
             txt.tag_configure(cat, background=color)
         txt.tag_configure("brieflink", underline=False)
         txt.tag_bind("brieflink", "<Enter>",
                      lambda _e: txt.config(cursor="hand2"))
         txt.tag_bind("brieflink", "<Leave>", lambda _e: txt.config(cursor=""))
-        self._finder = _TextFinder(win, txt, text_frame)
-        _bind_text_scroll_keys(win, txt)
+        self._finder = TextFinder(win, txt, text_frame)
+        bind_text_scroll_keys(win, txt)
 
-        bottom = _ui_frame(win)
+        bottom = ui_frame(win)
         bottom.pack(fill="x", padx=12, pady=(0, 10))
         # Compile every cited authority into one downloadable zip (see
         # _download_all_cases): cases via static.case.law / Scholar / CL,
         # statutes and rules as their text, all Bluebook-named.
-        self._download_btn = _ui_button(
+        self._download_btn = ui_button(
             bottom, "Download Cited Cases…", primary=True, width=188,
             command=self._download_all_cases,
         )
         self._download_btn.pack(side="right", padx=(8, 0))
         self._status_var = tk.StringVar(value="")
-        _install_status_label(bottom, self._status_var, padx=(0, 0))
+        install_status_label(bottom, self._status_var, padx=(0, 0))
 
     def _render(self) -> None:
         txt = self._text
@@ -32841,7 +29035,7 @@ class _BriefTextWindow:
             tag = f"lnk{self._link_n}"
             seg = re.sub(r"\s+", " ", _scan_text(src[start:end])).strip()
             self._link_actions[tag] = (action, seg)
-            cat = _brief_action_category(action[0])
+            cat = brief_action_category(action[0])
             txt.insert("end", src[start:end], (cat, "brieflink", tag))
             txt.tag_bind(tag, "<Button-1>",
                          lambda _e, t=tag: self._follow(t))
@@ -33198,7 +29392,7 @@ class _CompileProgressDialog:
         self._cancel = threading.Event()
         self._done = False
 
-        self._win = _ui_toplevel(parent)
+        self._win = ui_toplevel(parent)
         self._win.title("Downloading cited authorities")
         self._win.geometry("560x420")
         self._win.minsize(420, 300)
@@ -33207,23 +29401,23 @@ class _CompileProgressDialog:
         except Exception:
             pass
 
-        head = _ui_frame(self._win)
+        head = ui_frame(self._win)
         head.pack(fill="x", padx=14, pady=(14, 4))
-        _ui_label(head, "Compiling the brief's cited authorities", size=14,
-                  weight="bold", anchor="w").pack(side="left")
+        ui_label(head, "Compiling the brief's cited authorities", size=14,
+                 weight="bold", anchor="w").pack(side="left")
         if subtitle:
-            sub = _ui_frame(self._win)
+            sub = ui_frame(self._win)
             sub.pack(fill="x", padx=14, pady=(0, 4))
-            _ui_label(sub, subtitle, muted=True, anchor="w").pack(side="left")
+            ui_label(sub, subtitle, muted=True, anchor="w").pack(side="left")
 
         self._bar = ttk.Progressbar(self._win, mode="determinate",
                                     maximum=max(1, total))
         self._bar.pack(fill="x", padx=14, pady=(6, 4))
         self._item_var = tk.StringVar(value="Starting…")
-        _ui_label(self._win, anchor="w", muted=True,
-                  textvariable=self._item_var).pack(fill="x", padx=14)
+        ui_label(self._win, anchor="w", muted=True,
+                 textvariable=self._item_var).pack(fill="x", padx=14)
 
-        log_frame = _ui_frame(self._win)
+        log_frame = ui_frame(self._win)
         log_frame.pack(fill="both", expand=True, padx=14, pady=(6, 6))
         self._log = tk.Text(log_frame, wrap="word", height=10,
                             state="disabled", padx=8, pady=6,
@@ -33236,10 +29430,10 @@ class _CompileProgressDialog:
         self._log.tag_configure("ok", foreground="#15803d")
         self._log.tag_configure("miss", foreground="#a31515")
 
-        btnrow = _ui_frame(self._win)
+        btnrow = ui_frame(self._win)
         btnrow.pack(fill="x", padx=14, pady=(0, 12))
-        self._btn = _ui_button(btnrow, "Cancel", command=self._on_button,
-                               width=110)
+        self._btn = ui_button(btnrow, "Cancel", command=self._on_button,
+                              width=110)
         self._btn.pack(side="right")
         self._win.protocol("WM_DELETE_WINDOW", self._on_button)
 
@@ -33339,56 +29533,57 @@ class _LinkedPdfWindow:
         self._app = app
         self._name = name
         self._bytes = pdf_bytes
-        self._pane: Optional[_PdfPane] = None
+        self._pane: Optional[PdfPane] = None
         self._closed = False
 
         self._win = _secondary_view_host(parent, app)
         self._win.title(f"PDF citations — {name}")
         self._win.geometry(
-            _fit_toplevel_geometry(
+            fit_toplevel_geometry(
                 self._win, 860, 920, min_width=520, min_height=360,
                 bottom_gap=72,
             )
         )
         self._win.minsize(520, 360)
         self._win.bind("<Destroy>", self._on_destroy)
-        self._window_menubar = _install_window_menubar(app, self._win)
+        self._window_menubar = install_window_menubar(app, self._win)
 
-        legend = _ui_frame(self._win)
+        legend = ui_frame(self._win)
         legend.pack(fill="x", padx=12, pady=(12, 0))
         # Links are recolored blue in place (no category highlight boxes), so
         # the legend is a single line rather than the brief reader's swatches.
-        self._legend_lbl = _ui_label(legend, "Scanning for citations…",
-                                     muted=True)
+        self._legend_lbl = ui_label(legend, "Scanning for citations…",
+                                    muted=True)
         self._legend_lbl.pack(side="left")
 
-        self._body = _ui_frame(self._win)
+        self._body = ui_frame(self._win)
         self._body.pack(fill="both", expand=True)
 
-        btns = _ui_frame(self._win)
+        btns = ui_frame(self._win)
         btns.pack(fill="x", side="bottom", padx=12, pady=(0, 10))
-        _ui_button(btns, "Download Cropped PDF", primary=True, width=176,
-                   command=self._download).pack(side="right")
-        _ui_button(btns, "−", width=42,
-                   command=lambda: self._zoom(-1)).pack(side="left")
-        _ui_button(btns, "+", width=42,
-                   command=lambda: self._zoom(+1)).pack(side="left", padx=(6, 10))
+        ui_button(btns, "Download Cropped PDF", primary=True, width=176,
+                  command=self._download).pack(side="right")
+        ui_button(btns, "−", width=42,
+                  command=lambda: self._zoom(-1)).pack(side="left")
+        ui_button(
+            btns, "+", width=42,
+            command=lambda: self._zoom(+1)).pack(side="left", padx=(6, 10))
         self._status_var = tk.StringVar(value="Loading PDF…")
-        _install_status_label(btns, self._status_var)
+        install_status_label(btns, self._status_var)
 
         for seq in ("<Control-plus>", "<Control-equal>", "<Control-KP_Add>"):
             self._win.bind(seq, lambda _e: self._zoom(+1))
         for seq in ("<Control-minus>", "<Control-KP_Subtract>"):
             self._win.bind(seq, lambda _e: self._zoom(-1))
         self._win.bind("<Control-0>", lambda _e: self._zoom(0))
-        _bind_reader_scroll_keys(
+        bind_reader_scroll_keys(
             self._win,
             lambda direction: (
                 self._pane.scroll_key(direction)
                 if self._pane is not None else False
             ),
         )
-        _bind_reader_page_keys(
+        bind_reader_page_keys(
             self._win,
             lambda direction: (
                 self._pane.turn_page(direction)
@@ -33439,8 +29634,8 @@ class _LinkedPdfWindow:
         try:
             # Citation links are painted as light-blue text on the page (the
             # slip-opinion viewer's style) — no highlight boxes.
-            pane = _PdfPane(self._body, self._bytes, width=780,
-                            link_style="recolor")
+            pane = PdfPane(self._body, self._bytes, width=780,
+                           link_style="recolor")
         except Exception as exc:
             messagebox.showerror("Import PDF", str(exc), parent=self._win)
             self._win.destroy()
@@ -33485,8 +29680,8 @@ class _LinkedPdfWindow:
                "right-click for the browser." if n
                else "No citations detected in this PDF's text layer.")
         if has_text:
-            msg += (f"    {_ACCEL}-F searches; drag selects text "
-                    f"({_ACCEL}+C copies).")
+            msg += (f"    {ACCEL}-F searches; drag selects text "
+                    f"({ACCEL}+C copies).")
         self._status_var.set(msg)
 
     def _open_cite(self, action: tuple, snippet: str) -> None:
@@ -33628,12 +29823,12 @@ class _StatuteWindow:
         self._unit = None
         self._unit_from = ""
         self._win = _secondary_view_host(parent, app)
-        _ensure_modern_ttk_styles(self._win)
+        ensure_modern_ttk_styles(self._win)
         self._win.title(f"{doc.label} — {doc.source_name}")
         self._win.geometry("760x640")
         self._win.minsize(440, 280)
         self._base_size = _OPINION_FONT_PT
-        self._window_menubar = _install_window_menubar(app, self._win)
+        self._window_menubar = install_window_menubar(app, self._win)
         self._build_ui()
         self._render()
         self._refresh_neighbors()
@@ -33742,14 +29937,14 @@ class _StatuteWindow:
 
     def _build_ui(self) -> None:
         win = self._win
-        muted_style = "ModernMuted.TLabel" if _CTK_AVAILABLE else "TLabel"
-        entry_style = "Modern.TEntry" if _CTK_AVAILABLE else "TEntry"
-        top = _ui_frame(win)
+        muted_style = "ModernMuted.TLabel" if widgets.CTK_AVAILABLE else "TLabel"
+        entry_style = "Modern.TEntry" if widgets.CTK_AVAILABLE else "TEntry"
+        top = ui_frame(win)
         top.pack(fill="x", padx=12, pady=(12, 0))
         # The source display (label + read-only URL) sits in its own frame so
         # the Window menu's "Show Source Bar" toggle can hide it while leaving
         # the § navigation buttons in place.  Hidden by default.
-        self._source_bar = _ui_frame(top)
+        self._source_bar = ui_frame(top)
         self._source_bar_var = tk.BooleanVar(value=False)
         self._win._source_bar_control = self
         ttk.Label(self._source_bar, text="Source",
@@ -33759,15 +29954,15 @@ class _StatuteWindow:
                   state="readonly", style=entry_style).pack(
             side="left", fill="x", expand=True, padx=(8, 8)
         )
-        _ui_button(
+        ui_button(
             top, "Open in Browser",
             command=lambda: webbrowser.open(self._current_url()), width=132,
         ).pack(side="right")
-        self._next_btn = _ui_button(
+        self._next_btn = ui_button(
             top, "Next § ▶", width=88, command=lambda: self._go_neighbor(1),
         )
         self._next_btn.pack(side="right", padx=(6, 8))
-        self._prev_btn = _ui_button(
+        self._prev_btn = ui_button(
             top, "◀ Prev §", width=88, command=lambda: self._go_neighbor(0),
         )
         self._prev_btn.pack(side="right")
@@ -33781,7 +29976,7 @@ class _StatuteWindow:
         # › Subchapter I › § 1983" — each unit above it opening its table of
         # contents here (_show_unit).  Packed by _update_crumbs when there
         # is a trail to show.
-        self._crumb_bar = _ui_frame(win)
+        self._crumb_bar = ui_frame(win)
         win.bind("<Alt-Up>", lambda _e: self._go_up() or "break")
 
         frame = ttk.Frame(win)
@@ -33853,29 +30048,30 @@ class _StatuteWindow:
                      lambda _e: txt.config(cursor="hand2"))
         txt.tag_bind("citelink", "<Leave>",
                      lambda _e: txt.config(cursor=""))
-        self._finder = _TextFinder(win, txt, frame)
-        _bind_text_scroll_keys(win, txt)
+        self._finder = TextFinder(win, txt, frame)
+        bind_text_scroll_keys(win, txt)
 
-        btns = _ui_frame(win)
+        btns = ui_frame(win)
         btns.pack(fill="x", padx=12, pady=(2, 10))
-        _ui_button(btns, "A−", width=42,
-                   command=lambda: self._zoom(-1)).pack(side="left")
-        _ui_button(btns, "A+", width=42,
-                   command=lambda: self._zoom(+1)).pack(side="left", padx=(6, 10))
+        ui_button(btns, "A−", width=42,
+                  command=lambda: self._zoom(-1)).pack(side="left")
+        ui_button(
+            btns, "A+", width=42,
+            command=lambda: self._zoom(+1)).pack(side="left", padx=(6, 10))
         self._notes_var = tk.BooleanVar(value=False)
-        self._notes_btn = _ui_checkbox(
+        self._notes_btn = ui_checkbox(
             btns, "Show notes", self._notes_var, self._render,
         )
         self._notes_btn.pack(side="left", padx=(0, 8))
         if not self._has_notes:
             self._notes_btn.configure(state="disabled")
-        _ui_button(btns, "Copy + Cite", primary=True, width=110,
-                   command=self._copy_cite).pack(side="right", padx=(6, 0))
-        _ui_button(btns, "Export RTF…", width=120,
-                   command=self._export_rtf).pack(side="right")
+        ui_button(btns, "Copy + Cite", primary=True, width=110,
+                  command=self._copy_cite).pack(side="right", padx=(6, 0))
+        ui_button(btns, "Export RTF…", width=120,
+                  command=self._export_rtf).pack(side="right")
         # Status doubles as the provenance note until an action overwrites it
         self._status_var = tk.StringVar(value=self._doc.source_note)
-        _install_status_label(btns, self._status_var)
+        install_status_label(btns, self._status_var)
         for seq in ("<Control-plus>", "<Control-equal>", "<Control-KP_Add>"):
             win.bind(seq, lambda _e: self._zoom(+1))
         for seq in ("<Control-minus>", "<Control-KP_Subtract>"):
@@ -33890,7 +30086,7 @@ class _StatuteWindow:
         # the selection's subdivision (the plain default copy is
         # suppressed); the find bar's entry keeps native copy since this
         # is bound to the text widget only.
-        for seq in _accel_sequences("c"):
+        for seq in accel_sequences("c"):
             try:
                 txt.bind(seq, lambda _e: self._copy_cite() or "break")
             except tk.TclError:
@@ -34149,7 +30345,7 @@ class _StatuteWindow:
         else:
             bar.pack_forget()
             return
-        muted = "ModernMuted.TLabel" if _CTK_AVAILABLE else "TLabel"
+        muted = "ModernMuted.TLabel" if widgets.CTK_AVAILABLE else "TLabel"
         for granule, label in crumbs:
             link = ttk.Label(bar, text=us_code.crumb_label(label)
                              if self._doc.kind == "usc" else label,
@@ -34666,7 +30862,7 @@ def _start_gc_timer(root: tk.Misc,
         else:
             root.after(_GC_RECHECK_MS, tick)
             return
-        _flush_tk_image_graveyard()
+        flush_tk_image_graveyard()
         state["due"] = time.monotonic() + _GC_TICK_MS / 1000
         root.after(_GC_TICK_MS, tick)
 
@@ -34701,7 +30897,7 @@ def main() -> None:
     # finalizers (PhotoImage, Variable, Font, …) call into Tcl — which is only
     # safe on the main thread; a worker-thread collection can therefore
     # deadlock or abort the process (see the Tk-image lifecycle note above
-    # _PdfPane).  Reference counting still frees non-cyclic objects instantly;
+    # PdfPane).  Reference counting still frees non-cyclic objects instantly;
     # only cycle collection is deferred to the timer (_start_gc_timer).
     gc.disable()
 

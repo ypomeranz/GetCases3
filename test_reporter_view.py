@@ -15,17 +15,16 @@ headless run) and driven against stubs.
 """
 
 import ast
-import pathlib
 import re
 import sys
 import typing
 import unittest
 
+import app_source
 from cite_forms import bluebook_display_name
 
 
-SRC = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
-TREE = ast.parse(SRC)
+TREE = app_source.TREE
 
 
 class _Tk:
@@ -58,7 +57,7 @@ class _Threading:
 def _load(cls: str, names, extra=None) -> dict:
     body = next(n.body for n in TREE.body
                 if isinstance(n, ast.ClassDef) and n.name == cls)
-    found = {n.name: ast.get_source_segment(SRC, n) for n in body
+    found = {n.name: app_source.segment(n) for n in body
              if isinstance(n, ast.FunctionDef) and n.name in names}
     missing = [n for n in names if n not in found]
     if missing:
@@ -70,7 +69,7 @@ def _load(cls: str, names, extra=None) -> dict:
 
 
 def _load_functions(names, extra=None) -> dict:
-    found = {n.name: ast.get_source_segment(SRC, n) for n in TREE.body
+    found = {n.name: app_source.segment(n) for n in TREE.body
              if isinstance(n, ast.FunctionDef) and n.name in names}
     missing = [n for n in names if n not in found]
     if missing:
@@ -86,7 +85,7 @@ def _source_of(cls: str, name: str) -> str:
                 if isinstance(n, ast.ClassDef) and n.name == cls)
     for node in body:
         if isinstance(node, ast.FunctionDef) and node.name == name:
-            return ast.get_source_segment(SRC, node)
+            return app_source.segment(node)
     raise AssertionError(f"{cls} has no {name}")
 
 
@@ -110,7 +109,7 @@ def _module_value(name: str):
             else [node.target] if isinstance(node, ast.AnnAssign) else []
         )
         if any(isinstance(t, ast.Name) and t.id == name for t in targets):
-            return eval(ast.get_source_segment(SRC, node.value),  # noqa: S307
+            return eval(app_source.segment(node.value),  # noqa: S307
                         {"frozenset": frozenset})
     raise AssertionError(f"module-level constant not found: {name}")
 
@@ -282,7 +281,7 @@ class WhereItIsAskedTests(unittest.TestCase):
         self.assertIn("fallback=ordinary", src)
 
     def test_and_so_does_a_brief_s_citation(self):
-        src = next(ast.get_source_segment(SRC, n) for n in TREE.body
+        src = next(app_source.segment(n) for n in TREE.body
                    if isinstance(n, ast.FunctionDef)
                    and n.name == "_follow_brief_action")
         self.assertIn("open_cited_case_pdf", src)
@@ -311,7 +310,7 @@ HOST_NS = _load(
     "CourtListenerGUI", ["new_case_view_host", "_reporter_text_host",
                          "_take_text_watch"],
     {"_FloatingPdfWindow": lambda *a, **kw: _StubViewer(*a, **kw),
-     "_toplevel_path": _load_functions(["_toplevel_path"])["_toplevel_path"]},
+     "toplevel_path": _load_functions(["toplevel_path"])["toplevel_path"]},
 )
 
 
@@ -428,7 +427,7 @@ class _StubPane:
 
 
 VIEWER_NS = _load("_FloatingPdfWindow", VIEWER_NAMES,
-                  {"_PdfPane": _StubPane})
+                  {"PdfPane": _StubPane})
 
 
 class _Button:
@@ -782,7 +781,7 @@ def _pdfwin_ns(pages=(("some text",),)):
     return _load(
         "_PdfWindow", PDFWIN_NAMES,
         {"_FloatingPdfWindow": _HandoffViewer,
-         "_PdfPane": _raise,
+         "PdfPane": _raise,
          "extract_pdf_text_and_style": lambda data: (list(pages), []),
          "citation_links_from_visible_pdf_text":
              lambda data, pages, italics: ({1: ["link"]}, set()),
@@ -1003,7 +1002,7 @@ class _FakeWatch:
         self.done = True
 
 
-TOPLEVEL_PATH = _load_functions(["_toplevel_path"])["_toplevel_path"]
+TOPLEVEL_PATH = _load_functions(["toplevel_path"])["toplevel_path"]
 
 
 class SlowDocumentHandOffTests(unittest.TestCase):
@@ -1085,7 +1084,7 @@ class WindowIndependenceTests(unittest.TestCase):
     def setUp(self):
         self.ns = _load(
             "CourtListenerGUI", ["window_master", "new_secondary_view_host"],
-            {"_ui_toplevel": lambda master: ("window on", master)},
+            {"ui_toplevel": lambda master: ("window on", master)},
         )
 
     def _app(self):
@@ -1127,7 +1126,7 @@ class WindowIndependenceTests(unittest.TestCase):
 
     def test_the_hidden_courier_is_owned_by_the_app_too(self):
         src = _source_of("_PdfWindow", "__init__")
-        self.assertIn('_ui_toplevel(getattr(app, "root", parent))', src)
+        self.assertIn('ui_toplevel(getattr(app, "root", parent))', src)
 
 
 class _StripMenu:
@@ -1181,7 +1180,7 @@ class _BookmarkApp:
 STRIP_NAMES = ["_sync_bar_menu", "_add_bar_menu_bookmark", "_bookmark_owner",
                "showing_text", "has_text_side", "details_showing",
                "_details_label"]
-STRIP_NS = _load("_FloatingPdfWindow", STRIP_NAMES, {"_ACCEL": "Ctrl"})
+STRIP_NS = _load("_FloatingPdfWindow", STRIP_NAMES, {"ACCEL": "Ctrl"})
 
 
 class _StripViewer:
@@ -1557,7 +1556,7 @@ def _module_regex(name: str):
     for node in TREE.body:
         if isinstance(node, ast.Assign) and any(
                 isinstance(t, ast.Name) and t.id == name for t in node.targets):
-            return eval(ast.get_source_segment(SRC, node.value),  # noqa: S307
+            return eval(app_source.segment(node.value),  # noqa: S307
                         {"re": re})
     raise AssertionError(f"module-level pattern not found: {name}")
 
@@ -1569,15 +1568,15 @@ DETAILS_NS = _load(
     "_FloatingPdfWindow", DETAILS_NAMES,
     {"tk": type("tk", (), {"TclError": Exception, "Frame": _Frame}),
      "ttk": type("ttk", (), {"Frame": _Frame}),
-     "_ui_toplevel": _no_window_of_its_own,
-     "_UI": {"border": "#e2e4e9"},
-     "_bind_recursive": lambda widget, seq, fn: widget.bindings.__setitem__(
+     "ui_toplevel": _no_window_of_its_own,
+     "UI": {"border": "#e2e4e9"},
+     "bind_recursive": lambda widget, seq, fn: widget.bindings.__setitem__(
          seq, fn),
-     "_work_area": lambda _w: DETAILS_WORK_AREA,
-     "_window_zoomed": _load_functions(["_window_zoomed"])["_window_zoomed"],
-     "_WM_GEOMETRY_RE": _module_regex("_WM_GEOMETRY_RE"),
-     "_widget_accepts_typing": _load_functions(
-         ["_widget_accepts_typing"])["_widget_accepts_typing"],
+     "work_area": lambda _w: DETAILS_WORK_AREA,
+     "window_zoomed": _load_functions(["window_zoomed"])["window_zoomed"],
+     "WM_GEOMETRY_RE": _module_regex("WM_GEOMETRY_RE"),
+     "widget_accepts_typing": _load_functions(
+         ["widget_accepts_typing"])["widget_accepts_typing"],
      "_EmbeddedCaseHost": lambda body, window: _Packable(body),
      "_ScholarTextWindow": type(
          "_ScholarTextWindow", (),
@@ -1654,7 +1653,7 @@ class DetailsPanelTests(unittest.TestCase):
         self.assertEqual(len(viewer.columns()), 1)
 
     def test_in_this_window_not_in_one_of_its_own(self):
-        # _ui_toplevel would fail the test: the column's master is the window.
+        # ui_toplevel would fail the test: the column's master is the window.
         viewer = _DetailsViewer()
         viewer.press_s()
         (column,) = viewer.columns()
@@ -1768,7 +1767,7 @@ class DetailsPanelTests(unittest.TestCase):
         self.assertTrue(viewer.columns()[0].packed)
 
     def test_a_window_on_a_screen_the_desktop_does_not_cover_just_grows(self):
-        # A second monitor _work_area cannot see: no room to measure, so no
+        # A second monitor work_area cannot see: no room to measure, so no
         # step left that would throw the window back onto the first.
         viewer = _DetailsViewer(x=1700, w=720)
         viewer.press_s()

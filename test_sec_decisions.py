@@ -16,6 +16,7 @@ from unittest.mock import Mock, patch
 import brief_compiler
 import citations
 import courtlistener_gui
+import pdf_pane
 import sec_decisions as sec
 
 CHENERY = (
@@ -230,7 +231,7 @@ class GuiTests(unittest.TestCase):
             self.app, None, ("sec", sec.make_spec(10, 200)), Mock())
         self.assertEqual(self.opened,
                          ["https://babel.hathitrust.org/cgi/pt?id=osu.32435056042609&seq=218"])
-        self.assertEqual(courtlistener_gui._brief_action_category("sec"), "case")
+        self.assertEqual(pdf_pane.brief_action_category("sec"), "case")
         self.assertIn("sec", courtlistener_gui._SPOTLIGHT_CASE_ACTIONS)
 
     def test_right_click_opens_the_page_in_the_browser(self):

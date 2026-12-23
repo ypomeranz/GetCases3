@@ -7,7 +7,7 @@ page under a thin strip of zoom controls — and leaves the reader on the text.
 
 Because that window has no parts panel, an opinion carrying separate writings
 gets them mapped onto a slim rail beside the scrollbar instead
-(``_PdfPane.set_section_marks``), so a reader dragging the thumb can see how
+(``PdfPane.set_section_marks``), so a reader dragging the thumb can see how
 far down a concurrence or dissent begins.
 
 The methods are lifted out of ``courtlistener_gui`` with ``ast`` (importing it
@@ -15,16 +15,14 @@ needs tkinter, absent on a headless run) and driven against stubs.
 """
 
 import ast
-import pathlib
 import re
 import sys
 import typing
 import unittest
 from unittest import mock
 
-
-SRC = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
-TREE = ast.parse(SRC)
+import app_source
+TREE = app_source.TREE
 
 
 class _Tk:
@@ -47,7 +45,7 @@ class _Tk:
 
 def _base_ns(extra=None) -> dict:
     ns = {"tk": _Tk, "sys": sys, "re": re, "Optional": typing.Optional,
-          "_ACCEL": "Ctrl"}
+          "ACCEL": "Ctrl"}
     ns.update(extra or {})
     return ns
 
@@ -56,7 +54,7 @@ def _load(cls: str, names, extra=None) -> dict:
     """Exec the named methods of *cls* into a namespace built from stubs."""
     body = next(n.body for n in TREE.body
                 if isinstance(n, ast.ClassDef) and n.name == cls)
-    found = {n.name: ast.get_source_segment(SRC, n) for n in body
+    found = {n.name: app_source.segment(n) for n in body
              if isinstance(n, ast.FunctionDef) and n.name in names}
     missing = [n for n in names if n not in found]
     if missing:
@@ -78,7 +76,7 @@ def _class_attr(cls: str, name: str):
         if isinstance(node, ast.Assign) and any(
             isinstance(t, ast.Name) and t.id == name for t in node.targets
         ):
-            return eval(ast.get_source_segment(SRC, node.value),  # noqa: S307
+            return eval(app_source.segment(node.value),  # noqa: S307
                         {"frozenset": frozenset})
     raise AssertionError(f"{cls} has no {name}")
 
@@ -91,7 +89,7 @@ def _module_value(name: str):
             else [node.target] if isinstance(node, ast.AnnAssign) else []
         )
         if any(isinstance(t, ast.Name) and t.id == name for t in targets):
-            return eval(ast.get_source_segment(SRC, node.value),  # noqa: S307
+            return eval(app_source.segment(node.value),  # noqa: S307
                         {"frozenset": frozenset})
     raise AssertionError(f"module-level constant not found: {name}")
 
@@ -101,13 +99,13 @@ def _source_of(cls: str, name: str) -> str:
                 if isinstance(n, ast.ClassDef) and n.name == cls)
     for node in body:
         if isinstance(node, ast.FunctionDef) and node.name == name:
-            return ast.get_source_segment(SRC, node)
+            return app_source.segment(node)
     raise AssertionError(f"{cls} has no {name}")
 
 
 def _load_functions(names, extra=None) -> dict:
     """Exec the named module-level functions into a stub namespace."""
-    found = {n.name: ast.get_source_segment(SRC, n) for n in TREE.body
+    found = {n.name: app_source.segment(n) for n in TREE.body
              if isinstance(n, ast.FunctionDef) and n.name in names}
     missing = [n for n in names if n not in found]
     if missing:
@@ -161,7 +159,7 @@ class _FakeMenu:
 
 
 class _FakePane:
-    """The bits of _PdfPane the floating viewer calls."""
+    """The bits of PdfPane the floating viewer calls."""
 
     _MARGIN = 18
 
@@ -250,7 +248,7 @@ class _FakeFloatingWindow:
 WINDOW_NAMES = ["populate_window_menu", "register_document_window",
                 "_open_windows", "_current_window", "bring_window_forward"]
 APP_NS = _load("CourtListenerGUI", WINDOW_NAMES, _load_functions(
-    ["_window_is_open", "_window_menu_label"]))
+    ["window_is_open", "window_menu_label"]))
 
 
 class _Window:
@@ -406,12 +404,12 @@ class WindowSwitchTests(unittest.TestCase):
         self.assertIn(self.case, self.app._document_windows)
 
     def test_a_long_title_is_cut_to_a_menu_s_width(self):
-        label = APP_NS["_window_menu_label"](_Window("x" * 90))
+        label = APP_NS["window_menu_label"](_Window("x" * 90))
         self.assertEqual(len(label), 70)
         self.assertTrue(label.endswith("…"))
 
     def test_an_untitled_window_still_has_a_name(self):
-        self.assertEqual(APP_NS["_window_menu_label"](_Window("")),
+        self.assertEqual(APP_NS["window_menu_label"](_Window("")),
                          "Untitled Window")
 
     def test_the_search_window_hidden_comes_back_through_its_own_door(self):
@@ -424,27 +422,27 @@ class DocumentWindowRegistrationTests(unittest.TestCase):
     """Which windows are listed: those documents open in."""
 
     def test_every_window_with_a_window_menu_is_listed(self):
-        for helper in ("_install_history_menubar", "_install_window_menubar"):
-            body = next(ast.get_source_segment(SRC, n) for n in TREE.body
+        for helper in ("install_history_menubar", "install_window_menubar"):
+            body = next(app_source.segment(n) for n in TREE.body
                         if isinstance(n, ast.FunctionDef) and n.name == helper)
-            self.assertIn("_list_in_window_menu(app, win)", body)
+            self.assertIn("list_in_window_menu(app, win)", body)
 
     def test_the_floating_viewer_lists_itself(self):
-        self.assertIn("_list_in_window_menu(app, self._win)",
+        self.assertIn("list_in_window_menu(app, self._win)",
                       _source_of("_FloatingPdfWindow", "__init__"))
 
     def test_the_details_panel_beside_it_is_not_a_window_of_its_own(self):
         # A column inside the viewer, not a window to be listed or placed.
         column = _source_of("_FloatingPdfWindow", "_details_column")
-        self.assertNotIn("_list_in_window_menu", column)
-        self.assertNotIn("_ui_toplevel", column)
+        self.assertNotIn("list_in_window_menu", column)
+        self.assertNotIn("ui_toplevel", column)
         self.assertIn("ttk.Frame(self._win)", column)
 
     def test_the_search_window_carries_the_window_menu_too(self):
         body = _source_of("CourtListenerGUI", "_build_ui")
-        self.assertIn("_add_window_cascade(menubar, self, self.root)", body)
-        self.assertLess(body.index("_add_bookmarks_cascade(menubar"),
-                        body.index("_add_window_cascade(menubar"))
+        self.assertIn("add_window_cascade(menubar, self, self.root)", body)
+        self.assertLess(body.index("add_bookmarks_cascade(menubar"),
+                        body.index("add_window_cascade(menubar"))
 
 
 # ---------------------------------------------------------------------------
@@ -471,7 +469,7 @@ READER_NAMES = [
 
 READER_NS = _load(
     "_ScholarTextWindow", READER_NAMES,
-    {"_PdfPane": _FakePane,
+    {"PdfPane": _FakePane,
      "_FloatingPdfWindow": _FakeFloatingWindow,
      "_ScholarTextWindow": _FakeEmbeddedReader,
      "_EmbeddedCaseHost": type("_EmbeddedCaseHost", (), {}),
@@ -837,7 +835,7 @@ class WindowTitleTests(unittest.TestCase):
 
     def test_the_strip_no_longer_repeats_the_case_name(self):
         body = next(
-            ast.get_source_segment(SRC, node)
+            app_source.segment(node)
             for cls in TREE.body
             if isinstance(cls, ast.ClassDef) and cls.name == "_FloatingPdfWindow"
             for node in cls.body
@@ -954,7 +952,7 @@ class StripIconTests(unittest.TestCase):
 
     def setUp(self):
         body = next(
-            ast.get_source_segment(SRC, node)
+            app_source.segment(node)
             for cls in TREE.body
             if isinstance(cls, ast.ClassDef) and cls.name == "_FloatingPdfWindow"
             for node in cls.body
@@ -963,8 +961,8 @@ class StripIconTests(unittest.TestCase):
         self.body = body
 
     def test_the_strip_carries_a_save_and_a_print_button(self):
-        self.assertIn('_ui_mini_button(bar, "", self._save', self.body)
-        self.assertIn('_ui_mini_button(bar, "", self._print', self.body)
+        self.assertIn('ui_mini_button(bar, "", self._save', self.body)
+        self.assertIn('ui_mini_button(bar, "", self._print', self.body)
 
     def test_they_are_icons_not_words(self):
         self.assertIn('image=self._strip_icons["save"]', self.body)
@@ -979,11 +977,11 @@ class StripIconTests(unittest.TestCase):
     def test_the_artwork_is_held_so_tk_does_not_drop_it(self):
         # An image nothing refers to is garbage collected and the button goes
         # blank.
-        self.assertIn("self._strip_icons = _pdf_strip_icons(bar)", self.body)
+        self.assertIn("self._strip_icons = pdf_strip_icons(bar)", self.body)
 
     def test_an_icon_alone_says_what_it_does_on_hover(self):
-        self.assertIn("_HoverTip(save_btn", self.body)
-        self.assertIn("_HoverTip(print_btn", self.body)
+        self.assertIn("HoverTip(save_btn", self.body)
+        self.assertIn("HoverTip(print_btn", self.body)
 
     def test_save_and_print_stay_on_the_context_menu_too(self):
         # Where the accelerators are written down.
@@ -1004,22 +1002,22 @@ class StripIconTests(unittest.TestCase):
         button = _source_of("_FloatingPdfWindow", "_strip_menu_button")
         self.assertIn('btn.pack(side="right"', button)
         self.assertIn("image=self._strip_icons[icon]", button)
-        self.assertIn("_HoverTip(btn, lambda: tip", button)
+        self.assertIn("HoverTip(btn, lambda: tip", button)
 
     def test_the_menu_icons_get_their_room_before_the_left_hand_controls(self):
         # Packed ahead of everything on the left, so a window too narrow for
         # the whole strip squeezes the scale readout rather than an icon.
         self.assertLess(self.body.index('bar, "history"'),
-                        self.body.index('_ui_mini_button(bar, "", self._save'))
+                        self.body.index('ui_mini_button(bar, "", self._save'))
 
     def test_the_side_panel_switch_is_an_icon_too(self):
         # The "s" key's switch, as a click.
-        self.assertIn('self._details_btn = _ui_mini_button(\n'
+        self.assertIn('self._details_btn = ui_mini_button(\n'
                       '            bar, "", self.toggle_details', self.body)
         self.assertIn('image=self._strip_icons["panel"]', self.body)
-        # Its tip names the key as a hotkey (see _hotkey_tip).
-        self.assertIn("_HoverTip(self._details_btn,\n"
-                      "                  lambda: _hotkey_tip("
+        # Its tip names the key as a hotkey (see hotkey_tip).
+        self.assertIn("HoverTip(self._details_btn,\n"
+                      "                 lambda: hotkey_tip("
                       "self._details_label())", self.body)
 
     def test_at_the_very_end_of_the_strip_where_the_panel_opens(self):
@@ -1050,9 +1048,9 @@ class StripIconTests(unittest.TestCase):
             _class_attr("_FloatingPdfWindow", "_MIN_W"), 440)
 
     def test_the_artwork_draws_the_strip_s_icons(self):
-        art = next(ast.get_source_segment(SRC, n) for n in TREE.body
+        art = next(app_source.segment(n) for n in TREE.body
                    if isinstance(n, ast.FunctionDef)
-                   and n.name == "_pdf_strip_icons")
+                   and n.name == "pdf_strip_icons")
         self.assertIn('"bookmarks": finish(ribbon)', art)
         self.assertIn('"windows": finish(windows)', art)
         self.assertIn('"history": finish(clock)', art)
@@ -1230,8 +1228,8 @@ class SectionRailGateTests(unittest.TestCase):
 # The rail itself, on the pane
 # ---------------------------------------------------------------------------
 
-WASH_NS = _load_functions(["_wash_hex"])
-RAIL_BANDS = _load_functions(["_rail_bands"])["_rail_bands"]
+WASH_NS = _load_functions(["wash_hex"])
+RAIL_BANDS = _load_functions(["rail_bands"])["rail_bands"]
 
 _PART_COLORS = {
     "syllabus": "#555555", "majority": "#1a3e72", "concurrence": "#1a7a3c",
@@ -1357,7 +1355,7 @@ class _FakeScrollbar:
 
 
 class _FakeFlash:
-    """The names flashed beside the scrollbar (_PartNameFlash), as far as the
+    """The names flashed beside the scrollbar (PartNameFlash), as far as the
     pane is concerned: something to hand the rail to, and to take down with
     it.  Its own behaviour is covered in test_part_name_flash.py."""
 
@@ -1376,16 +1374,16 @@ _Tk.Canvas = _FakeCanvas   # the rail builds its own canvas
 
 
 PANE_NS = _load(
-    "_PdfPane",
+    "PdfPane",
     ["set_section_marks", "has_section_marks", "_section_doc_y",
      "_draw_section_rail", "_section_at_rail_y",
      "_on_rail_click", "fit_to_view", "_refit_by", "_update_scrollregion",
      "_show_hsb", "_x_overflow", "_x_center", "_center_x_at", "_hwheel",
      "_shift_wheel", "_wheel", "_scroll_x_into_view", "_notify_zoom",
      "zoom_percent"],
-    {"_PDF_PART_COLORS": _PART_COLORS,
-     "_wash_hex": WASH_NS["_wash_hex"],
-     "_rail_bands": RAIL_BANDS},
+    {"PDF_PART_COLORS": _PART_COLORS,
+     "wash_hex": WASH_NS["wash_hex"],
+     "rail_bands": RAIL_BANDS},
 )
 
 
@@ -1396,7 +1394,7 @@ class _Pane:
     _PAD = 12
     _RAIL_W = 13
     _RAIL_TICK_H = 3
-    _RAIL_MIN_BAND_H = _class_attr("_PdfPane", "_RAIL_MIN_BAND_H")
+    _RAIL_MIN_BAND_H = _class_attr("PdfPane", "_RAIL_MIN_BAND_H")
     _RAIL_BG = "#f0f1f3"
     _RAIL_EDGE = "#cdd0d5"
     _RAIL_BAND_WASH = 0.80
@@ -1651,9 +1649,9 @@ class RailNavigationTests(unittest.TestCase):
 
     def test_the_rail_carries_no_hover_tip(self):
         # It named one band at a time.  Pointing at the rail — or at the
-        # scrollbar — now names every writing at once (_PartNameFlash), so a
+        # scrollbar — now names every writing at once (PartNameFlash), so a
         # popup over the pages would only be in the way.
-        self.assertNotIn("_HoverTip", _source_of("_PdfPane",
+        self.assertNotIn("HoverTip", _source_of("PdfPane",
                                                  "set_section_marks"))
         self.assertFalse(hasattr(self.pane, "_rail_tip_text"))
 
@@ -1662,7 +1660,7 @@ MIN_BAND_H = _Pane._RAIL_MIN_BAND_H
 
 
 class RailBandLayoutTests(unittest.TestCase):
-    """_rail_bands: where each part's band runs, given where it begins."""
+    """rail_bands: where each part's band runs, given where it begins."""
 
     def _heights(self, bands):
         return [round(bottom - top, 6) for top, bottom in bands]
@@ -1950,24 +1948,24 @@ class ScrollIntoViewTests(unittest.TestCase):
 
 class WashTests(unittest.TestCase):
     def test_a_color_washes_toward_white(self):
-        wash = WASH_NS["_wash_hex"]
+        wash = WASH_NS["wash_hex"]
         self.assertEqual(wash("#000000", 0.0), "#000000")
         self.assertEqual(wash("#000000", 1.0), "#ffffff")
         self.assertEqual(wash("#a31515", 0.80), "#edd0d0")
 
     def test_a_wash_is_lighter_than_what_it_came_from(self):
-        wash = WASH_NS["_wash_hex"]
+        wash = WASH_NS["wash_hex"]
         for color in ("#1a3e72", "#1a7a3c", "#a31515", "#59636f"):
             washed = wash(color, 0.80)
             self.assertGreater(int(washed[1:3], 16), int(color[1:3], 16))
 
     def test_an_unreadable_color_falls_back_to_grey(self):
-        wash = WASH_NS["_wash_hex"]
+        wash = WASH_NS["wash_hex"]
         self.assertEqual(wash("", 0.8), "#eeeeee")
         self.assertEqual(wash("transparent", 0.8), "#eeeeee")
 
     def test_the_wash_is_clamped(self):
-        wash = WASH_NS["_wash_hex"]
+        wash = WASH_NS["wash_hex"]
         self.assertEqual(wash("#808080", -5), "#808080")
         self.assertEqual(wash("#808080", 9), "#ffffff")
 

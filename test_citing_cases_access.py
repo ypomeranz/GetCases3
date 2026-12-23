@@ -5,17 +5,15 @@ opened a separate "Citing: …" window of its own."""
 import ast
 import re
 import unittest
-from pathlib import Path
 
-SRC = Path(__file__).with_name("courtlistener_gui.py").read_text(
-    encoding="utf-8")
-TREE = ast.parse(SRC)
+import app_source
+TREE = app_source.TREE
 
 
 def _class_source(name: str) -> str:
     node = next(n for n in TREE.body
                 if isinstance(n, ast.ClassDef) and n.name == name)
-    return ast.get_source_segment(SRC, node)
+    return app_source.segment(node)
 
 
 class MainWindowTests(unittest.TestCase):

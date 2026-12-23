@@ -21,6 +21,7 @@ try:
     import tkinter as tk
 
     import courtlistener_gui as gui
+    import text_find
     import latex_output
     import rtf_output
     import reading_cache
@@ -111,7 +112,7 @@ class ExportAndFindTests(unittest.TestCase):
             found = []
             n = tk.IntVar()
             idx = "1.0"
-            pattern = gui._find_pattern("u.s.c. § 1983 (a)")
+            pattern = text_find.find_pattern("u.s.c. § 1983 (a)")
             while True:
                 idx = txt.search(pattern, idx, stopindex="end", nocase=True,
                                  count=n, regexp=True)
@@ -204,7 +205,7 @@ class MacReaderTextTests(unittest.TestCase):
         txt = self.text()
         txt.insert("1.0", self.BOUND)
         n = tk.IntVar()
-        idx = txt.search(gui._find_pattern("§ 1983"), "1.0", stopindex="end",
+        idx = txt.search(text_find.find_pattern("§ 1983"), "1.0", stopindex="end",
                          regexp=True, count=n)
         self.assertEqual(txt.get(idx, f"{idx}+{n.get()}c"), "§" + NBSP + "1983")
 

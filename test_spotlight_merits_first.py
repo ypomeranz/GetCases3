@@ -20,6 +20,7 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
+import app_source
 from case_search import cl_name_search
 from court_hints import SCOTUS_COURT_ID
 from search_ranking import (
@@ -544,9 +545,7 @@ class SavedNamesTests(unittest.TestCase):
 # The dropdown: Supreme Court rows from other sources wait for Scholar
 # ---------------------------------------------------------------------------
 
-SRC = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text(
-    encoding="utf-8")
-TREE = ast.parse(SRC)
+TREE = app_source.TREE
 
 
 def _dropdown():
@@ -559,7 +558,7 @@ def _dropdown():
 def _nested(name):
     for node in ast.walk(_dropdown()):
         if isinstance(node, ast.FunctionDef) and node.name == name:
-            return ast.get_source_segment(SRC, node)
+            return app_source.segment(node)
     raise AssertionError(f"_show_spotlight_dropdown has no {name}")
 
 
@@ -620,7 +619,7 @@ class HoldWiringTests(unittest.TestCase):
     """Read off the dropdown's source, where the closures are wired."""
 
     def setUp(self):
-        self.src = ast.get_source_segment(SRC, _dropdown())
+        self.src = app_source.segment(_dropdown())
 
     def test_scholar_releases_them_however_its_search_ends(self):
         search = _nested("scholar_search")

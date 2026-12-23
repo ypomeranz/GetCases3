@@ -19,9 +19,8 @@ import ast
 import pathlib
 import unittest
 
-
-SRC = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
-TREE = ast.parse(SRC)
+import app_source
+TREE = app_source.TREE
 
 
 def _method_source(cls: str, name: str) -> str:
@@ -29,7 +28,7 @@ def _method_source(cls: str, name: str) -> str:
                 if isinstance(n, ast.ClassDef) and n.name == cls)
     for node in body:
         if isinstance(node, ast.FunctionDef) and node.name == name:
-            return ast.get_source_segment(SRC, node)
+            return app_source.segment(node)
     raise AssertionError(f"{cls} has no {name}")
 
 
@@ -38,11 +37,11 @@ def _bound_sequences(src: str) -> set:
 
     Covers the three shapes the module uses: a literal passed straight to
     ``bind``, a literal in a tuple looped over, and the keys handed to
-    ``_accel_sequences`` — which is where the Ctrl/Cmd pair now comes from, and
+    ``accel_sequences`` — which is where the Ctrl/Cmd pair now comes from, and
     which yields Control alone on every platform but macOS.
     """
     found = set()
-    tree = ast.parse(ast.unparse(ast.parse(src)))
+    tree = ast.parse(ast.unparse(app_source.TREE))
 
     def binds_inside(node) -> bool:
         return any(
@@ -69,14 +68,14 @@ def _bound_sequences(src: str) -> set:
             found.add(node.args[0].value)
         if not isinstance(node, ast.For) or not binds_inside(node):
             continue
-        # for seq in ("<KeyPress-s>", "<Escape>") [+ _accel_sequences("w")]:
+        # for seq in ("<KeyPress-s>", "<Escape>") [+ accel_sequences("w")]:
         for part in (
             node.iter.left, node.iter.right,
         ) if isinstance(node.iter, ast.BinOp) else (node.iter,):
             found.update(literals(part))
             if (isinstance(part, ast.Call)
                     and isinstance(part.func, ast.Name)
-                    and part.func.id == "_accel_sequences"):
+                    and part.func.id == "accel_sequences"):
                 found.update(
                     f"<Control-{a.value}>" for a in part.args
                     if isinstance(a, ast.Constant)
@@ -134,12 +133,12 @@ class SaveKeyTests(unittest.TestCase):
         # One owner per key: the viewer's own save already comes back here.
         src = _method_source("_ScholarTextWindow", "_build_ui")
         guarded = src[src.index("if not self._chromeless:"):]
-        self.assertIn('_accel_sequences("s")', guarded)
+        self.assertIn('accel_sequences("s")', guarded)
 
     def test_the_export_menu_names_the_key(self):
         src = _method_source("_ScholarTextWindow", "_post_export_menu")
         self.assertIn("Rich Text (.rtf)", src)
-        self.assertIn("{_ACCEL}+S", src)
+        self.assertIn("{ACCEL}+S", src)
 
     def test_a_standalone_scan_saves_the_pdf(self):
         src = _method_source("_PdfWindow", "__init__")
@@ -160,8 +159,8 @@ class MacAcceleratorTests(unittest.TestCase):
     @staticmethod
     def _accel(platform: str):
         ns = {"sys": type("sys", (), {"platform": platform})}
-        exec(_function_source("_accel_sequences"), ns)
-        return ns["_accel_sequences"]
+        exec(_function_source("accel_sequences"), ns)
+        return ns["accel_sequences"]
 
     def test_a_mac_gets_both_modifiers(self):
         self.assertEqual(self._accel("darwin")("s"),
@@ -188,7 +187,7 @@ class MacAcceleratorTests(unittest.TestCase):
         safe = []
         for node in ast.walk(TREE):
             if (isinstance(node, ast.FunctionDef)
-                    and node.name == "_accel_sequences"):
+                    and node.name == "accel_sequences"):
                 safe.append((node.lineno, node.end_lineno))
             if isinstance(node, ast.If) and _is_darwin_test(node.test):
                 for stmt in node.body:
@@ -208,7 +207,7 @@ class MacAcceleratorTests(unittest.TestCase):
 def _function_source(name: str) -> str:
     for node in TREE.body:
         if isinstance(node, ast.FunctionDef) and node.name == name:
-            return ast.get_source_segment(SRC, node)
+            return app_source.segment(node)
     raise AssertionError(f"no module-level {name}")
 
 
@@ -241,12 +240,12 @@ class SidePanelKeyTests(unittest.TestCase):
                           ("_PdfWindow", "__init__")):
             src = _method_source(cls, name)
             self.assertNotIn("<Command-s>", src, f"{cls}.{name}")
-            self.assertIn("_accel_sequences(\"s\")", src, f"{cls}.{name}")
+            self.assertIn("accel_sequences(\"s\")", src, f"{cls}.{name}")
 
     def test_the_key_yields_to_a_field_being_typed_in(self):
         for cls, name in (("_FloatingPdfWindow", "_details_shortcut"),
                           ("_ScholarTextWindow", "_toggle_details_shortcut")):
-            self.assertIn("_widget_accepts_typing", _method_source(cls, name))
+            self.assertIn("widget_accepts_typing", _method_source(cls, name))
 
     def test_the_panel_opens_on_the_case_s_details(self):
         # _details_mode reads the selector; "case" is the Oyez/CourtListener

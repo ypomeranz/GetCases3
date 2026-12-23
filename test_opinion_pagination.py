@@ -13,7 +13,6 @@ and exercised against fakes, as in ``test_opinion_location_gui``.
 
 import ast
 import json
-import pathlib
 import re
 import tempfile
 import textwrap
@@ -23,22 +22,20 @@ import typing
 import unittest
 from pathlib import Path
 
+import app_source
 import citations
 import opinion_location
 from opinion_db import OpinionDB, extract_record
 
 
 def _load_methods(class_name, names, **extra):
-    source = pathlib.Path(__file__).with_name(
-        "courtlistener_gui.py"
-    ).read_text(encoding="utf-8")
-    tree = ast.parse(source)
+    tree = app_source.TREE
     cls = next(
         node for node in tree.body
         if isinstance(node, ast.ClassDef) and node.name == class_name
     )
     found = {
-        node.name: ast.get_source_segment(source, node)
+        node.name: app_source.segment(node)
         for node in cls.body
         if isinstance(node, ast.FunctionDef) and node.name in names
     }

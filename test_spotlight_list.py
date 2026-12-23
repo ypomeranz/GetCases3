@@ -10,16 +10,14 @@ popup is fitted to its rows by arithmetic rather than a layout pass per row.
 """
 
 import ast
-import pathlib
 import tkinter as tk
 import unittest
 
-import courtlistener_gui as gui
+import app_source
+import widgets
 from courtlistener_gui import _SpotlightList
 
-SRC = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text(
-    encoding="utf-8")
-TREE = ast.parse(SRC)
+TREE = app_source.TREE
 
 
 def _method(name):
@@ -32,7 +30,7 @@ def _method(name):
 def _nested(outer, name):
     for node in ast.walk(_method(outer)):
         if isinstance(node, ast.FunctionDef) and node.name == name:
-            return ast.get_source_segment(SRC, node)
+            return app_source.segment(node)
     raise AssertionError(f"{outer} has no {name}")
 
 
@@ -42,25 +40,25 @@ class _ListTest:
     modern = False
 
     def setUp(self):
-        if self.modern and not gui._CTK_AVAILABLE:
+        if self.modern and not widgets.CTK_AVAILABLE:
             self.skipTest("customtkinter is not installed")
         try:
             self.root = tk.Tk()
         except tk.TclError:
             self.skipTest("no display")
         self.root.withdraw()
-        self._ctk = gui._CTK_AVAILABLE
-        gui._CTK_AVAILABLE = self.modern
+        self._ctk = widgets.CTK_AVAILABLE
+        widgets.CTK_AVAILABLE = self.modern
         self.spot = _SpotlightList(self.root, width=596)
         self.spot.canvas.pack()
 
     def tearDown(self):
-        gui._CTK_AVAILABLE = self._ctk
+        widgets.CTK_AVAILABLE = self._ctk
         self.root.destroy()
 
     def add(self, name="Smith v. Jones", detail="1 U.S. 1  ·  Scholar",
             snippet="The question presented"):
-        return self.spot.add("SCOTUS", gui._UI["badge"], name, detail,
+        return self.spot.add("SCOTUS", widgets.UI["badge"], name, detail,
                              snippet=snippet, year="1990")
 
     def test_a_row_is_a_few_canvas_items_not_widgets(self):
@@ -115,7 +113,7 @@ class _ListTest:
 
     def test_a_badge_is_filled_in_later(self):
         r = self.add()
-        self.spot.update(r, court="9th Cir.", color=gui._UI["badge_alt"])
+        self.spot.update(r, court="9th Cir.", color=widgets.UI["badge_alt"])
         self.assertEqual(
             self.spot.canvas.itemcget(r["spot"]["items"]["court"], "text"),
             "9th Cir.")
@@ -137,9 +135,9 @@ class PlainListTests(_ListTest, unittest.TestCase):
 
 class DropdownTests(unittest.TestCase):
     def test_rows_go_on_the_list(self):
-        src = ast.get_source_segment(SRC, _method("_show_spotlight_dropdown"))
+        src = app_source.segment(_method("_show_spotlight_dropdown"))
         self.assertIn("spot.add(", src)
-        self.assertNotIn("_bind_recursive", src)
+        self.assertNotIn("bind_recursive", src)
 
     def test_a_row_streaming_in_costs_no_layout_pass(self):
         self.assertNotIn("update_idletasks",

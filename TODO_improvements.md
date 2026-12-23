@@ -43,10 +43,11 @@ Supreme Court cases saved in `data/opinions.jsonl` that it lists singly:
 - A keystroke takes 16 ms in the median and under 40 ms nine times in ten.
   Drawing the rows is a small part of it, so they are not reused.
 
-## Stage 3: break up `courtlistener_gui.py` (begun: 48,200 lines, now 34,800)
+## Stage 3: break up `courtlistener_gui.py` (begun: 48,200 lines, now 31,000)
 
-27 of the 115 test files read this file's source, so each move changes tests
-as well. Move code without changing it, one commit each, in this order:
+About 30 of the 115 test files read this file's source, so each move changes
+tests as well: they read it through `app_source.py`, whose list of files a new
+window module must be added to. Move code without changing it, one commit each, in this order:
 
 1. what uses no window. Done: `pdf_pages.py` and `pdf_text.py` (a PDF's pages
    and text layer), `app_settings.py` (the config file), `reading_cache.py`
@@ -72,8 +73,13 @@ as well. Move code without changing it, one commit each, in this order:
    `pdf_printing.py` (writing the file and sending it to a printer; the Print
    dialog stays with the windows). What is left, about 700 lines, is small
    helpers that go with the windows below;
-2. the PDF panes and windows (`_PdfPane`, `_FloatingPdfWindow`, `_PdfWindow`),
-   first the shared buttons, labels and frames they are built from (`_ui_…`);
+2. the PDF panes and windows. Done: `widgets.py` (the shared buttons, labels,
+   frames and windows), `window_menus.py`, `strip_icons.py`, `reader_keys.py`
+   (scrolling, paging and find keys), `text_find.py`, `page_images.py` (page
+   pictures, freed on the main thread only), `part_rail.py` (the strip of an
+   opinion's parts) and `pdf_pane.py` (the pages themselves). Next: the windows
+   around the pages — `_FloatingPdfWindow`, `_PdfWindow`, `_PrintDialog`,
+   `_LoadWatch` and `_EmbeddedCaseHost`;
 3. Spotlight, splitting the 1,255-line `_show_spotlight_dropdown` into the
    searches, the ordering of results, and the display;
 4. the reader, `_ScholarTextWindow` (11,000 lines), by feature: side panel,
@@ -99,6 +105,8 @@ What the first moves taught:
 - A script that opens the app's windows without `main()` must do as it does
   (`gc.disable()`, `_start_gc_timer(root)`), or a worker thread collecting a
   Tk font while it holds the PDFium lock now and then hangs the window.
+- A script that hides CustomTkinter to see the plain look must set
+  `GETCASES_SKIP_DEPENDENCY_PROMPT=1`, or the app asks to install it.
 - Compare the old and new code on real data: every saved opinion's citation,
   and one scan's links and saved PDF.
 

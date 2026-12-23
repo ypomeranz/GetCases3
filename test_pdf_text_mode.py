@@ -18,18 +18,17 @@ absent on a headless run) and driven against stubs.
 """
 
 import ast
-import pathlib
 import re
 import sys
 import typing
 import unittest
 from unittest import mock
 
+import app_source
 import bylines
 
 
-SRC = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
-TREE = ast.parse(SRC)
+TREE = app_source.TREE
 
 
 class _Tk:
@@ -42,7 +41,7 @@ class _Tk:
 
 def _base_ns(extra=None) -> dict:
     ns = {"tk": _Tk, "sys": sys, "re": re, "Optional": typing.Optional,
-          "_ACCEL": "Ctrl"}
+          "ACCEL": "Ctrl"}
     ns.update(extra or {})
     return ns
 
@@ -50,7 +49,7 @@ def _base_ns(extra=None) -> dict:
 def _load(cls: str, names, extra=None) -> dict:
     body = next(n.body for n in TREE.body
                 if isinstance(n, ast.ClassDef) and n.name == cls)
-    found = {n.name: ast.get_source_segment(SRC, n) for n in body
+    found = {n.name: app_source.segment(n) for n in body
              if isinstance(n, ast.FunctionDef) and n.name in names}
     missing = [n for n in names if n not in found]
     if missing:
@@ -66,14 +65,14 @@ def _source_of(cls: str, name: str) -> str:
                 if isinstance(n, ast.ClassDef) and n.name == cls)
     for node in body:
         if isinstance(node, ast.FunctionDef) and node.name == name:
-            return ast.get_source_segment(SRC, node)
+            return app_source.segment(node)
     raise AssertionError(f"{cls} has no {name}")
 
 
 def _load_function(name: str, extra=None):
     """Exec one module-level function into a stub namespace."""
     src = next(
-        (ast.get_source_segment(SRC, n) for n in TREE.body
+        (app_source.segment(n) for n in TREE.body
          if isinstance(n, ast.FunctionDef) and n.name == name), None)
     if src is None:
         raise AssertionError(f"module-level function not found: {name}")
@@ -87,7 +86,7 @@ def _module_dict(name: str):
         if isinstance(node, ast.Assign) and any(
             isinstance(t, ast.Name) and t.id == name for t in node.targets
         ):
-            return eval(ast.get_source_segment(SRC, node.value), {})  # noqa: S307
+            return eval(app_source.segment(node.value), {})  # noqa: S307
     raise AssertionError(f"module-level constant not found: {name}")
 
 
@@ -98,16 +97,16 @@ def _class_attr(cls: str, name: str):
         if isinstance(node, ast.Assign) and any(
             isinstance(t, ast.Name) and t.id == name for t in node.targets
         ):
-            return eval(ast.get_source_segment(SRC, node.value),  # noqa: S307
+            return eval(app_source.segment(node.value),  # noqa: S307
                         {"frozenset": frozenset})
     raise AssertionError(f"{cls} has no {name}")
 
 
-RAIL_W = _class_attr("_PdfPane", "_RAIL_W")
-RAIL_TICK_H = _class_attr("_PdfPane", "_RAIL_TICK_H")
-RAIL_MIN_BAND_H = _class_attr("_PdfPane", "_RAIL_MIN_BAND_H")
-RAIL_EDGE = _class_attr("_PdfPane", "_RAIL_EDGE")
-RAIL_BAND_WASH = _class_attr("_PdfPane", "_RAIL_BAND_WASH")
+RAIL_W = _class_attr("PdfPane", "_RAIL_W")
+RAIL_TICK_H = _class_attr("PdfPane", "_RAIL_TICK_H")
+RAIL_MIN_BAND_H = _class_attr("PdfPane", "_RAIL_MIN_BAND_H")
+RAIL_EDGE = _class_attr("PdfPane", "_RAIL_EDGE")
+RAIL_BAND_WASH = _class_attr("PdfPane", "_RAIL_BAND_WASH")
 PAGECOL_W = _class_attr("_ScholarTextWindow", "_PAGECOL_W")
 PAGECOL_W_TIGHT = _class_attr("_ScholarTextWindow", "_PAGECOL_W_TIGHT")
 PARTMAP_W = _class_attr("_ScholarTextWindow", "_PARTMAP_W")
@@ -201,7 +200,7 @@ class _FakeStrip:
 
 
 class _FakePane:
-    """The bits of _PdfPane the viewer drives."""
+    """The bits of PdfPane the viewer drives."""
 
     _MARGIN = 18
 
@@ -366,10 +365,10 @@ VIEWER_NAMES = [
 VIEWER_NS = _load(
     "_FloatingPdfWindow", VIEWER_NAMES,
     {"_EmbeddedCaseHost": _FakeHostFrame,
-     "_build_copy_menu": lambda master, reader: (
+     "build_copy_menu": lambda master, reader: (
          None if reader is None else _FakeMenu()),
-     "_widget_accepts_typing": _load_function("_widget_accepts_typing"),
-     "_hotkey_tip": _load_function("_hotkey_tip")},
+     "widget_accepts_typing": _load_function("widget_accepts_typing"),
+     "hotkey_tip": _load_function("hotkey_tip")},
 )
 
 
@@ -694,12 +693,12 @@ class CopyMenuTests(unittest.TestCase):
 
     def test_it_is_the_menu_the_case_window_carries(self):
         # One builder, so the styles offered here are the styles offered there.
-        self.assertIn("_build_copy_menu",
+        self.assertIn("build_copy_menu",
                       _source_of("_FloatingPdfWindow", "_post_copy_menu"))
-        built_by = next(ast.get_source_segment(SRC, n) for n in TREE.body
+        built_by = next(app_source.segment(n) for n in TREE.body
                         if isinstance(n, ast.FunctionDef)
-                        and n.name == "_add_copy_cascade")
-        self.assertIn("_build_copy_menu", built_by)
+                        and n.name == "add_copy_cascade")
+        self.assertIn("build_copy_menu", built_by)
 
     def test_nothing_to_copy_from_posts_nothing(self):
         viewer = _Viewer()
@@ -709,12 +708,12 @@ class CopyMenuTests(unittest.TestCase):
         ns = _base_ns({"COPY_MODE_LABELS": (("plain", "Plain"),
                                             ("cite", "With citation")),
                        "tk": type("T", (_Tk,), {"Menu": _FakeMenu})})
-        src = next(ast.get_source_segment(SRC, n) for n in TREE.body
+        src = next(app_source.segment(n) for n in TREE.body
                    if isinstance(n, ast.FunctionDef)
-                   and n.name == "_build_copy_menu")
+                   and n.name == "build_copy_menu")
         exec(src, ns)
         reader = mock.Mock()
-        menu = ns["_build_copy_menu"](None, reader)
+        menu = ns["build_copy_menu"](None, reader)
         self.assertEqual(
             menu.labels(),
             ["Edit citation…", None, "Copy citation to clipboard",
@@ -735,9 +734,9 @@ class CopyMenuTests(unittest.TestCase):
         # Everything below it copies *this* citation, so correcting it is the
         # thing to do before, not after — and in the PDF viewer, where the
         # reader has no button bar, this menu is the only way to it.
-        src = next(ast.get_source_segment(SRC, n) for n in TREE.body
+        src = next(app_source.segment(n) for n in TREE.body
                    if isinstance(n, ast.FunctionDef)
-                   and n.name == "_build_copy_menu")
+                   and n.name == "build_copy_menu")
         self.assertLess(src.index("Edit citation…"),
                         src.index("Copy citation to clipboard"))
         self.assertIn("reader._edit_base_citation", src)
@@ -853,7 +852,7 @@ class ScrollAndFindTests(unittest.TestCase):
                       _source_of("_FloatingPdfWindow", "apply_analysis"))
 
     def test_the_window_binds_them_instead(self):
-        self.assertIn("_bind_find_keys(self._win, self._find_open",
+        self.assertIn("bind_find_keys(self._win, self._find_open",
                       _source_of("_FloatingPdfWindow", "__init__"))
 
 
@@ -958,7 +957,7 @@ class ChromelessReaderTests(unittest.TestCase):
         src = _source_of("_ScholarTextWindow", "_build_ui")
         self.assertIn("if self._chromeless:", src)
         self.assertIn("btn_frame = ttk.Frame(win)\n        else:", src)
-        self.assertIn("btn_frame = _ui_frame(win)\n"
+        self.assertIn("btn_frame = ui_frame(win)\n"
                       "            btn_frame.pack(", src)
         self.assertEqual(src.count("btn_frame.pack("), 1)
 
@@ -969,8 +968,8 @@ class ChromelessReaderTests(unittest.TestCase):
         bar = src[src.index("if self._chromeless:\n            def button"):]
         self.assertIn("return ttk.Button(", bar)
         self.assertIn("return ttk.Checkbutton(", bar)
-        self.assertNotIn("_ui_button(", bar)
-        self.assertNotIn("_ui_checkbox(", bar)
+        self.assertNotIn("ui_button(", bar)
+        self.assertNotIn("ui_checkbox(", bar)
 
     def test_the_opinion_runs_to_the_edge_of_the_window(self):
         src = _source_of("_ScholarTextWindow", "_build_ui")
@@ -1262,11 +1261,11 @@ class OneColumnGutterTests(unittest.TestCase):
 
 PLACE_NS = _load(
     "_FloatingPdfWindow", ["_beside"],
-    {"_work_area": lambda _w: (0, 0, 1600, 900),
+    {"work_area": lambda _w: (0, 0, 1600, 900),
      # The arithmetic itself, shared with a slow document's status window so
      # that the document opens where that window stood.
-     "_beside_geometry": _load_function(
-         "_beside_geometry", {"_work_area": lambda _w: (0, 0, 1600, 900)})},
+     "beside_geometry": _load_function(
+         "beside_geometry", {"work_area": lambda _w: (0, 0, 1600, 900)})},
 )
 
 
@@ -1394,12 +1393,12 @@ RAIL_NS = _load(
      "_partmap_row_at", "_partmap_tip_text", "_partmap_start_page",
      "_on_partmap_click"],
     {"part_author": PART_AUTHOR, "part_tip_text": PART_TIP_TEXT,
-     "_PdfPane": type("_PdfPane", (), {
+     "PdfPane": type("PdfPane", (), {
         "_RAIL_W": RAIL_W, "_RAIL_TICK_H": RAIL_TICK_H,
         "_RAIL_MIN_BAND_H": RAIL_MIN_BAND_H,
         "_RAIL_EDGE": RAIL_EDGE, "_RAIL_BAND_WASH": RAIL_BAND_WASH}),
-     "_wash_hex": lambda color, toward: f"wash({color})",
-     "_rail_bands": _load_function("_rail_bands"),
+     "wash_hex": lambda color, toward: f"wash({color})",
+     "rail_bands": _load_function("rail_bands"),
      "_PARTMAP_COLORS": PART_COLORS},
 )
 
@@ -1686,7 +1685,7 @@ class PartHoverTests(unittest.TestCase):
 
     The slim rail beside a chromeless reader's scrollbar has none any more:
     pointing at the scrollbar names every writing at once, in caps beside its
-    own band (``_PartNameFlash``, covered in test_part_name_flash.py), which
+    own band (``PartNameFlash``, covered in test_part_name_flash.py), which
     leaves nothing for a popup naming one part at a time to add."""
 
     def _reader(self, **kw):

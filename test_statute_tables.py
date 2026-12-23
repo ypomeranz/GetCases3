@@ -16,11 +16,11 @@ Nothing here touches the network.
 Run with:  python -m unittest test_statute_tables -v
 """
 
-import pathlib
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import app_source
 import courtlistener_gui
 import rtf_output
 import reading_cache
@@ -598,8 +598,7 @@ class XScrollTests(unittest.TestCase):
 
 
 class ViewerTests(unittest.TestCase):
-    SRC = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text(
-        encoding="utf-8")
+    SRC = app_source.SRC
 
     @staticmethod
     def render_source():

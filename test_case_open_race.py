@@ -24,6 +24,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import courtlistener_gui as gui
+import pdf_pane
 import case_records
 import source_texts
 import text_links
@@ -965,8 +966,8 @@ class PartialMeasureTests(unittest.TestCase):
 
     def test_only_the_first_pages_are_read_before_the_scan_shows(self):
         data = _pdf(*[TEXT_BLOCK] * 5)
-        meta = gui._PdfPane.measure_pdf(data, first=2)
-        self.assertIsInstance(meta, gui._ProvisionalMeta)
+        meta = pdf_pane.PdfPane.measure_pdf(data, first=2)
+        self.assertIsInstance(meta, pdf_pane.ProvisionalMeta)
         self.assertEqual(meta.measured, 2)
         self.assertEqual(len(meta), 5)
         # The rest are given the box the first pages share.
@@ -974,17 +975,17 @@ class PartialMeasureTests(unittest.TestCase):
         self.assertNotEqual(meta[0][2], (0.0, 0.0, 1.0, 1.0))
 
     def test_a_short_scan_is_read_whole(self):
-        meta = gui._PdfPane.measure_pdf(_pdf(TEXT_BLOCK, TEXT_BLOCK), first=6)
-        self.assertNotIsInstance(meta, gui._ProvisionalMeta)
+        meta = pdf_pane.PdfPane.measure_pdf(_pdf(TEXT_BLOCK, TEXT_BLOCK), first=6)
+        self.assertNotIsInstance(meta, pdf_pane.ProvisionalMeta)
 
     def test_without_first_every_page_is_read(self):
-        meta = gui._PdfPane.measure_pdf(_pdf(TEXT_BLOCK, WIDER))
-        self.assertNotIsInstance(meta, gui._ProvisionalMeta)
+        meta = pdf_pane.PdfPane.measure_pdf(_pdf(TEXT_BLOCK, WIDER))
+        self.assertNotIsInstance(meta, pdf_pane.ProvisionalMeta)
         self.assertNotEqual(meta[0][2], meta[1][2])
 
     def test_pages_of_different_sizes_are_guessed_whole(self):
         full = (0.0, 0.0, 1.0, 1.0)
-        guessed = gui._PdfPane._provisional(
+        guessed = pdf_pane.PdfPane._provisional(
             [(612, 792, (0.1, 0.1, 0.9, 0.9)), (300, 400, None)])
         self.assertEqual(guessed[1][2], full)
 
@@ -996,19 +997,19 @@ class PartialMeasureTests(unittest.TestCase):
             _view_anchor=mock.Mock(return_value=(3, 0.25)),
             _restore_anchor=mock.Mock())
         pane._apply_uniform_crop = (
-            lambda: gui._PdfPane._apply_uniform_crop(pane))
+            lambda: pdf_pane.PdfPane._apply_uniform_crop(pane))
         return pane
 
     def test_the_rest_read_as_guessed_leaves_the_pages_be(self):
         box = (0.1, 0.1, 0.9, 0.9)
         pane = self._pane([(612, 792, box)] * 4)
-        gui._PdfPane._take_measured(pane, 2, [(612, 792, box)] * 2, True)
+        pdf_pane.PdfPane._take_measured(pane, 2, [(612, 792, box)] * 2, True)
         pane._layout.assert_not_called()
 
     def test_the_rest_read_otherwise_lays_them_out_again_in_place(self):
         box, wider = (0.1, 0.1, 0.9, 0.9), (0.05, 0.1, 0.95, 0.9)
         pane = self._pane([(612, 792, box)] * 4)
-        gui._PdfPane._take_measured(
+        pdf_pane.PdfPane._take_measured(
             pane, 2, [(612, 792, box), (612, 792, wider)], True)
         pane._layout.assert_called_once()
         pane._restore_anchor.assert_called_once_with((3, 0.25))
@@ -1018,7 +1019,7 @@ class PartialMeasureTests(unittest.TestCase):
     def test_a_closed_pane_is_left_alone(self):
         pane = self._pane([(612, 792, (0.1, 0.1, 0.9, 0.9))] * 4)
         pane._disposed = True
-        gui._PdfPane._take_measured(pane, 2, [(1, 1, (0, 0, 1, 1))] * 2, True)
+        pdf_pane.PdfPane._take_measured(pane, 2, [(1, 1, (0, 0, 1, 1))] * 2, True)
         pane._layout.assert_not_called()
 
 

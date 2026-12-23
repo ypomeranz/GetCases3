@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import app_source
 import app_settings
 import rtf_output
 
@@ -299,21 +300,19 @@ class PreviewElisionTests(unittest.TestCase):
 class CopyMenuLayoutTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.source = pathlib.Path(__file__).with_name(
-            "courtlistener_gui.py"
-        ).read_text(encoding="utf-8")
+        cls.source = app_source.SRC
 
     def test_copy_menu_is_appended_after_bookmarks(self):
-        tree = ast.parse(self.source)
+        tree = app_source.TREE
         node = next(
             item for item in tree.body
             if isinstance(item, ast.FunctionDef)
-            and item.name == "_install_history_menubar"
+            and item.name == "install_history_menubar"
         )
-        body = ast.get_source_segment(self.source, node)
+        body = app_source.segment(node)
         self.assertLess(
-            body.rfind("_add_bookmarks_cascade"),
-            body.rfind("_add_copy_cascade"),
+            body.rfind("add_bookmarks_cascade"),
+            body.rfind("add_copy_cascade"),
         )
 
     def test_citation_only_command_is_first_and_x_is_bound(self):
