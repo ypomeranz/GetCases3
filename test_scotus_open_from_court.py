@@ -19,11 +19,11 @@ from unittest.mock import ANY, patch
 
 import scotus_recent
 from search_ranking import page_decided_on, supreme_court_writing_urls
+from source_texts import slip_text_source
 from courtlistener_gui import (
     CourtListenerGUI,
     _ScholarTextWindow,
     _open_scotus_citation,
-    _slip_text_source,
 )
 from google_scholar import ScholarResult
 
@@ -524,9 +524,9 @@ class TextByDateTests(unittest.TestCase):
 
         with patch("courtlistener_gui.cl_name_search",
                    return_value=hits) as search, \
-                patch("courtlistener_gui._case_law_text_for_scan",
+                patch("source_texts.case_law_text_for_scan",
                       return_value=None), \
-                patch("courtlistener_gui._courtlistener_text_source",
+                patch("source_texts.courtlistener_text_source",
                       side_effect=text_source):
             self.warm(Scholar(), "608 U.S. ___", decided="2026-06-26",
                       client=object(), on_text_source=kept.append,
@@ -545,9 +545,9 @@ class TextByDateTests(unittest.TestCase):
     def test_the_pdfs_own_text_is_the_last_resort(self):
         kept = []
         with patch("courtlistener_gui.cl_name_search", return_value=[]), \
-                patch("courtlistener_gui._case_law_text_for_scan",
+                patch("source_texts.case_law_text_for_scan",
                       return_value=None), \
-                patch("courtlistener_gui._courtlistener_text_source",
+                patch("source_texts.courtlistener_text_source",
                       return_value=None):
             pages = self.warm(Scholar(CALLAIS), "609 U.S. ___",
                               decided="2026-09-25", client=object(),
@@ -566,11 +566,11 @@ class SlipTextTests(unittest.TestCase):
     always read it."""
 
     def source(self, url, text="PER CURIAM.\n\nThe application is denied."):
-        with patch("courtlistener_gui.extract_pdf_text_and_style",
+        with patch("source_texts.extract_pdf_text_and_style",
                    return_value=([["page"]], [])) as extract, \
-                patch("courtlistener_gui.slip_opinion.to_clean_text",
+                patch("source_texts.slip_opinion.to_clean_text",
                       return_value=text):
-            source = _slip_text_source(
+            source = slip_text_source(
                 b"%PDF", url, {"caseName": "Postal Service v. California"})
         return source, extract
 

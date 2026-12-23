@@ -20,14 +20,12 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import courtlistener_gui
+import source_texts
 from cite_forms import (
     bluebook_display_name,
 )
-from courtlistener_gui import (
-    CourtListenerGUI,
-    _fallback_decision_year,
-    _ScholarTextWindow,
-)
+from source_texts import fallback_decision_year
+from courtlistener_gui import CourtListenerGUI, _ScholarTextWindow
 from google_scholar import GoogleScholarFetcher, ScholarResult
 
 MILLIGAN = "https://scholar.google.com/scholar_case?case=111"
@@ -101,11 +99,11 @@ class FallbackOrderTests(unittest.TestCase):
     def fallback(self, scholar="", courtlistener="", cap=""):
         fetcher = Mock()
         fetcher.decision_year.return_value = scholar
-        with patch.object(_ScholarTextWindow, "_cl_court_and_year",
+        with patch.object(source_texts, "cl_court_and_year",
                           return_value=("scotus", courtlistener)) as cl, \
-                patch("courtlistener_gui._case_law_decision_year",
+                patch("source_texts.case_law_decision_year",
                       return_value=cap) as case_law:
-            year = _fallback_decision_year(
+            year = fallback_decision_year(
                 ["71 U.S. 2", "4 Wall. 2"], "Ex parte Milligan", MILLIGAN,
                 fetcher=fetcher, client=object())
         return year, fetcher, cl, case_law
@@ -204,7 +202,7 @@ class TextWindowTests(unittest.TestCase):
             _describe_warmed_case=lambda *_a, **_k: None)
         kept = []
         with patch("courtlistener_gui.threading.Thread", Now), \
-                patch("courtlistener_gui._case_law_text_for_scan",
+                patch("source_texts.case_law_text_for_scan",
                       return_value="the report's text"):
             CourtListenerGUI._warm_case_text(
                 gui, "17 F. Cas. 144", "Ex parte Merryman",

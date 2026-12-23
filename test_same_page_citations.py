@@ -32,6 +32,7 @@ from opinion_db import OpinionDB
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 try:  # the app itself needs tkinter, which a headless run may not have
     import courtlistener_gui as gui
+    import typed_citations
     import case_matching
 except Exception:  # pragma: no cover - depends on the machine
     gui = None
@@ -421,7 +422,7 @@ class WhatTheAppPassesAlongTests(unittest.TestCase):
     """The name and year reach the Scholar lookup from where they are known."""
 
     def test_the_year_is_read_from_a_typed_citation(self):
-        year = gui._citation_line_year
+        year = typed_citations.citation_line_year
         self.assertEqual(year("NetChoice, LLC v. Fitch, 145 S. Ct. 2658 "
                               "(2025)"), "2025")
         self.assertEqual(year("NetChoice, LLC v. Fitch, 145 S. Ct. 2658, "
@@ -435,12 +436,12 @@ class WhatTheAppPassesAlongTests(unittest.TestCase):
     def test_a_cluster_gives_its_name_and_year(self):
         item = {"caseName": "<mark>NetChoice</mark>, LLC v. Fitch",
                 "dateFiled": "2025-08-14"}
-        self.assertEqual(gui._case_name_and_year(item),
+        self.assertEqual(typed_citations.case_name_and_year(item),
                          ("NetChoice, LLC v. Fitch", "2025"))
         # A name the caller has wins over the cluster's.
-        self.assertEqual(gui._case_name_and_year(item, "Fitch"),
+        self.assertEqual(typed_citations.case_name_and_year(item, "Fitch"),
                          ("Fitch", "2025"))
-        self.assertEqual(gui._case_name_and_year(None), ("", ""))
+        self.assertEqual(typed_citations.case_name_and_year(None), ("", ""))
 
     def _app(self):
         win = object.__new__(gui.CourtListenerGUI)

@@ -36,11 +36,20 @@ from unittest import mock
 
 import citations
 import cite_forms
+import source_texts
 import threading
 import time
 
-import opinion_location
-import slip_opinion
+from scan_names import (
+    case_law_reporter_cite,
+    pin_page_number,
+    printed_page_numbers,
+    scan_citation_item,
+    scan_page_for_pin,
+)
+from scholar_cases import choices_to_ask
+from source_texts import CasePdfTextSource
+from typed_citations import case_name_and_year
 from citation_overrides import (
     citation_identity_keys, find_override, update_overrides,
 )
@@ -95,7 +104,8 @@ def _load(cls, names, extra=None) -> dict:
           "time": time, "threading": mock.Mock(Thread=_Thread, Lock=threading.Lock)}
     ns.update(extra or {})
     for module in ("case_law_files", "case_text", "load_watch", "pdf_fetch",
-                   "us_reports_cites", "us_reports_scans"):
+                   "print_citation", "source_texts", "us_reports_cites",
+                   "us_reports_scans"):
         ns.setdefault(module, _Names(ns))
     for name in names:
         exec(found[name], ns)
@@ -130,17 +140,6 @@ def _load_dataclass(name: str, extra=None):
     return ns[name]
 
 
-def _module_value(name: str):
-    """A module-level constant of courtlistener_gui, evaluated from its own
-    assignment (the module itself needs tkinter to import)."""
-    node = next(n for n in TREE.body if isinstance(n, ast.Assign)
-                and any(isinstance(t, ast.Name) and t.id == name
-                        for t in n.targets))
-    ns = {"re": re}
-    exec(ast.get_source_segment(SRC, node), ns)
-    return ns[name]
-
-
 def _load_function(name: str, extra=None):
     """Exec one module-level function into a stub namespace."""
     src = next((ast.get_source_segment(SRC, n) for n in TREE.body
@@ -166,63 +165,6 @@ def _fake_static_case_law_url(cite: str):
     slug = re.sub(r"[^a-z0-9]", "", m.group(2).lower())
     return (f"https://static.case.law/{slug}/{int(m.group(1))}/case-pdfs/"
             f"{int(m.group(3)):04d}-01.pdf")
-
-
-def _fake_case_law_reporter_cite(url: str) -> str:
-    """The reporter a static.case.law file names, as the real one reads it."""
-    m = re.search(r"static\.case\.law/([a-z0-9-]+)/(\d+)/(\d+)", url or "")
-    reporters = {"us": "U.S.", "sct": "S. Ct.", "f2d": "F.2d"}
-    if not m or m.group(1) not in reporters:
-        return ""
-    return f"{int(m.group(2))} {reporters[m.group(1)]} {int(m.group(3))}"
-
-
-_NORMALIZED_US_CITE = (
-    lambda c: (str(c).strip()
-               if re.search(r"\d+\s+U\.?\s?S\.?\s+\d+", str(c)) else "")
-)
-
-#: The real pin-cite arithmetic, so a test exercises the rule rather than a
-#: restatement of it.
-PIN_PAGE_NUMBER = _load_function(
-    "_pin_page_number", {"_split_note_pin": citations.split_note_pin})
-def _module_value(name: str):
-    """A module-level constant, evaluated from the source, so a test reads the
-    real thing rather than a restatement of it."""
-    for node in TREE.body:
-        targets = (
-            node.targets if isinstance(node, ast.Assign)
-            else [node.target] if isinstance(node, ast.AnnAssign) else []
-        )
-        if any(isinstance(t, ast.Name) and t.id == name for t in targets):
-            return eval(ast.get_source_segment(SRC, node.value),  # noqa: S307
-                        {"re": re, "frozenset": frozenset})
-    raise AssertionError(f"module-level constant not found: {name}")
-
-
-PRINTED_PAGE_NUMBERS = _load_function(
-    "_printed_page_numbers",
-    {"slip_opinion": slip_opinion,
-     "_FOLIO_LINES": _module_value("_FOLIO_LINES"),
-     "_FOLIO_RE": _module_value("_FOLIO_RE"),
-     "_SPACED_DIGITS_RE": _module_value("_SPACED_DIGITS_RE")})
-SCAN_PAGE_FOR_PIN = _load_function(
-    "_scan_page_for_pin",
-    {"opinion_location": opinion_location,
-     "_pin_page_number": PIN_PAGE_NUMBER,
-     "_printed_page_numbers": PRINTED_PAGE_NUMBERS,
-     # No scan here is of a reprinted volume (test_case_law_reprints).
-     "case_law_reprint_case": lambda url: None})
-
-
-#: The real narrowing: which of a case's parallel citations names the pages
-#: actually on screen.
-SCAN_CITATION_ITEM = _load_function(
-    "_scan_citation_item",
-    {"normalized_us_cite": _NORMALIZED_US_CITE,
-     "_is_us_reports_pdf": lambda url: "usrep" in (url or "").lower(),
-     "_case_law_reporter_cite": _fake_case_law_reporter_cite},
-)
 
 
 # ---------------------------------------------------------------------------
@@ -252,23 +194,30 @@ def assemble_case_parts(client, item):
     return CL_PARTS.get(item.get("cluster_id"), ([], [], "", {}))
 
 
+def _with(func, **stand_ins):
+    """The real *func*, over a copy of its module's names with these put in
+    place of theirs."""
+    copy = types.FunctionType(
+        func.__code__, {**func.__globals__, **stand_ins}, func.__name__,
+        func.__defaults__)
+    copy.__kwdefaults__ = func.__kwdefaults__
+    return copy
+
+
 #: The real fallback, and the real reading of the Bluebook pieces off what it
 #: returns — so a test exercises the rules rather than a restatement of them.
-CASE_PDF_TEXT_SOURCE = _load_dataclass("_CasePdfTextSource")
-COURTLISTENER_TEXT_SOURCE = _load_function(
-    "_courtlistener_text_source",
-    {"_CasePdfTextSource": CASE_PDF_TEXT_SOURCE,
-     "cl_item_for_citation": cl_item_for_citation,
-     "case_text": SimpleNamespace(
-         assemble_case_parts=assemble_case_parts),
-     "assemble_case_text": lambda client, item: ""})
+COURTLISTENER_TEXT_SOURCE = _with(
+    source_texts.courtlistener_text_source,
+    cl_item_for_citation=cl_item_for_citation,
+    case_text=SimpleNamespace(assemble_case_parts=assemble_case_parts),
+    assemble_case_text=lambda client, item: "")
 
 CASE_LAW_TEXTS: dict = {}    # cite -> the static.case.law text found for it
 CASE_LAW_SCANS: dict = {}    # scan url -> the text that scan's own file holds
 CASE_LAW_LOOKUPS: list = []  # (scan url, cites, name, date) each lookup got
 
 
-def _case_law_text_for_scan(pdf_url, cites, name="", date=""):
+def case_law_text_for_scan(pdf_url, cites, name="", date=""):
     """static.case.law's text of the pages the scan at *pdf_url* prints.
 
     The real one is exercised against real CAP URLs in
@@ -289,14 +238,15 @@ def _case_law_text_for_scan(pdf_url, cites, name="", date=""):
 def _case_law_source(text="The static.case.law text", parts=("cap part",),
                      blocks=("PEARSON v. DODD",), item=None):
     """A CAP source shaped the way the real one comes back."""
-    return CASE_PDF_TEXT_SOURCE(
+    return CasePdfTextSource(
         "case_law", "Text", "static.case.law",
         "https://static.case.law/us/410/cases/0113-01.json",
         text, dict(item or {}), list(parts), list(blocks), None)
-CL_TEXT_RECORD = _load_function(
-    "_cl_text_record",
-    {"_scholar_caption_name": lambda blocks: CL_CAPTIONS.get(tuple(blocks), ""),
-     "cluster_citations_to_strings": lambda cites: [str(c) for c in cites]})
+
+
+CL_TEXT_RECORD = _with(
+    source_texts.cl_text_record,
+    scholar_caption_name=lambda blocks: CL_CAPTIONS.get(tuple(blocks), ""))
 
 
 class _FakeReader:
@@ -324,7 +274,7 @@ SAVED_CONFIG: dict = {}    # what load_config returns
 #: cite -> (the case's own citation, its name) for a page inside a case.
 INSIDE: dict = {}
 #: cite -> the cases of the books a shared reporter name may mean, a case
-#: at the page in each, that nothing said which (see _readings_to_ask).
+#: at the page in each, that nothing said which (see readings_to_ask).
 READINGS: dict = {}
 HEADER_COURTS: dict = {}   # opinion html -> the court its header names
 
@@ -408,7 +358,7 @@ APP_NS = _load(
      "_reopen_cited_scan"],
     {"_CitedScanBookmark": CITED_SCAN_BOOKMARK,
      "bookmark_pdf_read": lambda url: BOOKMARKED_SCANS.get(url),
-     "_citation_link_name": lambda snippet, cite="": snippet.strip(),
+     "citation_link_name": lambda snippet, cite="": snippet.strip(),
      # The court a fetched page's header names, keyed like CAPTIONS.
      "scholar_header_court": lambda blocks: _header_court(blocks),
      # The citations the reader has saved: none, unless a test saves one.
@@ -428,7 +378,7 @@ APP_NS = _load(
          ["5 U.S. 137"] if "Cranch" in cite
          else citations.state_nominative_cites(cite)),
      "_pin_display": lambda pin: pin,
-     "_is_us_reports_pdf": lambda url: "usrep" in (url or "").lower(),
+     "is_us_reports_pdf": lambda url: "usrep" in (url or "").lower(),
      # A load's progress goes to its status window (see _LoadWatch); here,
      # only the watch the app hands out records what it was told.
      "reporting_to": lambda watch: contextlib.nullcontext(watch),
@@ -447,19 +397,19 @@ APP_NS = _load(
      "CITE_PARSE_RE": cite_forms.CITE_PARSE_RE,
      "_canonical_reporter_key": citations.reporter_key,
      "citation_search_variants": lambda cite: (cite,),
-     "_case_law_text_for_scan": _case_law_text_for_scan,
+     "case_law_text_for_scan": case_law_text_for_scan,
      # The case static.case.law's volume says a page lies inside (see
      # INSIDE), and the age of opinion that cites so.
-     "_readings_to_ask": lambda cite, name="", year="", cited_in="": list(
+     "readings_to_ask": lambda cite, name="", year="", cited_in="": list(
          READINGS.get(cite, ())),
      "case_law_case_containing_page": lambda cite, name="": INSIDE.get(
          cite.split("@")[0]),
      "PAGE_INSIDE_CASE_BEFORE": 1900,
-     "_courtlistener_text_source": COURTLISTENER_TEXT_SOURCE,
+     "courtlistener_text_source": COURTLISTENER_TEXT_SOURCE,
      # None of these scans is a Supreme Court slip opinion with its own
      # text to fall back on.
-     "_slip_text_source": lambda data, url, item=None: None,
-     "_cl_text_record": CL_TEXT_RECORD,
+     "slip_text_source": lambda data, url, item=None: None,
+     "cl_text_record": CL_TEXT_RECORD,
      "_ScholarTextWindow": _FakeReader,
      "bluebook_display_name": bluebook_display_name,
      "extract_pdf_text_and_style": lambda data, **_kw: (
@@ -468,9 +418,9 @@ APP_NS = _load(
      "citation_links_from_visible_pdf_text": lambda d, p, i, **_kw: (
          {0: ["x"]}, set()),
      "slip_opinion": mock.Mock(detect_sections=lambda pages, **_kw: []),
-     "normalized_us_cite": _NORMALIZED_US_CITE,
-     "_scan_citation_item": SCAN_CITATION_ITEM,
-     "_scan_page_for_pin": SCAN_PAGE_FOR_PIN,
+     "normalized_us_cite": cite_forms.normalized_us_cite,
+     "scan_citation_item": scan_citation_item,
+     "scan_page_for_pin": scan_page_for_pin,
      # The reader's caption reader, which names a case the way the reports do.
      "parse_opinion_blocks": lambda html: html,
      "_scholar_caption_name": lambda blocks: CAPTIONS.get(blocks, ""),
@@ -479,23 +429,23 @@ APP_NS = _load(
      "abbreviate_case_name": lambda name, **_kw: name,
      "_state_of_court": lambda *_a: "",
      "_scholar_body_text": lambda blocks: "",
-     "_case_law_reporter_cite": _fake_case_law_reporter_cite,
+     "case_law_reporter_cite": case_law_reporter_cite,
      "static_case_law_url": _fake_static_case_law_url,
      "cluster_citations_to_strings": lambda cites: [str(c) for c in cites],
-     "_is_redacted_case_pdf": lambda url: "case.law" in (url or ""),
-     "_build_default_filename": lambda item: FILENAMES.append(item) or "NAME",
-     "_named_temp_pdf_path": lambda stem: str(
+     "is_redacted_case_pdf": lambda url: "case.law" in (url or ""),
+     "build_default_filename": lambda item: FILENAMES.append(item) or "NAME",
+     "named_temp_pdf_path": lambda stem: str(
          pathlib.Path(tempfile.gettempdir()) / f"{stem}.pdf"),
      "_write_output_pdf": WRITE_OUTPUT_PDF,
      "_print_pdf_file": lambda parent, path, status: PRINTED.append(path),
-     "_case_law_print_citation": lambda *a, **kw: "HEADER",
+     "case_law_print_citation": lambda *a, **kw: "HEADER",
      "filedialog": mock.Mock(),
      "messagebox": mock.Mock(),
      # The real reading of the name and year the text lookup is given.
-     "_case_name_and_year": _load_function("_case_name_and_year"),
+     "case_name_and_year": case_name_and_year,
      # Which of a page's several cases to ask about (the real rule); the
      # asking itself, a test's to answer (see PICKED).
-     "_choices_to_ask": _load_function("_choices_to_ask"),
+     "choices_to_ask": choices_to_ask,
      "_choose_case_law_page_opinion": (
          lambda parent, opinions, title, bring_to_front=None:
          ASKED.append((title, [o.name for o in opinions]))
@@ -1393,7 +1343,7 @@ class CitedCaseFilenameTests(unittest.TestCase):
         self.assertEqual(item["_us_reports_cite"], "410 U.S. 113")
 
     def test_another_reporter_s_scan_is_not(self):
-        self.named.update(url="https://static.case.law/f2d/500/0123-01.pdf",
+        self.named.update(url="https://static.case.law/f2d/500/case-pdfs/0123-01.pdf",
                           record={"name": "Smith", "cites": ["500 F.2d 123"]})
         self.assertNotIn("_us_reports_cite",
                          self.app._cited_filename_item(self.named))
@@ -1402,7 +1352,7 @@ class CitedCaseFilenameTests(unittest.TestCase):
         # A Supreme Court Reporter scan prints S. Ct. pages: naming it by the
         # U.S. Reports pages it does not print describes the wrong document.
         self.named.update(
-            url="https://static.case.law/sct/93/0705-01.pdf",
+            url="https://static.case.law/s-ct/93/case-pdfs/0705-01.pdf",
             record={"name": "Roe", "cites": ["410 U.S. 113", "93 S. Ct. 705"]})
         item = self.app._cited_filename_item(self.named)
         self.assertEqual(item["_scan_cite"], "93 S. Ct. 705")
@@ -1410,7 +1360,7 @@ class CitedCaseFilenameTests(unittest.TestCase):
 
     def test_the_us_reports_pages_still_win_where_they_are_what_is_shown(self):
         self.named.update(
-            url="https://static.case.law/us/410/0113-01.pdf",
+            url="https://static.case.law/us/410/case-pdfs/0113-01.pdf",
             record={"name": "Roe", "cites": ["410 U.S. 113", "93 S. Ct. 705"]})
         item = self.app._cited_filename_item(self.named)
         self.assertEqual(item["_scan_cite"], "410 U.S. 113")
@@ -1444,7 +1394,7 @@ class CitedCaseFilenameTests(unittest.TestCase):
         pane.export_cropped_pdf.assert_called_once()
 
     def test_a_redacted_scan_is_whitened_and_re_lettered_for_paper(self):
-        self.named["url"] = "https://static.case.law/f2d/500/0123-01.pdf"
+        self.named["url"] = "https://static.case.law/f2d/500/case-pdfs/0123-01.pdf"
         pane = mock.Mock()
         self.app._print_cited_pdf(self.named, pane=pane)
         kwargs = pane.export_cropped_pdf.call_args.kwargs
@@ -1595,10 +1545,10 @@ class CourtListenerFallbackTests(unittest.TestCase):
     # --- a slip opinion nobody else has yet -------------------------
     @staticmethod
     def _own_text(calls):
-        """_slip_text_source, as for a Supreme Court slip opinion."""
+        """slip_text_source, as for a Supreme Court slip opinion."""
         def own(data, url, item=None):
             calls.append((data, url))
-            return CASE_PDF_TEXT_SOURCE(
+            return CasePdfTextSource(
                 "slip", "Text", "supremecourt.gov", url,
                 "The slip opinion's own text", dict(item or {}), [], [],
                 None)
@@ -1608,7 +1558,7 @@ class CourtListenerFallbackTests(unittest.TestCase):
         CL_ITEMS.clear()
         calls = []
         with mock.patch.dict(APP_NS,
-                             {"_slip_text_source": self._own_text(calls)}):
+                             {"slip_text_source": self._own_text(calls)}):
             reader = self._press_t(self._click())
 
         self.assertEqual(calls, [(b"%PDF-1",
@@ -1620,7 +1570,7 @@ class CourtListenerFallbackTests(unittest.TestCase):
     def test_the_pdfs_own_text_waits_for_courtlistener(self):
         calls = []
         with mock.patch.dict(APP_NS,
-                             {"_slip_text_source": self._own_text(calls)}):
+                             {"slip_text_source": self._own_text(calls)}):
             reader = self._press_t(self._click())
 
         self.assertEqual(calls, [])
@@ -1710,7 +1660,7 @@ class CourtListenerTextRecordTests(unittest.TestCase):
 
     def _record(self, item, blocks=()):
         return CL_TEXT_RECORD(
-            CASE_PDF_TEXT_SOURCE(
+            CasePdfTextSource(
                 "courtlistener", "Text", "CourtListener", "", "text",
                 item, [], list(blocks)))
 
@@ -1858,8 +1808,8 @@ ITEM_NS = _load(
     ["_pdf_item", "_adopt_stored_us_reports_cite"],
     {"normalized_us_cite": lambda c: (
         c.strip() if re.search(r"\d+\s+U\.\s?S\.\s+\d+", str(c)) else ""),
-     "_scotus_docket_tokens": lambda text: set(),
-     "_item_docket_text": lambda item: "",
+     "scotus_docket_tokens": lambda text: set(),
+     "item_docket_text": lambda item: "",
      },
 )
 
@@ -1932,7 +1882,7 @@ class StoredUsCiteTests(unittest.TestCase):
     def test_the_resolver_tries_that_cite_before_any_network_lookup(self):
         body = _source_of("CourtListenerGUI", "_resolve_pdf_url")
         given = body.index("if given_us_cite:")
-        gather = body.index("all_cites = _gather_all_citations")
+        gather = body.index("all_cites = case_records.gather_all_citations")
         self.assertLess(given, gather)
 
 
@@ -1943,7 +1893,7 @@ class StoredUsCiteTests(unittest.TestCase):
 NAME_NS = _load("_ScholarTextWindow", ["_filename_item", "_scan_window_title",
                                        "_pdf_filename_item",
                                        "_with_citation_facts"],
-                {"_scan_citation_item": SCAN_CITATION_ITEM,
+                {"scan_citation_item": scan_citation_item,
                  "bluebook_display_name": lambda item: (
                      f"{item.get('caseName')} | "
                      f"{(item.get('_us_reports_cite') or item.get('_scan_cite') or (item.get('citation') or [''])[0])}")})
@@ -2108,45 +2058,45 @@ class PinPageTests(unittest.TestCase):
 
     def test_the_offset_from_the_case_s_first_page(self):
         self.assertEqual(
-            SCAN_PAGE_FOR_PIN("410 U.S. 113", "153", "410 U.S. 113"), 40)
+            scan_page_for_pin("410 U.S. 113", "153", "410 U.S. 113"), 40)
 
     def test_the_first_page_is_the_first_page(self):
         self.assertEqual(
-            SCAN_PAGE_FOR_PIN("410 U.S. 113", "113", "410 U.S. 113"), 0)
+            scan_page_for_pin("410 U.S. 113", "113", "410 U.S. 113"), 0)
 
     def test_a_pin_before_the_case_starts_is_not_in_this_file(self):
         self.assertIsNone(
-            SCAN_PAGE_FOR_PIN("410 U.S. 113", "94", "410 U.S. 113"))
+            scan_page_for_pin("410 U.S. 113", "94", "410 U.S. 113"))
 
     def test_a_footnote_pin_still_names_its_page(self):
         self.assertEqual(
-            SCAN_PAGE_FOR_PIN("410 U.S. 113", "153n4", "410 U.S. 113"), 40)
+            scan_page_for_pin("410 U.S. 113", "153n4", "410 U.S. 113"), 40)
 
     def test_a_range_opens_at_the_first_of_it(self):
         self.assertEqual(
-            SCAN_PAGE_FOR_PIN("410 U.S. 113", "153-55", "410 U.S. 113"), 40)
+            scan_page_for_pin("410 U.S. 113", "153-55", "410 U.S. 113"), 40)
 
     def test_a_pin_naming_only_a_footnote_names_no_page(self):
         self.assertIsNone(
-            SCAN_PAGE_FOR_PIN("410 U.S. 113", "n4", "410 U.S. 113"))
+            scan_page_for_pin("410 U.S. 113", "n4", "410 U.S. 113"))
 
     def test_a_pin_in_another_reporter_is_refused(self):
         # "93 S. Ct. at 710" says nothing about where 410 U.S. breaks.
         self.assertIsNone(
-            SCAN_PAGE_FOR_PIN("410 U.S. 113", "710", "93 S. Ct. 705"))
+            scan_page_for_pin("410 U.S. 113", "710", "93 S. Ct. 705"))
 
     def test_the_same_reporter_in_another_volume_is_still_refused(self):
         self.assertIsNone(
-            SCAN_PAGE_FOR_PIN("410 U.S. 113", "710", "93 S.Ct. 705"))
+            scan_page_for_pin("410 U.S. 113", "710", "93 S.Ct. 705"))
 
     def test_a_link_that_names_no_reporter_is_taken_at_its_word(self):
-        self.assertEqual(SCAN_PAGE_FOR_PIN("410 U.S. 113", "153"), 40)
+        self.assertEqual(scan_page_for_pin("410 U.S. 113", "153"), 40)
 
     def test_a_scan_that_names_no_reporter_answers_nothing(self):
-        self.assertIsNone(SCAN_PAGE_FOR_PIN("", "153", "410 U.S. 113"))
+        self.assertIsNone(scan_page_for_pin("", "153", "410 U.S. 113"))
 
     def test_a_pin_past_the_end_of_the_file_is_refused(self):
-        self.assertIsNone(SCAN_PAGE_FOR_PIN(
+        self.assertIsNone(scan_page_for_pin(
             "410 U.S. 113", "900", "410 U.S. 113",
             pdf_pages=[_page_with("113"), _page_with("114")]))
 
@@ -2154,65 +2104,65 @@ class PinPageTests(unittest.TestCase):
         pages = [_page_with("113  ROE v. WADE"),
                  _page_with("114  OCTOBER TERM, 1972")]
         self.assertEqual(
-            SCAN_PAGE_FOR_PIN("410 U.S. 113", "114", "410 U.S. 113", pages), 1)
+            scan_page_for_pin("410 U.S. 113", "114", "410 U.S. 113", pages), 1)
 
     def test_and_correct_it_where_a_cover_leaf_shifts_the_pages(self):
         pages = [_page_with("Supreme Court of the United States"),
                  _page_with("113  ROE v. WADE"),
                  _page_with("114  OCTOBER TERM, 1972")]
         self.assertEqual(
-            SCAN_PAGE_FOR_PIN("410 U.S. 113", "114", "410 U.S. 113", pages), 2)
+            scan_page_for_pin("410 U.S. 113", "114", "410 U.S. 113", pages), 2)
 
     def test_pages_that_print_nothing_leave_the_arithmetic_alone(self):
         pages = [_page_with(""), _page_with(""), _page_with("")]
         self.assertEqual(
-            SCAN_PAGE_FOR_PIN("410 U.S. 113", "115", "410 U.S. 113", pages), 2)
+            scan_page_for_pin("410 U.S. 113", "115", "410 U.S. 113", pages), 2)
 
     def test_a_number_read_twice_is_not_trusted_over_the_count(self):
         # Two pages both claiming 114: the arithmetic is the better answer.
         pages = [_page_with("113"), _page_with("114"), _page_with("114")]
         self.assertEqual(
-            SCAN_PAGE_FOR_PIN("410 U.S. 113", "114", "410 U.S. 113", pages), 1)
+            scan_page_for_pin("410 U.S. 113", "114", "410 U.S. 113", pages), 1)
 
 
 class PrintedFolioTests(unittest.TestCase):
     def test_a_number_at_the_left_of_the_running_head(self):
         self.assertEqual(
-            PRINTED_PAGE_NUMBERS([_page_with("152  OCTOBER TERM, 1972")]),
+            printed_page_numbers([_page_with("152  OCTOBER TERM, 1972")]),
             {0: 152})
 
     def test_and_one_at_the_right(self):
         self.assertEqual(
-            PRINTED_PAGE_NUMBERS([_page_with("ROE v. WADE  153")]), {0: 153})
+            printed_page_numbers([_page_with("ROE v. WADE  153")]), {0: 153})
 
     def test_figures_parted_by_the_line_reader_are_one_number(self):
         # A "1" leaves more room after its ink than the type's own advance,
         # so a page number comes off the scan as "1 13".
         self.assertEqual(
-            PRINTED_PAGE_NUMBERS([_page_with("ROE v. WADE  1 13")]), {0: 113})
+            printed_page_numbers([_page_with("ROE v. WADE  1 13")]), {0: 113})
         self.assertEqual(
-            PRINTED_PAGE_NUMBERS([_page_with("1 14  OCTOBER TERM, 1972")]),
+            printed_page_numbers([_page_with("1 14  OCTOBER TERM, 1972")]),
             {0: 114})
 
     def test_a_page_printing_no_number_is_absent(self):
-        self.assertEqual(PRINTED_PAGE_NUMBERS([_page_with("Syllabus")]), {})
+        self.assertEqual(printed_page_numbers([_page_with("Syllabus")]), {})
 
     def test_an_empty_page_is_absent_too(self):
-        self.assertEqual(PRINTED_PAGE_NUMBERS([[]]), {})
+        self.assertEqual(printed_page_numbers([[]]), {})
 
 
 class PinNumberTests(unittest.TestCase):
     def test_a_plain_page(self):
-        self.assertEqual(PIN_PAGE_NUMBER("153"), 153)
+        self.assertEqual(pin_page_number("153"), 153)
 
     def test_a_page_and_a_note(self):
-        self.assertEqual(PIN_PAGE_NUMBER("153n4"), 153)
+        self.assertEqual(pin_page_number("153n4"), 153)
 
     def test_a_note_alone(self):
-        self.assertIsNone(PIN_PAGE_NUMBER("n4"))
+        self.assertIsNone(pin_page_number("n4"))
 
     def test_nothing_at_all(self):
-        self.assertIsNone(PIN_PAGE_NUMBER(""))
+        self.assertIsNone(pin_page_number(""))
 
 
 if __name__ == "__main__":

@@ -2,12 +2,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 import scotus_recent
-from courtlistener_gui import (
-    CourtListenerGUI,
-    _ScholarTextWindow,
-    _courtlistener_pdf_fallback_item,
-    _scotus_slip_pdf_url,
-)
+from case_records import courtlistener_pdf_fallback_item, scotus_slip_pdf_url
+from courtlistener_gui import CourtListenerGUI, _ScholarTextWindow
 from google_scholar import Block, Span
 
 
@@ -238,7 +234,7 @@ class SlipArchiveResolverTests(unittest.TestCase):
         with patch(
             "scotus_recent.find_slip_opinion", return_value=record
         ) as find:
-            url = _scotus_slip_pdf_url(item, ["606 U.S. 942"])
+            url = scotus_slip_pdf_url(item, ["606 U.S. 942"])
 
         self.assertEqual(url, record.opinion_url)
         self.assertEqual(find.call_args.kwargs["docket"], "24-809")
@@ -255,7 +251,7 @@ class SlipArchiveResolverTests(unittest.TestCase):
         }
 
         with patch("scotus_recent.find_slip_opinion") as find:
-            url = _scotus_slip_pdf_url(item, ["606 U.S. 942"])
+            url = scotus_slip_pdf_url(item, ["606 U.S. 942"])
 
         self.assertIsNone(url)
         find.assert_not_called()
@@ -269,7 +265,7 @@ class SlipArchiveResolverTests(unittest.TestCase):
         }
 
         with patch("scotus_recent.find_slip_opinion") as find:
-            url = _scotus_slip_pdf_url(item, [])
+            url = scotus_slip_pdf_url(item, [])
 
         self.assertIsNone(url)
         find.assert_not_called()
@@ -306,10 +302,10 @@ class SlipArchiveResolverTests(unittest.TestCase):
         ]
 
         with patch(
-            "courtlistener_gui.cl_name_search",
+            "case_records.cl_name_search",
             return_value=candidates,
         ):
-            matched = _courtlistener_pdf_fallback_item(
+            matched = courtlistener_pdf_fallback_item(
                 Mock(), item, [],
             )
 
@@ -327,10 +323,10 @@ class SlipArchiveResolverTests(unittest.TestCase):
         }
 
         with patch(
-            "courtlistener_gui.cl_item_for_citation",
+            "case_records.cl_item_for_citation",
             return_value=merits_opinion,
         ):
-            matched = _courtlistener_pdf_fallback_item(
+            matched = courtlistener_pdf_fallback_item(
                 Mock(), item, ["606 U.S. 942"],
             )
 
@@ -349,13 +345,13 @@ class SlipArchiveResolverTests(unittest.TestCase):
         }
 
         with (
-            patch("courtlistener_gui._gather_all_citations", return_value=[]),
+            patch("case_records.gather_all_citations", return_value=[]),
             patch(
-                "courtlistener_gui._scotus_slip_pdf_url",
+                "case_records.scotus_slip_pdf_url",
                 return_value=slip_url,
             ) as slip,
             patch(
-                "courtlistener_gui._courtlistener_pdf_fallback_item"
+                "case_records.courtlistener_pdf_fallback_item"
             ) as cl_fallback,
         ):
             resolved = resolver._resolve_pdf_url(None, item)
@@ -376,9 +372,9 @@ class SlipArchiveResolverTests(unittest.TestCase):
         }
 
         with (
-            patch("courtlistener_gui._gather_all_citations", return_value=[]),
+            patch("case_records.gather_all_citations", return_value=[]),
             patch("web_session.anon_session.head", return_value=response),
-            patch("courtlistener_gui._scotus_slip_pdf_url") as slip,
+            patch("case_records.scotus_slip_pdf_url") as slip,
         ):
             resolved = resolver._resolve_pdf_url(None, item)
 
@@ -407,12 +403,12 @@ class SlipArchiveResolverTests(unittest.TestCase):
         client = Mock(_session=session)
 
         with (
-            patch("courtlistener_gui._gather_all_citations", return_value=[]),
+            patch("case_records.gather_all_citations", return_value=[]),
             patch(
-                "courtlistener_gui._scotus_slip_pdf_url", return_value=None
+                "case_records.scotus_slip_pdf_url", return_value=None
             ),
             patch(
-                "courtlistener_gui._courtlistener_pdf_fallback_item",
+                "case_records.courtlistener_pdf_fallback_item",
                 return_value=matched,
             ) as fallback,
         ):

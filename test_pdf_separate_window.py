@@ -475,8 +475,8 @@ READER_NS = _load(
      "_FloatingPdfWindow": _FakeFloatingWindow,
      "_ScholarTextWindow": _FakeEmbeddedReader,
      "_EmbeddedCaseHost": type("_EmbeddedCaseHost", (), {}),
-     "_is_us_reports_pdf": lambda url: "usrep" in (url or "").lower(),
-     "_scan_citation_item": lambda item, url, printed="": dict(
+     "is_us_reports_pdf": lambda url: "usrep" in (url or "").lower(),
+     "scan_citation_item": lambda item, url, printed="": dict(
          item, **({"_us_reports_cite": printed} if printed else {})),
      "bluebook_display_name": lambda item: item.get("bluebook", ""),
      },

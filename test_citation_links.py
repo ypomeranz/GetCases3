@@ -5,21 +5,21 @@ text* turns blue, for every PDF the app shows with a link overlay — slip
 opinions, U.S. Reports excerpts, and imported briefs.  These tests pin the span
 behaviour, which is easy to regress by widening a reporter regex.
 
-The file-name half is exercised by lifting ``_build_default_filename`` out of
+The file-name half is exercised by lifting ``build_default_filename`` out of
 ``courtlistener_gui`` with ``ast``: that module imports tkinter, which is not
 needed for — and often not available to — a headless test run.
 """
 
-import ast
-import pathlib
 import re
 import unittest
 from types import SimpleNamespace
 
 import citations
+import cite_forms
 from citations import _valid_case_reporter, detect_links
 import federal_register
 import text_links
+from scan_names import build_default_filename
 
 
 def _spans(text: str):
@@ -1460,66 +1460,14 @@ class IdChainTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# _build_default_filename, lifted out of the tkinter-importing GUI module
+# build_default_filename, lifted out of the tkinter-importing GUI module
 # ---------------------------------------------------------------------------
-
-def _load_filename_builder():
-    src = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text(
-        encoding="utf-8")
-    src += "\n" + pathlib.Path(__file__).with_name("cite_forms.py").read_text(
-        encoding="utf-8")
-    tree = ast.parse(src)
-    wanted = ("pick_citation", "bluebook_display_name",
-              "_build_default_filename", "normalized_us_cite",
-              "bluebook_reporter_spelling")
-    found = {n.name: ast.get_source_segment(src, n)
-             for n in tree.body
-             if isinstance(n, ast.FunctionDef) and n.name in wanted}
-    missing = [w for w in wanted if w not in found]
-    if missing:
-        raise AssertionError(f"not found at module level: {missing}")
-    # Module-level regexes the lifted functions close over.
-    names = {}
-    for node in tree.body:
-        if (isinstance(node, ast.Assign) and len(node.targets) == 1
-                and isinstance(node.targets[0], ast.Name)
-                and node.targets[0].id in
-                ("NOISE_CITE_RE", "CITE_PRIORITY", "US_CITE_RE",
-                 "BLUEBOOK_REPORTER_SPELLING", "CAINES_REPORTS_COURTS")):
-            names[node.targets[0].id] = ast.get_source_segment(src, node)
-    ns = {"re": re,
-          # Stubs: name abbreviation (with the deciding court rule 10.2.1(f)
-          # reads off) and the court parenthetical are their own (well-tested)
-          # machinery; this exercises citation *choice*.
-          "abbreviate_case_name": lambda n, **_kw: n,
-          "group_case_name": lambda *_cites: None,
-          "settled_case_name": lambda _name, *_cites: None,
-          "known_decision_year": lambda *_cites: "",
-          "state_of_court": lambda *_a, **_kw: "",
-          "court_for_paren": lambda cite, court_id, court: "",
-          # Reporter spacing is the respacer's own (tested) business.
-          "respace_reporter_in_cite": lambda cite: cite,
-          # …and so is the early U.S. Reports' "5 U.S. (1 Cranch) 137".
-          "nominative_display_cite": lambda cite, citations: "",
-          "reporter_family": citations.reporter_family,
-          "Optional": None}
-    for key in ("NOISE_CITE_RE", "CITE_PRIORITY", "US_CITE_RE",
-                "BLUEBOOK_REPORTER_SPELLING", "CAINES_REPORTS_COURTS"):
-        exec(names[key], ns)
-    for name in wanted:
-        exec(found[name], ns)
-    return ns
-
 
 class UsReportsFilenameTests(unittest.TestCase):
     """A U.S. Reports scan is filed under the reporter it actually shows."""
 
-    @classmethod
-    def setUpClass(cls):
-        cls.ns = _load_filename_builder()
-
     def _name(self, item):
-        return self.ns["_build_default_filename"](item)
+        return build_default_filename(item)
 
     def test_sct_only_case_falls_back_to_the_sct_cite(self):
         item = {"caseName": "District of Columbia v. Wesby",
@@ -1547,7 +1495,7 @@ class UsReportsFilenameTests(unittest.TestCase):
         # Caines' Cases ("3 Cai. Cas. 175"); the Bluebook cites Caines'
         # Reports "Cai. R." (table T1).  Caines' Cases, two volumes of the
         # Court of Errors, keep their name.
-        spell = self.ns["bluebook_reporter_spelling"]
+        spell = cite_forms.bluebook_reporter_spelling
         for cite, court, cited in (
                 ("3 Cai. Cas. 175", "nysupct", "3 Cai. R. 175"),
                 ("3 Cai. Cas. 175", "", "3 Cai. R. 175"),
@@ -1559,10 +1507,12 @@ class UsReportsFilenameTests(unittest.TestCase):
                 self.assertEqual(spell(cite, court), cited)
         item = {"caseName": "Pierson v. Post", "citation": ["3 Cai. Cas. 175"],
                 "court_id": "nysupct", "dateFiled": "1805-08-01"}
-        self.assertEqual(self._name(item), "Pierson v. Post, 3 Cai. R. 175 (1805)")
+        self.assertEqual(
+            self._name(item),
+            "Pierson v. Post, 3 Cai. R. 175 (N.Y. Sup. Ct. 1805)")
 
     def test_normalizer_strips_pincites_and_parallel_cites(self):
-        norm = self.ns["normalized_us_cite"]
+        norm = cite_forms.normalized_us_cite
         self.assertEqual(norm("583 U.S. 48, 57"), "583 U.S. 48")
         self.assertEqual(norm("Wesby, 583 U.S. 48 (2018)"), "583 U.S. 48")
         self.assertEqual(norm("138 S. Ct. 577"), "")

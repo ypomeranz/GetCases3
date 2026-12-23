@@ -121,7 +121,7 @@ class _Reader:
             "_ask_print_text": self.ask_print,
             "_latex_edit_window": lambda parent, path, make: (
                 reader.edit_windows.append((parent, path, make))),
-            "_build_default_filename": lambda item: "Case",
+            "build_default_filename": lambda item: "Case",
             "messagebox": self.messagebox,
             "filedialog": self.filedialog,
             "CourtListenerGUI": GUI,

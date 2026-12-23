@@ -12,6 +12,7 @@ from citations import typed_reporter
 
 try:
     import courtlistener_gui as gui
+    import typed_citations
 except ImportError:  # pragma: no cover - exercised on a bare checkout
     gui = None
 
@@ -44,19 +45,19 @@ class TypedCitationLineTests(unittest.TestCase):
         for typed in ("486 us 1306", "486 US 1306", "486 u.s. 1306",
                       "486 U.S. 1306"):
             with self.subTest(typed=typed):
-                self.assertEqual(gui._parse_citation_line(typed),
+                self.assertEqual(typed_citations.parse_citation_line(typed),
                                  ("", "486 U.S. 1306", ""))
 
     def test_with_its_name_pin_and_year(self):
         line = "morison v us, 486 us 1306, 1308 (1988)"
-        self.assertEqual(gui._parse_citation_line(line),
+        self.assertEqual(typed_citations.parse_citation_line(line),
                          ("morison v us", "486 U.S. 1306", "1308"))
-        self.assertEqual(gui._citation_line_year(line), "1988")
+        self.assertEqual(typed_citations.citation_line_year(line), "1988")
 
     def test_words_and_numbers_stay_a_search(self):
         for query in ("100 days 5", "5 or 6", "1 a 2", "section 5 of 6"):
             with self.subTest(query=query):
-                self.assertIsNone(gui._parse_citation_line(query))
+                self.assertIsNone(typed_citations.parse_citation_line(query))
 
 
 if __name__ == "__main__":

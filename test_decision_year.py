@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 os.environ["GETCASES_SKIP_DEPENDENCY_PROMPT"] = "1"
 
-import courtlistener_gui
+import source_texts
 import us_reports_cites
 import decision_year
 from courtlistener_gui import _ScholarTextWindow
@@ -217,9 +217,9 @@ class CourtListenerAndCapTests(unittest.TestCase):
         cluster = LIVE["courtlistener_clusters"]["109 U.S. 3"]
         client = Mock(get_cluster=Mock(return_value=cluster))
         item = {"cluster_id": cluster["id"]}
-        self.assertEqual(_ScholarTextWindow._cl_court_and_year(
+        self.assertEqual(source_texts.cl_court_and_year(
             client, "109 U.S. 3", item), ("", "1883"))
-        self.assertEqual(_ScholarTextWindow._cl_court_and_year(
+        self.assertEqual(source_texts.cl_court_and_year(
             client, "109 U.S. 3", item, exact_year=True), ("", ""))
         self.assertIn("date_filed_is_approximate",
                       client.get_cluster.call_args.kwargs["fields"])
@@ -227,7 +227,7 @@ class CourtListenerAndCapTests(unittest.TestCase):
     def test_an_exact_courtlistener_date(self):
         cluster = LIVE["courtlistener_clusters"]["94 U.S. 391"]
         client = Mock(get_cluster=Mock(return_value=cluster))
-        self.assertEqual(_ScholarTextWindow._cl_court_and_year(
+        self.assertEqual(source_texts.cl_court_and_year(
             client, "94 U.S. 391", {"cluster_id": cluster["id"]},
             exact_year=True), ("", "1877"))
 
@@ -237,7 +237,7 @@ class CourtListenerAndCapTests(unittest.TestCase):
         def metadata(cite):
             return {"decision_date": dates[cite]}
 
-        year = courtlistener_gui._case_law_decision_year
+        year = source_texts.case_law_decision_year
         with patch("case_law_files.case_law_metadata", metadata):
             # McCready v. Virginia, decided April 30, 1877: "1876-10".
             self.assertEqual(year(["94 U.S. 391"]), "1876")
@@ -329,11 +329,11 @@ class TextViewTests(IsolatedCache):
                 patch("us_reports_cites.citing_decision_year",
                       return_value=citing))
             cl = stack.enter_context(
-                patch.object(_ScholarTextWindow, "_cl_court_and_year",
+                patch.object(source_texts, "cl_court_and_year",
                              return_value=("scotus", courtlistener)))
             if cap_metadata is None:
                 case_law = stack.enter_context(
-                    patch("courtlistener_gui._case_law_decision_year",
+                    patch("source_texts.case_law_decision_year",
                           return_value=cap))
             else:
                 case_law = stack.enter_context(

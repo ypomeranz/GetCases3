@@ -311,7 +311,7 @@ class EarlyFallbackTests(unittest.TestCase):
             "is_reporter_cite": False,
             "spotlight_phrase_page": phrase_page,
             "_add_result": lambda *a: self.rows.append(a),
-            "_scholar_result_cite": lambda r: "",
+            "scholar_result_cite": lambda r: "",
             "scholar_source_to_court_id": lambda s: "scotus",
             "scholar_source_year": lambda s: "1973",
             "scholar_result_identity": lambda u: u,

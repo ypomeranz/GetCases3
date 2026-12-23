@@ -43,9 +43,9 @@ Supreme Court cases saved in `data/opinions.jsonl` that it lists singly:
 - A keystroke takes 16 ms in the median and under 40 ms nine times in ten.
   Drawing the rows is a small part of it, so they are not reused.
 
-## Stage 3: break up `courtlistener_gui.py` (begun: 48,200 lines, now 37,300)
+## Stage 3: break up `courtlistener_gui.py` (begun: 48,200 lines, now 35,400)
 
-34 of the 113 test files read this file's source, so each move changes tests
+27 of the 115 test files read this file's source, so each move changes tests
 as well. Move code without changing it, one commit each, in this order:
 
 1. what uses no window. Done: `pdf_pages.py` and `pdf_text.py` (a PDF's pages
@@ -62,9 +62,14 @@ as well. Move code without changing it, one commit each, in this order:
    `case_text.py` (a CourtListener case's text), `text_links.py` (the citation
    links in a text), `bylines.py` (who wrote an opinion),
    `front_matter.py` (what is printed ahead of one), `rtf_output.py` (copies
-   and RTF files) and `latex_output.py` (typesetting). To do, about 2,500
-   lines: the source texts (`_case_law_text_source` and its neighbours), and
-   matching a case to its Google Scholar page;
+   and RTF files), `latex_output.py` (typesetting), `scan_names.py` (which
+   reporter a scan prints, and its file name), `typed_citations.py` (a
+   citation as typed), `source_texts.py` (a case's text from anywhere but
+   Google Scholar), `scholar_cases.py` (whether Scholar's case is the one
+   asked for), `case_records.py` (a case's court, docket and other
+   citations) and `print_citation.py` (the citation printed on a scan whose
+   heading was blacked out). To do, about 1,000 lines: printing a PDF, and
+   small helpers that go with the windows below;
 2. the PDF panes and windows (`_PdfPane`, `_FloatingPdfWindow`, `_PdfWindow`);
 3. Spotlight, splitting the 1,255-line `_show_spotlight_dropdown` into the
    searches, the ordering of results, and the display;
@@ -86,6 +91,11 @@ What the first moves taught:
   caller. Test helpers that lift code should use the real modules' names.
 - The app starts without Google Scholar's libraries, so a new module imports
   `google_scholar` inside the function that uses it.
+- A stub of a name the GUI file still imports can stop reaching code that has
+  moved, and the test passes all the same: point it at the new module.
+- A script that opens the app's windows without `main()` must do as it does
+  (`gc.disable()`, `_start_gc_timer(root)`), or a worker thread collecting a
+  Tk font while it holds the PDFium lock now and then hangs the window.
 - Compare the old and new code on real data: every saved opinion's citation,
   and one scan's links and saved PDF.
 

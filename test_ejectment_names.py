@@ -262,7 +262,7 @@ class TextViewTests(unittest.TestCase):
             # nothing outside answers here.
             patch("us_reports_cites.citing_decision_year",
                   return_value=("", {})),
-            patch("courtlistener_gui._case_law_decision_year",
+            patch("source_texts.case_law_decision_year",
                   return_value=""),
             patch("decision_year.remember_year"),
         ):

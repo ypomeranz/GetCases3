@@ -182,7 +182,7 @@ APP_NAMES = ["reporter_open_case", "_safe_root_status"]
 APP_NS = _load(
     "CourtListenerGUI", APP_NAMES,
     {"pick_citation": lambda cites: (cites[0] if cites else ""),
-     "_case_name_and_year": lambda item, name="": (
+     "case_name_and_year": lambda item, name="": (
          name or (item or {}).get("caseName", ""),
          str((item or {}).get("dateFiled") or "")[:4])},
 )
@@ -722,12 +722,12 @@ class ScanTitleTests(unittest.TestCase):
 
     def test_a_cited_scan_is_renamed_from_the_text_found_for_it(self):
         src = _source_of("CourtListenerGUI", "_cited_filename_item")
-        self.assertIn("_scan_citation_item(item, named.get(\"url\") or \"\")",
+        self.assertIn("scan_citation_item(item, named.get(\"url\") or \"\")",
                       src)
 
     def test_and_so_is_one_the_courier_went_looking_for(self):
         src = _source_of("_PdfWindow", "_retitle_from_text")
-        self.assertIn("_scan_citation_item(item, self._url)", src)
+        self.assertIn("scan_citation_item(item, self._url)", src)
         self.assertIn("self._float.set_title(title)", src)
         discovered = _source_of("_PdfWindow", "_on_text_discovered")
         self.assertIn("self._retitle_from_text(source)", discovered)

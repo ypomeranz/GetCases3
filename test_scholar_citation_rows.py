@@ -22,10 +22,11 @@ from urllib.parse import parse_qs, urlparse
 
 import case_law_reporters
 import courtlistener_gui as gui
+import scholar_cases
 import case_law_files
 import search_ranking
 import case_matching
-from google_scholar import GoogleScholarFetcher, ScholarResult
+from google_scholar import GoogleScholarFetcher
 
 SRC = Path(gui.__file__).read_text(encoding="utf-8")
 TREE = ast.parse(SRC)
@@ -135,56 +136,58 @@ class FetcherTests(unittest.TestCase):
 
 
 class WhichRowsTests(unittest.TestCase):
-    """_scholar_citation_case_law_cite: which citation rows are listed, and
+    """scholar_citation_case_law_cite: which citation rows are listed, and
     the citation each opens by."""
 
     def test_palsgraf_opens_by_the_new_york_reports(self):
         # static.case.law has 248 N.Y. but no first-series N.E. at all.
-        self.assertEqual(gui._scholar_citation_case_law_cite(_row()),
+        self.assertEqual(scholar_cases.scholar_citation_case_law_cite(_row()),
                          "248 N.Y. 339")
 
     def test_a_row_with_an_opinion_is_scholars_own(self):
-        self.assertEqual(gui._scholar_citation_case_law_cite(
+        self.assertEqual(scholar_cases.scholar_citation_case_law_cite(
             _row(url="https://scholar.google.com/scholar_case?case=1")), "")
 
     def test_a_citation_seldom_cited_is_left_out(self):
-        floor = gui._SCHOLAR_CITATION_ROW_MIN_CITED_BY
-        self.assertEqual(gui._scholar_citation_case_law_cite(
+        floor = scholar_cases.SCHOLAR_CITATION_ROW_MIN_CITED_BY
+        self.assertEqual(scholar_cases.scholar_citation_case_law_cite(
             _row(cited_by=floor - 1)), "")
-        self.assertEqual(gui._scholar_citation_case_law_cite(
+        self.assertEqual(scholar_cases.scholar_citation_case_law_cite(
             _row(cited_by=floor)), "248 N.Y. 339")
 
     def test_a_decision_after_caps_scans_is_left_out(self):
-        self.assertEqual(gui._scholar_citation_case_law_cite(
+        self.assertEqual(scholar_cases.scholar_citation_case_law_cite(
             _row(source="900 F. 3d 1 - Court of Appeals, 2nd Circuit, 2021")),
             "")
 
     def test_a_reporter_static_case_law_lacks_is_left_out(self):
         # The North Eastern Reporter's first series alone, or a neutral cite.
-        self.assertEqual(gui._scholar_citation_case_law_cite(
+        self.assertEqual(scholar_cases.scholar_citation_case_law_cite(
             _row(source="162 NE 99 - 1928")), "")
-        self.assertEqual(gui._scholar_citation_case_law_cite(
+        self.assertEqual(scholar_cases.scholar_citation_case_law_cite(
             _row(source="2015 NY Slip Op 1234 - 2015")), "")
 
     def test_the_same_rule_from_a_parsed_page(self):
         rows = GoogleScholarFetcher._parse_results(
             _page(PALSGRAF_ROW, OPINION_ROW, STRAY_ROW), bare=True)
-        self.assertEqual([gui._scholar_citation_case_law_cite(r)
+        self.assertEqual([scholar_cases.scholar_citation_case_law_cite(r)
                           for r in rows], ["248 N.Y. 339", "", ""])
 
 
 class LikelyCitesTests(unittest.TestCase):
     def test_a_states_own_reports_before_wests(self):
         self.assertEqual(
-            gui._case_law_likely_cites(["550 N.E.2d 1", "135 Ill. 2d 1"],
-                                       "1990"),
+            scholar_cases.case_law_likely_cites(
+                ["550 N.E.2d 1", "135 Ill. 2d 1"],
+                "1990"),
             ["135 Ill. 2d 1", "550 N.E.2d 1"])
 
     def test_years_a_reporter_was_not_scanned_for(self):
         # static.case.law's N.E.2d begins with the volumes of 1978.
         self.assertEqual(
-            gui._case_law_likely_cites(["123 N.E.2d 456", "5 Ill. 2d 789"],
-                                       "1960"),
+            scholar_cases.case_law_likely_cites(
+                ["123 N.E.2d 456", "5 Ill. 2d 789"],
+                "1960"),
             ["5 Ill. 2d 789"])
 
     def test_the_table(self):
@@ -197,7 +200,7 @@ class LikelyCitesTests(unittest.TestCase):
 
 
 class DetailsTests(unittest.TestCase):
-    """_case_law_row_details: the row's name and preview from
+    """case_law_row_details: the row's name and preview from
     static.case.law's record of the case."""
 
     RECORD = {
@@ -212,7 +215,7 @@ class DetailsTests(unittest.TestCase):
     def details(self, title: str) -> dict:
         with patch.object(case_law_files, "case_law_metadata",
                           return_value=self.RECORD):
-            return gui._case_law_row_details("248 N.Y. 339", title)
+            return scholar_cases.case_law_row_details("248 N.Y. 339", title)
 
     def test_named_and_previewed(self):
         found = self.details("Palsgraf Case")
@@ -226,7 +229,7 @@ class DetailsTests(unittest.TestCase):
     def test_no_record_no_details(self):
         with patch.object(case_law_files, "case_law_metadata", return_value=None):
             self.assertEqual(
-                gui._case_law_row_details("248 N.Y. 339", "Palsgraf Case"),
+                scholar_cases.case_law_row_details("248 N.Y. 339", "Palsgraf Case"),
                 {})
 
 
@@ -270,7 +273,7 @@ class SpotlightTests(unittest.TestCase):
     def test_the_search_asks_for_the_citation_rows(self):
         search = self._nested("search_scholar")
         self.assertIn("citations=True", search)
-        self.assertIn("_scholar_citation_case_law_cite(r)", search)
+        self.assertIn("scholar_citation_case_law_cite(r)", search)
         self.assertIn('"caselaw"', search)
         self.assertIn("self._case_law_citation_opener(", search)
         # The phrase fallback reads opinions only.

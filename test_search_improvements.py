@@ -18,7 +18,7 @@ from search_ranking import (
     courtlistener_search_pages,
     main_view_scotus_order,
 )
-from courtlistener_gui import _parse_statute_query
+from typed_citations import parse_statute_query
 from google_scholar import (
     GoogleScholarFetcher,
     scholar_jurisdiction_value,
@@ -382,7 +382,7 @@ class OpinionSnippetTests(unittest.TestCase):
 class CitationRoutingTests(unittest.TestCase):
     def test_cfr_spotlight_query_parses_subsection(self):
         self.assertEqual(
-            _parse_statute_query("29 C.F.R. § 1614.105(a)"),
+            parse_statute_query("29 C.F.R. § 1614.105(a)"),
             ("cfr", "29:1614.105:a"),
         )
 

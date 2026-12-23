@@ -37,6 +37,7 @@ from citations import (
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 try:  # the app itself needs tkinter, which a headless run may not have
     import courtlistener_gui as gui
+    import typed_citations
     import case_law_files
     import case_search
     import cite_forms
@@ -266,7 +267,7 @@ class GeorgiaReporterLookupTests(unittest.TestCase):
 
     def test_a_name_both_books_go_by_has_no_folder_of_its_own(self):
         # "charlton" is R.M.'s folder, but "1 Charlton 13" may be T.U.P.'s:
-        # only its readings are looked for (see _readings_to_ask).
+        # only its readings are looked for (see readings_to_ask).
         for cite in ("1 Charlton 13", "1 Charlt. 13", "1 Dud. 7"):
             with self.subTest(cite=cite):
                 self.assertIsNone(case_law_files.static_case_law_url(cite))
@@ -504,9 +505,9 @@ class PageInsideCaseTests(unittest.TestCase):
         inside.assert_called_once()
 
     def test_the_name_from_the_span_survives_the_series_it_is_read_as(self):
-        self.assertEqual(gui._citation_link_name(
+        self.assertEqual(typed_citations.citation_link_name(
             "Warder vs. Arrell, 2 Wash. 298", "2 Va. 298"), "Warder vs. Arrell")
-        self.assertEqual(gui._citation_link_name(
+        self.assertEqual(typed_citations.citation_link_name(
             "Roe v. Wade, 410 U.S. 113", "411 U.S. 113"), "")
 
 

@@ -72,21 +72,23 @@ from text_links import (
 )
 from bluebook_names import cut_companion_cases
 from rtf_output import dump_to_rtf, plain_without_layout_chars
+from scan_names import scan_printed_cite
+from scholar_cases import scholar_item_from_blocks
+from source_texts import (
+    CasePdfTextSource,
+    case_law_text_for_scan,
+    case_law_may_hold,
+    case_law_text_source,
+    case_pdf_text_source,
+)
+from typed_citations import citation_link_name
 from courtlistener_gui import (
     detect_brief_links,
-    _scholar_item_from_blocks,
     CourtListenerGUI,
-    _CasePdfTextSource,
     _PdfWindow,
     _ScholarTextWindow,
-    _case_law_text_for_scan,
-    _scan_printed_cite,
-    _case_law_may_hold,
-    _case_law_text_source,
-    _case_pdf_text_source,
     _open_statute_action,
     _opinion_db_spotlight_results,
-    _citation_link_name,
     _scholar_caption_name,
     _spotlight_case_action,
     _follow_brief_action,
@@ -365,7 +367,7 @@ class WashingtonCertificationTests(unittest.TestCase):
         from opinion_db import extract_record
         blocks = parse_opinion_blocks(self.BRADLEY)
         self.assertEqual(
-            bluebook_display_name(_scholar_item_from_blocks(blocks)),
+            bluebook_display_name(scholar_item_from_blocks(blocks)),
             "Bradley v. Am. Smelting & Refin. Co., 104 Wash. 2d 677 (1985)")
         self.assertEqual(
             extract_record("https://scholar.google.com/scholar_case?case=1",
@@ -421,7 +423,7 @@ class CaptionCapitalizationTests(unittest.TestCase):
             "</center><center>March 8, 2024.</center><p>John William "
             "McKelvey III lived on a property. McKelvey grew marijuana.</p>"
             "</div>")
-        item = _scholar_item_from_blocks(blocks)
+        item = scholar_item_from_blocks(blocks)
         self.assertEqual(bluebook_display_name(item),
                          "State v. McKelvey, 544 P.3d 632 (Alaska 2024)")
 
@@ -444,7 +446,7 @@ class CaptionCapitalizationTests(unittest.TestCase):
         from google_scholar import parse_opinion_blocks
         from opinion_db import extract_record
         blocks = parse_opinion_blocks(self.WILSON)
-        self.assertEqual(bluebook_display_name(_scholar_item_from_blocks(
+        self.assertEqual(bluebook_display_name(scholar_item_from_blocks(
             blocks)), "State v. Wilson, 543 P.3d 440 (Haw. 2024)")
         self.assertEqual(
             extract_record("https://scholar.google.com/scholar_case?case=1",
@@ -3254,7 +3256,7 @@ class NominativeCitationSearchTests(unittest.TestCase):
 
     def test_highlighted_text_supplies_name_to_ambiguous_cite_dispatch(self):
         self.assertEqual(
-            _citation_link_name(
+            citation_link_name(
                 "The Buena Ventura, 243 F. 797, 799 (S.D.N.Y. 1916)",
                 "243 F. 797",
             ),
@@ -3341,7 +3343,7 @@ class NominativeCitationSearchTests(unittest.TestCase):
         win.root = object()
         win._post_root = Mock()
         fetcher = Mock()
-        with patch("courtlistener_gui._case_law_text_source",
+        with patch("source_texts.case_law_text_source",
                    return_value=Mock()) as by_cite:
             self.assertTrue(win._try_open_citation(
                 "Ex parte Merryman", "17 F. Cas. 144", "", fetcher, None))
@@ -3357,7 +3359,7 @@ class NominativeCitationSearchTests(unittest.TestCase):
         win.root = object()
         win._post_root = Mock()
         fetcher = Mock()
-        with patch("courtlistener_gui._case_law_text_source",
+        with patch("source_texts.case_law_text_source",
                    return_value=Mock()) as by_cite:
             self.assertTrue(win._try_open_citation(
                 "Loeb v. Eastman Kodak Co.", "183 F. 704", "", fetcher, None,
@@ -3374,7 +3376,7 @@ class NominativeCitationSearchTests(unittest.TestCase):
         fetcher = Mock()
         fetcher.fetch_by_citation.side_effect = [None, ("url", "html")]
 
-        with patch("courtlistener_gui._case_law_text_source",
+        with patch("source_texts.case_law_text_source",
                    return_value=None):
             self.assertTrue(
                 win._try_open_citation("", "18 Fed. Cas. 9", "", fetcher, None)
@@ -4256,16 +4258,16 @@ class CaseLawPageLabelTests(unittest.TestCase):
 
     def test_the_scan_is_named_for_its_citation_not_its_file(self):
         # Printed and saved, the file kept as "0267-01" is 10 Johns. 263.
-        from courtlistener_gui import _case_law_print_citation
+        from print_citation import case_law_print_citation
         meta = {"name_abbreviation": "Bell v. Clapp",
                 "decision_date": "1813-08",
                 "court": {"name_abbreviation": "N.Y. Sup. Ct.",
                           "slug": "ny-sup-ct"},
                 "citations": [{"cite": "10 Johns. 263"}]}
-        with patch("courtlistener_gui._case_law_case_json",
+        with patch("print_citation.case_law_case_json",
                    return_value=meta):
             self.assertEqual(
-                _case_law_print_citation(b"", self.BELL),
+                case_law_print_citation(b"", self.BELL),
                 "Bell v. Clapp, 10 Johns. 263 (N.Y. Sup. Ct. 1813)")
 
 
@@ -4387,12 +4389,12 @@ class CaseLawPdfTextTests(unittest.TestCase):
         self.assertEqual(record.parts[0].blocks[0].kind, "center")
 
     def test_a_decision_after_caps_scans_is_not_looked_up_at_all(self):
-        self.assertTrue(_case_law_may_hold("1973-01-22"))
-        self.assertTrue(_case_law_may_hold(""))          # unknown — go and see
-        self.assertTrue(_case_law_may_hold("nonsense"))
-        self.assertFalse(_case_law_may_hold("2024-03-01"))
+        self.assertTrue(case_law_may_hold("1973-01-22"))
+        self.assertTrue(case_law_may_hold(""))          # unknown — go and see
+        self.assertTrue(case_law_may_hold("nonsense"))
+        self.assertFalse(case_law_may_hold("2024-03-01"))
         with patch("case_law_files.case_law_text_for_cite") as lookup:
-            self.assertIsNone(_case_law_text_source(
+            self.assertIsNone(case_law_text_source(
                 ["601 U.S. 416"], "Smith v. Jones", "2024-03-01"))
         lookup.assert_not_called()
 
@@ -4401,9 +4403,9 @@ class CaseLawPdfTextTests(unittest.TestCase):
         with (
             patch("case_law_files.case_law_text_for_pdf_url",
                   return_value=self._record()) as exact,
-            patch("courtlistener_gui._case_law_text_source") as by_cite,
+            patch("source_texts.case_law_text_source") as by_cite,
         ):
-            source = _case_law_text_for_scan(
+            source = case_law_text_for_scan(
                 "https://static.case.law/f2d/410/case-pdfs/0701-01.pdf",
                 ["93 S. Ct. 705", "410 F.2d 701"], "Pearson v. Dodd")
 
@@ -4418,9 +4420,9 @@ class CaseLawPdfTextTests(unittest.TestCase):
         with (
             patch("case_law_files.case_law_text_for_pdf_url",
                   return_value=None),
-            patch("courtlistener_gui._case_law_text_source") as by_cite,
+            patch("source_texts.case_law_text_source") as by_cite,
         ):
-            _case_law_text_for_scan(
+            case_law_text_for_scan(
                 "https://tile.loc.gov/.../usrep410113.pdf",
                 ["93 S. Ct. 705", "410 U.S. 113"], "Roe v. Wade", "1973-01-22")
 
@@ -4433,7 +4435,7 @@ class CaseLawPdfTextTests(unittest.TestCase):
         # be paginated to a reporter these pages are not.
         with patch("case_law_files.case_law_text_for_pdf_url",
                    return_value=None):
-            self.assertIsNone(_case_law_text_for_scan(
+            self.assertIsNone(case_law_text_for_scan(
                 "https://storage.courtlistener.com/pdf/2020/x.pdf",
                 ["410 U.S. 113"], "Roe v. Wade"))
 
@@ -4441,9 +4443,9 @@ class CaseLawPdfTextTests(unittest.TestCase):
         with (
             patch("case_law_files.case_law_text_for_pdf_url",
                   return_value=None),
-            patch("courtlistener_gui._case_law_text_source") as by_cite,
+            patch("source_texts.case_law_text_source") as by_cite,
         ):
-            _case_law_text_for_scan("", ["410 U.S. 113"], "Roe v. Wade", "d")
+            case_law_text_for_scan("", ["410 U.S. 113"], "Roe v. Wade", "d")
         by_cite.assert_called_once_with(["410 U.S. 113"], "Roe v. Wade", "d")
 
     def test_the_reporter_on_screen_leads_whatever_series_it_is(self):
@@ -4454,7 +4456,7 @@ class CaseLawPdfTextTests(unittest.TestCase):
             return None
 
         with patch("case_law_files.case_law_text_for_cite", lookup):
-            _case_law_text_source(
+            case_law_text_source(
                 ["410 U.S. 113", "93 S. Ct. 705"], "Roe v. Wade",
                 prefer="93 S. Ct. 705")
 
@@ -4464,17 +4466,17 @@ class CaseLawPdfTextTests(unittest.TestCase):
 
     def test_the_scans_reporter_is_read_off_its_url(self):
         self.assertEqual(
-            _scan_printed_cite(
+            scan_printed_cite(
                 "https://static.case.law/p2d/506/case-pdfs/0020-01.pdf",
                 ["81 Wash. 2d 886"]),
             "506 P.2d 20")
         self.assertEqual(
-            _scan_printed_cite("https://tile.loc.gov/x/usrep410113.pdf",
-                               ["93 S. Ct. 705", "410 U.S. 113"]),
+            scan_printed_cite("https://tile.loc.gov/x/usrep410113.pdf",
+                              ["93 S. Ct. 705", "410 U.S. 113"]),
             "410 U.S. 113")
         self.assertEqual(
-            _scan_printed_cite("https://storage.courtlistener.com/a.pdf",
-                               ["410 U.S. 113"]),
+            scan_printed_cite("https://storage.courtlistener.com/a.pdf",
+                              ["410 U.S. 113"]),
             "")
 
     def test_the_file_a_text_came_from_names_the_scan_of_those_pages(self):
@@ -4505,7 +4507,7 @@ class CaseLawPdfTextTests(unittest.TestCase):
         )
         with patch("case_law_files.case_law_text_for_cite",
                    return_value=record):
-            source = _case_law_text_source(["410 F.2d 701"], "Pearson v. Dodd")
+            source = case_law_text_source(["410 F.2d 701"], "Pearson v. Dodd")
         self.assertEqual(source.item["citation"],
                          ["410 F.2d 701", "93 S. Ct. 705"])
 
@@ -4517,7 +4519,7 @@ class CaseLawPdfTextTests(unittest.TestCase):
             return None
 
         with patch("case_law_files.case_law_text_for_cite", lookup):
-            _case_law_text_source(
+            case_law_text_source(
                 ["93 S. Ct. 705", "410 U.S. 113", "35 L. Ed. 2d 147",
                  "1973 WL 4187", "<i>410 U. S. 113</i>"],
                 "Roe v. Wade",
@@ -4537,7 +4539,7 @@ class CaseLawPdfTextTests(unittest.TestCase):
         )
         with patch("case_law_files.case_law_text_for_cite",
                    return_value=record):
-            source = _case_law_text_source(["410 U.S. 113"], "Roe v. Wade")
+            source = case_law_text_source(["410 U.S. 113"], "Roe v. Wade")
 
         self.assertEqual(source.kind, "case_law")
         self.assertEqual(source.source_label, "static.case.law")
@@ -4607,9 +4609,9 @@ class CaseLawPdfTextTests(unittest.TestCase):
         with (
             patch("case_law_files.case_law_text_for_pdf_url",
                   return_value=record),
-            patch("courtlistener_gui.cl_item_for_citation") as find,
+            patch("source_texts.cl_item_for_citation") as find,
         ):
-            source = _case_pdf_text_source(
+            source = case_pdf_text_source(
                 "https://static.case.law/f-appx/123/case-pdfs/0456-01.pdf",
                 "123 F. App'x 456", client=object(),
             )
@@ -4643,12 +4645,12 @@ class CaseLawPdfTextTests(unittest.TestCase):
         with (
             patch("case_law_files.case_law_text_for_pdf_url",
                   return_value=record),
-            patch("courtlistener_gui.cl_item_for_citation",
+            patch("source_texts.cl_item_for_citation",
                   return_value=target) as find,
             patch("case_text.assemble_case_parts",
                   return_value=(["part"], ["block"], "CL opinion", {})),
         ):
-            source = _case_pdf_text_source(
+            source = case_pdf_text_source(
                 "https://static.case.law/f-appx/123/case-pdfs/0456-01.pdf",
                 "123 F. App'x 456", client=object(),
             )
@@ -4673,10 +4675,10 @@ class CaseLawPdfTextTests(unittest.TestCase):
         with (
             patch("case_law_files.case_law_text_for_pdf_url",
                   return_value=record),
-            patch("courtlistener_gui.cl_item_for_citation",
+            patch("source_texts.cl_item_for_citation",
                   return_value=None),
         ):
-            source = _case_pdf_text_source(
+            source = case_pdf_text_source(
                 "https://static.case.law/f-appx/123/case-pdfs/0456-01.pdf",
                 "123 F. App'x 456", client=object(),
             )
@@ -4868,7 +4870,7 @@ class CitationEnrichmentTriggerTests(unittest.TestCase):
             patch("courtlistener_gui.threading.Thread") as thread,
             patch("case_law_files.case_law_name_for_cites") as cap_name,
             patch("case_law_files.case_law_metadata") as cap_metadata,
-            patch("courtlistener_gui.cl_item_for_citation") as cl_lookup,
+            patch("source_texts.cl_item_for_citation") as cl_lookup,
         ):
             win._enrich_citation()
 
@@ -4965,7 +4967,7 @@ class CitationEnrichmentTriggerTests(unittest.TestCase):
                 ),
             ) as cap_name,
             patch("case_law_files.case_law_metadata") as cap_metadata,
-            patch("courtlistener_gui.cl_item_for_citation") as cl_lookup,
+            patch("source_texts.cl_item_for_citation") as cl_lookup,
         ):
             win._enrich_citation()
 
@@ -5522,7 +5524,7 @@ class PdfFirstLocationPipelineTests(unittest.TestCase):
             "The next reporter page applies the governing rule and affirms "
             "the judgment."
         )
-        source = _CasePdfTextSource(
+        source = CasePdfTextSource(
             "case_law", "Text", "static.case.law", "case.json",
             f"{first} *899 {second}", {}, [], [],
         )
@@ -5563,7 +5565,7 @@ class PdfFirstLocationPipelineTests(unittest.TestCase):
             "The following Supreme Court page applies that history and "
             "announces the controlling judgment."
         )
-        source = _CasePdfTextSource(
+        source = CasePdfTextSource(
             "courtlistener", "Text", "CourtListener", "opinion",
             f"*1390 {first} *1391 {second}",
             {"citation": ["140 S. Ct. 1390", "590 U.S. 83"]},
@@ -5757,7 +5759,7 @@ class TrialCourtParentheticalTests(unittest.TestCase):
 
     def test_the_file_name_gives_the_court(self):
         from google_scholar import parse_opinion_blocks
-        item = _scholar_item_from_blocks(parse_opinion_blocks(self.GILL))
+        item = scholar_item_from_blocks(parse_opinion_blocks(self.GILL))
         self.assertEqual(bluebook_display_name(item),
                          "In re Gill, 93 B.R. 684 (Bankr. W.D. Mo. 1988)")
 
@@ -7212,7 +7214,7 @@ class CapitalizedFirstPartyTests(unittest.TestCase):
     def test_isabell(self):
         from google_scholar import parse_opinion_blocks
         self.assertEqual(
-            bluebook_display_name(_scholar_item_from_blocks(
+            bluebook_display_name(scholar_item_from_blocks(
                 parse_opinion_blocks(self.ISABELL))),
             "Isabell v. Trs. of Ind. Univ., 432 F. Supp. 3d 786 (N.D. Ind. "
             "2020)")
@@ -7521,7 +7523,7 @@ class RelatorCaptionTests(unittest.TestCase):
 
     def test_a_co_partys_relator_is_not_the_first_partys(self):
         from google_scholar import parse_opinion_blocks
-        item = _scholar_item_from_blocks(parse_opinion_blocks(self.CHIMEI))
+        item = scholar_item_from_blocks(parse_opinion_blocks(self.CHIMEI))
         self.assertEqual(
             bluebook_display_name(item),
             "Washington v. Chimei Innolux Corp., 659 F.3d 842 "

@@ -25,6 +25,7 @@ from courtlistener import CourtListenerClient
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 try:  # the app itself needs tkinter, which a headless run may not have
     import courtlistener_gui as gui
+    import scan_names
     import web_session
     import case_law_files
 except Exception:  # pragma: no cover - depends on the machine
@@ -296,7 +297,7 @@ class FileTests(unittest.TestCase):
             "18 Wend. 45", f"{BASE}/case-pdfs/0045-01.pdf"), "")
 
     def test_a_file_s_citation(self):
-        self.assertEqual(gui._case_law_reporter_cite(
+        self.assertEqual(scan_names.case_law_reporter_cite(
             f"{BASE}/case-pdfs/0045-01.pdf"), "18 Wend. 79")
         self.assertEqual(case_law_files.case_law_true_cite(
             "18 Wend. 45", f"{BASE}/cases/0045-01.json"), "18 Wend. 79")
@@ -316,7 +317,7 @@ class FileTests(unittest.TestCase):
             "17 La. 1", f"{la}/cases/0362-01.json"), "18 La. 1")
         self.assertEqual(case_law_files.case_law_true_cite(
             "17 La. 1", f"{la}/cases/0005-01.json"), "17 La. 1")
-        self.assertEqual(gui._case_law_reporter_cite(
+        self.assertEqual(scan_names.case_law_reporter_cite(
             f"{la}/case-pdfs/0362-01.pdf"), "18 La. 1")
 
     def test_the_cases_beginning_at_one_page(self):
@@ -374,12 +375,12 @@ class FileTests(unittest.TestCase):
 
     def test_a_pin_in_the_scan(self):
         url = f"{BASE}/case-pdfs/0045-01.pdf"
-        jump = gui._scan_page_for_pin
+        jump = scan_names.scan_page_for_pin
         self.assertEqual(jump("18 Wend. 79", "85", "18 Wend. 79", url=url), 3)
         self.assertEqual(jump("18 Wend. 79", "79", url=url), 0)
         # The numbers printed at the pages' heads, where they were read,
         # say it — not the reprint's own at their feet.
-        with mock.patch.object(gui, "_printed_page_numbers",
+        with mock.patch.object(scan_names, "printed_page_numbers",
                                return_value={0: 45, 1: 80, 2: 82}):
             pages = [[]] * 16
             self.assertEqual(jump("18 Wend. 79", "80", url=url,

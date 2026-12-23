@@ -24,6 +24,8 @@ from types import SimpleNamespace
 from unittest import mock
 
 import courtlistener_gui as gui
+import case_records
+import source_texts
 import text_links
 import web_session
 import us_reports_scans
@@ -320,18 +322,18 @@ class ScanUrlTests(unittest.TestCase):
     """The scan a citation names on its face, downloaded ahead."""
 
     def test_the_library_s_copy_through_501(self):
-        urls = gui._scan_urls_for_cite("410 U.S. 113")
+        urls = source_texts.scan_urls_for_cite("410 U.S. 113")
         self.assertEqual(len(urls), 1)
         self.assertIn("usrep410113", urls[0])
 
     def test_gpo_s_after(self):
-        urls = gui._scan_urls_for_cite("520 U.S. 1")
+        urls = source_texts.scan_urls_for_cite("520 U.S. 1")
         self.assertTrue(urls and all("govinfo.gov" in u for u in urls))
 
     def test_static_case_law_for_any_other_reporter(self):
         with mock.patch.object(case_law_files, "case_law_listed_url",
                                side_effect=lambda cite, url: url):
-            self.assertEqual(gui._scan_urls_for_cite("253 F.3d 34"),
+            self.assertEqual(source_texts.scan_urls_for_cite("253 F.3d 34"),
                              ["https://static.case.law/f3d/253/case-pdfs/"
                               "0034-01.pdf"])
 
@@ -529,9 +531,9 @@ class WarmedFromTheRaceTests(unittest.TestCase):
         got = []
         with mock.patch.object(gui.threading, "Thread", self._Inline), \
                 mock.patch.object(gui.threading, "Timer"), \
-                mock.patch.object(gui, "_case_law_text_for_scan",
+                mock.patch.object(source_texts, "case_law_text_for_scan",
                                   return_value=None), \
-                mock.patch.object(gui, "_courtlistener_text_source") as cl:
+                mock.patch.object(source_texts, "courtlistener_text_source") as cl:
             gui.CourtListenerGUI._warm_case_text(
                 self._app(mock.Mock()), "365 U.S. 167", "Monroe v. Pape",
                 on_text_source=got.append, race=race,
@@ -545,7 +547,7 @@ class WarmedFromTheRaceTests(unittest.TestCase):
         fallback_ready = threading.Event()
         fetcher = mock.Mock()
         fetcher.fetch_by_citation.side_effect = lambda *a, **kw: release.wait(8) and PAGE
-        with mock.patch.object(gui, "_courtlistener_text_source",
+        with mock.patch.object(source_texts, "courtlistener_text_source",
                                return_value=_text("courtlistener")) as read:
             try:
                 gui.CourtListenerGUI._warm_case_text(
@@ -564,13 +566,13 @@ class WarmedFromTheRaceTests(unittest.TestCase):
 class DecidedBefore1900Tests(unittest.TestCase):
 
     def test_by_year(self):
-        self.assertTrue(gui._decided_before_1900("1842"))
-        self.assertFalse(gui._decided_before_1900("1900"))
+        self.assertTrue(source_texts.decided_before_1900("1842"))
+        self.assertFalse(source_texts.decided_before_1900("1900"))
 
     def test_by_the_u_s_reports_volume(self):
-        self.assertTrue(gui._decided_before_1900("", ["45 U.S. 1"]))
-        self.assertFalse(gui._decided_before_1900("", ["175 U.S. 1"]))
-        self.assertFalse(gui._decided_before_1900("", ["253 F.3d 34"]))
+        self.assertTrue(source_texts.decided_before_1900("", ["45 U.S. 1"]))
+        self.assertFalse(source_texts.decided_before_1900("", ["175 U.S. 1"]))
+        self.assertFalse(source_texts.decided_before_1900("", ["253 F.3d 34"]))
 
 
 # ---------------------------------------------------------------------------
@@ -734,7 +736,7 @@ class OfficialOnlyTests(unittest.TestCase):
                                   return_value=[]), \
                 mock.patch.object(gui.us_reports_pdf, "extract_citation",
                                   return_value=None), \
-                mock.patch.object(gui, "_gather_all_citations") as gather:
+                mock.patch.object(case_records, "gather_all_citations") as gather:
             url = gui.CourtListenerGUI._resolve_pdf_url(app, None, item)
         return url, gather
 

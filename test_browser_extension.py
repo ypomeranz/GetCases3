@@ -1073,7 +1073,7 @@ class AppOpensWhatTheBrowserSendsTests(unittest.TestCase):
         self.assertEqual(opened.call_args[0][1], ("usc", "42:1983:"))
         with patch.object(self.gui, "_spotlight_case_action",
                           return_value=None), \
-                patch.object(self.gui, "_parse_citation_line",
+                patch.object(self.gui, "parse_citation_line",
                              return_value=None):
             self.assertFalse(win._open_lookup_query("Roe v. Wade"))
 

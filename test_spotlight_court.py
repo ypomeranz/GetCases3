@@ -1,37 +1,14 @@
 """Filling in a spotlight result's court when the search source gave none.
 
-``_court_for_citation`` is lifted out of ``courtlistener_gui`` with ``ast``:
-that module imports tkinter, which a headless test run does not have.  Both
-sources it consults are stubbed, so the test covers the decision logic — which
-source wins, what a miss returns — without touching the network.
+Both sources ``case_records.court_for_citation`` consults are stubbed, so the
+test covers the decision logic — which source wins, what a miss returns —
+without touching the network.
 """
 
-import ast
-import pathlib
-import re
 import unittest
-from types import SimpleNamespace
+from unittest import mock
 
-from cite_forms import CAP_SCOTUS_RE
-
-
-def _load(*names):
-    src = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
-    tree = ast.parse(src)
-    found = {n.name: ast.get_source_segment(src, n)
-             for n in tree.body
-             if isinstance(n, ast.FunctionDef) and n.name in names}
-    missing = [n for n in names if n not in found]
-    if missing:
-        raise AssertionError(f"not found at module level: {missing}")
-    ns = {"re": re, "CAP_SCOTUS_RE": CAP_SCOTUS_RE,
-          "cl_item_for_citation": None, "case_law_files": SimpleNamespace()}
-    for name in names:
-        exec(found[name], ns)
-    return ns
-
-
-NS = _load("_court_for_citation")
+import case_records
 
 
 class _Client:
@@ -42,8 +19,12 @@ class CourtForCitationTests(unittest.TestCase):
     def setUp(self):
         self.cl_calls = []
         self.cap_calls = []
-        NS["cl_item_for_citation"] = self._cl
-        NS["case_law_files"].case_law_metadata = self._cap
+        for owner, name, stub in (
+                (case_records, "cl_item_for_citation", self._cl),
+                (case_records.case_law_files, "case_law_metadata", self._cap)):
+            patcher = mock.patch.object(owner, name, stub)
+            patcher.start()
+            self.addCleanup(patcher.stop)
         self.cl_item = None
         self.cap_data = None
         self.cl_raises = False
@@ -62,7 +43,7 @@ class CourtForCitationTests(unittest.TestCase):
         return self.cap_data
 
     def call(self, cite, name="", client=None):
-        return NS["_court_for_citation"](client, cite, name)
+        return case_records.court_for_citation(client, cite, name)
 
     # -- CourtListener, the preferred source ------------------------------
     def test_courtlistener_court_id_wins(self):

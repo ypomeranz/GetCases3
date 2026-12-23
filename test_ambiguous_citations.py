@@ -21,6 +21,8 @@ try:
     import tkinter as tk
 
     import courtlistener_gui as gui
+    import scholar_cases
+    import source_texts
     import case_text
     import case_search
     import us_reports_cites
@@ -108,38 +110,38 @@ class SameNameAnotherCaseTests(unittest.TestCase):
         for regional in ("543 P.3d 440", "708 NE 2d 943", "2 Call 319",
                          "410 U.S. 113"):
             self.assertEqual(case_matching.cite_state(regional), "", regional)
-        self.assertEqual(gui._scholar_result_state(MASS_CARTER),
+        self.assertEqual(scholar_cases.scholar_result_state(MASS_CARTER),
                          "massachusetts")
-        self.assertEqual(gui._scholar_result_state(ScholarResult(
+        self.assertEqual(scholar_cases.scholar_result_state(ScholarResult(
             "Barnette", "u", "319 US 624 - Supreme Court, 1943")), "")
 
     def test_the_same_name_from_another_state_and_year_is_not_it(self):
-        self.assertFalse(gui._named_hit_is_the_case(
+        self.assertFalse(scholar_cases.named_hit_is_the_case(
             MASS_CARTER, "Commonwealth v. Carter", *self.VA))
 
     def test_nor_from_the_same_state_another_year(self):
         later = ScholarResult("Commonwealth v. Carter", "u",
                               "100 Va. 1 - Va: Supreme Court, 1902")
-        self.assertFalse(gui._named_hit_is_the_case(
+        self.assertFalse(scholar_cases.named_hit_is_the_case(
             later, "Commonwealth v. Carter", *self.VA))
 
     def test_its_year_from_its_state_is_it(self):
         call = ScholarResult("Commonwealth v. Carter", "u",
                              "4 Va. 319 - Va: General Court, 1822")
-        self.assertTrue(gui._named_hit_is_the_case(
+        self.assertTrue(scholar_cases.named_hit_is_the_case(
             call, "Commonwealth v. Carter", *self.VA))
 
     def test_so_is_one_bearing_another_of_its_citations(self):
         parallel = ScholarResult("Commonwealth v. Carter", "u",
                                  "4 Va. 319 - Google Scholar")
-        self.assertTrue(gui._named_hit_is_the_case(
+        self.assertTrue(scholar_cases.named_hit_is_the_case(
             parallel, "Commonwealth v. Carter",
             ["2 Va. 319", "4 Va. 319"], "", ""))
 
     def test_a_year_or_state_unknown_proves_nothing(self):
         call = ScholarResult("Commonwealth v. Carter", "u",
                              "Va: General Court, 1822")
-        self.assertFalse(gui._named_hit_is_the_case(
+        self.assertFalse(scholar_cases.named_hit_is_the_case(
             call, "Commonwealth v. Carter", ["2 Call 319"], "1822", ""))
 
     def test_courtlistener_s_text_opens_instead(self):
@@ -153,7 +155,7 @@ class SameNameAnotherCaseTests(unittest.TestCase):
         app = object.__new__(gui.CourtListenerGUI)
         app.root = object()
         app._post_root = mock.Mock()
-        with mock.patch.object(gui, "_case_law_text_source",
+        with mock.patch.object(source_texts, "case_law_text_source",
                                return_value=None), \
                 mock.patch.object(gui, "cl_item_for_citation",
                                   return_value=target) as lookup, \
@@ -190,7 +192,7 @@ class LastResortTests(unittest.TestCase):
         target = {"caseName": "Pleasants v. Pleasants", "cluster_id": 7730722,
                   "citation": ["2 Va. 319"]}
         app = self._app()
-        with mock.patch.object(gui, "_case_law_text_source",
+        with mock.patch.object(source_texts, "case_law_text_source",
                                return_value=None), \
                 mock.patch.object(gui, "cl_item_for_citation",
                                   return_value=target) as lookup, \

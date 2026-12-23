@@ -23,6 +23,7 @@ from court_catalog import is_federal_court
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 try:  # the app itself needs tkinter, which a headless run may not have
     import courtlistener_gui as gui
+    import case_records
 except Exception:  # pragma: no cover - depends on the machine
     gui = None
 
@@ -68,21 +69,21 @@ class DocketNumberTests(unittest.TestCase):
 @unittest.skipIf(gui is None, "courtlistener_gui needs tkinter")
 class LookupTests(unittest.TestCase):
     def test_each_number_of_several(self):
-        self.assertEqual(gui._docket_number_list("Nos. 12-3088, 12-3416"),
+        self.assertEqual(case_records.docket_number_list("Nos. 12-3088, 12-3416"),
                          ["12-3088", "12-3416"])
-        self.assertEqual(gui._docket_number_list("No. 08 Civ. 1034(SAS)"),
+        self.assertEqual(case_records.docket_number_list("No. 08 Civ. 1034(SAS)"),
                          ["08 Civ. 1034(SAS)"])
-        self.assertEqual(gui._docket_number_list(""), [])
+        self.assertEqual(case_records.docket_number_list(""), [])
 
     def _find(self, dockets, court, hit=None, found=dict(FLOYD)):
         client = SimpleNamespace(_session="session")
-        with mock.patch.object(gui, "cl_item_for_citation",
+        with mock.patch.object(case_records, "cl_item_for_citation",
                                return_value=hit) as by_cite, \
                 mock.patch.object(gui.cl_api, "find_recap_docket",
                                   return_value=found) as find, \
                 mock.patch.object(gui.cl_api, "recap_docket_documents",
                                   return_value=(1709, ["doc"])) as docs:
-            got = gui._recap_docket_for_case(
+            got = case_records.recap_docket_for_case(
                 client, dockets, court, "959 F. Supp. 2d 540",
                 "Floyd v. City of New York")
         return got, by_cite, find, docs
@@ -113,13 +114,13 @@ class LookupTests(unittest.TestCase):
             get_cluster=mock.Mock(return_value={"docket_id": 6160901}),
             get_docket=mock.Mock(return_value={"docket_number": "15-1202",
                                                "court_id": "cadc"}))
-        with mock.patch.object(gui, "cl_item_for_citation",
+        with mock.patch.object(case_records, "cl_item_for_citation",
                                return_value={"cluster_id": 4255,
                                              "court_id": "cadc"}), \
                 mock.patch.object(gui.cl_api, "find_recap_docket",
                                   return_value=None) as find:
-            gui._recap_docket_for_case(client, [], "cadc", "872 F.3d 578",
-                                       "Lorenzo v. SEC")
+            case_records.recap_docket_for_case(
+                client, [], "cadc", "872 F.3d 578", "Lorenzo v. SEC")
         client.get_docket.assert_called_once_with(
             6160901, fields="docket_number,court_id")
         self.assertEqual(find.call_args.args[:2], ("15-1202", "cadc"))

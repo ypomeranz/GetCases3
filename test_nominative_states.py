@@ -16,6 +16,7 @@ import citations
 
 try:
     import courtlistener_gui as gui
+    import scholar_cases
     import case_law_files
     import case_search
 except ImportError:  # pragma: no cover - exercised on a bare checkout
@@ -135,7 +136,7 @@ class ReadingsToAskTests(unittest.TestCase):
                                side_effect=lambda c: meta.get(c)), \
                 mock.patch.object(case_law_files, "case_law_page_cases",
                                   side_effect=page_cases):
-            return [(o.cite, o.name, o.paren) for o in gui._readings_to_ask(
+            return [(o.cite, o.name, o.paren) for o in scholar_cases.readings_to_ask(
                 cite, name, year, cited_in)]
 
     def test_bare_the_reader_is_asked(self):
@@ -159,8 +160,8 @@ class ReadingsToAskTests(unittest.TestCase):
 
     def test_a_citation_of_one_book_is_never_looked_up(self):
         with mock.patch.object(case_law_files, "case_law_metadata") as meta:
-            self.assertEqual(gui._readings_to_ask("1 Dudley Rep. 7"), [])
-            self.assertEqual(gui._readings_to_ask("19 Pick. 234"), [])
+            self.assertEqual(scholar_cases.readings_to_ask("1 Dudley Rep. 7"), [])
+            self.assertEqual(scholar_cases.readings_to_ask("19 Pick. 234"), [])
         meta.assert_not_called()
 
     def test_a_state_parenthetical_settles_it_before_anything_is_asked(self):

@@ -43,6 +43,7 @@ from google_scholar import (
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 try:  # the app itself needs tkinter, which a headless run may not have
     import courtlistener_gui as gui
+    import source_texts
 except Exception:  # pragma: no cover - depends on the machine
     gui = None
 
@@ -491,7 +492,7 @@ class FollowingHowCitedLinksTests(unittest.TestCase):
         win._retry_scholar_only = mock.Mock()
         win._on_cl_link_error = mock.Mock()
         win._post = lambda fn, *args: fn(*args)
-        with mock.patch.object(gui, "_case_law_text_source",
+        with mock.patch.object(source_texts, "case_law_text_source",
                                return_value=None), \
                 mock.patch.object(gui.threading, "Thread", _Inline):
             win._follow_cite_via_cl(

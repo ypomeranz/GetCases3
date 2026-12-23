@@ -22,6 +22,8 @@ import courtlistener as cl
 
 try:
     import courtlistener_gui as gui
+    import scholar_cases
+    import source_texts
     import us_reports_cites
     import web_session
     import us_reports_scans
@@ -275,7 +277,7 @@ class PageChoiceTests(unittest.TestCase):
         self.assertEqual([c.url for c in choices],
                          [self.MCCARTHY, self.JOHNSON])
         self.assertTrue(all(c.pick for c in choices))
-        self.assertEqual(gui._choices_to_ask(choices, self.MCCARTHY),
+        self.assertEqual(scholar_cases.choices_to_ask(choices, self.MCCARTHY),
                          choices)
 
     def test_a_name_settles_it(self):
@@ -283,13 +285,13 @@ class PageChoiceTests(unittest.TestCase):
                                 name="Johnson v. United States")
         self.assertEqual([(c.url, c.pick) for c in choices],
                          [(self.JOHNSON, False)])
-        self.assertEqual(gui._choices_to_ask(choices, self.JOHNSON), [])
+        self.assertEqual(scholar_cases.choices_to_ask(choices, self.JOHNSON), [])
 
     def test_a_parallel_cite_that_settles_it_wins(self):
         choices = self._choices(["18 F. App'x 81", "250 F.3d 1"])
         settled = case_law_files.settled_choice(choices)
         self.assertFalse(settled.pick)
-        self.assertEqual(gui._choices_to_ask(choices, settled.url), [])
+        self.assertEqual(scholar_cases.choices_to_ask(choices, settled.url), [])
 
     def test_a_us_reports_page_left_unsettled_is_asked_about(self):
         opinions = [SimpleNamespace(url="u1", name="Brobst v. Brobst"),
@@ -298,7 +300,7 @@ class PageChoiceTests(unittest.TestCase):
                                return_value=opinions):
             url, choices = us_reports_scans.us_reports_page_choice("71 U.S. 2", "u1", "")
         self.assertEqual(url, "u1")
-        self.assertEqual(len(gui._choices_to_ask(choices, url)), 2)
+        self.assertEqual(len(scholar_cases.choices_to_ask(choices, url)), 2)
 
 
 @unittest.skipIf(gui is None, "courtlistener_gui needs tkinter")
@@ -388,7 +390,7 @@ class CasesAtAPageTests(unittest.TestCase):
         return app
 
     def _nothing_opens(self):
-        return (mock.patch.object(gui, "_case_law_text_source",
+        return (mock.patch.object(source_texts, "case_law_text_source",
                                   return_value=None),
                 mock.patch.object(gui, "cl_item_for_citation",
                                   return_value=None),

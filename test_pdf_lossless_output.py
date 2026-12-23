@@ -35,6 +35,8 @@ except ImportError:  # pragma: no cover - exercised on a bare checkout
 try:  # the saved-margin tests need only pdfium (and the app's tkinter)
     import pypdfium2 as pdfium
     import courtlistener_gui as g
+    import print_citation
+    import scan_names
     import app_settings
     import pdf_pages
     _HAVE_PDFIUM = True
@@ -621,7 +623,7 @@ class BlackAndWhiteTests(unittest.TestCase):
         with mock.patch.object(g.messagebox, "askyesnocancel", asked), \
                 mock.patch.object(g.filedialog, "asksaveasfilename",
                                   return_value="out.pdf"), \
-                mock.patch.object(g, "_case_law_print_citation",
+                mock.patch.object(print_citation, "case_law_print_citation",
                                   return_value=""), \
                 mock.patch.object(g, "_write_output_pdf",
                                   lambda *a, **kw: written.append(kw)):
@@ -659,7 +661,7 @@ class BlackAndWhiteTests(unittest.TestCase):
                 ("https://static.case.law/ny/248/case-pdfs/0339-01.pdf",
                  False)):
             with self.subTest(url=url):
-                self.assertEqual(g._is_statutes_at_large_pdf(url), offered)
+                self.assertEqual(scan_names.is_statutes_at_large_pdf(url), offered)
 
     def test_the_text_keeps_its_spacing(self):
         # GovInfo's OCR sets each word in runs with their own character

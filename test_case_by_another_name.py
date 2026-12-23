@@ -22,6 +22,7 @@ try:  # the app itself needs tkinter, which a headless run may not have
     import tkinter as tk
 
     import courtlistener_gui as gui
+    import source_texts
     import us_reports_cites
     import case_law_files
     import case_search
@@ -96,7 +97,7 @@ class AskedTests(unittest.TestCase):
         """Every source turns the name away; *cases* begin at the cite."""
         self.pdf = mock.Mock(return_value="u-legal-tender")
         for patch in (
-                mock.patch.object(gui, "_case_law_text_source",
+                mock.patch.object(source_texts, "case_law_text_source",
                                   return_value=None),
                 mock.patch.object(gui, "cl_item_for_citation",
                                   return_value=None),

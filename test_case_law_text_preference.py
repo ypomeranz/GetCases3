@@ -25,6 +25,9 @@ from types import SimpleNamespace
 from unittest import mock
 
 import case_law_files
+from scan_names import case_law_reporter_cite
+from source_texts import item_case_law_key
+from typed_citations import case_name_and_year
 
 
 SRC = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text(
@@ -64,40 +67,10 @@ def _load(cls: str, names, extra=None) -> dict:
     return ns
 
 
-def _load_function(name: str, extra=None):
-    src = next((ast.get_source_segment(SRC, n) for n in TREE.body
-                if isinstance(n, ast.FunctionDef) and n.name == name), None)
-    if src is None:
-        raise AssertionError(f"module-level function not found: {name}")
-    ns = {"tk": _Tk, "re": re, "Optional": typing.Optional}
-    ns.update(extra or {})
-    exec(src, ns)
-    return ns[name]
-
-
-#: The real reading of a search result's citations, name and date — the three
-#: things a static.case.law lookup is made from.
-ITEM_CASE_LAW_KEY = _load_function(
-    "_item_case_law_key",
-    {"cluster_citations_to_strings": lambda cites: [str(c) for c in cites]})
-
-#: And the real rule for which reporter leads a window's citation list, so a
-#: test exercises it rather than a restatement of it.
+#: The real rule for which reporter leads a window's citation list, so a test
+#: exercises it rather than a restatement of it.
 CASE_LAW_PDF_FOR_JSON_URL = case_law_files.case_law_pdf_for_json_url
 CITES_LED_BY = case_law_files.cites_led_by
-#: The real reading of the name and year a Scholar lookup by citation is
-#: given, to pick the case out from any other beginning on the same page.
-CASE_NAME_AND_YEAR = _load_function("_case_name_and_year")
-CASE_LAW_REPORTER_CITE = _load_function(
-    "_case_law_reporter_cite",
-    {"_CASE_LAW_URL_RE": re.compile(
-        r"static\.case\.law/([^/]+)/(\d+)/case-pdfs/0*(\d+)-\d+\.pdf", re.I),
-     "_CASE_LAW_SLUG_REPORTERS": {"us": "U.S.", "sct": "S. Ct.",
-                                  "f2d": "F.2d", "p2d": "P.2d",
-                                  "wash-2d": "Wash. 2d"},
-     # No file here is of a reprinted volume (test_case_law_reprints).
-     "case_law_reprint_case": lambda url: None,
-     "_reporter_family_in_folder": lambda slug: None})
 
 
 class _Source:
@@ -165,7 +138,7 @@ CAP_ANSWER: list = [None]    # what static.case.law "has"
 CL_PARTS: list = [(["cl part"], ["cl block"], "The CourtListener text", {})]
 
 
-def _case_law_text_source(cites, name="", date=""):
+def case_law_text_source(cites, name="", date=""):
     CAP_LOOKUPS.append((list(cites), name, date))
     return CAP_ANSWER[0]
 
@@ -179,20 +152,21 @@ APP_NS = _load(
     ["_open_case_law_window", "_open_cl_window", "_assemble_and_open_cl",
      "_scholar_first_worker"],
     {"_ScholarTextWindow": _Reader,
-     "_case_law_text_source": _case_law_text_source,
-     "_item_case_law_key": ITEM_CASE_LAW_KEY,
+     "source_texts": SimpleNamespace(
+         case_law_text_source=case_law_text_source),
+     "item_case_law_key": item_case_law_key,
      "case_text": SimpleNamespace(assemble_case_parts=assemble_case_parts),
      "pick_citation": lambda cites: (cites or [""])[0],
      "blocks_to_text": lambda blocks: "scholar text",
      "parse_opinion_blocks": lambda html: [html],
      "text_similarity": lambda a, b: 0.0,
-     "_SCHOLAR_MATCH_THRESHOLD": 0.72,
-     "_find_scholar_for_item": lambda *a, **kw: (None, None, ""),
+     "SCHOLAR_MATCH_THRESHOLD": 0.72,
+     "find_scholar_for_item": lambda *a, **kw: (None, None, ""),
      "cluster_citations_to_strings": lambda cites: [str(c) for c in cites],
      "cites_led_by": CITES_LED_BY,
      "case_law_pdf_for_json_url": CASE_LAW_PDF_FOR_JSON_URL,
-     "_case_law_reporter_cite": CASE_LAW_REPORTER_CITE,
-     "_case_name_and_year": CASE_NAME_AND_YEAR,
+     "case_law_reporter_cite": case_law_reporter_cite,
+     "case_name_and_year": case_name_and_year,
      })
 
 
@@ -393,7 +367,7 @@ class CitationListTests(unittest.TestCase):
             for n in c.body
             if isinstance(n, ast.FunctionDef) and n.name == "_try_open_citation"
         ))
-        self.assertLess(src.index("_case_law_text_source"),
+        self.assertLess(src.index("case_law_text_source"),
                         src.index("cl_item_for_citation"))
         self.assertIn("self._open_case_law_text(", src)
         self.assertIn('primary_source_kind=cap.kind',
@@ -427,7 +401,7 @@ class FollowedCitationTests(unittest.TestCase):
 
     def test_static_case_law_is_asked_before_courtlistener(self):
         src = self._src("_follow_cite_via_cl")
-        self.assertLess(src.index("_case_law_text_source"),
+        self.assertLess(src.index("case_law_text_source"),
                         src.index("cl_item_for_citation"))
 
     def test_without_a_token_the_case_law_scan_is_still_reachable(self):

@@ -26,6 +26,7 @@ from pathlib import Path
 os.environ["GETCASES_SKIP_DEPENDENCY_PROMPT"] = "1"
 
 import courtlistener_gui as g
+import scholar_cases
 from google_scholar import Block, Span
 from opinion_db import (
     OpinionDB,
@@ -173,7 +174,7 @@ class ViewerYearTests(unittest.TestCase):
             {"court_id": "ohio", "dateFiled": "2006-07-26"}), "2006")
 
     def test_a_compiled_brief_s_file_name(self):
-        item = g._scholar_item_from_blocks(MORROW)
+        item = scholar_cases.scholar_item_from_blocks(MORROW)
         self.assertEqual(item["dateFiled"], "1977-01-01")
 
 

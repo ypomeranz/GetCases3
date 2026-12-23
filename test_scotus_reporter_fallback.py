@@ -11,6 +11,7 @@ from unittest import mock
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 
 import courtlistener_gui as gui
+import case_records
 import us_reports_cites
 import web_session
 import us_reports_scans
@@ -408,7 +409,7 @@ class HarvardScanTests(unittest.TestCase):
         item = {"cluster_id": 5618666, "caseName": "Pierson v. Post",
                 "citation": ["3 Cai. Cas. 175"], "court_id": "nysupct"}
         with (
-            mock.patch.object(gui, "_gather_all_citations",
+            mock.patch.object(case_records, "gather_all_citations",
                               return_value=["3 Cai. Cas. 175"]),
             mock.patch.object(case_law_files, "case_law_pdf_choices_for_cites",
                               return_value=[]),
@@ -468,10 +469,10 @@ class ResolverIntegrationTests(unittest.TestCase):
                 gui.us_reports_pdf, "extract_citation", return_value=None,
             ),
             mock.patch.object(
-                gui, "_scotus_slip_pdf_url", return_value=None,
+                case_records, "scotus_slip_pdf_url", return_value=None,
             ),
             mock.patch.object(
-                gui, "_courtlistener_pdf_fallback_item", return_value=None,
+                case_records, "courtlistener_pdf_fallback_item", return_value=None,
             ),
             mock.patch.object(
                 us_reports_cites, "late_scotus_us_reports_cite",
@@ -692,10 +693,10 @@ class ResolverIntegrationTests(unittest.TestCase):
                 gui.us_reports_pdf, "extract_citation", return_value=None,
             ),
             mock.patch.object(
-                gui, "_scotus_slip_pdf_url", return_value=None,
+                case_records, "scotus_slip_pdf_url", return_value=None,
             ),
             mock.patch.object(
-                gui, "_courtlistener_pdf_fallback_item", return_value=None,
+                case_records, "courtlistener_pdf_fallback_item", return_value=None,
             ),
             mock.patch.object(
                 us_reports_cites, "late_scotus_us_reports_cite",

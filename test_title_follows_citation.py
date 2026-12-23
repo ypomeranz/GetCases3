@@ -28,6 +28,7 @@ os.environ["GETCASES_SKIP_DEPENDENCY_PROMPT"] = "1"
 import courtlistener_gui as g
 import court_hints
 import cite_forms
+import source_texts
 from google_scholar import Block, Span
 from opinion_db import decision_date_from_blocks
 
@@ -257,7 +258,7 @@ class AskingForTheCourtTests(unittest.TestCase):
 
     def ask(self, app, named, found=("cc", "1975")):
         immediate = lambda target, daemon=None: Mock(start=target)
-        with patch.object(g._ScholarTextWindow, "_cl_court_and_year",
+        with patch.object(source_texts, "cl_court_and_year",
                           return_value=found) as lookup, \
                 patch.object(g.threading, "Thread", side_effect=immediate):
             app._learn_cited_court(named)
