@@ -14,6 +14,7 @@ from unittest import mock
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 try:  # the app itself needs tkinter, which a headless run may not have
     import courtlistener_gui as gui
+    import case_law_files
 except Exception:  # pragma: no cover - depends on the machine
     gui = None
 
@@ -36,13 +37,13 @@ VOLUME = (
 @unittest.skipIf(gui is None, "courtlistener_gui needs tkinter")
 class CaseContainingPageTests(unittest.TestCase):
     def setUp(self):
-        patcher = mock.patch.object(gui, "_case_law_volume",
+        patcher = mock.patch.object(case_law_files, "case_law_volume",
                                     return_value=VOLUME)
         patcher.start()
         self.addCleanup(patcher.stop)
 
     def inside(self, cite, name=""):
-        return gui._case_law_case_containing_page(cite, name)
+        return case_law_files.case_law_case_containing_page(cite, name)
 
     def test_the_case_the_page_lies_in(self):
         self.assertEqual(self.inside("8 Johns. 435"),
@@ -74,7 +75,7 @@ class CaseContainingPageTests(unittest.TestCase):
         self.assertIsNone(self.inside("8 Johns. 435", "Kilham v. Ward"))
 
     def test_no_list_no_answer(self):
-        with mock.patch.object(gui, "_case_law_volume",
+        with mock.patch.object(case_law_files, "case_law_volume",
                                return_value=({}, {}, {})):
             self.assertIsNone(self.inside("8 Johns. 435"))
 
@@ -106,14 +107,14 @@ class AnotherNameTests(unittest.TestCase):
 
     def setUp(self):
         patcher = mock.patch.object(
-            gui, "_case_law_volume",
+            case_law_files, "case_law_volume",
             side_effect=lambda slug, vol: VOLUMES.get((slug, vol),
                                                       ({}, {}, {})))
         patcher.start()
         self.addCleanup(patcher.stop)
 
     def inside(self, cite, name=""):
-        return gui._case_law_case_containing_page(cite, name)
+        return case_law_files.case_law_case_containing_page(cite, name)
 
     def test_the_early_supreme_court_reporters(self):
         for cite in ("9 Wheaton 204", "9 Wheat. 204", "22 U.S. 204"):

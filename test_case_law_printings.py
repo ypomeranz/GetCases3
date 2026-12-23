@@ -17,6 +17,7 @@ from unittest import mock
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 try:  # the app itself needs tkinter, which a headless run may not have
     import courtlistener_gui as gui
+    import case_law_files
 except Exception:  # pragma: no cover - depends on the machine
     gui = None
 
@@ -61,7 +62,7 @@ class ParallelWithoutParenthesesTests(unittest.TestCase):
 @unittest.skipIf(gui is None, "courtlistener_gui needs tkinter")
 class NamedFileTests(unittest.TestCase):
     def setUp(self):
-        patcher = mock.patch.object(gui, "_case_law_volume",
+        patcher = mock.patch.object(case_law_files, "case_law_volume",
                                     return_value=VOLUME)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -69,7 +70,7 @@ class NamedFileTests(unittest.TestCase):
     def named(self, cite, name, ext="pdf"):
         page = int(cite.split()[-1])
         folder = "case-pdfs" if ext == "pdf" else "cases"
-        return gui._case_law_named_url(
+        return case_law_files.case_law_named_url(
             cite, f"{BASE}/{folder}/{page:04d}-01.{ext}", name)
 
     def test_the_named_case_in_the_printing_scanned(self):

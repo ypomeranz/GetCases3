@@ -6,7 +6,7 @@ A load that takes more than a moment gets a window of its own
 and what has been, how much of the file has come in, how long it has taken,
 and — when nothing can be found — that it failed, and why.  The document
 opens in that window's place.  Reports reach it from the load's own thread
-(``_load_step``, ``_load_bytes``) without being handed anything, and nothing
+(``load_step``, ``load_bytes``) without being handed anything, and nothing
 the load does holds up another: the pages are measured on the worker thread
 rather than the Tk thread every window shares, and a Supreme Court volume
 downloading does not keep another volume from downloading beside it.
@@ -24,18 +24,13 @@ from types import SimpleNamespace
 from unittest import mock
 
 import courtlistener_gui as gui
+import pdf_fetch
+import load_watch
 import leghist_fetch
 import legislative_history as lh
 import us_reports_pdf
-from courtlistener_gui import (
-    CourtListenerGUI,
-    _LoadWatch,
-    _ScholarTextWindow,
-    _load_bytes,
-    _load_step,
-    _load_watched,
-    _watching,
-)
+from load_watch import load_bytes, load_step, load_watched, reporting_to
+from courtlistener_gui import CourtListenerGUI, _LoadWatch, _ScholarTextWindow
 
 try:
     import pypdfium2  # noqa: F401
@@ -126,9 +121,9 @@ class WatchTests(unittest.TestCase):
         w = watch(app)
 
         def load():
-            with _watching(w):
-                _load_step("Looking 410 U.S. 113 up on CourtListener…")
-                _load_step("Checking the Library of Congress's scan…")
+            with reporting_to(w):
+                load_step("Looking 410 U.S. 113 up on CourtListener…")
+                load_step("Checking the Library of Congress's scan…")
 
         t = threading.Thread(target=load)
         t.start()
@@ -140,13 +135,13 @@ class WatchTests(unittest.TestCase):
                          ["Looking 410 U.S. 113 up on CourtListener…"])
 
     def test_a_thread_no_load_is_watched_on_reports_to_nothing(self):
-        self.assertFalse(_load_watched())
-        _load_step("nobody hears this")
-        _load_bytes(1, 2)
+        self.assertFalse(load_watched())
+        load_step("nobody hears this")
+        load_bytes(1, 2)
         w = watch()
-        with _watching(w):
-            self.assertTrue(_load_watched())
-        self.assertFalse(_load_watched())
+        with reporting_to(w):
+            self.assertTrue(load_watched())
+        self.assertFalse(load_watched())
 
     def test_byte_counts_are_thinned_but_the_last_always_arrives(self):
         app = FakeApp()
@@ -364,15 +359,15 @@ class DownloadProgressTests(unittest.TestCase):
     def test_a_watched_download_counts_what_has_come(self):
         rec = self.Recorder()
         resp = self.response([b"%PDF-", b"12345", b"67890"], length=15)
-        with _watching(rec):
-            body = gui._read_pdf_body(resp)
+        with reporting_to(rec):
+            body = pdf_fetch.read_pdf_body(resp)
         self.assertEqual(body, b"%PDF-1234567890")
         self.assertEqual(rec.bytes[0], (0, 15))
         self.assertEqual(rec.bytes[-1], (15, 15))
 
     def test_an_unwatched_one_is_read_as_it_always_was(self):
         resp = self.response([b"%PDF-x"])
-        self.assertEqual(gui._read_pdf_body(resp), b"%PDF-x")
+        self.assertEqual(pdf_fetch.read_pdf_body(resp), b"%PDF-x")
         resp.iter_content.assert_not_called()
 
     def test_the_fetch_streams_only_when_someone_is_watching(self):
@@ -383,19 +378,19 @@ class DownloadProgressTests(unittest.TestCase):
             return self.response([b"%PDF-1.4 body"], length=13)
 
         rec = self.Recorder()
-        with mock.patch.object(gui, "_pdf_get", side_effect=get), \
-                mock.patch.object(gui, "clean_reporter_pdf",
+        with mock.patch.object(pdf_fetch, "pdf_get", side_effect=get), \
+                mock.patch.object(pdf_fetch, "clean_reporter_pdf",
                                   side_effect=lambda d, keep_cover=False: d):
-            gui._fetch_pdf_bytes("https://tile.loc.gov/x.pdf")
-            with _watching(rec):
-                gui._fetch_pdf_bytes("https://tile.loc.gov/x.pdf")
+            pdf_fetch.fetch_pdf_bytes("https://tile.loc.gov/x.pdf")
+            with reporting_to(rec):
+                pdf_fetch.fetch_pdf_bytes("https://tile.loc.gov/x.pdf")
         self.assertEqual(asked, [False, True])
         self.assertEqual(rec.steps,
                          ["Downloading from the Library of Congress…"])
         self.assertEqual(rec.bytes[-1], (13, 13))
 
     def test_sources_are_named_as_readers_know_them(self):
-        name = gui._source_name
+        name = pdf_fetch.source_name
         self.assertEqual(name("https://tile.loc.gov/storage/x.pdf"),
                          "the Library of Congress")
         self.assertEqual(name("https://www.govinfo.gov/link/x"), "GovInfo")
@@ -404,7 +399,7 @@ class DownloadProgressTests(unittest.TestCase):
         self.assertEqual(name("https://www.example.org/x.pdf"), "example.org")
 
     def test_and_so_are_the_copies_the_resolver_checks(self):
-        text = gui._resolve_step_text
+        text = pdf_fetch.resolve_step_text
         self.assertEqual(text("LOC US Reports", ""),
                          "Checking the Library of Congress's scan of the U.S. "
                          "Reports…")
@@ -514,10 +509,10 @@ class VolumeDownloadTests(unittest.TestCase):
         self.assertEqual(counts[-1], (12, 12))
 
     def test_the_gui_hears_the_downloads_through_the_watched_thread(self):
-        self.assertIs(us_reports_pdf.on_step, gui._load_step)
-        self.assertIs(us_reports_pdf.on_bytes, gui._load_bytes)
-        self.assertIs(leghist_fetch.on_step, gui._load_step)
-        self.assertIs(leghist_fetch.on_bytes, gui._load_bytes)
+        self.assertIs(us_reports_pdf.on_step, load_watch.load_step)
+        self.assertIs(us_reports_pdf.on_bytes, load_watch.load_bytes)
+        self.assertIs(leghist_fetch.on_step, load_watch.load_step)
+        self.assertIs(leghist_fetch.on_bytes, load_watch.load_bytes)
 
 
 class LegislativeHistorySourcesTests(unittest.TestCase):

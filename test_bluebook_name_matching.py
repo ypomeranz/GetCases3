@@ -21,6 +21,7 @@ from unittest import mock
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 try:  # the app itself needs tkinter, which a headless run may not have
     import courtlistener_gui as gui
+    import case_law_files
     import case_search
     import case_matching
 except Exception:  # pragma: no cover - depends on the machine
@@ -95,9 +96,9 @@ class ReportedCaseTests(unittest.TestCase):
     def test_static_case_law_keeps_the_scan(self):
         base = "https://static.case.law/f3d/400"
         volume = ({"400f3d1007": ("1007-01",)}, {"1007-01": HELD}, {})
-        with mock.patch.object(gui, "_case_law_volume", return_value=volume):
+        with mock.patch.object(case_law_files, "case_law_volume", return_value=volume):
             self.assertEqual(
-                gui._case_law_named_url(
+                case_law_files.case_law_named_url(
                     "400 F.3d 1007", f"{base}/case-pdfs/1007-01.pdf",
                     INCREDIBLE),
                 f"{base}/case-pdfs/1007-01.pdf")

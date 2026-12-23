@@ -237,7 +237,7 @@ class CourtListenerAndCapTests(unittest.TestCase):
             return {"decision_date": dates[cite]}
 
         year = courtlistener_gui._case_law_decision_year
-        with patch("courtlistener_gui._case_law_metadata", metadata):
+        with patch("case_law_files.case_law_metadata", metadata):
             # McCready v. Virginia, decided April 30, 1877: "1876-10".
             self.assertEqual(year(["94 U.S. 391"]), "1876")
             self.assertEqual(year(["94 U.S. 391"], full_date=True), "")
@@ -336,7 +336,7 @@ class TextViewTests(IsolatedCache):
                           return_value=cap))
             else:
                 case_law = stack.enter_context(
-                    patch("courtlistener_gui._case_law_metadata",
+                    patch("case_law_files.case_law_metadata",
                           return_value=cap_metadata))
             win._enrich_citation()
         return sample, cl, case_law

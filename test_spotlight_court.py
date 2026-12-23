@@ -10,6 +10,7 @@ import ast
 import pathlib
 import re
 import unittest
+from types import SimpleNamespace
 
 from cite_forms import CAP_SCOTUS_RE
 
@@ -24,7 +25,7 @@ def _load(*names):
     if missing:
         raise AssertionError(f"not found at module level: {missing}")
     ns = {"re": re, "CAP_SCOTUS_RE": CAP_SCOTUS_RE,
-          "cl_item_for_citation": None, "_case_law_metadata": None}
+          "cl_item_for_citation": None, "case_law_files": SimpleNamespace()}
     for name in names:
         exec(found[name], ns)
     return ns
@@ -42,7 +43,7 @@ class CourtForCitationTests(unittest.TestCase):
         self.cl_calls = []
         self.cap_calls = []
         NS["cl_item_for_citation"] = self._cl
-        NS["_case_law_metadata"] = self._cap
+        NS["case_law_files"].case_law_metadata = self._cap
         self.cl_item = None
         self.cap_data = None
         self.cl_raises = False

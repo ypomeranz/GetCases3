@@ -69,6 +69,20 @@ class _Thread:
             self._target()
 
 
+class _Names:
+    """A module a lifted method names a function in: the stand-in the test
+    gave for it."""
+
+    def __init__(self, ns):
+        self._ns = ns
+
+    def __getattr__(self, name):
+        try:
+            return self._ns[name]
+        except KeyError:
+            raise AttributeError(name) from None
+
+
 def _load(cls, names, extra=None) -> dict:
     body = next(n.body for n in TREE.body
                 if isinstance(n, ast.ClassDef) and n.name == cls)
@@ -80,6 +94,9 @@ def _load(cls, names, extra=None) -> dict:
     ns = {"tk": _Tk, "re": re, "Optional": typing.Optional,
           "time": time, "threading": mock.Mock(Thread=_Thread, Lock=threading.Lock)}
     ns.update(extra or {})
+    for module in ("case_law_files", "load_watch", "pdf_fetch",
+                   "us_reports_scans"):
+        ns.setdefault(module, _Names(ns))
     for name in names:
         exec(found[name], ns)
     return ns
@@ -195,7 +212,7 @@ SCAN_PAGE_FOR_PIN = _load_function(
      "_pin_page_number": PIN_PAGE_NUMBER,
      "_printed_page_numbers": PRINTED_PAGE_NUMBERS,
      # No scan here is of a reprinted volume (test_case_law_reprints).
-     "_case_law_reprint_case": lambda url: None})
+     "case_law_reprint_case": lambda url: None})
 
 
 #: The real narrowing: which of a case's parallel citations names the pages
@@ -217,7 +234,7 @@ FETCHED: dict = {}           # url  -> (bytes, final url)
 CL_ITEMS: dict = {}          # cite -> the CourtListener cluster record
 
 
-def _fetch_pdf_bytes(url, client=None, timeout=30):
+def fetch_pdf_bytes(url, client=None, timeout=30):
     return FETCHED.get(url)
 
 
@@ -398,8 +415,8 @@ APP_NS = _load(
      "citation_identity_keys": citation_identity_keys,
      "find_override": find_override,
      "cl_item_for_citation": cl_item_for_citation,
-     "_fetch_pdf_bytes": _fetch_pdf_bytes,
-     "_shared_pdf_bytes": _fetch_pdf_bytes,
+     "fetch_pdf_bytes": fetch_pdf_bytes,
+     "shared_pdf_bytes": fetch_pdf_bytes,
      "_CaseOpenRace": _ScanOnlyRace,
      "_scan_opinion_links_ahead": lambda html: None,
      "_us_reports_cite": lambda cite: (
@@ -413,8 +430,8 @@ APP_NS = _load(
      "_is_us_reports_pdf": lambda url: "usrep" in (url or "").lower(),
      # A load's progress goes to its status window (see _LoadWatch); here,
      # only the watch the app hands out records what it was told.
-     "_watching": lambda watch: contextlib.nullcontext(watch),
-     "_load_step": lambda text: None,
+     "reporting_to": lambda watch: contextlib.nullcontext(watch),
+     "load_step": lambda text: None,
      "_measure_pdf_pages": lambda data: MEASURED.get(data),
      "_PdfPane": type("_PdfPane", (), {"_MARGIN": 18}),
      "_FloatingPdfWindow": lambda *a, **kw: _FakeViewer(*a, **kw),
@@ -434,9 +451,9 @@ APP_NS = _load(
      # INSIDE), and the age of opinion that cites so.
      "_readings_to_ask": lambda cite, name="", year="", cited_in="": list(
          READINGS.get(cite, ())),
-     "_case_law_case_containing_page": lambda cite, name="": INSIDE.get(
+     "case_law_case_containing_page": lambda cite, name="": INSIDE.get(
          cite.split("@")[0]),
-     "_PAGE_INSIDE_CASE_BEFORE": 1900,
+     "PAGE_INSIDE_CASE_BEFORE": 1900,
      "_courtlistener_text_source": COURTLISTENER_TEXT_SOURCE,
      # None of these scans is a Supreme Court slip opinion with its own
      # text to fall back on.
@@ -446,7 +463,7 @@ APP_NS = _load(
      "bluebook_display_name": bluebook_display_name,
      "extract_pdf_text_and_style": lambda data, **_kw: (
          [[("c", (0, 0, 1, 1))]], []),
-     "_yield_to_ui": lambda: None,
+     "yield_to_ui": lambda: None,
      "citation_links_from_visible_pdf_text": lambda d, p, i, **_kw: (
          {0: ["x"]}, set()),
      "slip_opinion": mock.Mock(detect_sections=lambda pages, **_kw: []),
@@ -462,7 +479,7 @@ APP_NS = _load(
      "_state_of_court": lambda *_a: "",
      "_scholar_body_text": lambda blocks: "",
      "_case_law_reporter_cite": _fake_case_law_reporter_cite,
-     "_static_case_law_url": _fake_static_case_law_url,
+     "static_case_law_url": _fake_static_case_law_url,
      "cluster_citations_to_strings": lambda cites: [str(c) for c in cites],
      "_is_redacted_case_pdf": lambda url: "case.law" in (url or ""),
      "_build_default_filename": lambda item: FILENAMES.append(item) or "NAME",
@@ -482,12 +499,12 @@ APP_NS = _load(
          lambda parent, opinions, title, bring_to_front=None:
          ASKED.append((title, [o.name for o in opinions]))
          or (PICKED[0](opinions) if PICKED else None)),
-     "_case_law_opinion_name": lambda opinion: opinion.name,
-     "_CaseLawPdfChoice": lambda **kw: SimpleNamespace(**kw),
+     "case_law_opinion_name": lambda opinion: opinion.name,
+     "CaseLawPdfChoice": lambda **kw: SimpleNamespace(**kw),
      "is_the_named_case": lambda name, other: name == other,
      # The official forms, with no ambiguous reporter here to choose among
      # by name; and no state court's scan to keep the Constitution from.
-     "_official_series_for": lambda cite, name="", year="": (
+     "official_series_for": lambda cite, name="", year="": (
          ["5 U.S. 137"] if "Cranch" in cite
          else citations.state_nominative_cites(cite)),
      "state_court_cite": lambda cite: False,
@@ -1041,8 +1058,8 @@ _JOHNSON = "https://static.case.law/f-appx/18/case-pdfs/0081-02.pdf"
 class _PageMatesApp(_App):
     """The resolver meeting 18 F. App'x 81, where United States v. McCarthy
     and Johnson v. United States both begin, with nothing to say which: it
-    offers both, the first's scan to hand (see _case_law_pdf_choices_for_cites
-    and _us_reports_page_choice)."""
+    offers both, the first's scan to hand (see case_law_pdf_choices_for_cites
+    and us_reports_page_choice)."""
 
     def _resolve_pdf_url(self, client, item):
         self.resolved_items.append(dict(item))

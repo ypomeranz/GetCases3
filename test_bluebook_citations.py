@@ -47,6 +47,23 @@ from cite_forms import (
     wisconsin_display_cite,
 )
 from case_search import cl_item_for_citation
+from case_law_files import (
+    CaseLawPageOpinion,
+    CaseLawTextRecord,
+    case_law_case_html,
+    case_law_html_url,
+    case_law_pdf_for_json_url,
+    cites_led_by,
+    case_law_text_for_cite,
+    case_law_text_for_pdf_url,
+    case_law_text_record,
+    case_law_pdf_choices_for_cites,
+    case_law_listed_url,
+    CASE_LAW_VOLUMES,
+    case_law_page_opinions,
+    match_page_opinion,
+    static_case_law_url,
+)
 from courtlistener_gui import (
     detect_brief_links,
     _scholar_item_from_blocks,
@@ -54,26 +71,12 @@ from courtlistener_gui import (
     _CasePdfTextSource,
     _PdfWindow,
     _ScholarTextWindow,
-    _CaseLawPageOpinion,
-    _CaseLawTextRecord,
-    _case_law_case_html,
-    _case_law_html_url,
-    _case_law_pdf_for_json_url,
     _case_law_text_for_scan,
-    _cites_led_by,
     _scan_printed_cite,
     _case_law_may_hold,
-    _case_law_text_for_cite,
-    _case_law_text_for_pdf_url,
-    _case_law_text_record,
     _case_law_text_source,
-    _case_law_pdf_choices_for_cites,
-    _case_law_listed_url,
-    _CASE_LAW_VOLUMES,
     _case_pdf_text_source,
     _open_statute_action,
-    _case_law_page_opinions,
-    _match_page_opinion,
     _opinion_db_spotlight_results,
     _citation_link_name,
     _combined_parts_cover_typed,
@@ -85,7 +88,6 @@ from courtlistener_gui import (
     _recap_spec_index,
     _scholar_caption_name,
     _spotlight_case_action,
-    _static_case_law_url,
     _special_citation_ranges,
     _follow_brief_action,
 )
@@ -294,10 +296,10 @@ class FullStateNameReporterTests(unittest.TestCase):
                 self.assertIn(bluebook, reporter_citation_variants(typed))
 
     def test_and_finds_the_same_folder_on_static_case_law(self):
-        from courtlistener_gui import _static_case_law_url
-        self.assertEqual(_static_case_law_url("12 North Carolina 30"),
-                         _static_case_law_url("12 N.C. 30"))
-        self.assertIn("/nc/12/", _static_case_law_url("12 N.C. 30"))
+        from case_law_files import static_case_law_url
+        self.assertEqual(static_case_law_url("12 North Carolina 30"),
+                         static_case_law_url("12 N.C. 30"))
+        self.assertIn("/nc/12/", static_case_law_url("12 N.C. 30"))
 
     def test_every_state_keeps_static_case_law_s_own_folder_name(self):
         import re
@@ -4007,19 +4009,19 @@ class ReporterEquivalenceTests(unittest.TestCase):
 class CaseLawSharedPageTests(unittest.TestCase):
     def test_federal_reporter_aliases_share_cap_slugs(self):
         self.assertEqual(
-            _static_case_law_url("18 F. Cas. 9"),
+            static_case_law_url("18 F. Cas. 9"),
             "https://static.case.law/f-cas/18/case-pdfs/0009-01.pdf",
         )
         self.assertEqual(
-            _static_case_law_url("18 Fed. Cas. 9"),
+            static_case_law_url("18 Fed. Cas. 9"),
             "https://static.case.law/f-cas/18/case-pdfs/0009-01.pdf",
         )
         self.assertEqual(
-            _static_case_law_url("35 Fed. Rep. 665"),
+            static_case_law_url("35 Fed. Rep. 665"),
             "https://static.case.law/f/35/case-pdfs/0665-01.pdf",
         )
         self.assertEqual(
-            _static_case_law_url("514 Fed. Appx. 210"),
+            static_case_law_url("514 Fed. Appx. 210"),
             "https://static.case.law/f-appx/514/case-pdfs/0210-01.pdf",
         )
 
@@ -4034,22 +4036,22 @@ class CaseLawSharedPageTests(unittest.TestCase):
                              ("114 L. Ed. 2d 619", "l-ed-2d/114")):
             with self.subTest(cite=cite):
                 self.assertIn(f"static.case.law/{folder}/case-pdfs/",
-                              _static_case_law_url(cite))
+                              static_case_law_url(cite))
 
     def test_washington_text_cite_uses_cap_washington_reporter_slug(self):
         expected = (
             "https://static.case.law/wash-2d/81/"
             "case-pdfs/0788-01.pdf"
         )
-        self.assertEqual(_static_case_law_url("81 Wn. 2d 788"), expected)
-        self.assertEqual(_static_case_law_url("81 Wn 2d 788"), expected)
-        self.assertEqual(_static_case_law_url("81 Wash. 2d 788"), expected)
+        self.assertEqual(static_case_law_url("81 Wn. 2d 788"), expected)
+        self.assertEqual(static_case_law_url("81 Wn 2d 788"), expected)
+        self.assertEqual(static_case_law_url("81 Wash. 2d 788"), expected)
         self.assertEqual(
-            _static_case_law_url("12 Wn. App. 45"),
+            static_case_law_url("12 Wn. App. 45"),
             "https://static.case.law/wash-app/12/case-pdfs/0045-01.pdf",
         )
         self.assertEqual(
-            _static_case_law_url("10 Wn. 25"),
+            static_case_law_url("10 Wn. 25"),
             "https://static.case.law/wash/10/case-pdfs/0025-01.pdf",
         )
 
@@ -4057,8 +4059,8 @@ class CaseLawSharedPageTests(unittest.TestCase):
         session.head.side_effect = lambda url, **_kwargs: SimpleNamespace(
             status_code=200 if url == expected else 404,
         )
-        with patch("courtlistener_gui._anon_session", session):
-            choices = _case_law_pdf_choices_for_cites([
+        with patch("web_session.anon_session", session):
+            choices = case_law_pdf_choices_for_cites([
                 "81 Wn. 2d 788", "81 Wash. 2d 788",
             ])
 
@@ -4088,8 +4090,8 @@ class CaseLawSharedPageTests(unittest.TestCase):
 
         session.head.side_effect = head
         session.get.side_effect = get
-        with patch("courtlistener_gui._anon_session", session):
-            opinions = _case_law_page_opinions(base)
+        with patch("web_session.anon_session", session):
+            opinions = case_law_page_opinions(base)
 
         self.assertEqual([o.name for o in opinions], [
             "Alpha Corp. v. One", "Beta Corp. v. Two", "Gamma Corp. v. Three",
@@ -4100,10 +4102,10 @@ class CaseLawSharedPageTests(unittest.TestCase):
 
     def test_source_case_name_selects_matching_sibling(self):
         opinions = [
-            _CaseLawPageOpinion("first.pdf", "first.json", "Alpha v. One"),
-            _CaseLawPageOpinion("second.pdf", "second.json", "Beta v. Two"),
+            CaseLawPageOpinion("first.pdf", "first.json", "Alpha v. One"),
+            CaseLawPageOpinion("second.pdf", "second.json", "Beta v. Two"),
         ]
-        chosen = _match_page_opinion(opinions, "Beta v. Two")
+        chosen = match_page_opinion(opinions, "Beta v. Two")
         self.assertIsNotNone(chosen)
         self.assertEqual(chosen.url, "second.pdf")
 
@@ -4131,8 +4133,8 @@ class CaseLawPageLabelTests(unittest.TestCase):
     BELL = "https://static.case.law/johns/10/case-pdfs/0267-01.pdf"
 
     def setUp(self):
-        _CASE_LAW_VOLUMES.clear()
-        self.addCleanup(_CASE_LAW_VOLUMES.clear)
+        CASE_LAW_VOLUMES.clear()
+        self.addCleanup(CASE_LAW_VOLUMES.clear)
 
     @staticmethod
     def _session(status=200, listing=_JOHNS_10):
@@ -4145,11 +4147,11 @@ class CaseLawPageLabelTests(unittest.TestCase):
         return session
 
     def test_the_citation_is_found_in_its_own_file(self):
-        with patch("courtlistener_gui._anon_session", self._session()):
+        with patch("web_session.anon_session", self._session()):
             self.assertEqual(
-                _case_law_listed_url("10 Johns. 263", self.PDF), self.BELL)
+                case_law_listed_url("10 Johns. 263", self.PDF), self.BELL)
             self.assertEqual(
-                _case_law_listed_url(
+                case_law_listed_url(
                     "10 Johns. 263",
                     "https://static.case.law/johns/10/cases/0263-01.json"),
                 "https://static.case.law/johns/10/cases/0267-01.json")
@@ -4158,34 +4160,34 @@ class CaseLawPageLabelTests(unittest.TestCase):
         pdf = "https://static.case.law/cal-app-3d/216/case-pdfs/0586-01.pdf"
         listing = [{"file_name": "0586-01",
                     "citations": [{"cite": "216 Cal. App. 3d 586"}]}]
-        with patch("courtlistener_gui._anon_session",
+        with patch("web_session.anon_session",
                    self._session(listing=listing)):
             self.assertEqual(
-                _case_law_listed_url("216 Cal. App. 3d 586", pdf), pdf)
+                case_law_listed_url("216 Cal. App. 3d 586", pdf), pdf)
 
     def test_an_unlisted_cite_or_unreadable_volume_goes_by_the_page(self):
         other = "https://static.case.law/johns/10/case-pdfs/0999-01.pdf"
-        with patch("courtlistener_gui._anon_session", self._session()):
-            self.assertEqual(_case_law_listed_url("10 Johns. 999", other),
+        with patch("web_session.anon_session", self._session()):
+            self.assertEqual(case_law_listed_url("10 Johns. 999", other),
                              other)
-        _CASE_LAW_VOLUMES.clear()
-        with patch("courtlistener_gui._anon_session",
+        CASE_LAW_VOLUMES.clear()
+        with patch("web_session.anon_session",
                    self._session(status=503)):
             self.assertEqual(
-                _case_law_listed_url("10 Johns. 263", self.PDF), self.PDF)
+                case_law_listed_url("10 Johns. 263", self.PDF), self.PDF)
         # A server error is no answer about the volume: ask again next time.
-        self.assertEqual(_CASE_LAW_VOLUMES, {})
+        self.assertEqual(CASE_LAW_VOLUMES, {})
 
     def test_the_scan_lookup_opens_the_case_cited(self):
         session = self._session()
         session.head.side_effect = lambda url, **_kwargs: SimpleNamespace(
             status_code=200 if url in (self.PDF, self.BELL) else 404)
-        with patch("courtlistener_gui._anon_session", session):
-            choices = _case_law_pdf_choices_for_cites(["10 Johns. 263"])
+        with patch("web_session.anon_session", session):
+            choices = case_law_pdf_choices_for_cites(["10 Johns. 263"])
         self.assertEqual([c.url for c in choices], [self.BELL])
 
     def test_a_page_of_orders_is_told_from_one_two_opinions_begin_on(self):
-        from courtlistener_gui import _case_law_page_cases, _orders_only
+        from case_law_files import case_law_page_cases, orders_only
 
         def listing(last_pages):
             return [{"name_abbreviation": f"Case {i}",
@@ -4193,36 +4195,36 @@ class CaseLawPageLabelTests(unittest.TestCase):
                      "last_page": last, "citations": [{"cite": "498 U.S. 807"}]}
                     for i, last in enumerate(last_pages, 1)]
 
-        with patch("courtlistener_gui._anon_session",
+        with patch("web_session.anon_session",
                    self._session(listing=listing(["807", "807", "808"]))):
-            orders = _case_law_page_cases("498 U.S. 807")
+            orders = case_law_page_cases("498 U.S. 807")
         self.assertEqual([c.pages for c in orders], [1, 1, 2])
         self.assertEqual(orders[2].url,
                          "https://static.case.law/us/498/case-pdfs/0807-03.pdf")
-        self.assertTrue(_orders_only(orders))
-        _CASE_LAW_VOLUMES.clear()
-        with patch("courtlistener_gui._anon_session",
+        self.assertTrue(orders_only(orders))
+        CASE_LAW_VOLUMES.clear()
+        with patch("web_session.anon_session",
                    self._session(listing=listing(["807", "846"]))):
-            self.assertFalse(_orders_only(_case_law_page_cases("498 U.S. 807")))
-        self.assertFalse(_orders_only(orders[:1]))   # one case is no page of them
+            self.assertFalse(orders_only(case_law_page_cases("498 U.S. 807")))
+        self.assertFalse(orders_only(orders[:1]))   # one case is no page of them
 
     def test_page_mates_no_name_picks_are_offered_by_name(self):
         # The PDF menu's labels once carried a mis-encoded dash (UTF-8 read
         # as cp1252) where the em dash belongs.
         first = "https://static.case.law/f/243/case-pdfs/0797-01.pdf"
         second = "https://static.case.law/f/243/case-pdfs/0797-02.pdf"
-        siblings = [_CaseLawPageOpinion(first, "a.json", "In re Cooper"),
-                    _CaseLawPageOpinion(second, "b.json", "")]
+        siblings = [CaseLawPageOpinion(first, "a.json", "In re Cooper"),
+                    CaseLawPageOpinion(second, "b.json", "")]
         session = Mock()
         session.head.return_value = SimpleNamespace(status_code=200)
         with (
-            patch("courtlistener_gui._anon_session", session),
-            patch("courtlistener_gui._case_law_page_opinions",
+            patch("web_session.anon_session", session),
+            patch("case_law_files.case_law_page_opinions",
                   return_value=siblings),
-            patch("courtlistener_gui._case_law_listed_url",
+            patch("case_law_files.case_law_listed_url",
                   side_effect=lambda cite, url: url),
         ):
-            choices = _case_law_pdf_choices_for_cites(
+            choices = case_law_pdf_choices_for_cites(
                 ["243 F. 797"], expected_name="Gamma v. Three")
         self.assertEqual([c.label for c in choices],
                          ["243 F. 797 — In re Cooper", "243 F. 797 — Opinion 2"])
@@ -4233,22 +4235,22 @@ class CaseLawPageLabelTests(unittest.TestCase):
         first = "https://static.case.law/us/498/case-pdfs/0807-01.pdf"
         acevedo = "https://static.case.law/us/498/case-pdfs/0807-08.pdf"
         siblings = [
-            _CaseLawPageOpinion(
+            CaseLawPageOpinion(
                 first, "a.json", "Hoffman v. Native Village of Noatak"),
-            _CaseLawPageOpinion(acevedo, "b.json", "California v. Acevedo"),
+            CaseLawPageOpinion(acevedo, "b.json", "California v. Acevedo"),
         ]
         session = Mock()
         session.head.return_value = SimpleNamespace(status_code=200)
         with (
-            patch("courtlistener_gui._anon_session", session),
-            patch("courtlistener_gui._case_law_page_opinions",
+            patch("web_session.anon_session", session),
+            patch("case_law_files.case_law_page_opinions",
                   return_value=siblings),
-            patch("courtlistener_gui._case_law_listed_url",
+            patch("case_law_files.case_law_listed_url",
                   side_effect=lambda cite, url: url),
         ):
             self.assertEqual(
-                _case_law_pdf_choices_for_cites(["498 U.S. 807"]), [])
-            named = _case_law_pdf_choices_for_cites(
+                case_law_pdf_choices_for_cites(["498 U.S. 807"]), [])
+            named = case_law_pdf_choices_for_cites(
                 ["498 U.S. 807"], expected_name="California v. Acevedo")
         self.assertEqual([c.url for c in named], [acevedo])
 
@@ -4297,7 +4299,7 @@ class CaseLawPdfTextTests(unittest.TestCase):
 
     @staticmethod
     def _record():
-        return _CaseLawTextRecord(
+        return CaseLawTextRecord(
             "CAP text", "Pearson v. Dodd, 410 F.2d 701 (D.C. Cir. 1969)",
             {"caseName": "Pearson v. Dodd", "citation": ["410 F.2d 701"]},
             "https://static.case.law/f2d/410/cases/0701-01.json",
@@ -4305,7 +4307,7 @@ class CaseLawPdfTextTests(unittest.TestCase):
         )
 
     def test_cap_json_record_keeps_exact_text_and_display_metadata(self):
-        record = _case_law_text_record(
+        record = case_law_text_record(
             self._data(), "123 F. App'x 456",
             "https://static.case.law/f-appx/123/cases/0456-02.json",
         )
@@ -4329,9 +4331,9 @@ class CaseLawPdfTextTests(unittest.TestCase):
         session.get.return_value = response
         pdf = "https://static.case.law/f-appx/123/case-pdfs/0456-02.pdf"
 
-        with patch("courtlistener_gui._anon_session", session):
-            _case_law_case_html.cache_clear()
-            record = _case_law_text_for_pdf_url(pdf)
+        with patch("web_session.anon_session", session):
+            case_law_case_html.cache_clear()
+            record = case_law_text_for_pdf_url(pdf)
 
         self.assertIsNotNone(record)
         # The JSON for this exact numbered case, and the formatted HTML CAP
@@ -4344,13 +4346,13 @@ class CaseLawPdfTextTests(unittest.TestCase):
 
     def test_the_html_beside_a_case_is_found_by_its_json_url(self):
         self.assertEqual(
-            _case_law_html_url(
+            case_law_html_url(
                 "https://static.case.law/f2d/410/cases/0701-01.json"),
             "https://static.case.law/f2d/410/html/0701-01.html",
         )
         # Anything that is not a CAP per-case JSON has no HTML twin.
-        self.assertEqual(_case_law_html_url("https://example.test/a.json"), "")
-        self.assertEqual(_case_law_html_url(""), "")
+        self.assertEqual(case_law_html_url("https://example.test/a.json"), "")
+        self.assertEqual(case_law_html_url(""), "")
 
     def test_cap_html_supplies_the_parts_the_json_cannot(self):
         html = (
@@ -4362,7 +4364,7 @@ class CaseLawPdfTextTests(unittest.TestCase):
             '<p><a class="page-label" data-label="457">*457</a>Affirmed.</p>'
             '</article></section>'
         )
-        record = _case_law_text_record(
+        record = case_law_text_record(
             self._data(), "123 F. App\'x 456",
             "https://static.case.law/f-appx/123/cases/0456-01.json", html,
         )
@@ -4379,7 +4381,7 @@ class CaseLawPdfTextTests(unittest.TestCase):
         self.assertIn("410 U.S. 113", record.text)
 
     def test_without_the_html_the_json_paragraphs_still_render(self):
-        record = _case_law_text_record(self._data(), "123 F. App\'x 456")
+        record = case_law_text_record(self._data(), "123 F. App\'x 456")
         self.assertEqual([p.kind for p in record.parts],
                          ["header", "majority", "majority"])
         self.assertEqual(record.parts[0].blocks[0].kind, "center")
@@ -4389,7 +4391,7 @@ class CaseLawPdfTextTests(unittest.TestCase):
         self.assertTrue(_case_law_may_hold(""))          # unknown — go and see
         self.assertTrue(_case_law_may_hold("nonsense"))
         self.assertFalse(_case_law_may_hold("2024-03-01"))
-        with patch("courtlistener_gui._case_law_text_for_cite") as lookup:
+        with patch("case_law_files.case_law_text_for_cite") as lookup:
             self.assertIsNone(_case_law_text_source(
                 ["601 U.S. 416"], "Smith v. Jones", "2024-03-01"))
         lookup.assert_not_called()
@@ -4397,7 +4399,7 @@ class CaseLawPdfTextTests(unittest.TestCase):
     def test_a_scan_is_answered_from_its_own_file(self):
         # The pages on screen and the text behind them are one document.
         with (
-            patch("courtlistener_gui._case_law_text_for_pdf_url",
+            patch("case_law_files.case_law_text_for_pdf_url",
                   return_value=self._record()) as exact,
             patch("courtlistener_gui._case_law_text_source") as by_cite,
         ):
@@ -4414,7 +4416,7 @@ class CaseLawPdfTextTests(unittest.TestCase):
         # A U.S. Reports scan: CAP's copy of that volume, and no other
         # printing of the same case, whatever else the result lists.
         with (
-            patch("courtlistener_gui._case_law_text_for_pdf_url",
+            patch("case_law_files.case_law_text_for_pdf_url",
                   return_value=None),
             patch("courtlistener_gui._case_law_text_source") as by_cite,
         ):
@@ -4429,7 +4431,7 @@ class CaseLawPdfTextTests(unittest.TestCase):
     def test_a_scan_naming_no_reporter_is_left_to_courtlistener(self):
         # A slip opinion or CourtListener's own stored copy: CAP's text would
         # be paginated to a reporter these pages are not.
-        with patch("courtlistener_gui._case_law_text_for_pdf_url",
+        with patch("case_law_files.case_law_text_for_pdf_url",
                    return_value=None):
             self.assertIsNone(_case_law_text_for_scan(
                 "https://storage.courtlistener.com/pdf/2020/x.pdf",
@@ -4437,7 +4439,7 @@ class CaseLawPdfTextTests(unittest.TestCase):
 
     def test_with_no_scan_the_ordinary_preference_applies(self):
         with (
-            patch("courtlistener_gui._case_law_text_for_pdf_url",
+            patch("case_law_files.case_law_text_for_pdf_url",
                   return_value=None),
             patch("courtlistener_gui._case_law_text_source") as by_cite,
         ):
@@ -4451,7 +4453,7 @@ class CaseLawPdfTextTests(unittest.TestCase):
             tried.append(cite)
             return None
 
-        with patch("courtlistener_gui._case_law_text_for_cite", lookup):
+        with patch("case_law_files.case_law_text_for_cite", lookup):
             _case_law_text_source(
                 ["410 U.S. 113", "93 S. Ct. 705"], "Roe v. Wade",
                 prefer="93 S. Ct. 705")
@@ -4477,31 +4479,31 @@ class CaseLawPdfTextTests(unittest.TestCase):
 
     def test_the_file_a_text_came_from_names_the_scan_of_those_pages(self):
         self.assertEqual(
-            _case_law_pdf_for_json_url(
+            case_law_pdf_for_json_url(
                 "https://static.case.law/f2d/410/cases/0701-01.json"),
             "https://static.case.law/f2d/410/case-pdfs/0701-01.pdf")
-        self.assertEqual(_case_law_pdf_for_json_url("https://x.test/a.json"),
+        self.assertEqual(case_law_pdf_for_json_url("https://x.test/a.json"),
                          "")
 
     def test_that_reporter_then_leads_the_windows_citations(self):
         self.assertEqual(
-            _cites_led_by(["93 S. Ct. 705", "410 U.S. 113"], "410 U.S. 113"),
+            cites_led_by(["93 S. Ct. 705", "410 U.S. 113"], "410 U.S. 113"),
             ["410 U.S. 113", "93 S. Ct. 705"])
         # A reporter the result never listed is added at the front.
-        self.assertEqual(_cites_led_by(["81 Wash. 2d 886"], "506 P.2d 20"),
+        self.assertEqual(cites_led_by(["81 Wash. 2d 886"], "506 P.2d 20"),
                          ["506 P.2d 20", "81 Wash. 2d 886"])
         # Nothing to lead with leaves the order alone.
-        self.assertEqual(_cites_led_by(["410 U.S. 113"], ""), ["410 U.S. 113"])
+        self.assertEqual(cites_led_by(["410 U.S. 113"], ""), ["410 U.S. 113"])
 
     def test_the_source_leads_its_own_citations_by_the_file_it_read(self):
-        record = _CaseLawTextRecord(
+        record = CaseLawTextRecord(
             "CAP text", "Pearson v. Dodd, 410 F.2d 701 (D.C. Cir. 1969)",
             {"caseName": "Pearson v. Dodd",
              "citation": ["93 S. Ct. 705", "410 F.2d 701"]},
             "https://static.case.law/f2d/410/cases/0701-01.json",
             ["part"], ["block"],
         )
-        with patch("courtlistener_gui._case_law_text_for_cite",
+        with patch("case_law_files.case_law_text_for_cite",
                    return_value=record):
             source = _case_law_text_source(["410 F.2d 701"], "Pearson v. Dodd")
         self.assertEqual(source.item["citation"],
@@ -4514,7 +4516,7 @@ class CaseLawPdfTextTests(unittest.TestCase):
             tried.append(cite)
             return None
 
-        with patch("courtlistener_gui._case_law_text_for_cite", lookup):
+        with patch("case_law_files.case_law_text_for_cite", lookup):
             _case_law_text_source(
                 ["93 S. Ct. 705", "410 U.S. 113", "35 L. Ed. 2d 147",
                  "1973 WL 4187", "<i>410 U. S. 113</i>"],
@@ -4527,13 +4529,13 @@ class CaseLawPdfTextTests(unittest.TestCase):
                          ["410 U.S. 113", "93 S. Ct. 705", "35 L. Ed. 2d 147"])
 
     def test_the_source_carries_the_caps_own_parts_and_url(self):
-        record = _CaseLawTextRecord(
+        record = CaseLawTextRecord(
             "CAP text", "Roe v. Wade, 410 U.S. 113 (U.S. 1973)",
             {"caseName": "Roe v. Wade", "citation": ["410 U.S. 113"]},
             "https://static.case.law/us/410/cases/0113-01.json",
             ["part"], ["block"],
         )
-        with patch("courtlistener_gui._case_law_text_for_cite",
+        with patch("case_law_files.case_law_text_for_cite",
                    return_value=record):
             source = _case_law_text_source(["410 U.S. 113"], "Roe v. Wade")
 
@@ -4548,24 +4550,24 @@ class CaseLawPdfTextTests(unittest.TestCase):
 
     def test_a_shared_reporter_page_is_settled_by_the_case_name(self):
         siblings = [
-            _CaseLawPageOpinion(
+            CaseLawPageOpinion(
                 "https://static.case.law/f2d/410/case-pdfs/0701-01.pdf",
                 "https://static.case.law/f2d/410/cases/0701-01.json",
                 "Alpha v. One"),
-            _CaseLawPageOpinion(
+            CaseLawPageOpinion(
                 "https://static.case.law/f2d/410/case-pdfs/0701-02.pdf",
                 "https://static.case.law/f2d/410/cases/0701-02.json",
                 "Beta v. Two"),
         ]
         with (
-            patch("courtlistener_gui._case_law_metadata",
+            patch("case_law_files.case_law_metadata",
                   return_value=self._data()),
-            patch("courtlistener_gui._case_law_page_opinions",
+            patch("case_law_files.case_law_page_opinions",
                   return_value=siblings),
-            patch("courtlistener_gui._case_law_text_for_json_url",
+            patch("case_law_files.case_law_text_for_json_url",
                   return_value="the second opinion") as read,
         ):
-            got = _case_law_text_for_cite("410 F.2d 701", "Beta v. Two")
+            got = case_law_text_for_cite("410 F.2d 701", "Beta v. Two")
 
         self.assertEqual(got, "the second opinion")
         read.assert_called_once_with(
@@ -4574,22 +4576,22 @@ class CaseLawPdfTextTests(unittest.TestCase):
 
     def test_a_shared_page_no_name_settles_is_left_alone(self):
         siblings = [
-            _CaseLawPageOpinion("a.pdf", "a.json", "Alpha v. One"),
-            _CaseLawPageOpinion("b.pdf", "b.json", "Beta v. Two"),
+            CaseLawPageOpinion("a.pdf", "a.json", "Alpha v. One"),
+            CaseLawPageOpinion("b.pdf", "b.json", "Beta v. Two"),
         ]
         with (
-            patch("courtlistener_gui._case_law_metadata",
+            patch("case_law_files.case_law_metadata",
                   return_value=self._data()),
-            patch("courtlistener_gui._case_law_page_opinions",
+            patch("case_law_files.case_law_page_opinions",
                   return_value=siblings),
         ):
             self.assertIsNone(
-                _case_law_text_for_cite("410 F.2d 701", "Gamma v. Three"))
+                case_law_text_for_cite("410 F.2d 701", "Gamma v. Three"))
 
     def test_pdf_text_source_prefers_the_scans_own_cap_file(self):
         # The scan on screen was made from this file, so its text is the text
         # on those very pages — CourtListener is not even asked.
-        record = _CaseLawTextRecord(
+        record = CaseLawTextRecord(
             "CAP text with 410 U.S. 113",
             "Smith v. Jones, 123 F. App'x 456 (2d Cir. 2004)",
             {
@@ -4603,7 +4605,7 @@ class CaseLawPdfTextTests(unittest.TestCase):
             ["part"], ["block"],
         )
         with (
-            patch("courtlistener_gui._case_law_text_for_pdf_url",
+            patch("case_law_files.case_law_text_for_pdf_url",
                   return_value=record),
             patch("courtlistener_gui.cl_item_for_citation") as find,
         ):
@@ -4623,7 +4625,7 @@ class CaseLawPdfTextTests(unittest.TestCase):
     def test_pdf_text_source_falls_back_to_courtlistener(self):
         # A CAP file that yielded no renderable parts: CourtListener answers,
         # with CAP's better reporter metadata behind it for the title.
-        record = _CaseLawTextRecord(
+        record = CaseLawTextRecord(
             "CAP text", "Smith v. Jones, 123 F. App'x 456 (2d Cir. 2004)",
             {
                 "caseName": "Smith v. Jones",
@@ -4639,7 +4641,7 @@ class CaseLawPdfTextTests(unittest.TestCase):
             "absolute_url": "/opinion/99/smith-v-jones/",
         }
         with (
-            patch("courtlistener_gui._case_law_text_for_pdf_url",
+            patch("case_law_files.case_law_text_for_pdf_url",
                   return_value=record),
             patch("courtlistener_gui.cl_item_for_citation",
                   return_value=target) as find,
@@ -4662,14 +4664,14 @@ class CaseLawPdfTextTests(unittest.TestCase):
         )
 
     def test_pdf_text_source_keeps_the_cap_text_when_nothing_else_answers(self):
-        record = _CaseLawTextRecord(
+        record = CaseLawTextRecord(
             "CAP fallback with 410 U.S. 113", "Smith v. Jones",
             {"caseName": "Smith v. Jones",
              "citation": ["123 F. App'x 456"]},
             "https://static.case.law/f-appx/123/cases/0456-01.json",
         )
         with (
-            patch("courtlistener_gui._case_law_text_for_pdf_url",
+            patch("case_law_files.case_law_text_for_pdf_url",
                   return_value=record),
             patch("courtlistener_gui.cl_item_for_citation",
                   return_value=None),
@@ -4864,8 +4866,8 @@ class CitationEnrichmentTriggerTests(unittest.TestCase):
 
         with (
             patch("courtlistener_gui.threading.Thread") as thread,
-            patch("courtlistener_gui._case_law_name_for_cites") as cap_name,
-            patch("courtlistener_gui._case_law_metadata") as cap_metadata,
+            patch("case_law_files.case_law_name_for_cites") as cap_name,
+            patch("case_law_files.case_law_metadata") as cap_metadata,
             patch("courtlistener_gui.cl_item_for_citation") as cl_lookup,
         ):
             win._enrich_citation()
@@ -4902,7 +4904,7 @@ class CitationEnrichmentTriggerTests(unittest.TestCase):
         self.assertEqual(win._bb["_caption_case_unresolved"], ())
         with (
             patch("courtlistener_gui.threading.Thread") as thread,
-            patch("courtlistener_gui._case_law_name_for_cites") as cap_name,
+            patch("case_law_files.case_law_name_for_cites") as cap_name,
         ):
             win._enrich_citation()
         thread.assert_not_called()
@@ -4930,9 +4932,9 @@ class CitationEnrichmentTriggerTests(unittest.TestCase):
 
         with (
             patch("courtlistener_gui.threading.Thread", ImmediateThread),
-            patch("courtlistener_gui._case_law_name_for_cites") as cap_name,
+            patch("case_law_files.case_law_name_for_cites") as cap_name,
             patch(
-                "courtlistener_gui._case_law_metadata",
+                "case_law_files.case_law_metadata",
                 return_value={"decision_date": "2023-06-01"},
             ) as cap_metadata,
         ):
@@ -4957,12 +4959,12 @@ class CitationEnrichmentTriggerTests(unittest.TestCase):
         with (
             patch("courtlistener_gui.threading.Thread", ImmediateThread),
             patch(
-                "courtlistener_gui._case_law_name_for_cites",
+                "case_law_files.case_law_name_for_cites",
                 return_value=(
                     "NBCUniversal Holdings, LLC v. Completely Different Party"
                 ),
             ) as cap_name,
-            patch("courtlistener_gui._case_law_metadata") as cap_metadata,
+            patch("case_law_files.case_law_metadata") as cap_metadata,
             patch("courtlistener_gui.cl_item_for_citation") as cl_lookup,
         ):
             win._enrich_citation()
@@ -5478,7 +5480,7 @@ class PdfReporterCitationInferenceTests(unittest.TestCase):
 
     def test_pdf_first_case_law_url_supplies_its_reporter(self):
         win = self._window()
-        url = _static_case_law_url("754 F.2d 898")
+        url = static_case_law_url("754 F.2d 898")
 
         self.assertEqual(win._pdf_reporter_cite(url), "754 F.2d 898")
 
@@ -5525,7 +5527,7 @@ class PdfFirstLocationPipelineTests(unittest.TestCase):
             f"{first} *899 {second}", {}, [], [],
         )
         win = object.__new__(_PdfWindow)
-        win._url = _static_case_law_url("754 F.2d 898")
+        win._url = static_case_law_url("754 F.2d 898")
         win._text_source = source
         win._pdf_text_pages = [
             self._glyphs(first, 700.0),
@@ -5568,7 +5570,7 @@ class PdfFirstLocationPipelineTests(unittest.TestCase):
             [], [],
         )
         win = object.__new__(_PdfWindow)
-        win._url = _static_case_law_url("590 U.S. 83")
+        win._url = static_case_law_url("590 U.S. 83")
         win._text_source = source
         win._pdf_text_pages = [
             self._glyphs(first, 700.0),
@@ -5697,7 +5699,7 @@ class PdfLocationAnalysisPipelineTests(unittest.TestCase):
         with patch("courtlistener_gui.threading.Thread", ImmediateThread):
             key = win._request_pdf_analysis(
                 self._pdf(first, second),
-                _static_case_law_url("754 F.2d 898"),
+                static_case_law_url("754 F.2d 898"),
                 callback,
             )
 
@@ -5720,7 +5722,7 @@ class PdfLocationAnalysisPipelineTests(unittest.TestCase):
         win._finish_pdf_analysis(
             key,
             {
-                "url": _static_case_law_url("754 F.2d 898"),
+                "url": static_case_law_url("754 F.2d 898"),
                 "pages": [],
                 "links": {},
                 "page_info": [],

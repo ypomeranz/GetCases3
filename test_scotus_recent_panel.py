@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import courtlistener_gui
+import pdf_fetch
 import pdf_pages
 import scotus_recent
 from courtlistener_gui import _ScholarTextWindow, pdf_link_page_index
@@ -475,13 +476,13 @@ class PageLinkTests(unittest.TestCase):
         response = SimpleNamespace(
             url="https://www.supremecourt.gov/o.pdf", content=b"%PDF-1.7",
             headers={}, raise_for_status=lambda: None)
-        with patch("courtlistener_gui._pdf_get", return_value=response), \
-                patch("courtlistener_gui.clean_reporter_pdf",
+        with patch("pdf_fetch.pdf_get", return_value=response), \
+                patch("pdf_fetch.clean_reporter_pdf",
                       side_effect=lambda data, keep_cover=False:
                       (data, keep_cover)) as clean:
-            courtlistener_gui._fetch_pdf_bytes(
+            pdf_fetch.fetch_pdf_bytes(
                 "https://www.supremecourt.gov/o.pdf#page=3", keep_cover=True)
-            courtlistener_gui._fetch_pdf_bytes(
+            pdf_fetch.fetch_pdf_bytes(
                 "https://www.supremecourt.gov/o.pdf")
         self.assertEqual([c.args[1] for c in clean.call_args_list],
                          [True, False])

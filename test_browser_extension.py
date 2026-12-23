@@ -37,6 +37,7 @@ from unittest.mock import Mock, patch
 
 import browser_bridge
 import browser_links
+import case_law_files
 import cite_forms
 import citations
 import eng_rep
@@ -44,6 +45,7 @@ import eng_rep
 ROOT = Path(__file__).resolve().parent
 EXTENSION = ROOT / "browser_extension"
 import export_extension_patterns as export_patterns
+import us_reports_scans
 
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 
@@ -629,13 +631,12 @@ class CaseScanTests(unittest.TestCase):
 
     @unittest.skipUnless(HAVE_TK, "tkinter not installed")
     def test_the_same_scans_the_app_opens(self):
-        import courtlistener_gui as gui
         for rep in ("F.", "F.2d", "F. Supp. 2d", "F. App'x", "N.E.2d",
                     "N. E.", "Cal. App. 4th", "So. 2d", "N.Y.2d", "Wash. 2d",
                     "Johns. Ch.", "Pa.", "Okla. Crim.", "Ct. Cl."):
             with self.subTest(rep=rep):
                 self.assertEqual(browser_links.case_law_slug(rep),
-                                 gui._slugify_reporter(rep))
+                                 case_law_files.slugify_reporter(rep))
         for cite in ("1 Cranch 137", "18 How. 272", "21 Wall. 162",
                      "1 Otto 1", "3 Dall. 386"):
             with self.subTest(cite=cite):
@@ -645,8 +646,8 @@ class CaseScanTests(unittest.TestCase):
                                  cite_forms.us_reports_cite(cite))
         for vol, page in ((5, 137), (410, 113), (542, 692), (550, 544)):
             cite = f"{vol} U.S. {page}"
-            app = [gui._us_reports_loc_url(cite),
-                   (gui._us_reports_govinfo_url(cite) or (None, None))[1]]
+            app = [us_reports_scans.us_reports_loc_url(cite),
+                   (us_reports_scans.us_reports_govinfo_url(cite) or (None, None))[1]]
             with self.subTest(cite=cite):
                 # The same files: the Library's under its CDN's other name.
                 ours = {u.split("/usrep/")[-1] if "loc.gov" in u else u

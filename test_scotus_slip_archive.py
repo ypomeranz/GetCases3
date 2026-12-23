@@ -377,7 +377,7 @@ class SlipArchiveResolverTests(unittest.TestCase):
 
         with (
             patch("courtlistener_gui._gather_all_citations", return_value=[]),
-            patch("courtlistener_gui._anon_session.head", return_value=response),
+            patch("web_session.anon_session.head", return_value=response),
             patch("courtlistener_gui._scotus_slip_pdf_url") as slip,
         ):
             resolved = resolver._resolve_pdf_url(None, item)

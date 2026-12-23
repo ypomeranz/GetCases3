@@ -21,6 +21,7 @@ try:  # the app itself needs tkinter, which a headless run may not have
     import tkinter as tk
     from tkinter import ttk
     import courtlistener_gui as gui
+    import load_watch
 except Exception:  # pragma: no cover - depends on the machine
     gui = None
 
@@ -360,8 +361,8 @@ class SettingsTests(unittest.TestCase):
             "GetCases built-in browser")
 
     def test_the_load_watch_hears_the_built_in_browser(self):
-        self.assertIs(eng_rep_pdf.on_step, gui._load_step)
-        self.assertIs(eng_rep_pdf.stopped, gui._load_given_up)
+        self.assertIs(eng_rep_pdf.on_step, load_watch.load_step)
+        self.assertIs(eng_rep_pdf.stopped, load_watch.load_given_up)
 
 
 @unittest.skipIf(gui is None, "courtlistener_gui needs tkinter")

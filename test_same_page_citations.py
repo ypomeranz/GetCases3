@@ -151,7 +151,7 @@ class _SamePageFixture(unittest.TestCase):
 
     def tearDown(self):
         # Close the sqlite handles so Windows lets the directory go.
-        self.fetcher._db.close()
+        self.fetcher.close_cache()
         if self.db is not None:
             self.db.close()
         self._tmp.cleanup()
@@ -166,7 +166,7 @@ class _SamePageFixture(unittest.TestCase):
 
     def _with_database(self, *case_ids) -> None:
         """Rebuild the fetcher over an opinion database holding *case_ids*."""
-        self.fetcher._db.close()
+        self.fetcher.close_cache()
         self.db = OpinionDB(jsonl_path=self.dir / "opinions.jsonl",
                             index_path=self.dir / "opinions.db")
         for case_id in case_ids:
@@ -477,7 +477,7 @@ class WhatTheAppPassesAlongTests(unittest.TestCase):
                         "NetChoice, LLC v. Fitch", SCT, "", fetcher, None))
                 self.assertEqual([_case_id(u) for u in opened], [NETCHOICE])
             finally:
-                fetcher._db.close()
+                fetcher.close_cache()
 
     def test_a_link_s_caption_goes_with_its_citation_to_scholar(self):
         win = object.__new__(gui._ScholarTextWindow)

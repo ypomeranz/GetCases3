@@ -95,7 +95,7 @@ class OtherSourceTests(unittest.TestCase):
         self.fetcher._get = self.scholar    # type: ignore[assignment]
 
     def tearDown(self):
-        self.fetcher._db.close()  # so Windows lets the directory go
+        self.fetcher.close_cache()  # so Windows lets the directory go
         self._tmp.cleanup()
 
     def test_it_is_listed_where_scholar_ranks_it(self):

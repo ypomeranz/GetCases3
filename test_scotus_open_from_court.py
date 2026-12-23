@@ -172,7 +172,7 @@ class OpenFromTheCourtTests(unittest.TestCase):
         # A preliminary print's cover is a page of its own, and comes out.
         pages = {RAW: 146 if cover else 9, CLEAN: 145 if cover else 9}
         with patch("courtlistener_gui.threading.Thread", Now), \
-                patch("courtlistener_gui._fetch_pdf_bytes", side_effect=fetch), \
+                patch("pdf_fetch.fetch_pdf_bytes", side_effect=fetch), \
                 patch("courtlistener_gui.strip_preliminary_print_cover",
                       side_effect=lambda data: CLEAN if cover else data), \
                 patch("courtlistener_gui.pdf_page_total",
@@ -228,7 +228,7 @@ class OpenFromTheCourtTests(unittest.TestCase):
             watch_load=lambda parent, label, cite="": Cancelled(
                 parent, label, cite))
         with patch("courtlistener_gui.threading.Thread", Now), \
-                patch("courtlistener_gui._fetch_pdf_bytes",
+                patch("pdf_fetch.fetch_pdf_bytes",
                       return_value=(RAW, FINAL)), \
                 patch("courtlistener_gui._measure_pdf_pages") as measure:
             CourtListenerGUI.open_supreme_court_pdf(

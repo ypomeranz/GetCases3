@@ -1,7 +1,9 @@
 import unittest
 from pathlib import Path
 
+import requests
 import scotus_docket
+import web_session
 
 
 OFFICIAL_FIXTURE = """
@@ -554,10 +556,13 @@ class ContentEncodingTests(unittest.TestCase):
             self.assertIn("Accept-Encoding", headers)
 
     def test_shared_gui_session_does_not_hardcode_brotli(self):
-        source = Path("courtlistener_gui.py").read_text(encoding="utf-8")
-
-        self.assertIn('"Accept-Encoding": _ACCEPT_ENCODING,', source)
-        self.assertNotIn('"gzip, deflate, br"', source)
+        offered = [part.strip() for part in web_session.anon_session.headers[
+            "Accept-Encoding"].split(",")]
+        self.assertIn("gzip", offered)
+        self.assertEqual("br" in offered, _brotli_decoder_installed())
+        self.assertEqual(
+            offered, [part.strip() for part in requests.utils
+                      .DEFAULT_ACCEPT_ENCODING.split(",")])
 
 
 class DocketFetchAndPanelTests(unittest.TestCase):

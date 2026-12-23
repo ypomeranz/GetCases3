@@ -43,7 +43,7 @@ Supreme Court cases saved in `data/opinions.jsonl` that it lists singly:
 - A keystroke takes 16 ms in the median and under 40 ms nine times in ten.
   Drawing the rows is a small part of it, so they are not reused.
 
-## Stage 3: break up `courtlistener_gui.py` (begun: 48,200 lines, now 42,500)
+## Stage 3: break up `courtlistener_gui.py` (begun: 48,200 lines, now 40,500)
 
 34 of the 113 test files read this file's source, so each move changes tests
 as well. Move code without changing it, one commit each, in this order:
@@ -54,9 +54,12 @@ as well. Move code without changing it, one commit each, in this order:
    citations), `court_hints.py` (which court some words name),
    `case_matching.py` (whether a case found is the one asked for),
    `search_ranking.py` (what a search shows first), `case_search.py` (finding
-   a case on CourtListener). To do, about 5,500 lines: the static.case.law and
-   U.S. Reports lookups, the citation links in a text, judges' bylines, and
-   the RTF and LaTeX output;
+   a case on CourtListener), `web_session.py` (the session other sites are
+   asked through), `load_watch.py` (what a load reports, and when it waits for
+   the window), `pdf_fetch.py` (downloading a PDF once), `case_law_files.py`
+   (static.case.law) and `us_reports_scans.py` (the Library of Congress and
+   GovInfo). To do, about 4,800 lines: the citation links in a text, judges'
+   bylines, and the RTF and LaTeX output;
 2. the PDF panes and windows (`_PdfPane`, `_FloatingPdfWindow`, `_PdfWindow`);
 3. Spotlight, splitting the 1,255-line `_show_spotlight_dropdown` into the
    searches, the ordering of results, and the display;
@@ -73,6 +76,9 @@ What the first moves taught:
   `scan_process`, not straight to `citations`, or scrolling stalls.
 - A test that replaces the config file must patch `app_settings.CONFIG_PATH`,
   or it writes to the real one.
+- A function that tests replace is called through its module
+  (`case_law_files.case_law_metadata(…)`), so one replacement reaches every
+  caller. Test helpers that lift code should use the real modules' names.
 - Compare the old and new code on real data: every saved opinion's citation,
   and one scan's links and saved PDF.
 

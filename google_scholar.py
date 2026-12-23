@@ -2577,6 +2577,8 @@ class GoogleScholarFetcher:
         self._name_scorer = name_scorer
         self._name_min = name_min
         self._opinion_db_backfill_started = False
+        self._opinion_db_backfill: Optional[threading.Thread] = None
+        self._cache_closing = threading.Event()
 
         # Browser personas (TLS fingerprint + matching UA). Restore the
         # direct session's selection from the state file when available.
@@ -2768,6 +2770,8 @@ class GoogleScholarFetcher:
                 return
             added = 0
             for url in urls:
+                if self._cache_closing.is_set():
+                    return
                 sid = scholar_id_from_url(url or "")
                 if not sid or self._opinion_db.get_by_scholar_id(sid) is not None:
                     continue  # no id, or already backed up — no HTML parse
@@ -2784,7 +2788,8 @@ class GoogleScholarFetcher:
             if added:
                 print(f"[scholar] backed up {added} cached opinions into the database")
 
-        threading.Thread(target=run, daemon=True).start()
+        self._opinion_db_backfill = threading.Thread(target=run, daemon=True)
+        self._opinion_db_backfill.start()
 
     # ------------------------------------------------------------------
     # Public API
@@ -3863,6 +3868,15 @@ class GoogleScholarFetcher:
             except Exception:
                 pass
 
+    def close_cache(self) -> None:
+        """Close the cache's database file, once the backfill has let go of
+        it: SQLite crashes the process when a connection is closed while
+        another thread is reading from it."""
+        self._cache_closing.set()
+        if self._opinion_db_backfill is not None:
+            self._opinion_db_backfill.join()
+        self._db.close()
+
     @staticmethod
     def _looks_blocked(resp) -> bool:
         """Google's bot challenge, including CAPTCHA pages served as HTTP 200.
@@ -4857,7 +4871,7 @@ if __name__ == "__main__":  # pragma: no cover - offline smoke test
         except ScholarError as exc:
             check("cooling down" in str(exc), f"cooldown fails fast: {exc}")
         check(calls["n"] == before, "cooldown makes no network attempts")
-        f._db.close()
+        f.close_cache()
 
     # CourtListener marks reporter page breaks with
     # <span class="star-pagination">*N</span>, sometimes twice in a row.
@@ -5094,8 +5108,8 @@ if __name__ == "__main__":  # pragma: no cover - offline smoke test
         check(bool(n2) and n2.endswith("case=222"),
               "name match works without an injected scorer (token overlap)")
         # Close the sqlite handles so Windows lets the TemporaryDirectory go.
-        f._db.close()
-        f2._db.close()
+        f.close_cache()
+        f2.close_cache()
 
     if failures:
         print(f"\n{len(failures)} FAILED")

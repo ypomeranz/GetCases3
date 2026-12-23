@@ -11,6 +11,9 @@ from unittest import mock
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 
 import courtlistener_gui as gui
+import web_session
+import us_reports_scans
+import case_law_files
 import cite_forms
 from google_scholar import GoogleScholarFetcher
 from opinion_db import OpinionDB
@@ -406,7 +409,7 @@ class HarvardScanTests(unittest.TestCase):
         with (
             mock.patch.object(gui, "_gather_all_citations",
                               return_value=["3 Cai. Cas. 175"]),
-            mock.patch.object(gui, "_case_law_pdf_choices_for_cites",
+            mock.patch.object(case_law_files, "case_law_pdf_choices_for_cites",
                               return_value=[]),
         ):
             return gui.CourtListenerGUI._resolve_pdf_url(app, client, item)
@@ -449,16 +452,16 @@ class ResolverIntegrationTests(unittest.TestCase):
             "usrep590/usrep590083/usrep590083.pdf"
         )
         with (
-            mock.patch.object(gui, "_anon_session", self.Session()),
+            mock.patch.object(web_session, "anon_session", self.Session()),
             mock.patch.object(
-                gui, "_us_reports_loc_url",
+                us_reports_scans, "us_reports_loc_url",
                 side_effect=lambda cite: (
                     expected if cite_forms.normalized_us_cite(cite) == "590 U.S. 83"
                     else None
                 ),
             ),
             mock.patch.object(
-                gui, "_us_reports_govinfo_url", return_value=None,
+                us_reports_scans, "us_reports_govinfo_url", return_value=None,
             ),
             mock.patch.object(
                 gui.us_reports_pdf, "extract_citation", return_value=None,
@@ -502,16 +505,16 @@ class ResolverIntegrationTests(unittest.TestCase):
             "usrep590/usrep590083/usrep590083.pdf"
         )
         with (
-            mock.patch.object(gui, "_anon_session", self.Session()),
+            mock.patch.object(web_session, "anon_session", self.Session()),
             mock.patch.object(
-                gui, "_us_reports_loc_url",
+                us_reports_scans, "us_reports_loc_url",
                 side_effect=lambda cite: (
                     expected if cite_forms.normalized_us_cite(cite) == "590 U.S. 83"
                     else None
                 ),
             ),
             mock.patch.object(
-                gui, "_us_reports_govinfo_url", return_value=None,
+                us_reports_scans, "us_reports_govinfo_url", return_value=None,
             ),
             mock.patch.object(
                 gui.us_reports_pdf, "extract_citation", return_value=None,
@@ -557,13 +560,13 @@ class ResolverIntegrationTests(unittest.TestCase):
             "citation": ["536 U.S. 101"],
         }
         with (
-            mock.patch.object(gui, "_anon_session", Session()),
+            mock.patch.object(web_session, "anon_session", Session()),
             mock.patch.object(
-                gui, "_us_reports_govinfo_url", return_value=(link, direct),
+                us_reports_scans, "us_reports_govinfo_url", return_value=(link, direct),
             ),
-            mock.patch.object(gui, "_us_reports_loc_url", return_value=loc),
+            mock.patch.object(us_reports_scans, "us_reports_loc_url", return_value=loc),
             mock.patch.object(
-                gui, "_us_reports_page_opinions", return_value=[],
+                us_reports_scans, "us_reports_page_opinions", return_value=[],
             ),
         ):
             url = gui.CourtListenerGUI._resolve_pdf_url(app, None, item)
@@ -579,7 +582,7 @@ class ResolverIntegrationTests(unittest.TestCase):
                  "California v. Hodari D.", "California v. Acevedo",
                  "Carnival Cruise Lines, Inc. v. Shute")
         orders = [
-            gui._CaseLawPageOpinion(
+            case_law_files.CaseLawPageOpinion(
                 f"{base}/case-pdfs/0807-{i:02d}.pdf",
                 f"{base}/cases/0807-{i:02d}.json", name, pages=length)
             for i, (name, length) in enumerate(zip(names, pages), 1)
@@ -597,14 +600,14 @@ class ResolverIntegrationTests(unittest.TestCase):
         loc = ("https://tile.loc.gov/storage-services/service/ll/usrep/"
                "usrep498/usrep498807/usrep498807.pdf")
         with (
-            mock.patch.object(gui, "_anon_session", Session()),
-            mock.patch.object(gui, "_us_reports_loc_url", return_value=loc),
+            mock.patch.object(web_session, "anon_session", Session()),
+            mock.patch.object(us_reports_scans, "us_reports_loc_url", return_value=loc),
             mock.patch.object(
-                gui, "_us_reports_govinfo_url", return_value=None),
+                us_reports_scans, "us_reports_govinfo_url", return_value=None),
             mock.patch.object(
                 gui.us_reports_pdf, "extract_citation", return_value=None),
             mock.patch.object(
-                gui, "_case_law_page_cases", return_value=orders),
+                case_law_files, "case_law_page_cases", return_value=orders),
             mock.patch.object(
                 gui, "_late_scotus_us_reports_cite") as late,
         ):
@@ -680,9 +683,9 @@ class ResolverIntegrationTests(unittest.TestCase):
             "scholar_id": "123456",
         }
         with (
-            mock.patch.object(gui, "_us_reports_loc_url", return_value=None),
+            mock.patch.object(us_reports_scans, "us_reports_loc_url", return_value=None),
             mock.patch.object(
-                gui, "_us_reports_govinfo_url", return_value=None,
+                us_reports_scans, "us_reports_govinfo_url", return_value=None,
             ),
             mock.patch.object(
                 gui.us_reports_pdf, "extract_citation", return_value=None,

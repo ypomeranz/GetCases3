@@ -24,6 +24,11 @@ from types import SimpleNamespace
 from unittest import mock
 
 import courtlistener_gui as gui
+import web_session
+import us_reports_scans
+import case_law_files
+import pdf_fetch
+import load_watch
 import pdf_text
 import google_scholar as gs
 from google_scholar import GoogleScholarFetcher, ScholarResult
@@ -323,7 +328,7 @@ class ScanUrlTests(unittest.TestCase):
         self.assertTrue(urls and all("govinfo.gov" in u for u in urls))
 
     def test_static_case_law_for_any_other_reporter(self):
-        with mock.patch.object(gui, "_case_law_listed_url",
+        with mock.patch.object(case_law_files, "case_law_listed_url",
                                side_effect=lambda cite, url: url):
             self.assertEqual(gui._scan_urls_for_cite("253 F.3d 34"),
                              ["https://static.case.law/f3d/253/case-pdfs/"
@@ -576,15 +581,15 @@ class SharedFetchTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        patcher = mock.patch.object(gui, "_SCAN_CACHE_DIR",
+        patcher = mock.patch.object(pdf_fetch, "SCAN_CACHE_DIR",
                                     Path(self._tmp.name))
         patcher.start()
         self.addCleanup(patcher.stop)
-        gui._SHARED_NET.clear()
-        self.addCleanup(gui._SHARED_NET.clear)
+        pdf_fetch.SHARED_NET.clear()
+        self.addCleanup(pdf_fetch.SHARED_NET.clear)
 
     def test_one_fetch_answers_everyone_asking_meanwhile(self):
-        shared = gui._SharedFetches()
+        shared = pdf_fetch.SharedFetches()
         release = threading.Event()
         calls = []
 
@@ -607,7 +612,7 @@ class SharedFetchTests(unittest.TestCase):
         self.assertEqual(shared.get("k", lambda: b"other"), b"pdf")  # kept
 
     def test_nothing_and_failures_are_asked_again(self):
-        shared = gui._SharedFetches()
+        shared = pdf_fetch.SharedFetches()
         self.assertIsNone(shared.get("k", lambda: None))
         self.assertEqual(shared.get("k", lambda: b"pdf"), b"pdf")
         with self.assertRaises(OSError):
@@ -615,22 +620,22 @@ class SharedFetchTests(unittest.TestCase):
         self.assertEqual(shared.get("e", lambda: b"up"), b"up")
 
     def test_keep_false_shares_only_while_it_is_coming(self):
-        shared = gui._SharedFetches()
+        shared = pdf_fetch.SharedFetches()
         self.assertEqual(shared.get("h", lambda: 200, keep=False), 200)
         self.assertEqual(shared.get("h", lambda: 404, keep=False), 404)
 
     def test_a_download_under_way_answers_the_check_that_it_is_there(self):
-        gui._SHARED_NET.clear()
-        self.addCleanup(gui._SHARED_NET.clear)
+        pdf_fetch.SHARED_NET.clear()
+        self.addCleanup(pdf_fetch.SHARED_NET.clear)
         url = "https://loc.test/usrep410113.pdf"
-        self.assertFalse(gui._shared_pdf_answer(url))
-        with mock.patch.object(gui, "_fetch_pdf_bytes",
+        self.assertFalse(pdf_fetch.shared_pdf_answer(url))
+        with mock.patch.object(pdf_fetch, "fetch_pdf_bytes",
                                return_value=(b"%PDF", url)) as fetch:
-            gui._shared_pdf_bytes(url, probe=True)
-            self.assertEqual(gui._shared_pdf_bytes(url), (b"%PDF", url))
+            pdf_fetch.shared_pdf_bytes(url, probe=True)
+            self.assertEqual(pdf_fetch.shared_pdf_bytes(url), (b"%PDF", url))
         fetch.assert_called_once()
         self.assertEqual(fetch.call_args.kwargs["max_hops"], 1)
-        self.assertTrue(gui._shared_pdf_answer(url))
+        self.assertTrue(pdf_fetch.shared_pdf_answer(url))
 
 
 class ScanCacheTests(SharedFetchTests):
@@ -640,55 +645,55 @@ class ScanCacheTests(SharedFetchTests):
            "usrep410/usrep410113/usrep410113.pdf")
 
     def _fetch(self, url=LOC):
-        return mock.patch.object(gui, "_fetch_pdf_bytes",
+        return mock.patch.object(pdf_fetch, "fetch_pdf_bytes",
                                  return_value=(b"%PDF-1.4 roe", url + "#x"))
 
     def test_a_scan_fetched_once_is_read_from_disk_after(self):
         with self._fetch() as fetch:
-            first = gui._shared_pdf_bytes(self.LOC)
-        gui._SHARED_NET.clear()            # a later run of the app
+            first = pdf_fetch.shared_pdf_bytes(self.LOC)
+        pdf_fetch.SHARED_NET.clear()            # a later run of the app
         with self._fetch() as fetch_again:
-            again = gui._shared_pdf_bytes(self.LOC)
+            again = pdf_fetch.shared_pdf_bytes(self.LOC)
         fetch.assert_called_once()
         fetch_again.assert_not_called()
         self.assertEqual(again, first)
-        self.assertTrue(gui._shared_pdf_answer(self.LOC))
+        self.assertTrue(pdf_fetch.shared_pdf_answer(self.LOC))
 
     def test_only_the_reports_and_static_case_law_are_kept(self):
         other = "https://www.supremecourt.gov/opinions/24pdf/1_abc.pdf"
         with self._fetch(other):
-            gui._shared_pdf_bytes(other)
+            pdf_fetch.shared_pdf_bytes(other)
         self.assertEqual(list(Path(self._tmp.name).glob("*.pdf")), [])
 
     def test_what_is_not_a_pdf_is_not_kept(self):
-        with mock.patch.object(gui, "_fetch_pdf_bytes",
+        with mock.patch.object(pdf_fetch, "fetch_pdf_bytes",
                                return_value=(b"<html>", self.LOC)):
-            gui._shared_pdf_bytes(self.LOC)
+            pdf_fetch.shared_pdf_bytes(self.LOC)
         self.assertEqual(list(Path(self._tmp.name).glob("*.pdf")), [])
 
     def test_the_oldest_go_past_the_limit(self):
         urls = [f"https://static.case.law/f3d/{v}/case-pdfs/0001-01.pdf"
                 for v in (1, 2, 3)]
-        with mock.patch.object(gui, "_SCAN_CACHE_MAX_BYTES", 40):
+        with mock.patch.object(pdf_fetch, "SCAN_CACHE_MAX_BYTES", 40):
             for i, url in enumerate(urls):
-                with mock.patch.object(gui, "_fetch_pdf_bytes",
+                with mock.patch.object(pdf_fetch, "fetch_pdf_bytes",
                                        return_value=(b"%PDF-1.4" + b"x" * 12,
                                                      url)):
-                    gui._shared_pdf_bytes(url)
+                    pdf_fetch.shared_pdf_bytes(url)
                 time.sleep(0.02)           # distinct ages
-        kept = [u for u in urls if gui._scan_cache_read(u) is not None]
+        kept = [u for u in urls if pdf_fetch.scan_cache_read(u) is not None]
         self.assertEqual(kept, urls[1:])
 
     def test_the_library_s_preferred_copy_is_checked_by_downloading_it(self):
         app = object.__new__(gui.CourtListenerGUI)
         session = mock.Mock(headers={})
         with self._fetch() as fetch, \
-                mock.patch.object(gui, "_anon_session", session), \
-                mock.patch.object(gui, "_us_reports_loc_url",
+                mock.patch.object(web_session, "anon_session", session), \
+                mock.patch.object(us_reports_scans, "us_reports_loc_url",
                                   return_value=self.LOC), \
-                mock.patch.object(gui, "_us_reports_govinfo_url",
+                mock.patch.object(us_reports_scans, "us_reports_govinfo_url",
                                   return_value=None), \
-                mock.patch.object(gui, "_us_reports_page_opinions",
+                mock.patch.object(us_reports_scans, "us_reports_page_opinions",
                                   return_value=[]):
             url = gui.CourtListenerGUI._resolve_pdf_url(
                 app, None, {"citation": ["410 U.S. 113"],
@@ -716,15 +721,15 @@ class OfficialOnlyTests(unittest.TestCase):
     def _resolve(self, item, ok):
         app = object.__new__(gui.CourtListenerGUI)
         loc = "https://loc.test/{}.pdf"
-        with mock.patch.object(gui, "_anon_session", self.Session(ok)), \
-                mock.patch.object(gui, "_us_reports_loc_url",
+        with mock.patch.object(web_session, "anon_session", self.Session(ok)), \
+                mock.patch.object(us_reports_scans, "us_reports_loc_url",
                                   side_effect=lambda c: loc.format(
                                       c.replace(" ", ""))), \
-                mock.patch.object(gui, "_us_reports_govinfo_url",
+                mock.patch.object(us_reports_scans, "us_reports_govinfo_url",
                                   side_effect=lambda c: (
                                       "https://gov.test/link/" + c,
                                       "https://gov.test/file/" + c)), \
-                mock.patch.object(gui, "_us_reports_page_opinions",
+                mock.patch.object(us_reports_scans, "us_reports_page_opinions",
                                   return_value=[]), \
                 mock.patch.object(gui.us_reports_pdf, "extract_citation",
                                   return_value=None), \
@@ -782,7 +787,7 @@ class _FetcherFixture(unittest.TestCase):
         self.fetcher._save_state = mock.Mock()   # leave the real state be
 
     def tearDown(self):
-        self.fetcher._db.close()
+        self.fetcher.close_cache()
         self._tmp.cleanup()
 
 
@@ -875,7 +880,7 @@ class MissMemoryTests(_FetcherFixture):
 
     def test_kept_across_runs(self):
         self.fetcher.note_miss(["45 Mass. 111"], "1842")
-        self.fetcher._db.close()
+        self.fetcher.close_cache()
         self.fetcher = GoogleScholarFetcher(
             cache_path=Path(self._tmp.name) / "cache.db", delay=0.0)
         self.fetcher._save_state = mock.Mock()
@@ -1021,14 +1026,14 @@ class PartialMeasureTests(unittest.TestCase):
 class UiFirstTests(unittest.TestCase):
 
     def tearDown(self):
-        gui._UI_FIRST["until"] = 0.0
+        load_watch.UI_FIRST["until"] = 0.0
 
     def _waited(self) -> float:
         took = []
 
         def work():
             start = time.monotonic()
-            gui._yield_to_ui()
+            load_watch.yield_to_ui()
             took.append(time.monotonic() - start)
 
         t = threading.Thread(target=work)
@@ -1037,33 +1042,33 @@ class UiFirstTests(unittest.TestCase):
         return took[0]
 
     def test_a_reader_waits_while_a_window_goes_up(self):
-        gui._ui_first(0.3)
+        load_watch.ui_first(0.3)
         self.assertGreaterEqual(self._waited(), 0.25)
 
     def test_and_goes_on_once_it_is_up(self):
-        gui._ui_first(5.0)
-        gui._ui_first(0.0)          # built: the gate opens
+        load_watch.ui_first(5.0)
+        load_watch.ui_first(0.0)          # built: the gate opens
         self.assertLess(self._waited(), 0.1)
 
     def test_never_for_long(self):
-        gui._ui_first(60.0)
-        with mock.patch.object(gui, "_UI_FIRST_MAX_S", 0.2):
+        load_watch.ui_first(60.0)
+        with mock.patch.object(load_watch, "UI_FIRST_MAX_S", 0.2):
             self.assertLess(self._waited(), 1.0)
 
     def test_the_tk_thread_never_waits_on_itself(self):
-        gui._ui_first(60.0)
+        load_watch.ui_first(60.0)
         start = time.monotonic()
-        gui._yield_to_ui()
+        load_watch.yield_to_ui()
         self.assertLess(time.monotonic() - start, 0.05)
 
     def test_a_scroll_holds_readers_back_a_moment(self):
-        gui._ui_busy(0.3)
+        load_watch.ui_busy(0.3)
         self.assertGreaterEqual(self._waited(), 0.25)
 
     def test_but_never_opens_a_gate_a_window_closed(self):
-        gui._ui_first(60.0)
-        gui._ui_busy(0.0)
-        self.assertGreater(gui._UI_FIRST["until"] - time.monotonic(), 50)
+        load_watch.ui_first(60.0)
+        load_watch.ui_busy(0.0)
+        self.assertGreater(load_watch.UI_FIRST["until"] - time.monotonic(), 50)
 
     def test_the_reader_holds_them_only_when_the_opinion_moves(self):
         # Tk also reports the fractions while it is still measuring a long
@@ -1074,7 +1079,7 @@ class UiFirstTests(unittest.TestCase):
         win._text = mock.Mock()
         tops = iter(["1.0", "1.0", "14.3"])
         win._text.index.side_effect = lambda _i: next(tops)
-        with mock.patch.object(gui, "_ui_busy") as busy:
+        with mock.patch.object(load_watch, "ui_busy") as busy:
             win._on_yscroll("0.0", "0.1")      # first drawn
             win._on_yscroll("0.0", "0.08")     # re-measured: same line
             win._on_yscroll("0.2", "0.28")     # scrolled
@@ -1133,7 +1138,7 @@ class GcTimerTests(unittest.TestCase):
         patches = [
             mock.patch.object(gui, "time", clock),
             mock.patch.object(gui, "gc"),
-            mock.patch.object(gui, "_UI_FIRST", {"until": 0.0}),
+            mock.patch.object(load_watch, "UI_FIRST", {"until": 0.0}),
         ]
         for p in patches:
             p.start()
@@ -1151,7 +1156,7 @@ class GcTimerTests(unittest.TestCase):
 
     def _scrolling(self) -> None:
         """The reader scrolls just before the next tick."""
-        gui._UI_FIRST["until"] = self._next_tick_at() + gui._SCROLL_HOLD_S
+        load_watch.UI_FIRST["until"] = self._next_tick_at() + load_watch.SCROLL_HOLD_S
 
     def test_the_young_are_collected_each_second(self):
         gui._start_gc_timer(self.root, (self.loading,))
@@ -1190,7 +1195,7 @@ class GcTimerTests(unittest.TestCase):
         while len(self._collections()) == 1:
             self.root.tick()
         # Collected once the scroll had stopped.
-        self.assertGreaterEqual(self.clock[0], gui._UI_FIRST["until"])
+        self.assertGreaterEqual(self.clock[0], load_watch.UI_FIRST["until"])
 
     def test_nor_put_off_for_ever(self):
         gui._start_gc_timer(self.root, (self.loading,))
@@ -1201,7 +1206,7 @@ class GcTimerTests(unittest.TestCase):
             if len(self._collections()) > 1:
                 break
         self.assertEqual(self._collections(), [1, 1])
-        self.assertLess(self.clock[0], gui._UI_FIRST["until"])
+        self.assertLess(self.clock[0], load_watch.UI_FIRST["until"])
         self.assertLess(self.clock[0] - 1002.0, gui._GC_PUT_OFF_MAX_S + 0.5)
 
     def test_the_whole_heap_waits_for_the_reader_to_be_still(self):
@@ -1210,11 +1215,11 @@ class GcTimerTests(unittest.TestCase):
         self.root.tick()                  # frozen, with the whole heap
         self.clock[0] += gui._GC_FULL_EVERY_S
         # The reader has only just stopped scrolling: the young alone.
-        gui._UI_FIRST["until"] = self._next_tick_at()
+        load_watch.UI_FIRST["until"] = self._next_tick_at()
         self.root.tick()
         self.assertEqual(self._collections(), [2, 1])
         # Still for a moment since: the whole heap.
-        self.assertGreaterEqual(self._next_tick_at() - gui._UI_FIRST["until"],
+        self.assertGreaterEqual(self._next_tick_at() - load_watch.UI_FIRST["until"],
                                 gui._GC_FULL_QUIET_S)
         self.root.tick()
         self.assertEqual(self._collections(), [2, 1, 2])
@@ -1382,7 +1387,7 @@ class CaseLawScanTests(unittest.TestCase):
                                  watch=_Watch())
 
     def _choices(self, *choices):
-        return mock.patch.object(gui, "_case_law_pdf_choices_for_cites",
+        return mock.patch.object(case_law_files, "case_law_pdf_choices_for_cites",
                                  return_value=list(choices))
 
     def test_the_cited_reporter_s_scan_needs_no_courtlistener(self):

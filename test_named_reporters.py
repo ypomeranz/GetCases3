@@ -37,6 +37,7 @@ from citations import (
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 try:  # the app itself needs tkinter, which a headless run may not have
     import courtlistener_gui as gui
+    import case_law_files
     import case_search
     import cite_forms
 except Exception:  # pragma: no cover - depends on the machine
@@ -142,8 +143,8 @@ class LookupFormTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertLookedUpAs(text, cite, lookup)
                 self.assertEqual(
-                    gui._static_case_law_url(cite),
-                    gui._static_case_law_url(lookup))
+                    case_law_files.static_case_law_url(cite),
+                    case_law_files.static_case_law_url(lookup))
 
     def test_the_renumbered_reports_in_their_official_series(self):
         for text, official in (
@@ -261,20 +262,20 @@ class GeorgiaReporterLookupTests(unittest.TestCase):
              "https://static.case.law/dudley-rep/1/case-pdfs/0007-01.pdf"),
         ):
             with self.subTest(cite=cite):
-                self.assertEqual(gui._static_case_law_url(cite), url)
+                self.assertEqual(case_law_files.static_case_law_url(cite), url)
 
     def test_a_name_both_books_go_by_has_no_folder_of_its_own(self):
         # "charlton" is R.M.'s folder, but "1 Charlton 13" may be T.U.P.'s:
         # only its readings are looked for (see _readings_to_ask).
         for cite in ("1 Charlton 13", "1 Charlt. 13", "1 Dud. 7"):
             with self.subTest(cite=cite):
-                self.assertIsNone(gui._static_case_law_url(cite))
-                self.assertIsNone(gui._case_law_json_url(cite))
+                self.assertIsNone(case_law_files.static_case_law_url(cite))
+                self.assertIsNone(case_law_files.case_law_json_url(cite))
 
     def test_static_case_law_s_list_is_read_by_the_reporter_meant(self):
         # CAP lists State v. Doon as "1 Charlton 1"; T.U.P.'s cases as "1
         # Charlton Rep. 13".
-        key = gui._case_law_cite_key
+        key = case_law_files.case_law_cite_key
         self.assertEqual(key("1 R. Charlton 1"), key("1 Charlton 1"))
         self.assertEqual(key("1 T.U.P. Charlt. 13"),
                          key("1 Charlton Rep. 13"))
@@ -287,19 +288,19 @@ class GeorgiaReporterLookupTests(unittest.TestCase):
         # Sheftall v. Clay runs 1 Charlton 7–12.
         volume = (
             {key: (stem,) for key, stem in (
-                (gui._case_law_cite_key("1 Charlton 1"), "0001-01"),
-                (gui._case_law_cite_key("1 Charlton 7"), "0007-01"),
-                (gui._case_law_cite_key("1 Charlton 13"), "0013-01"))},
+                (case_law_files.case_law_cite_key("1 Charlton 1"), "0001-01"),
+                (case_law_files.case_law_cite_key("1 Charlton 7"), "0007-01"),
+                (case_law_files.case_law_cite_key("1 Charlton 13"), "0013-01"))},
             {"0001-01": "State v. Doon", "0007-01": "Sheftall v. Clay",
              "0013-01": "Wakefield v. Limbert"},
             {"0001-01": 4, "0007-01": 6, "0013-01": 2},
         )
-        with mock.patch.object(gui, "_case_law_volume", return_value=volume):
+        with mock.patch.object(case_law_files, "case_law_volume", return_value=volume):
             self.assertEqual(
-                gui._case_law_case_containing_page("1 R. Charlton 9"),
+                case_law_files.case_law_case_containing_page("1 R. Charlton 9"),
                 ("1 R. Charlton 7", "Sheftall v. Clay"))
             self.assertIsNone(
-                gui._case_law_case_containing_page("1 R. Charlton 7"))
+                case_law_files.case_law_case_containing_page("1 R. Charlton 7"))
 
 
 class AmpersandReporterTests(unittest.TestCase):

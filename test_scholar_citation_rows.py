@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, urlparse
 
 import case_law_reporters
 import courtlistener_gui as gui
+import case_law_files
 import search_ranking
 import case_matching
 from google_scholar import GoogleScholarFetcher, ScholarResult
@@ -91,7 +92,7 @@ class FetcherTests(unittest.TestCase):
         self.fetcher._browser_dead = True   # never launch a real Firefox
 
     def tearDown(self):
-        self.fetcher._db.close()
+        self.fetcher.close_cache()
         self._tmp.cleanup()
 
     def scholar(self, *rows: str) -> _Scholar:
@@ -209,7 +210,7 @@ class DetailsTests(unittest.TestCase):
     }
 
     def details(self, title: str) -> dict:
-        with patch.object(gui, "_case_law_metadata",
+        with patch.object(case_law_files, "case_law_metadata",
                           return_value=self.RECORD):
             return gui._case_law_row_details("248 N.Y. 339", title)
 
@@ -223,7 +224,7 @@ class DetailsTests(unittest.TestCase):
         self.assertEqual(self.details("Smith v. Jones"), {})
 
     def test_no_record_no_details(self):
-        with patch.object(gui, "_case_law_metadata", return_value=None):
+        with patch.object(case_law_files, "case_law_metadata", return_value=None):
             self.assertEqual(
                 gui._case_law_row_details("248 N.Y. 339", "Palsgraf Case"),
                 {})

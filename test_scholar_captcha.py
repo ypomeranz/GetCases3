@@ -101,7 +101,7 @@ class _FetcherFixture(unittest.TestCase):
         self._answer(429, "https://scholar.google.com/sorry/")
 
     def tearDown(self):
-        self.fetcher._db.close()
+        self.fetcher.close_cache()
         self._tmp.cleanup()
 
     @staticmethod
@@ -391,7 +391,7 @@ class DirectHTTPTests(_FetcherFixture):
             try:
                 self.assertEqual(resumed._blocked_until, 2840.0)
             finally:
-                resumed._db.close()
+                resumed.close_cache()
 
     def test_a_same_origin_canonical_redirect_is_followed_explicitly(self):
         target = URL + "&hl=en"

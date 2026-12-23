@@ -148,7 +148,7 @@ class StartAtTests(unittest.TestCase):
 
 class GivingWayTests(unittest.TestCase):
     """A worker reading the parts stands aside a page at a time while the
-    window is busy (the GUI passes its _yield_to_ui), and reads the same."""
+    window is busy (the GUI passes its yield_to_ui), and reads the same."""
 
     def test_each_pass_gives_way_page_by_page(self):
         calls = []

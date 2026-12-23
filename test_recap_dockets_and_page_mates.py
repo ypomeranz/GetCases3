@@ -22,6 +22,9 @@ import courtlistener as cl
 
 try:
     import courtlistener_gui as gui
+    import web_session
+    import us_reports_scans
+    import case_law_files
     from google_scholar import ScholarResult
 except ImportError:  # pragma: no cover - exercised on a bare checkout
     gui = None
@@ -257,13 +260,13 @@ class PageChoiceTests(unittest.TestCase):
                     _page_opinion(self.JOHNSON, "Johnson v. United States")]
         session = mock.Mock()
         session.head.return_value = SimpleNamespace(status_code=200)
-        with mock.patch.object(gui, "_anon_session", session), \
-                mock.patch.object(gui, "_case_law_page_opinions",
+        with mock.patch.object(web_session, "anon_session", session), \
+                mock.patch.object(case_law_files, "case_law_page_opinions",
                                   side_effect=lambda url: (
                                       siblings if "f-appx" in url else [])), \
-                mock.patch.object(gui, "_case_law_listed_url",
+                mock.patch.object(case_law_files, "case_law_listed_url",
                                   side_effect=lambda cite, url: url):
-            return gui._case_law_pdf_choices_for_cites(
+            return case_law_files.case_law_pdf_choices_for_cites(
                 cites, expected_name=name)
 
     def test_a_bare_citation_offers_every_case_at_it(self):
@@ -283,16 +286,16 @@ class PageChoiceTests(unittest.TestCase):
 
     def test_a_parallel_cite_that_settles_it_wins(self):
         choices = self._choices(["18 F. App'x 81", "250 F.3d 1"])
-        settled = gui._settled_choice(choices)
+        settled = case_law_files.settled_choice(choices)
         self.assertFalse(settled.pick)
         self.assertEqual(gui._choices_to_ask(choices, settled.url), [])
 
     def test_a_us_reports_page_left_unsettled_is_asked_about(self):
         opinions = [SimpleNamespace(url="u1", name="Brobst v. Brobst"),
                     SimpleNamespace(url="u2", name="Ex parte Milligan")]
-        with mock.patch.object(gui, "_us_reports_page_opinions",
+        with mock.patch.object(us_reports_scans, "us_reports_page_opinions",
                                return_value=opinions):
-            url, choices = gui._us_reports_page_choice("71 U.S. 2", "u1", "")
+            url, choices = us_reports_scans.us_reports_page_choice("71 U.S. 2", "u1", "")
         self.assertEqual(url, "u1")
         self.assertEqual(len(gui._choices_to_ask(choices, url)), 2)
 
@@ -363,11 +366,11 @@ class CasesAtAPageTests(unittest.TestCase):
                 SimpleNamespace(url="u-other", name="Marbury v. Madison")]
         with mock.patch.object(gui, "cases_bearing_citation",
                                return_value=[dict(c) for c in self.CASES]), \
-                mock.patch.object(gui, "_official_series_for",
+                mock.patch.object(case_law_files, "official_series_for",
                                   return_value=[]), \
-                mock.patch.object(gui, "_case_law_page_cases",
+                mock.patch.object(case_law_files, "case_law_page_cases",
                                   return_value=page), \
-                mock.patch.object(gui, "_case_law_opinion_name",
+                mock.patch.object(case_law_files, "case_law_opinion_name",
                                   side_effect=lambda op: op.name):
             cases = gui._cases_beginning_at("client", "1 Cranch 299")
         self.assertEqual(
@@ -388,9 +391,9 @@ class CasesAtAPageTests(unittest.TestCase):
                                   return_value=None),
                 mock.patch.object(gui, "cl_item_for_citation",
                                   return_value=None),
-                mock.patch.object(gui, "_case_law_pdf_for_cite",
+                mock.patch.object(case_law_files, "case_law_pdf_for_cite",
                                   return_value=None),
-                mock.patch.object(gui, "_case_law_page_cases",
+                mock.patch.object(case_law_files, "case_law_page_cases",
                                   return_value=[]),
                 mock.patch.object(gui, "_cases_beginning_at",
                                   return_value=self.CASES))
@@ -448,7 +451,7 @@ class CasesAtAPageTests(unittest.TestCase):
         win._post = mock.Mock()
         patches = self._nothing_opens()
         with patches[0], patches[1], patches[2], patches[3], patches[4], \
-                mock.patch.object(gui, "_official_series_for",
+                mock.patch.object(case_law_files, "official_series_for",
                                   return_value=[]), \
                 mock.patch.object(gui.threading, "Thread", _NowThread):
             win._follow_cite_via_cl("1 Cranch 299", "301",

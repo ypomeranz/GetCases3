@@ -291,7 +291,7 @@ class _FetcherFixture(unittest.TestCase):
         self.fetcher._get = self.scholar    # type: ignore[assignment]
 
     def tearDown(self):
-        self.fetcher._db.close()  # so Windows lets the directory go
+        self.fetcher.close_cache()  # so Windows lets the directory go
         self._tmp.cleanup()
 
 

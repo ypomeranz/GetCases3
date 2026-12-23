@@ -23,6 +23,8 @@ import typing
 import unittest
 from unittest import mock
 
+import case_law_files
+
 
 SRC = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text(
     encoding="utf-8")
@@ -80,8 +82,8 @@ ITEM_CASE_LAW_KEY = _load_function(
 
 #: And the real rule for which reporter leads a window's citation list, so a
 #: test exercises it rather than a restatement of it.
-CASE_LAW_PDF_FOR_JSON_URL = _load_function("_case_law_pdf_for_json_url")
-CITES_LED_BY = _load_function("_cites_led_by")
+CASE_LAW_PDF_FOR_JSON_URL = case_law_files.case_law_pdf_for_json_url
+CITES_LED_BY = case_law_files.cites_led_by
 #: The real reading of the name and year a Scholar lookup by citation is
 #: given, to pick the case out from any other beginning on the same page.
 CASE_NAME_AND_YEAR = _load_function("_case_name_and_year")
@@ -93,7 +95,7 @@ CASE_LAW_REPORTER_CITE = _load_function(
                                   "f2d": "F.2d", "p2d": "P.2d",
                                   "wash-2d": "Wash. 2d"},
      # No file here is of a reprinted volume (test_case_law_reprints).
-     "_case_law_reprint_case": lambda url: None,
+     "case_law_reprint_case": lambda url: None,
      "_reporter_family_in_folder": lambda slug: None})
 
 
@@ -186,8 +188,8 @@ APP_NS = _load(
      "_SCHOLAR_MATCH_THRESHOLD": 0.72,
      "_find_scholar_for_item": lambda *a, **kw: (None, None, ""),
      "cluster_citations_to_strings": lambda cites: [str(c) for c in cites],
-     "_cites_led_by": CITES_LED_BY,
-     "_case_law_pdf_for_json_url": CASE_LAW_PDF_FOR_JSON_URL,
+     "cites_led_by": CITES_LED_BY,
+     "case_law_pdf_for_json_url": CASE_LAW_PDF_FOR_JSON_URL,
      "_case_law_reporter_cite": CASE_LAW_REPORTER_CITE,
      "_case_name_and_year": CASE_NAME_AND_YEAR,
      })

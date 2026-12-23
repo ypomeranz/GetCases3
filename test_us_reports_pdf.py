@@ -9,21 +9,16 @@ Both are lifted out of ``courtlistener_gui`` with ``ast`` — the module imports
 tkinter, which a headless run does not have.
 """
 
-import __future__
-import ast
-import dataclasses
-import pathlib
 import re
-import threading
-import typing
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
-import brief_reader
-import case_matching
 import cite_forms
 import pdf_pages
 import pdf_text
+import us_reports_scans
+import web_session
 
 try:
     import pypdfium2  # noqa: F401
@@ -35,59 +30,12 @@ except ImportError:  # pragma: no cover - depends on the environment
 #: ``courtlistener_gui`` postpones its annotations; the pieces lifted out of
 #: it are compiled the same way, or an annotation naming a class loaded later
 #: would be evaluated here and fail.
-_POSTPONED = __future__.annotations.compiler_flag
+#: What works on U.S. Reports citations and on a PDF, by name.
+_NAMES = {**vars(cite_forms), **vars(pdf_pages), **vars(pdf_text),
+          **vars(us_reports_scans)}
 
 
-def _exec(source: str, ns: dict) -> None:
-    exec(compile(source, "<courtlistener_gui>", "exec", _POSTPONED), ns)
-
-
-def _segment(src: str, node) -> str:
-    """A node's source, decorators and all — ``get_source_segment`` starts at
-    the ``def``/``class`` line, which would drop a ``@dataclass``."""
-    text = ast.get_source_segment(src, node)
-    for dec in reversed(getattr(node, "decorator_list", None) or []):
-        text = f"@{ast.get_source_segment(src, dec)}\n{text}"
-    return text
-
-
-def _load(*names, consts=(), extra=None):
-    src = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
-    tree = ast.parse(src)
-    ns = {"re": re, "PDFIUM_LOCK": threading.RLock()}
-    ns.update(extra or {})
-    # What works on citations and on a PDF is imported, not lifted.
-    for module in (case_matching, cite_forms, pdf_pages, pdf_text):
-        ns.update({n: getattr(module, n) for n in (*names, *consts)
-                   if hasattr(module, n)})
-    names = [n for n in names if n not in ns]
-    found = {n.name: _segment(src, n)
-             for n in tree.body
-             if isinstance(n, (ast.FunctionDef, ast.ClassDef))
-             and n.name in names}
-    missing = [n for n in names if n not in found]
-    if missing:
-        raise AssertionError(f"not found at module level: {missing}")
-    # Definitions first: a constant can be built out of them (the frequent
-    # party names are a set comprehension over name_tokens), while a function
-    # only reaches for a constant when it is called.
-    for name in names:
-        _exec(found[name], ns)
-    for node in tree.body:
-        targets = (
-            node.targets if isinstance(node, ast.Assign)
-            else [node.target] if isinstance(node, ast.AnnAssign) else []
-        )
-        if any(getattr(t, "id", "") in consts for t in targets):
-            _exec(ast.get_source_segment(src, node), ns)
-    return ns
-
-
-NS = _load(
-    "normalized_us_cite", "text_obj_string", "is_page_proof_object",
-    "strip_page_proof_watermark",
-    consts=("US_CITE_RE", "PAGE_PROOF_RE"),
-)
+NS = _NAMES
 
 
 class CitationSpellingTests(unittest.TestCase):
@@ -304,22 +252,7 @@ class LinkPipelineTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        import citations
-        cls.ns = _load(
-            "degenerate_ocr_metrics", "page_has_repairable_ocr_text",
-            "repair_degenerate_ocr_page", "PageSlants",
-            "union_line_runs", "extract_pdf_text_and_style",
-            "extract_pdf_text_pages", "citation_links_from_pages",
-            "column_reading_order",
-            "page_has_scan_background", "pdf_ocr_scan_pages",
-            "citation_links_from_visible_pdf_text",
-            "detect_pdf_citation_links",
-            consts=("FONT_FLAG_ITALIC",),
-            extra={"brief_reader": brief_reader,
-                   "_scan_text": citations.scan_text,
-                   "_page_furniture": citations.page_furniture},
-        )
-        cls.ns["detect_brief_links"] = citations.detect_links
+        cls.ns = _NAMES
         cls.pdf = _minimal_pdf("See Roe v. Wade, 410 U.S. 113, 152 (1973).")
 
     def test_the_extractor_returns_text_and_styling_in_step(self):
@@ -414,14 +347,7 @@ class ColumnOrderTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        import citations
-        cls.ns = _load(
-            "PageSlants", "union_line_runs", "column_reading_order",
-            "citation_links_from_pages",
-            extra={"_scan_text": citations.scan_text,
-                   "_page_furniture": citations.page_furniture,
-                   "detect_brief_links": citations.detect_links},
-        )
+        cls.ns = _NAMES
 
     def test_a_cite_wrapped_in_one_column_is_found(self):
         page = _page_of_lines(
@@ -484,20 +410,7 @@ class GovInfoHiddenTextTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        import citations
-        cls.ns = _load(
-            "degenerate_ocr_metrics", "page_has_repairable_ocr_text",
-            "repair_degenerate_ocr_page", "PageSlants",
-            "union_line_runs", "extract_pdf_text_and_style",
-            "citation_links_from_pages", "column_reading_order",
-            "page_has_scan_background",
-            "pdf_ocr_scan_pages", "citation_links_from_visible_pdf_text",
-            consts=("FONT_FLAG_ITALIC",),
-            extra={"brief_reader": brief_reader,
-                   "_scan_text": citations.scan_text,
-                   "_page_furniture": citations.page_furniture},
-        )
-        cls.ns["detect_brief_links"] = citations.detect_links
+        cls.ns = _NAMES
         cls.pdf = _govinfo_ocr_pdf()
         cls.pages, cls.italics = cls.ns["extract_pdf_text_and_style"](cls.pdf)
 
@@ -543,30 +456,7 @@ class GovInfoHiddenTextTests(unittest.TestCase):
 # GovInfo a number — and only the case name inside each PDF says which is
 # which, so a citation on its own would always have opened Brobst.
 
-PAGE_NS = _load(
-    "_us_reports_loc_url", "_us_reports_govinfo_url", "_us_reports_sibling_url",
-    "_pdf_title", "_us_reports_title_name", "_us_reports_pdf_case_name",
-    "_us_reports_page_opinions", "_us_reports_page_choice",
-    "normalized_us_cite", "_UsReportsPageOpinion", "_CaseLawPdfChoice",
-    # The real name matcher and everything under it, so two captions are told
-    # apart here exactly as they are everywhere else in the app.
-    "_match_page_opinion", "match_tier", "name_match_score", "name_parties",
-    "name_tokens", "party_overlap", "is_acronym_of", "is_common_party",
-    "token_close", "spell_abbreviations", "abbreviation_words",
-    "abbreviated_places",
-    consts=("US_CITE_RE", "_LOC_CUTOFF", "_GOVINFO_MAX", "_PDF_TITLE_RE",
-            "ABBREVIATION_RUN_RE",
-            "_PDF_STRING_ESCAPES", "_LOC_PAGE_SUFFIXES", "_MAX_PAGE_OPINIONS",
-            "_LOC_SIBLING_URL_RE", "_LOC_USREP_URL_RE", "_GOVINFO_USREP_URL_RE",
-            "_us_reports_page_lock",
-            "_us_reports_page_cache", "NAME_STOPWORDS", "NAME_MATCH_MIN",
-            "NAME_PARTY_SPLIT_RE", "US_PARTY_RE", "MAX_CLEAN_PARTY",
-            "COMMON_PARTY_NAMES"),
-    extra={"threading": threading, "dataclass": dataclasses.dataclass,
-           "field": dataclasses.field,
-           "Optional": typing.Optional,
-           "print": lambda *a, **k: None},
-)
+PAGE_NS = _NAMES
 
 #: The real document information dictionaries, as the two collections write
 #: them — the LOC gives the whole citation, GovInfo the caption alone.
@@ -625,18 +515,18 @@ class SiblingUrlTests(unittest.TestCase):
     """Where each collection files a second opinion off the same page."""
 
     def test_the_loc_appends_a_letter(self):
-        self.assertEqual(PAGE_NS["_us_reports_loc_url"]("71 U.S. 2"), LOC_FIRST)
-        self.assertEqual(PAGE_NS["_us_reports_sibling_url"](LOC_FIRST, 2),
+        self.assertEqual(PAGE_NS["us_reports_loc_url"]("71 U.S. 2"), LOC_FIRST)
+        self.assertEqual(PAGE_NS["us_reports_sibling_url"](LOC_FIRST, 2),
                          LOC_SECOND)
-        self.assertEqual(PAGE_NS["_us_reports_sibling_url"](LOC_FIRST, 3),
+        self.assertEqual(PAGE_NS["us_reports_sibling_url"](LOC_FIRST, 3),
                          LOC_SECOND.replace("002a", "002b"))
 
     def test_govinfo_appends_a_number(self):
         self.assertEqual(
-            PAGE_NS["_us_reports_govinfo_url"]("71 U.S. 2")[1], GOV_FIRST)
-        self.assertEqual(PAGE_NS["_us_reports_sibling_url"](GOV_FIRST, 2),
+            PAGE_NS["us_reports_govinfo_url"]("71 U.S. 2")[1], GOV_FIRST)
+        self.assertEqual(PAGE_NS["us_reports_sibling_url"](GOV_FIRST, 2),
                          GOV_SECOND)
-        self.assertEqual(PAGE_NS["_us_reports_sibling_url"](GOV_FIRST, 3),
+        self.assertEqual(PAGE_NS["us_reports_sibling_url"](GOV_FIRST, 3),
                          GOV_SECOND[:-5] + "3.pdf")
 
     def test_the_sibling_comes_from_the_host_the_scan_did(self):
@@ -645,85 +535,92 @@ class SiblingUrlTests(unittest.TestCase):
         tile = ("https://tile.loc.gov/storage-services/service/ll/usrep/"
                 "usrep071/usrep071002/usrep071002.pdf")
         self.assertEqual(
-            PAGE_NS["_us_reports_sibling_url"](tile, 2),
+            PAGE_NS["us_reports_sibling_url"](tile, 2),
             tile.replace("usrep071002/usrep071002.pdf",
                          "usrep071002a/usrep071002a.pdf"))
 
     def test_the_letters_run_out_before_the_pages_do(self):
-        self.assertIsNone(PAGE_NS["_us_reports_sibling_url"](LOC_FIRST, 99))
-        self.assertIsNone(PAGE_NS["_us_reports_sibling_url"](LOC_SECOND, 2))
+        self.assertIsNone(PAGE_NS["us_reports_sibling_url"](LOC_FIRST, 99))
+        self.assertIsNone(PAGE_NS["us_reports_sibling_url"](LOC_SECOND, 2))
         self.assertIsNone(
-            PAGE_NS["_us_reports_sibling_url"]("https://example.test/x.pdf", 2))
+            PAGE_NS["us_reports_sibling_url"]("https://example.test/x.pdf", 2))
 
 
 class PdfTitleTests(unittest.TestCase):
     """Reading a scan's own title out of its bytes."""
 
     def test_the_loc_gives_the_citation_with_the_name(self):
-        title = PAGE_NS["_pdf_title"](LOC_INFO)
+        title = PAGE_NS["pdf_title"](LOC_INFO)
         self.assertEqual(
             title,
             "U.S. Reports: Brobst et al. v. Brobst, 71 U.S. (4 Wall.) 2 (1867).")
-        self.assertEqual(PAGE_NS["_us_reports_title_name"](title),
+        self.assertEqual(PAGE_NS["us_reports_title_name"](title),
                          "Brobst et al. v. Brobst")
 
     def test_govinfo_gives_the_caption_alone(self):
-        title = PAGE_NS["_pdf_title"](GOVINFO_INFO)
+        title = PAGE_NS["pdf_title"](GOVINFO_INFO)
         self.assertEqual(title, "Brobst et al. v. Brobst")
-        self.assertEqual(PAGE_NS["_us_reports_title_name"](title),
+        self.assertEqual(PAGE_NS["us_reports_title_name"](title),
                          "Brobst et al. v. Brobst")
 
     def test_a_caption_of_its_own_commas_survives_the_citation_being_cut(self):
         self.assertEqual(
-            PAGE_NS["_us_reports_title_name"](
+            PAGE_NS["us_reports_title_name"](
                 "U.S. Reports: Smith, Executor v. Jones, 71 U.S. (4 Wall.) 9."),
             "Smith, Executor v. Jones")
 
     def test_a_hexadecimal_title(self):
         self.assertEqual(
-            PAGE_NS["_pdf_title"](b"/Title<45782070617274652E>"),
+            PAGE_NS["pdf_title"](b"/Title<45782070617274652E>"),
             "Ex parte.")
 
     def test_a_utf_16_title(self):
         self.assertEqual(
-            PAGE_NS["_pdf_title"](b"/Title<FEFF00450078002000700061007200740065>"),
+            PAGE_NS["pdf_title"](b"/Title<FEFF00450078002000700061007200740065>"),
             "Ex parte")
 
     def test_an_octal_escape(self):
-        self.assertEqual(PAGE_NS["_pdf_title"](rb"/Title(Ex\040parte)"),
+        self.assertEqual(PAGE_NS["pdf_title"](rb"/Title(Ex\040parte)"),
                          "Ex parte")
 
     def test_an_escape_that_means_nothing_stands_for_itself(self):
-        self.assertEqual(PAGE_NS["_pdf_title"](rb"/Title(Ex\ parte\z)"),
+        self.assertEqual(PAGE_NS["pdf_title"](rb"/Title(Ex\ parte\z)"),
                          "Ex partez")
 
     def test_a_line_continuation_closes_up(self):
-        self.assertEqual(PAGE_NS["_pdf_title"](b"/Title(Ex par\\\nte)"),
+        self.assertEqual(PAGE_NS["pdf_title"](b"/Title(Ex par\\\nte)"),
                          "Ex parte")
 
     def test_a_title_with_parentheses_of_its_own(self):
         self.assertEqual(
-            PAGE_NS["_pdf_title"](rb"/Title(Brobst \(4 Wall.\) 2)"),
+            PAGE_NS["pdf_title"](rb"/Title(Brobst \(4 Wall.\) 2)"),
             "Brobst (4 Wall.) 2")
 
     def test_a_title_cut_off_by_a_short_read_is_no_title(self):
         # A range request that stopped mid-string must not yield half a name.
-        self.assertEqual(PAGE_NS["_pdf_title"](LOC_INFO[:40]), "")
+        self.assertEqual(PAGE_NS["pdf_title"](LOC_INFO[:40]), "")
 
     def test_and_neither_is_a_scan_without_one(self):
-        self.assertEqual(PAGE_NS["_pdf_title"](b"%PDF-1.4\ntrailer\n"), "")
+        self.assertEqual(PAGE_NS["pdf_title"](b"%PDF-1.4\ntrailer\n"), "")
+
+
+def _use_session(test, session) -> None:
+    """Have the lookups ask *session* until *test* is over."""
+    patcher = patch.object(web_session, "anon_session", session)
+    patcher.start()
+    test.addCleanup(patcher.stop)
 
 
 class PageOpinionTests(unittest.TestCase):
     """Discovering that a page begins more than one opinion, and naming them."""
 
     def setUp(self):
-        PAGE_NS["_us_reports_page_cache"].clear()
+        PAGE_NS["us_reports_page_cache"].clear()
 
     def _run(self, bodies, url=LOC_FIRST, cite="71 U.S. 2"):
         session = _FakeCollection(bodies)
-        PAGE_NS["_anon_session"] = session
-        return PAGE_NS["_us_reports_page_opinions"](cite, url), session
+        _use_session(self, session)
+        return PAGE_NS["us_reports_page_opinions"](cite, url), session
 
     def test_the_ordinary_page_costs_one_head_and_nothing_else(self):
         opinions, session = self._run({LOC_FIRST: _scan("Brobst v. Brobst")})
@@ -796,16 +693,16 @@ class WhichOpinionTests(unittest.TestCase):
     """Which of two opinions on one page a citation opens."""
 
     def setUp(self):
-        PAGE_NS["_us_reports_page_cache"].clear()
-        PAGE_NS["_anon_session"] = _FakeCollection({
+        PAGE_NS["us_reports_page_cache"].clear()
+        _use_session(self, _FakeCollection({
             LOC_FIRST: _scan("U.S. Reports: Brobst et al. v. Brobst, "
                              "71 U.S. (4 Wall.) 2 (1867)."),
             LOC_SECOND: _scan("U.S. Reports: Ex parte Milligan, "
                               "71 U.S. (4 Wall.) 2 (1866)."),
-        })
+        }))
 
     def _choose(self, name):
-        return PAGE_NS["_us_reports_page_choice"](
+        return PAGE_NS["us_reports_page_choice"](
             "71 U.S. 2", LOC_FIRST, name)
 
     def test_the_case_being_opened_picks_its_own_scan(self):
@@ -837,12 +734,12 @@ class WhichOpinionTests(unittest.TestCase):
 
     def test_a_third_opinion_with_no_name_is_still_offered(self):
         third = LOC_SECOND.replace("002a", "002b")
-        PAGE_NS["_us_reports_page_cache"].clear()
-        PAGE_NS["_anon_session"] = _FakeCollection({
+        PAGE_NS["us_reports_page_cache"].clear()
+        _use_session(self, _FakeCollection({
             LOC_FIRST: _scan("Brobst et al. v. Brobst"),
             LOC_SECOND: _scan("Ex parte Milligan"),
             third: b"%PDF-1.4\ntrailer\n",     # no title in it
-        })
+        }))
         url, choices = self._choose("Ex parte Merryman")
         self.assertEqual(url, LOC_FIRST)
         self.assertEqual([c.label for c in choices],
@@ -853,15 +750,15 @@ class WhichOpinionTests(unittest.TestCase):
     def test_a_second_scan_that_names_no_case_is_no_second_scan(self):
         # Nothing could be chosen between, and a source that answers 200 to
         # anything would otherwise invent a whole page of opinions.
-        PAGE_NS["_us_reports_page_cache"].clear()
-        PAGE_NS["_anon_session"] = _FakeCollection({
+        PAGE_NS["us_reports_page_cache"].clear()
+        _use_session(self, _FakeCollection({
             LOC_FIRST: _scan("Brobst et al. v. Brobst"),
             LOC_SECOND: b"%PDF-1.4\ntrailer\n",
-        })
+        }))
         self.assertEqual(self._choose("Ex parte Milligan"), (LOC_FIRST, []))
 
     def test_a_source_that_says_yes_to_everything_is_not_believed(self):
-        PAGE_NS["_us_reports_page_cache"].clear()
+        PAGE_NS["us_reports_page_cache"].clear()
 
         class _Yes:
             heads: list = []
@@ -873,14 +770,14 @@ class WhichOpinionTests(unittest.TestCase):
             def get(self, _url, headers=None, **_kw):
                 return SimpleNamespace(status_code=200, content=b"%PDF-1.4\n")
 
-        PAGE_NS["_anon_session"] = _Yes()
+        _use_session(self, _Yes())
         self.assertEqual(self._choose("Ex parte Milligan"), (LOC_FIRST, []))
         self.assertEqual(len(_Yes.heads), 1)   # it gave up after the first
 
     def test_the_page_of_one_opinion_is_left_exactly_as_it_was(self):
-        PAGE_NS["_us_reports_page_cache"].clear()
-        PAGE_NS["_anon_session"] = _FakeCollection(
-            {LOC_FIRST: _scan("Brobst v. Brobst")})
+        PAGE_NS["us_reports_page_cache"].clear()
+        _use_session(self, _FakeCollection(
+            {LOC_FIRST: _scan("Brobst v. Brobst")}))
         self.assertEqual(self._choose("Brobst v. Brobst"), (LOC_FIRST, []))
 
 

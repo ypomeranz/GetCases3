@@ -54,7 +54,6 @@ import urllib.parse
 import uuid
 import webbrowser
 from dataclasses import dataclass, field, replace as _dc_replace
-from functools import lru_cache
 
 from pathlib import Path
 from tkinter import filedialog, font as tkfont, messagebox, ttk
@@ -145,8 +144,6 @@ def _ensure_dependencies() -> None:
 if (__name__ != "__mp_main__" and not os.environ.get("GETCASES_SKIP_DEPENDENCY_PROMPT")
         and not getattr(sys, "frozen", False)):
     _ensure_dependencies()
-
-import requests as _requests
 
 # ----------------------------------------------------------------------------
 # Modern UI toolkit (CustomTkinter)
@@ -1291,13 +1288,10 @@ from citation_overrides import (
     update_overrides,
 )
 from case_law_parse import (
-    parse_case_law_html as _parse_case_law_html,
-    parse_case_law_json as _parse_case_law_json,
     split_embedded_writings as _split_embedded_writings,
 )
 from cl_parse import parse_cl_html as _parse_cl_html
 import case_law_reporters
-import case_law_reprints
 import case_name_usage
 import citing_cases
 import decision_year
@@ -1333,6 +1327,53 @@ import scholar_window
 import us_reports_pdf
 import brief_reader
 import browser_links
+import case_law_files
+import load_watch
+import pdf_fetch
+import us_reports_scans
+import web_session
+from case_law_files import (
+    CaseLawTextRecord,
+    CAP_VENDOR_REPORTER_RE,
+    case_law_case_containing_page,
+    case_law_json_case,
+    case_law_json_for_pdf_url,
+    case_law_json_url,
+    case_law_named_url,
+    CASE_LAW_NUMBERED_PDF_RE,
+    case_law_pdf_for_json_url,
+    case_law_reprint_case,
+    CaseLawPageOpinion,
+    CaseLawPdfChoice,
+    cites_led_by,
+    match_page_opinion,
+    orders_only,
+    PAGE_INSIDE_CASE_BEFORE,
+    settled_choice,
+    slugify_reporter,
+    static_case_law_url,
+    with_true_citations,
+)
+from load_watch import (
+    in_parallel,
+    load_bytes,
+    load_given_up,
+    load_step,
+    reporting_to,
+    ui_first,
+    yield_to_ui,
+)
+from pdf_fetch import (
+    is_courtlistener_url,
+    normalize_pdf_bytes,
+    resolve_step_text,
+    shared_pdf_answer,
+    shared_pdf_bytes,
+)
+from us_reports_scans import (
+    LOC_PREFERRED_MAX,
+    us_reports_page_choice,
+)
 from case_matching import (
     case_signature,
     cite_state,
@@ -1360,7 +1401,6 @@ from case_search import (
     cl_name_search_batches,
     cl_rows_as_they_come,
     item_from_cluster,
-    PIN_AS_CITE_SPAN,
 )
 from court_hints import (
     detect_jurisdiction,
@@ -1477,7 +1517,6 @@ import slip_opinion
 import opinion_location
 from pdf_pages import (
     BORDER_SCAN_DPI,
-    clean_reporter_pdf,
     crop_pdf_to_content,
     ink_on_white,
     lay_out_scan_pages,
@@ -1504,7 +1543,6 @@ from citations import (
     NOMINATIVE_PARALLEL_RE as _NOMINATIVE_PARALLEL_RE,
     US_NOMINATIVE_PARALLEL_RE as _US_NOMINATIVE_PARALLEL_RE,
     NOMINATIVE_CITE_RE as _NOMINATIVE_TEXT_CITE_RE,
-    state_nominative_cites as _state_nominative_cites,
     cite_for_era as _cite_for_era,
     EARLY_FED_CITE_RE as _EARLY_FED_CITE_RE,
     early_fed_cite_text as _early_fed_cite_text,
@@ -1517,9 +1555,7 @@ from citations import (
     pin_after as _pin_after,
     pin_display as _pin_display,
     split_note_pin as _split_note_pin,
-    case_law_reporter_slug as _case_law_reporter_slug,
     reporter_key as _canonical_reporter_key,
-    reporter_family as _reporter_family,
     reporter_family_in_folder as _reporter_family_in_folder,
     case_match_text as _case_match_text,
     scan_text as _scan_text,
@@ -1635,57 +1671,6 @@ def _verify_token(token: str) -> Optional[str]:
         return "Couldn't reach CourtListener to check the token."
 
 
-# Only the content codings this install can actually decode.  Advertising one
-# ``requests`` has no decoder for (Brotli, unless "brotli" is installed) makes
-# hosts that honor it -- scotusblog.com among them -- answer with bytes the
-# response object then hands back as mojibake, so every parser downstream sees
-# an empty page instead of a fetch error.
-_ACCEPT_ENCODING = getattr(
-    _requests.utils, "DEFAULT_ACCEPT_ENCODING", "gzip, deflate",
-)
-
-# Persistent session for third-party hosts (LOC, GovInfo, static.case.law).
-# Uses a full browser-like header set; government CDNs reset connections when
-# they see Python's default User-Agent or missing Accept/Sec-Fetch headers.
-_anon_session = _requests.Session()
-_anon_session.headers.update({
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-    ),
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,"
-              "application/pdf,image/avif,image/webp,*/*;q=0.8",
-    "Accept-Language": "en-US,en;q=0.9",
-    "Accept-Encoding": _ACCEPT_ENCODING,
-    "DNT": "1",
-    "Connection": "keep-alive",
-    "Upgrade-Insecure-Requests": "1",
-    "Sec-Fetch-Dest": "document",
-    "Sec-Fetch-Mode": "navigate",
-    "Sec-Fetch-Site": "none",
-    "Sec-Fetch-User": "?1",
-})
-
-# URL routing for official US Reports PDFs:
-#   vols 1-501  → LOC CDN per-opinion PDFs preferred; GovInfo only as backup
-#                 when LOC lacks the volume/page (vol 1 has no GovInfo copy)
-#   vols 502-583 → GovInfo (link service, then direct per-opinion PDF)
-#                 preferred, with the LOC CDN as backup through vol 542
-#   vols 1-542  → LOC CDN per-opinion PDFs (volume and page both 3-digit
-#                 zero-padded) — the preferred source at/below _LOC_PREFERRED_MAX
-#                 and the GovInfo backup above it
-#   vols 584+   → us_reports_pdf carves the opinion out of the Court's own
-#                 bound-volume / preliminary-print PDF, downloaded from
-#                 supremecourt.gov into the "US Reports" folder on first use
-#                 and reused from there after
-# The two are asked at once (see _resolve_pdf_url); the preference decides.
-_LOC_CUTOFF = 542
-# At/below this volume the LOC (Library of Congress) scan is preferred over
-# GPO's GovInfo edition; GovInfo is used only when LOC hasn't the volume/page.
-_LOC_PREFERRED_MAX = 501
-_GOVINFO_MAX = 583
-
-
 # An "Id., at N" cite links to the case last cited only when N is plausibly a
 # page of that reporter — within this many pages of its start.  A small record
 # page ("Id., at 45" pointing into the trial record, not the reporter) falls
@@ -1765,1038 +1750,18 @@ def _named_temp_pdf_path(stem: str) -> str:
     return base  # couldn't differentiate — overwrite the existing file
 
 
-def _us_reports_loc_url(citation: str) -> Optional[str]:
-    """
-    Return the LOC CDN PDF URL for a US Reports citation, or None if the
-    volume falls outside the LOC collection (vols 1-542 only).
-
-    This is the first opinion beginning on the cited page; where a second one
-    begins there too, it is filed beside this one (see
-    :func:`_us_reports_sibling_url`).
-    """
-    m = US_CITE_RE.search(citation)
-    if not m:
-        return None
-    vol, page = int(m.group(1)), int(m.group(2))
-    if vol > _LOC_CUTOFF:
-        return None
-    stem = f"usrep{vol:03d}{page:03d}"
-    return (
-        f"https://cdn.loc.gov/service/ll/usrep/usrep{vol:03d}/{stem}/{stem}.pdf"
-    )
-
-
-# Two opinions almost never begin on the same page of the U.S. Reports — but
-# it happens.  71 U.S. 2 is where both Brobst v. Brobst and Ex parte Milligan
-# begin, and each collection files the second alongside the first under a name
-# of its own: the LOC appends a letter (usrep071002.pdf, usrep071002a.pdf),
-# GovInfo a number (USREPORTS-71-2.pdf, USREPORTS-71-2-2.pdf).  The citation
-# alone therefore cannot say which scan is wanted; what settles it is the case
-# name each PDF carries in its own title.
-_LOC_PAGE_SUFFIXES = "abcdefgh"
-_MAX_PAGE_OPINIONS = 8       # a page beginning a ninth opinion does not exist
-_LOC_SIBLING_URL_RE = re.compile(r"/usrep\d{6}[a-z]/", re.IGNORECASE)
-# The two collections' per-opinion file names, taken apart so a sibling can be
-# built from the scan actually in hand — whichever host it came from
-# (cdn.loc.gov and tile.loc.gov serve the same files under different paths).
-_LOC_USREP_URL_RE = re.compile(
-    r"^(?P<head>.*/)(?P<stem>usrep\d{6})(?P<suffix>[a-z]*)/"
-    r"(?P=stem)(?P=suffix)\.pdf$",
-    re.IGNORECASE,
-)
-_GOVINFO_USREP_URL_RE = re.compile(
-    r"^(.*/USREPORTS-\d+-\d+)\.pdf$", re.IGNORECASE)
-
-_PDF_TITLE_RE = re.compile(rb"/Title\s*(\(|<)")
-# The escapes a PDF literal string may carry (PDF 32000-1 7.3.4.2).
-_PDF_STRING_ESCAPES = {
-    b"n": b"\n", b"r": b"\r", b"t": b"\t", b"b": b"\b", b"f": b"\f",
-    b"(": b"(", b")": b")", b"\\": b"\\",
-}
-
-
-@dataclass(frozen=True)
-class _UsReportsPageOpinion:
-    """One scan of an opinion sharing a U.S. Reports page with another."""
-    url: str
-    name: str      # the case as the scan's own PDF title names it
-
-
-def _pdf_title(data: bytes) -> str:
-    """The ``/Title`` of a PDF, read straight out of its bytes.
-
-    Only as much of a parse as the document information dictionary needs, and
-    deliberately tolerant of a *partial* file: the LOC's scans carry theirs in
-    the first few kilobytes, so a title can be had from a range request rather
-    than a whole opinion.  Returns "" when the bytes in hand hold no title.
-    """
-    m = _PDF_TITLE_RE.search(data or b"")
-    if not m:
-        return ""
-    i = m.end()
-    if m.group(1) == b"<":                      # hexadecimal string
-        end = data.find(b">", i)
-        if end < 0:
-            return ""
-        digits = re.sub(rb"[^0-9A-Fa-f]", b"", data[i:end])
-        if len(digits) % 2:
-            digits += b"0"                      # an odd final digit is padded
-        try:
-            raw = bytes.fromhex(digits.decode("ascii"))
-        except ValueError:
-            return ""
-    else:                                       # literal (…) string
-        out = bytearray()
-        depth = 1
-        while i < len(data):
-            ch = data[i:i + 1]
-            if ch == b"\\":
-                nxt = data[i + 1:i + 2]
-                if nxt in _PDF_STRING_ESCAPES:
-                    out += _PDF_STRING_ESCAPES[nxt]
-                    i += 2
-                    continue
-                if nxt.isdigit():               # \ddd, octal, up to 3 digits
-                    digits = b""
-                    while len(digits) < 3 and data[i + 1:i + 2].isdigit():
-                        digits += data[i + 1:i + 2]
-                        i += 1
-                    out += bytes([int(digits, 8) & 0xFF])
-                    i += 1
-                    continue
-                if nxt in b"\r\n":
-                    i += 2                      # a line continuation: both go
-                    continue
-                out += nxt                      # any other escape is itself
-                i += 2
-                continue
-            if ch == b"(":
-                depth += 1
-            elif ch == b")":
-                depth -= 1
-                if depth == 0:
-                    break
-            out += ch
-            i += 1
-        else:
-            return ""       # the string never ended — a truncated read
-        raw = bytes(out)
-    if raw[:2] in (b"\xfe\xff", b"\xff\xfe"):
-        return raw.decode("utf-16", errors="replace").strip()
-    return raw.decode("latin-1", errors="replace").strip()
-
-
-def _us_reports_title_name(title: str) -> str:
-    """The case name inside a US Reports scan's title.
-
-    The LOC gives the whole citation — "U.S. Reports: Brobst et al. v. Brobst,
-    71 U.S. (4 Wall.) 2 (1867)." — and GovInfo the caption alone, "Brobst et
-    al. v. Brobst"; both come back as the second.  The citation is cut at the
-    comma *before* the volume number, so a caption carrying commas of its own
-    survives.
-    """
-    text = re.sub(r"^\s*U\.?\s?S\.?\s*Reports:\s*", "", title or "",
-                  flags=re.IGNORECASE)
-    m = re.search(r",\s*\d+\s+U\.\s?S\.", text)
-    if m:
-        text = text[:m.start()]
-    return re.sub(r"\s+", " ", text).strip(" ,.")
-
-
-def _us_reports_pdf_case_name(url: str) -> str:
-    """The case a US Reports scan says it is, read from as little of it as
-    will do — the first quarter-megabyte, which is where both collections put
-    the title — falling back to the whole file if it is not in there."""
-    for headers in ({"Range": "bytes=0-262143"}, {}):
-        try:
-            resp = _anon_session.get(url, timeout=20, headers=headers)
-        except Exception as exc:
-            print(f"[usrep] title fetch failed for {url}: {exc}")
-            return ""
-        if resp.status_code not in (200, 206):
-            print(f"[usrep] title fetch {resp.status_code} for {url}")
-            return ""
-        title = _pdf_title(resp.content)
-        if title:
-            return _us_reports_title_name(title)
-        if resp.status_code == 200:
-            break       # that was the whole scan; it carries no title
-    return ""
-
-
-def _us_reports_sibling_url(url: str, number: int) -> Optional[str]:
-    """Where the *number*-th opinion beginning on a U.S. Reports page is filed
-    (2 = the second one), in the collection the first one's *url* comes from.
-
-    Read off that URL rather than rebuilt from the citation, so the sibling is
-    always fetched from the same host and path the scan in hand came from.
-    """
-    m = _GOVINFO_USREP_URL_RE.match(url or "")
-    if m:
-        return f"{m.group(1)}-{number}.pdf"
-    m = _LOC_USREP_URL_RE.match(url or "")
-    if m and not m.group("suffix"):
-        i = number - 2
-        if not 0 <= i < len(_LOC_PAGE_SUFFIXES):
-            return None
-        stem = m.group("stem") + _LOC_PAGE_SUFFIXES[i]
-        return f"{m.group('head')}{stem}/{stem}.pdf"
-    return None
-
-
-_us_reports_page_lock = threading.Lock()
-_us_reports_page_cache: dict[str, list[_UsReportsPageOpinion]] = {}
-
-
-def _us_reports_page_opinions(
-    citation: str, url: str,
-) -> list[_UsReportsPageOpinion]:
-    """Every scan of an opinion beginning on the page *url* names.
-
-    A sibling is probed for first, so the ordinary page — the one that begins
-    a single opinion — costs one HEAD and nothing else.  Only when one exists
-    is anything fetched, and then each scan is asked its own name (see
-    :func:`_us_reports_pdf_case_name`), which is the only thing that tells
-    them apart.  A second scan that will not name itself is treated as no
-    second scan at all: it could not be chosen between anyway, and a source
-    answering 200 to anything would otherwise conjure up a page of them.  An
-    empty list means the page begins one opinion, as nearly every page does.
-    """
-    if not url or _LOC_SIBLING_URL_RE.search(url):
-        return []       # already one of the siblings: it names itself
-    with _us_reports_page_lock:
-        hit = _us_reports_page_cache.get(url)
-    if hit is not None:
-        return list(hit)
-
-    def exists(candidate: str) -> bool:
-        try:
-            resp = _anon_session.head(
-                candidate, timeout=10, allow_redirects=True)
-            return resp.status_code == 200
-        except Exception as exc:
-            print(f"[usrep] sibling check failed for {candidate}: {exc}")
-            return False
-
-    siblings: list[tuple[str, str]] = []       # (url, the name it gives)
-    for number in range(2, _MAX_PAGE_OPINIONS + 1):
-        candidate = _us_reports_sibling_url(url, number)
-        if not candidate or not exists(candidate):
-            break
-        name = _us_reports_pdf_case_name(candidate)
-        if not name and not siblings:
-            print(f"[usrep] {citation}: a second scan that names no case; "
-                  "reading the page as the one opinion it says it is")
-            break
-        siblings.append((candidate, name))
-    opinions = [
-        _UsReportsPageOpinion(url, _us_reports_pdf_case_name(url)),
-        *(_UsReportsPageOpinion(u, n) for u, n in siblings),
-    ] if siblings else []
-    with _us_reports_page_lock:
-        _us_reports_page_cache[url] = opinions
-    return list(opinions)
-
-
-def _us_reports_page_choice(
-    citation: str, url: str, expected_name: str,
-) -> "tuple[str, list[_CaseLawPdfChoice]]":
-    """Which scan of a U.S. Reports page to open, and what to offer if that
-    cannot be told.
-
-    The page is nearly always one opinion's alone, and then this is simply the
-    URL that came in.  Where it is not — 71 U.S. 2 begins both Brobst v.
-    Brobst and Ex parte Milligan — the case being opened is matched against
-    the name each scan carries in its own PDF title, since the citation cannot
-    tell them apart.  A name matching none of them, or two of them equally
-    well, leaves the first scan and returns every opinion, marked for the
-    reader to pick from (see CourtListenerGUI.open_cited_case_pdf) and kept
-    for the window's PDF menu; otherwise the list comes back empty.
-    """
-    try:
-        opinions = _us_reports_page_opinions(citation, url)
-    except Exception as exc:      # never stand between a reader and the scan
-        print(f"[usrep] checking {citation} for a second opinion failed: {exc}")
-        return url, []
-    if not opinions:
-        return url, []
-    listed = "; ".join(o.name or "unnamed" for o in opinions)
-    print(f"[usrep] {citation} begins {len(opinions)} opinions: {listed}")
-    matched = (_match_page_opinion(opinions, expected_name)
-               if expected_name else None)
-    if matched is not None:
-        print(f"[usrep] {expected_name!r} is the one at {matched.url}")
-        return matched.url, []
-    print(f"[usrep] could not tell which of them {expected_name!r} is")
-    return opinions[0].url, [
-        _CaseLawPdfChoice(
-            cite=citation, url=o.url,
-            label=f"{citation} — {o.name}" if o.name
-            else f"{citation} — Opinion {i}",
-            pick=True, opinion=o,
-        )
-        for i, o in enumerate(opinions, 1)
-    ]
-
-
-def _us_reports_govinfo_url(citation: str) -> Optional[tuple[str, str]]:
-    """
-    Return (link_url, direct_pdf_url) for a US Reports citation, or None if
-    the volume is outside the GovInfo range (vols 2-582).
-
-    GovInfo holds US Reports starting from vol 2, so this also serves as a
-    fallback for vols 1-542 when the LOC CDN is unavailable.
-
-    link_url:       https://www.govinfo.gov/link/usreports/{vol}/{page}
-    direct_pdf_url: https://www.govinfo.gov/content/pkg/USREPORTS-{vol}/pdf/USREPORTS-{vol}-{page}.pdf
-    """
-    m = US_CITE_RE.search(citation)
-    if not m:
-        return None
-    vol, page = int(m.group(1)), int(m.group(2))
-    if vol > _GOVINFO_MAX:
-        return None
-    link_url = f"https://www.govinfo.gov/link/usreports/{vol}/{page}"
-    direct_url = f"https://www.govinfo.gov/content/pkg/USREPORTS-{vol}/pdf/USREPORTS-{vol}-{page}.pdf"
-    return link_url, direct_url
-
-
-def _slugify_reporter(reporter: str) -> str:
-    """
-    Convert a reporter abbreviation to the slug used by static.case.law.
-
-    The Caselaw Access Project slugify rules:
-      1. Lowercase
-      2. Spaces → hyphens
-      3. Remove all characters that are not alphanumeric or hyphens
-      4. Collapse consecutive hyphens; strip leading/trailing hyphens
-
-    Examples:
-      "F.2d"        → "f2d"
-      "F.3d"        → "f3d"
-      "F. Supp."    → "f-supp"
-      "F. Supp. 2d" → "f-supp-2d"
-      "F. App'x"    → "f-appx"
-      "Cal."        → "cal"
-      "N.E.2d"      → "ne2d"
-    """
-    canonical = _case_law_reporter_slug(reporter)
-    if canonical:
-        return canonical
-    # Initials set apart the way the U.S. Reports print them — "N. E.",
-    # "S. W. 2d", "P. 2d" — are CAP's "ne", "sw2d", "p2d", not "n-e": close
-    # them up first.  A word ("F. Supp. 2d", "Cal. App. 3d") keeps its hyphen.
-    reporter = re.sub(r"(?<![A-Za-z])([A-Za-z]\.)\s+(?=[A-Za-z]\.|\d)",
-                      r"\1", reporter)
-    s = reporter.lower()
-    s = s.replace(" ", "-")
-    s = re.sub(r"[^a-z0-9-]", "", s)
-    s = re.sub(r"-+", "-", s)
-    s = s.strip("-")
-    return s
-
-
-def _names_two_books(citation: str) -> bool:
-    """Whether *citation* names its reporter by a name two books share —
-    "1 Charlton 13" (R.M. Charlton's or T.U.P. Charlton's), "1 Dud. 7"
-    (Georgia's Dudley or South Carolina's), "4 Met. 111" (45 Mass. or 61
-    Ky.).  static.case.law is asked only by its readings (see
-    _readings_to_ask): the "charlton" folder the bare name would point to is
-    R.M.'s alone."""
-    return len(_state_nominative_cites(citation)) > 1
-
-
-def _static_case_law_url(citation: str) -> Optional[str]:
-    """
-    Return the PDF URL candidate on static.case.law for a citation string
-    such as '410 F.2d 1234', or None if the citation cannot be parsed — or
-    names a reporter two books share (see :func:`_names_two_books`).
-
-    URL pattern:
-      https://static.case.law/{reporter-slug}/{volume}/case-pdfs/{page:04d}-01.pdf
-    """
-    citation = re.sub(r"<[^>]+>", "", citation).strip()
-    m = CITE_PARSE_RE.match(citation)
-    if not m or _names_two_books(citation):
-        return None
-    vol, reporter, page = m.group(1), m.group(2).strip(), m.group(3)
-    slug = _slugify_reporter(reporter)
-    if not slug:
-        return None
-    return f"https://static.case.law/{slug}/{vol}/case-pdfs/{int(page):04d}-01.pdf"
-
-
-_CASE_LAW_FILE_URL_RE = re.compile(
-    r"^(https://static\.case\.law/([^/]+)/([^/]+)/(?:case-pdfs|cases))/"
-    r"(\d+)-(\d+)\.(pdf|json)$", re.IGNORECASE)
-
-#: Any of a static.case.law case's three files: its scan, its JSON, its HTML.
-_CASE_LAW_ANY_FILE_RE = re.compile(
-    r"^https://static\.case\.law/([^/]+)/([^/]+)/(?:case-pdfs|cases|html)/"
-    r"(\d+-\d+)\.(?:pdf|json|html)$", re.IGNORECASE)
-
-
-def _case_law_reprint_case(url: str) -> "Optional[case_law_reprints.ReprintCase]":
-    """The case a static.case.law file holds where its volume was scanned
-    from a reprint that sets two or more of the original's pages on each of
-    its own (17 and 18 Wend.; see case_law_reprints): the original pages it
-    runs and where each begins in its scan.  None for any other file."""
-    m = _CASE_LAW_ANY_FILE_RE.match((url or "").strip())
-    if not m:
-        return None
-    return case_law_reprints.case_of_file(m.group(1).lower(), m.group(2),
-                                          m.group(3))
-
-
-def _case_law_true_cite(cite: str, url: str) -> str:
-    """*cite* — a citation static.case.law gives the case in file *url* — by
-    the volume and page the case begins at in the original, where the
-    volume's list cites it otherwise: 18 Wend.'s file 0045-01, listed "18
-    Wend. 45", is Judges of the Oneida Common Pleas, 18 Wend. 79; 17 La.'s
-    0362-01, listed "17 La. 1", is Leefe v. Walker, 18 La. 1 — 18 La. is
-    bound in with 17 La. in the reprint scanned."""
-    m = _CASE_LAW_ANY_FILE_RE.match((url or "").strip())
-    cm = CITE_PARSE_RE.fullmatch(re.sub(r"\s+", " ", str(cite or "")).strip())
-    case = _case_law_reprint_case(url)
-    if not (m and cm and case is not None) or (
-            (case.book, case.first) == (m.group(2), case.listed)):
-        return cite
-    vol, reporter, page = cm.group(1), cm.group(2).strip(), int(cm.group(3))
-    if (vol != m.group(2) or page != case.listed
-            or _slugify_reporter(reporter) != m.group(1).lower()):
-        return cite
-    return f"{case.book} {reporter} {case.first}"
-
-
-def _with_true_citations(data, url: str):
-    """A static.case.law case JSON with its citations put as
-    :func:`_case_law_true_cite` puts them (a copy; *data* where nothing
-    changes)."""
-    if not isinstance(data, dict) or _case_law_reprint_case(url) is None:
-        return data
-    rows = []
-    for row in data.get("citations") or []:
-        if isinstance(row, dict) and row.get("cite"):
-            row = dict(row, cite=_case_law_true_cite(str(row["cite"]), url))
-        rows.append(row)
-    return dict(data, citations=rows)
-
-
-#: (reporter slug, volume) → ({citation key: file stems}, {file stem: case
-#: name}, {file stem: pages it runs}), filled as volumes are read — see
-#: :func:`_case_law_volume`.
-_CASE_LAW_VOLUMES: dict = {}
-
-
-#: "vol reporter page", or "vol reporter " — the start of a volume's keys.
-_CASE_LAW_KEY_RE = re.compile(r"\s*(\d+)\s+(.+?)(?:\s+(\d+))?\s*")
-
-
-def _case_law_cite_key(cite: str) -> str:
-    """A citation reduced to what CAP's spelling and a brief's agree on:
-    "237 N. Y. 193" and "237 N.Y. 193" are both "237ny193".  A reporter that
-    goes by more than one name is read by its Bluebook one, and CAP's own
-    name for a folder's reporter as that reporter, so CAP's "1 Charlton 1"
-    (in its "charlton" folder) and an opinion's "1 R. Charlton 1" are both
-    "1rmcharlt1"."""
-    cite = str(cite or "")
-    m = _CASE_LAW_KEY_RE.fullmatch(cite)
-    family = (_reporter_family(m.group(2))
-              or _reporter_family_in_folder(_slugify_reporter(m.group(2)))
-              if m else None)
-    if family is not None:
-        cite = f"{m.group(1)} {family.canonical} {m.group(3) or ''}"
-    return re.sub(r"[\s.]", "", cite).lower()
-
-
-def _case_law_volume(slug: str, vol: str) -> "tuple[dict, dict, dict]":
-    """One static.case.law volume's list of its cases, read once from its
-    CasesMetadata.json: each citation and the file(s) CAP keeps its case in —
-    ``{"10johns263": ("0267-01",), …}`` — and each file's case name and the
-    number of pages it runs (0 where the list doesn't say).  Empty when the
-    list can't be had, and then the caller goes by the citation's page, as it
-    always did; only a definite answer is kept, so a network hiccup is asked
-    again next time."""
-    key = (slug, vol)
-    if key in _CASE_LAW_VOLUMES:
-        return _CASE_LAW_VOLUMES[key]
-    url = f"https://static.case.law/{slug}/{vol}/CasesMetadata.json"
-    try:
-        resp = _anon_session.get(url, timeout=15)
-        status = resp.status_code
-        data = resp.json() if status == 200 else None
-    except Exception as exc:
-        print(f"[case.law] volume list failed {url}: {exc}")
-        return {}, {}, {}
-    files: dict = {}
-    names: dict = {}
-    lengths: dict = {}
-    if status == 200 and isinstance(data, list):
-        for case in data:
-            if not isinstance(case, dict):
-                continue
-            stem = str(case.get("file_name") or "").strip()
-            if not re.fullmatch(r"\d+-\d+", stem):
-                continue
-            name = str(case.get("name_abbreviation") or case.get("name") or "")
-            names[stem] = re.sub(r"\s+", " ", name).strip()
-            # A reprinted volume's pages are the reprint's: the original's,
-            # which the citations carry, are case_law_reprints'.
-            here = f"https://static.case.law/{slug}/{vol}/cases/{stem}.json"
-            reprint = _case_law_reprint_case(here)
-            try:
-                lengths[stem] = (reprint.last - reprint.first + 1
-                                 if reprint is not None else
-                                 int(case.get("last_page"))
-                                 - int(case.get("first_page")) + 1)
-            except (TypeError, ValueError):
-                lengths[stem] = 0
-            for c in case.get("citations") or ():
-                ck = _case_law_cite_key(_case_law_true_cite(
-                    c.get("cite") if isinstance(c, dict) else "", here))
-                if ck and stem not in files.get(ck, ()):
-                    files[ck] = files.get(ck, ()) + (stem,)
-    elif status != 404:
-        print(f"[case.law] {status} for the volume list {url}")
-        return {}, {}, {}
-    _CASE_LAW_VOLUMES[key] = (files, names, lengths)
-    return files, names, lengths
-
-
-def _case_law_volume_files(slug: str, vol: str) -> "dict[str, tuple]":
-    """Each citation in one static.case.law volume, and the file(s) CAP keeps
-    its case in (see :func:`_case_law_volume`)."""
-    return _case_law_volume(slug, vol)[0]
-
-
-def _case_law_page_cases(cite: str) -> "list[_CaseLawPageOpinion]":
-    """Every case CAP's volume lists at *cite*, for telling apart the cases
-    that share one page.  A page of the U.S. Reports' orders begins a dozen of
-    them — 498 U.S. 807 lists eleven grants of certiorari, California v.
-    Acevedo's among them — each a file of its own.  Empty when the volume
-    can't be read or the citation isn't in it."""
-    url = _static_case_law_url(cite)
-    m = _CASE_LAW_FILE_URL_RE.match(url or "")
-    if not m:
-        return []
-    files, names, lengths = _case_law_volume(m.group(2), m.group(3))
-    base = f"https://static.case.law/{m.group(2)}/{m.group(3)}"
-    return [
-        _CaseLawPageOpinion(
-            f"{base}/case-pdfs/{stem}.pdf", f"{base}/cases/{stem}.json",
-            names.get(stem, ""), pages=lengths.get(stem, 0))
-        for stem in files.get(_case_law_cite_key(cite), ())
-    ]
-
-
-def _orders_only(page_cases: list) -> bool:
-    """Whether every case beginning on a page is an order — a page of the
-    U.S. Reports' orders, each entry a paragraph or two, rather than the rare
-    page two opinions begin on (71 U.S. 2, Brobst v. Brobst beside Ex parte
-    Milligan).  Any file of such a page shows the same page."""
-    return len(page_cases) > 1 and all(
-        1 <= getattr(c, "pages", 0) <= 2 for c in page_cases)
-
-
-def _case_law_listed_url(cite: str, url: str) -> str:
-    """*url* — a static.case.law file named from *cite*'s page — re-pointed
-    to the file CAP actually keeps that case in, where its volume says it is
-    somewhere else.
-
-    CAP names a case's files by the page labels of the book it scanned, and
-    in an early reporter reprinted with new pagination those are not the
-    pages the citations carry: every label in 10 Johns. runs four ahead, so
-    "0263-01" is Spencer v. Southwick, 10 Johns. 259, and Bell v. Clapp, 10
-    Johns. 263, is "0267-01" — built from the page, the link opened the wrong
-    case.  The volume's own list of its cases says which file each citation
-    is in.  A citation it does not list, or lists on the very page it names,
-    is left to the page as before (where the -02 of a shared page is chosen
-    by the case's name).
-
-    In a volume scanned from a reprint that sets two or more of the
-    original's pages on each of its own (see case_law_reprints) no file is
-    named by a page a citation carries: the case beginning at it is the one
-    the index of the reprint gives — the first, where several do (they are
-    told apart as any page's are, see _case_law_page_opinions) — and a page
-    no case begins at has no file ("")."""
-    m = _CASE_LAW_FILE_URL_RE.match(url or "")
-    if not m:
-        return url
-    if case_law_reprints.volume(m.group(2).lower(), m.group(3)):
-        cm = CITE_PARSE_RE.match(str(cite or "").split("@", 1)[0].strip())
-        begun = case_law_reprints.cases_at(
-            m.group(2).lower(), m.group(3), int(cm.group(3))) if cm else []
-        if not begun:
-            print(f"[case.law] no case begins at {cite!r} in the reprint "
-                  f"static.case.law scanned")
-            return ""
-        stem = begun[0].stem
-        if stem != f"{m.group(4)}-{m.group(5)}":
-            print(f"[case.law] {cite!r} is the reprint's {stem}")
-        return f"{m.group(1)}/{stem}.{m.group(6)}"
-    stems = _case_law_volume_files(m.group(2), m.group(3)).get(
-        _case_law_cite_key(cite), ())
-    pages = {int(s.split("-")[0]) for s in stems}
-    if len(pages) != 1 or pages == {int(m.group(4))}:
-        return url
-    stem = stems[0] if len(stems) == 1 else f"{min(pages):04d}-01"
-    print(f"[case.law] {cite!r} is filed as {stem}, not by its page")
-    return f"{m.group(1)}/{stem}.{m.group(6)}"
-
-
-def _case_law_named_url(cite: str, url: str, name: str) -> str:
-    """*url* — the static.case.law file *cite* names (see
-    :func:`_case_law_listed_url`) — checked against the case the citation
-    names: *url* itself when the volume's list says a case of that name
-    begins there (or says nothing to the contrary), the file of the one case
-    in the volume that answers to *name* when the page begins another case,
-    and "" when none or several do.
-
-    Some volumes were printed more than once, paginated differently, and CAP
-    scanned another printing than the one an opinion cites.  20 N.C. is 3 and
-    4 Dev. & Bat. in one book: the Supreme Court cites "State v. Manuel, 20
-    N.C. 144", the page of the reprint that runs the two on, but CAP's 20
-    N.C. keeps the first one's own pages — State v. Manuel is 20 N.C. 20
-    there, and page 144 begins Carpenter v. Wall, which opened in its place.
-    Only a name that shares no distinctive party with the case at the page
-    sends the lookup elsewhere; a page of several cases is left to the
-    callers, which tell them apart by name (see _case_law_page_opinions)."""
-    m = _CASE_LAW_FILE_URL_RE.match(url or "")
-    cm = CITE_PARSE_RE.match((cite or "").split("@", 1)[0].strip())
-    name = re.sub(r"<[^>]+>", "", name or "").strip()
-    if not (m and cm and name and len(name_parties(name)) == 2):
-        return url
-    files, names, _lengths = _case_law_volume(m.group(2), m.group(3))
-    page = m.group(4)
-    on_page = [stem for stem in names if stem.split("-")[0] == page]
-    if not on_page or any(
-            max(match_tier(name, names[stem]), match_tier(names[stem], name))
-            >= 1 for stem in on_page):
-        return url
-    prefix = _case_law_cite_key(f"{cm.group(1)} {cm.group(2).strip()} ")
-    named = sorted({
-        stem for key, stems in files.items()
-        if key.startswith(prefix) and key[len(prefix):].isdigit()
-        for stem in stems if is_the_named_case(name, names.get(stem, ""))})
-    held = names[on_page[0]]
-    if len(named) != 1:
-        print(f"[case.law] {cite!r} begins {held!r} in static.case.law's "
-              f"printing, and {len(named) or 'no'} case(s) there answer to "
-              f"{name!r}")
-        return ""
-    print(f"[case.law] {cite!r} begins {held!r} in static.case.law's "
-          f"printing; {name!r} is its file {named[0]}")
-    return f"{m.group(1)}/{named[0]}.{m.group(6)}"
-
-
-#: Opinions this old cite a case by the page they draw on as often as by the
-#: page it begins on (see _case_law_case_containing_page).
-_PAGE_INSIDE_CASE_BEFORE = 1900
-
-
-def _case_law_case_containing_page(
-        cite: str, name: str = "") -> "Optional[tuple[str, str]]":
-    """The case a page cited as though a case began there falls inside, by
-    static.case.law's list of the cases in its volume: ``(the case's own
-    citation, its name)``, or None.
-
-    The old reports cite the page they draw on, not always the page the case
-    begins on: "So as to trover. 1 Chit. Pl. 150; 8 Johns. 435; 7 Johns. 9;
-    … 11 Johns. 385" (Corfield v. Coryell, 6 F. Cas. 546 (C.C.E.D. Pa.
-    1823)) — no case begins at 8 Johns. 435, which is the fourth page of
-    Putnam v. Wyley, 8 Johns. 432–36; 11 Johns. 385 is in Van Brunt v.
-    Schenck, 11 Johns. 377–89.  The case is the last to begin before the page
-    — of several begun on one page, the last of them — so long as it runs on
-    to the page, as far as the list says it runs (or :data:`PIN_AS_CITE_SPAN`
-    pages, where it says nothing).
-
-    A reporter that goes by another name is looked for under the official
-    series it was folded into (see official_series_cites), as
-    static.case.law files it: "9 Wheaton 204" is 22 U.S. 204, the 204th page
-    of Gibbons v. Ogden, 22 U.S. 1–240, which there is no "wheat" folder to
-    say; "19 Pick. 234" is 36 Mass. 234.  The case comes back by the official
-    citation.  Where the name could be two states' series ("4 Met.") and
-    both have a case running over the page, the name must say which.
-
-    None where a case begins at the page (that one is the case), where no
-    volume's list can be read, and where *name* is given and the case is not
-    the one it names."""
-    base = (cite or "").split("@", 1)[0].strip()
-    cm = CITE_PARSE_RE.match(base)
-    if not cm:
-        return None
-    page = int(cm.group(3))
-    name = re.sub(r"<[^>]+>", "", name or "").strip()
-    found: list[tuple[str, str]] = []
-    for form in dict.fromkeys([base, *official_series_cites(base)]):
-        fm = CITE_PARSE_RE.match(form)
-        m = _CASE_LAW_FILE_URL_RE.match(_static_case_law_url(form) or "")
-        if not (fm and m):
-            continue
-        files, names, lengths = _case_law_volume(m.group(2), m.group(3))
-        if not files:
-            continue
-        if _case_law_cite_key(form) in files:
-            return None
-        vol, rep = fm.group(1), fm.group(2).strip()
-        prefix = _case_law_cite_key(f"{vol} {rep} ")
-        begun = sorted(
-            (int(key[len(prefix):]), stem) for key, stems in files.items()
-            if key.startswith(prefix) and key[len(prefix):].isdigit()
-            for stem in stems if int(key[len(prefix):]) < page)
-        if not begun:
-            continue
-        first, stem = begun[-1]
-        length = lengths.get(stem, 0)
-        if page > (first + length - 1 if length > 0
-                   else first + PIN_AS_CITE_SPAN):
-            continue
-        held = names.get(stem, "")
-        if name and not is_the_named_case(name, held):
-            continue
-        found.append((f"{vol} {rep} {first}", held))
-    if len(found) != 1:
-        if found:
-            print(f"[case.law] {cite!r} is a page of {len(found)} cases, "
-                  f"one in each series it may mean: "
-                  f"{', '.join(c for c, _n in found)}")
-        return None
-    print(f"[case.law] {cite!r} is a page of {found[0][1]!r}, {found[0][0]}")
-    return found[0]
-
-
-@dataclass(frozen=True)
-class _CaseLawPdfChoice:
-    cite: str
-    url: str
-    label: str = ""
-    #: One of several cases beginning on the cited page, which the case's
-    #: name could not tell apart: the reader is asked which is meant (see
-    #: CourtListenerGUI.open_cited_case_pdf) rather than shown the first.
-    pick: bool = False
-    #: The page opinion it is (a _CaseLawPageOpinion), for asking by name.
-    opinion: object = field(default=None, compare=False, hash=False)
-
-
-@dataclass(frozen=True)
-class _CaseLawPageOpinion:
-    """One CAP opinion sharing a reporter page with one or more others."""
-    url: str
-    json_url: str
-    name: str
-    #: CAP's court slug, so the label can apply rule 10.2.1(f) to a
-    #: "People of the State of …" caption.
-    court_id: str = ""
-    #: How many pages it runs, where the volume's list says (0 where not).
-    pages: int = 0
-    #: Its own citation and "(Ga. 1811)", where the cases to choose among
-    #: are in different books — the readings of a reporter's name two books
-    #: share (see _readings_to_ask) — and the case's name alone can't say
-    #: which book each is in.
-    cite: str = ""
-    paren: str = ""
-
-
-_CASE_LAW_NUMBERED_PDF_RE = re.compile(
-    r"^(https://static\.case\.law/.*/case-pdfs/\d+)-(\d+)\.pdf$",
-    re.IGNORECASE,
-)
-
-
-def _case_law_numbered_pdf_url(url: str, number: int) -> Optional[str]:
-    """Sibling ``-NN.pdf`` URL for a static.case.law per-case PDF."""
-    m = _CASE_LAW_NUMBERED_PDF_RE.match((url or "").strip())
-    if not m or number < 1:
-        return None
-    width = max(2, len(m.group(2)))
-    return f"{m.group(1)}-{number:0{width}d}.pdf"
-
-
-def _case_law_json_for_pdf_url(url: str) -> Optional[str]:
-    """The CAP metadata JSON published beside a per-case PDF URL."""
-    if not _CASE_LAW_NUMBERED_PDF_RE.match((url or "").strip()):
-        return None
-    return re.sub(
-        r"/case-pdfs/(\d+-\d+)\.pdf$", r"/cases/\1.json",
-        url, flags=re.IGNORECASE,
-    )
-
-
-def _case_law_page_opinions(url: str) -> list[_CaseLawPageOpinion]:
-    """Discover all CAP opinions whose PDF begins on the same reporter page.
-
-    CAP names the first ``NNNN-01.pdf`` and, rarely, puts another opinion that
-    begins on that page at ``-02.pdf`` (then ``-03.pdf``, and so on).  A second
-    PDF is probed first; only when it exists are all sibling JSON files fetched
-    for their authoritative case names.  An empty list means the URL is not an
-    ``-01`` CAP PDF or no second opinion exists.
-
-    In a reprinted volume (see _case_law_reprint_case) the files of one page
-    are the reprint's page's, which holds cases of more than one of the
-    original's: there the cases beginning at the original page are the ones,
-    whatever their files, as the index of the reprint names them.
-    """
-    reprint = _case_law_reprint_case(url)
-    if reprint is not None:
-        m = _CASE_LAW_ANY_FILE_RE.match(url.strip())
-        base = f"https://static.case.law/{m.group(1)}/{m.group(2)}"
-        mates = case_law_reprints.cases_at(m.group(1).lower(), m.group(2),
-                                           reprint.first, book=reprint.book)
-        return [_CaseLawPageOpinion(
-            f"{base}/case-pdfs/{c.stem}.pdf", f"{base}/cases/{c.stem}.json",
-            c.name, pages=c.last - c.first + 1)
-            for c in mates] if len(mates) > 1 else []
-    m = _CASE_LAW_NUMBERED_PDF_RE.match((url or "").strip())
-    if not m or int(m.group(2)) != 1:
-        return []
-
-    def exists(candidate: str) -> bool:
-        try:
-            resp = _anon_session.head(
-                candidate, timeout=10, allow_redirects=True)
-            return resp.status_code == 200
-        except Exception as exc:
-            print(f"[case.law] sibling check failed for {candidate}: {exc}")
-            return False
-
-    second = _case_law_numbered_pdf_url(url, 2)
-    if not second or not exists(second):
-        return []
-
-    pdf_urls = [url, second]
-    for number in range(3, 100):
-        candidate = _case_law_numbered_pdf_url(url, number)
-        if not candidate or not exists(candidate):
-            break
-        pdf_urls.append(candidate)
-
-    out: list[_CaseLawPageOpinion] = []
-    for pdf_url in pdf_urls:
-        json_url = _case_law_json_for_pdf_url(pdf_url) or ""
-        name = ""
-        court_id = ""
-        if json_url:
-            try:
-                resp = _anon_session.get(json_url, timeout=10)
-                if resp.status_code == 200:
-                    data = resp.json()
-                    if isinstance(data, dict):
-                        name = re.sub(
-                            r"\s+", " ", str(
-                                data.get("name_abbreviation")
-                                or data.get("name") or ""
-                            ),
-                        ).strip()
-                        court = data.get("court")
-                        if isinstance(court, dict):
-                            court_id = str(court.get("slug") or "").strip()
-            except Exception as exc:
-                print(f"[case.law] metadata fetch failed {json_url}: {exc}")
-        out.append(_CaseLawPageOpinion(pdf_url, json_url, name, court_id))
-    return out
-
-
-def _case_law_opinion_name(opinion: _CaseLawPageOpinion) -> str:
-    """Readable, Bluebook-abbreviated label for a CAP page choice."""
-    if not opinion.name:
-        return ""
-    try:
-        return abbreviate_case_name(
-            normal_case_caption(opinion.name),
-            court_state=_state_of_court(opinion.court_id),
-        )
-    except Exception:
-        return opinion.name
-
-
-def _match_page_opinion(opinions: list, expected_name: str):
-    """The one opinion of a shared page that a source's case name names.
-
-    Serves any page whose scans have to be told apart by their captions — the
-    CAP opinions sharing a reporter page, the two U.S. Reports opinions
-    beginning on one page — so *opinions* is anything with a ``.name``.
-    Returns None where the name matches none of them, or fits two equally
-    well: that is exactly when the reader should be the one to choose.
-    """
-    expected = re.sub(r"<[^>]+>", "", expected_name or "").strip()
-    if not expected:
-        return None
-    rated: list[tuple[int, float, _CaseLawPageOpinion]] = []
-    for opinion in opinions:
-        if not opinion.name:
-            continue
-        tier = match_tier(expected, opinion.name)
-        score = name_match_score(expected, opinion.name)
-        if tier >= 0 and score >= NAME_MATCH_MIN:
-            rated.append((tier, score, opinion))
-    if not rated:
-        return None
-    rated.sort(key=lambda row: (row[0], row[1]), reverse=True)
-    best = rated[0]
-    # A two-sided source caption should match both CAP parties.  Falling back
-    # to a one-party coincidence is precisely when the user should choose.
-    if len(name_parties(expected)) == 2 and best[0] < 2:
-        return None
-    if (len(rated) > 1 and rated[1][0] == best[0]
-            and abs(rated[1][1] - best[1]) < 0.01):
-        return None
-    return best[2]
-
-
-def _case_law_pdf_choices_for_cites(
-    cites: list[str], expected_name: str = "",
-) -> list[_CaseLawPdfChoice]:
-    """Every static.case.law PDF that exists for the supplied parallel cites.
-
-    State opinions are often printed in both an official state reporter and a
-    regional reporter.  CAP stores those scans under each reporter, so keep
-    probing after the first hit and let the reader choose among them.
-    """
-    choices: list[_CaseLawPdfChoice] = []
-    seen_urls: set[str] = set()
-
-    def probe(cite: str) -> tuple:
-        """``(url, status)`` for *cite*'s file — status None when there is
-        no file to ask about, or the asking failed."""
-        url = _static_case_law_url(cite)
-        if url:
-            url = _case_law_named_url(
-                cite, _case_law_listed_url(cite, url), expected_name)
-        if not url:
-            return None, None
-        if _shared_pdf_answer(url):     # downloaded already (_CaseOpenRace)
-            return url, 200
-        print(f"[case.law] checking static.case.law: {url}")
-        try:
-            head = _anon_session.head(url, timeout=10, allow_redirects=True)
-        except Exception as exc:
-            print(f"[case.law] HEAD check failed for {url}: {exc}")
-            return url, None
-        return url, head.status_code
-
-    wanted = []
-    for raw in cites:
-        cite = re.sub(r"<[^>]+>", "", str(raw or "")).strip()
-        if (not cite or NOISE_CITE_RE.search(cite)
-                or NONSTANDARD_CITE_RE.search(cite)):
-            continue
-        wanted.append(cite)
-    # Every reporter's file asked after at once; the answers read in order.
-    probes = _in_parallel(*(lambda c=c: probe(c) for c in wanted))
-    for cite, future in zip(wanted, probes):
-        try:
-            url, status = future.result()
-        except Exception as exc:
-            print(f"[case.law] checking {cite!r} failed: {exc}")
-            continue
-        if not url or url in seen_urls or status is None:
-            continue
-        if status == 200:
-            seen_urls.add(url)
-            chosen_url = url
-            page_opinions = _case_law_page_opinions(url)
-            # A U.S. Reports page several cases begin on is a page of orders
-            # (498 U.S. 807 grants certiorari in eleven), each order a file
-            # of its own: one the name does not pick out is no answer at all,
-            # least of all the first.
-            orders = bool(page_opinions) and bool(normalized_us_cite(cite))
-            # Several cases begin there: the name picks one, and with no name
-            # — a bare citation clicked, "18 F. App'x 81" — the reader does.
-            # The first was opened before, whichever case was meant.
-            if page_opinions:
-                matched = (_match_page_opinion(page_opinions, expected_name)
-                           if expected_name else None)
-                if matched is not None:
-                    chosen_url = matched.url
-                    print(
-                        f"[case.law] matched {expected_name!r} to "
-                        f"{_case_law_opinion_name(matched) or matched.url!r}"
-                    )
-                elif orders:
-                    print(f"[case.law] {cite!r} begins "
-                          f"{len(page_opinions)} orders, and "
-                          f"{expected_name or 'no name'!r} picks none")
-                    continue
-                else:
-                    print(
-                        f"[case.law] could not match {expected_name!r} among "
-                        f"{len(page_opinions)} opinions on the reporter page"
-                    )
-                    # Preserve every sibling as a separate PDF menu item.
-                    # The source name could not safely choose, so the user must.
-                    for i, opinion in enumerate(page_opinions, 1):
-                        name = _case_law_opinion_name(opinion)
-                        label = f"{cite} — {name}" if name else (
-                            f"{cite} — Opinion {i}"
-                        )
-                        choices.append(_CaseLawPdfChoice(
-                            cite=cite, url=opinion.url, label=label,
-                            pick=True, opinion=opinion,
-                        ))
-                    continue
-            choices.append(_CaseLawPdfChoice(cite=cite, url=chosen_url))
-        else:
-            print(f"[case.law] static.case.law {status} for {cite!r}")
-    return choices
-
-
-def _case_law_pdf_for_cite(cite: str, name: str = "",
-                           year: str = "") -> Optional[str]:
-    """A static.case.law PDF URL that actually exists (HEAD 200) for *cite* —
-    canonicalizing reporter aliases (including Wn. → Wash.) and trying the
-    modern U.S.-Reports form for an old nominative SCOTUS cite — or None when
-    case.law has neither.  *name* and *year* pick the state an ambiguous
-    nominative means (see :func:`_official_series_for`)."""
-    choices = _case_law_pdf_choices_for_cites(
-        [cite, *_official_series_for(cite, name, year)])
-    return _settled_choice(choices).url if choices else None
-
-
-def _official_series_for(cite: str, name: str = "", year: str = "") -> list:
-    """:func:`official_series_cites`, likeliest first.  A nominative
-    reporter's name can mean two states' series — "2 Met. 329" is 43 Mass.
-    329 (Metcalf) or 59 Ky. 329 (Metcalfe), "1 Sneed 5" Kentucky's or
-    Tennessee's — and where both hold a case beginning on the page, the one
-    whose case answers to *name*, or failing that was decided in *year*,
-    leads; a candidate naming another case is dropped once one answers to
-    the name.  Each candidate's case is read from static.case.law, and only
-    when the reporter is ambiguous."""
-    cites = official_series_cites(cite)
-    name = (name or "").strip()
-    year = str(year or "")[:4]
-    if len(cites) < 2 or not (name or year):
-        return cites
-    rated = []
-    for index, official in enumerate(cites):
-        meta = _case_law_metadata(official) or {}
-        held = str(meta.get("name_abbreviation") or meta.get("name") or "")
-        named = bool(name and held) and max(
-            match_tier(name, held), match_tier(held, name)) >= 1
-        other = bool(name and held) and not named
-        dated = bool(year) and str(meta.get("decision_date") or "")[:4] == year
-        rated.append((named, dated, not other, -index, official))
-    rated.sort(reverse=True)
-    if any(r[0] for r in rated):
-        rated = [r for r in rated if r[2]]
-    ordered = [r[-1] for r in rated]
-    if ordered != cites:
-        print(f"[nominative] {cite!r} read as {ordered[0]!r} "
-              f"({name or year!r})")
-    return ordered
-
-
 def _readings_to_ask(cite: str, name: str = "", year: str = "",
                      cited_in: str = "") -> list:
     """The cases a citation may be, for the reader to choose among, when it
-    names its reporter by a name two books share (see _names_two_books) and
+    names its reporter by a name two books share (see names_two_books) and
     a case begins at the page in more than one of them: "1 Charlton 13" is
     Wakefield v. Limbert, 1 R.M. Charlt. 13 (Ga. 1811), or State v.
     Cuthbert, 1 T.U.P. Charlt. 13 (Ga. 1805).  Each comes as a
-    _CaseLawPageOpinion carrying its own citation and "(Ga. 1811)", as the
+    CaseLawPageOpinion carrying its own citation and "(Ga. 1811)", as the
     chooser lists it.
 
     [] where the case's *name* picks out one of them (or none: the lookup
-    then goes by the name, see _case_law_named_url), where the *year* it was
+    then goes by the name, see case_law_named_url), where the *year* it was
     decided does, or where only one book has a case there.  A case decided
     after *cited_in*, the year of the opinion citing it, is no reading of
     it.  The first reading used to open, whichever case was meant."""
@@ -2808,7 +1773,7 @@ def _readings_to_ask(cite: str, name: str = "", year: str = "",
     cited_in = str(cited_in or "")[:4]
     held: list = []     # (year decided, the case)
     for reading in readings:
-        meta = _case_law_metadata(reading)
+        meta = case_law_files.case_law_metadata(reading)
         if not meta:
             continue
         decided = str(meta.get("decision_date") or "")[:4]
@@ -2817,9 +1782,9 @@ def _readings_to_ask(cite: str, name: str = "", year: str = "",
             continue
         where = str((meta.get("jurisdiction") or {}).get("name") or "")
         paren = " ".join(p for p in (where, decided) if p)
-        url = _case_law_listed_url(reading, _static_case_law_url(reading))
-        cases = _case_law_page_cases(reading) or [_CaseLawPageOpinion(
-            url, _case_law_json_for_pdf_url(url) or "",
+        url = case_law_files.case_law_listed_url(reading, static_case_law_url(reading))
+        cases = case_law_files.case_law_page_cases(reading) or [CaseLawPageOpinion(
+            url, case_law_json_for_pdf_url(url) or "",
             str(meta.get("name_abbreviation") or meta.get("name") or ""))]
         held += [(decided, _dc_replace(case, cite=reading, paren=paren))
                  for case in cases]
@@ -2836,7 +1801,7 @@ def _readings_to_ask(cite: str, name: str = "", year: str = "",
             return []
         held = dated or held
     # Cases of one book only are the page's own, told apart as any page's
-    # are (_case_law_pdf_choices_for_cites).
+    # are (case_law_files.case_law_pdf_choices_for_cites).
     if len({case.cite for _decided, case in held}) < 2:
         return []
     print(f"[nominative] {cite!r} may be any of "
@@ -2916,12 +1881,6 @@ def _scholar_named_hit(fetcher, name: str, lookup_cite: str, year: str,
     return fetcher.fetch_by_url(hit.url) if hit is not None else None
 
 
-def _settled_choice(choices: list) -> "_CaseLawPdfChoice":
-    """The first of *choices* that is the case for certain — not one of a
-    page's several the reader has to pick among — else the first."""
-    return next((c for c in choices if not c.pick), choices[0])
-
-
 def _choices_to_ask(choices: list, url: str) -> list:
     """The cases the reader must choose among, when the scan *url* about to
     open is one of several beginning on its page that nothing told apart:
@@ -2932,384 +1891,6 @@ def _choices_to_ask(choices: list, url: str) -> list:
         return []
     mates = [c for c in picks if c.cite == mine.cite]
     return mates if len(mates) > 1 else []
-
-
-def _case_law_pdf_for_json_url(json_url: str) -> str:
-    """The per-case PDF beside a CAP JSON file — the reverse of
-    :func:`_case_law_json_for_pdf_url`, so the file a text came from can name
-    the scan of the very same pages."""
-    m = re.match(
-        r"^(https://static\.case\.law/.*)/cases/([\w-]+)\.json$",
-        (json_url or "").strip(), re.IGNORECASE,
-    )
-    return f"{m.group(1)}/case-pdfs/{m.group(2)}.pdf" if m else ""
-
-
-def _cites_led_by(cites, lead: str) -> list:
-    """*cites* with *lead* moved to the front (added if it is not among them).
-
-    The PDF resolver walks a case's citations in order and stops at the first
-    reporter static.case.law has a scan of, so putting the reporter already on
-    screen first is what keeps the scan and the text the same printing.
-    """
-    out = [re.sub(r"<[^>]+>", "", str(c or "")).strip() for c in (cites or [])]
-    out = [c for c in out if c]
-    lead = re.sub(r"\s+", " ", str(lead or "")).strip()
-    if not lead:
-        return out
-    key = re.sub(r"\s+", "", lead).lower()
-    return [lead] + [c for c in out
-                     if re.sub(r"\s+", "", c).lower() != key]
-
-
-def _case_law_json_url(citation: str) -> Optional[str]:
-    """The per-case JSON URL on static.case.law for *citation* (e.g.
-    ``https://static.case.law/f-appx/1/cases/0002-01.json`` for ``1 F. App'x
-    2``), or None when the citation can't be parsed.  The JSON carries the
-    opinion text and metadata — used for Federal Appendix cases, whose scans
-    have no reliable text layer.  None, too, for a reporter two books share
-    (see :func:`_names_two_books`)."""
-    citation = re.sub(r"<[^>]+>", "", citation).strip()
-    m = CITE_PARSE_RE.match(citation)
-    if not m or _names_two_books(citation):
-        return None
-    vol, reporter, page = m.group(1), m.group(2).strip(), m.group(3)
-    slug = _slugify_reporter(reporter)
-    if not slug:
-        return None
-    return f"https://static.case.law/{slug}/{vol}/cases/{int(page):04d}-01.json"
-
-
-@lru_cache(maxsize=256)
-def _case_law_metadata(cite: str) -> "Optional[dict]":
-    """Authoritative per-case metadata for a reporter citation, cached for the
-    life of the app.  A citation-keyed URL cannot drift to a merely similar
-    case, so its capitalization is safe to prefer over OCR/title-casing guesses.
-
-    A miss is simply a miss: the caller falls back to CourtListener like any
-    other case CAP does not hold.  Where CAP's page labels are not the pages
-    the citation carries — its earliest U.S. Reports, a reprinted early state
-    reporter — the volume's own list of cases says which file the citation is
-    in (see :func:`_case_law_listed_url`).
-    """
-    url = _case_law_json_url(cite)
-    if not url:
-        return None
-    url = _case_law_listed_url(cite, url)
-    if not url:
-        return None
-    try:
-        resp = _anon_session.get(url, timeout=10)
-    except Exception as exc:
-        print(f"[case.law-json] metadata fetch failed {url}: {exc}")
-        return None
-    if resp.status_code != 200:
-        print(f"[case.law-json] {resp.status_code} for {cite!r}")
-        return None
-    try:
-        data = resp.json()
-        return _with_true_citations(data, url) if isinstance(data, dict) \
-            else None
-    except Exception as exc:
-        print(f"[case.law-json] bad JSON for {cite!r}: {exc}")
-        return None
-
-
-# CAP's ``name_abbreviation`` is curated for the official reports but
-# machine-generated for the vendor reporters, where it can silently drop
-# words — the S. Ct. file for NIFLA (138 S. Ct. 2361) reads "Nat'l Inst.
-# Advocates & Life Advocates v. Becerra".  Case *names* are therefore
-# harvested only from official-reporter files; vendor files remain fine
-# for factual fields (decision_date).
-_CAP_VENDOR_REPORTER_RE = re.compile(
-    r"\b(?:S\.\s?Ct\.|L\.\s?Ed\.|LEXIS|WL|U\.S\.L\.W\.)", re.IGNORECASE)
-
-
-def _case_law_name_for_cites(cites) -> str:
-    """First CAP caption usable as a capitalization reference.
-
-    An opened opinion's case name remains authoritative; callers may copy only
-    casing for identical words from this value, never substitute the caption.
-    """
-    seen: set[str] = set()
-    attempted = 0
-    for raw in cites:
-        cite = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", str(raw or ""))).strip()
-        key = re.sub(r"\s+", "", cite).lower()
-        if not cite or key in seen:
-            continue
-        seen.add(key)
-        if _CAP_VENDOR_REPORTER_RE.search(cite):
-            continue
-        if not _case_law_json_url(cite):
-            continue
-        attempted += 1
-        data = _case_law_metadata(cite)
-        if not data:
-            continue
-        name = re.sub(r"\s+", " ", str(
-            data.get("name_abbreviation") or data.get("name") or ""
-        )).strip()
-        if name:
-            return name
-        if attempted >= 6:
-            break
-    return ""
-
-
-@dataclass(frozen=True)
-class _CaseLawTextRecord:
-    """Parsed opinion text and display metadata from one exact CAP JSON file.
-
-    ``text`` is CAP's own flattened body, kept verbatim for anything that
-    wants the case as a string (the brief compiler's export, the short-cite
-    index).  ``parts`` and ``blocks`` are the same case in the viewer's
-    model — head matter, one part per opinion, footnotes attached, reporter
-    pages marked — built from the HTML CAP publishes beside the JSON, or from
-    the JSON's own paragraphs when that file will not load.
-    """
-    text: str
-    citation: str
-    item: dict
-    json_url: str = ""
-    parts: list = field(default_factory=list)
-    blocks: list = field(default_factory=list)
-
-
-def _case_law_html_url(json_url: str) -> str:
-    """The formatted HTML CAP publishes beside a per-case JSON file.
-
-    ``.../f2d/410/cases/0701-01.json`` → ``.../f2d/410/html/0701-01.html``.
-    Same case, same file name; the JSON carries the metadata and a flattened
-    body, the HTML carries the structure — paragraphs, blockquotes, bylines,
-    footnotes, and the reporter page breaks the JSON has no room for.
-    """
-    m = re.match(
-        r"^(https://static\.case\.law/.*)/cases/([\w-]+)\.json$",
-        (json_url or "").strip(), re.IGNORECASE,
-    )
-    return f"{m.group(1)}/html/{m.group(2)}.html" if m else ""
-
-
-#: Held HTML files.  A CAP case runs to a couple of hundred kilobytes, so this
-#: is a small cache on purpose: it exists so reopening a case from History or
-#: from a bookmark costs no second fetch, not to hold a reading session.
-_CASE_LAW_HTML_CACHE = 32
-
-
-@lru_cache(maxsize=_CASE_LAW_HTML_CACHE)
-def _case_law_case_html(json_url: str) -> str:
-    """CAP's formatted HTML for a per-case JSON URL, or "" when it can't be
-    had.  Cached beside :func:`_case_law_metadata`: a reader who reopens a case
-    from History, or follows the same citation twice, refetches neither."""
-    url = _case_law_html_url(json_url)
-    if not url:
-        return ""
-    try:
-        resp = _anon_session.get(url, timeout=15)
-    except Exception as exc:
-        print(f"[case.law-text] HTML fetch failed for {url}: {exc}")
-        return ""
-    if resp.status_code != 200:
-        print(f"[case.law-text] {resp.status_code} for {url}")
-        return ""
-    return resp.text or ""
-
-
-def _case_law_case_parts(body, html: str = "",
-                         pages: "Optional[tuple]" = None) -> "tuple[list, list]":
-    """``(parts, blocks)`` for a CAP case — its formatted HTML where there is
-    any, its flattened JSON body where there is not.  *pages*: the original
-    pages a case of a reprinted volume runs (see _case_law_reprint_case),
-    whose bracketed numbers are its star pages."""
-    if html:
-        try:
-            parts, blocks = _parse_case_law_html(html, pages=pages)
-        except Exception as exc:
-            print(f"[case.law-text] HTML parse failed: {exc}")
-            parts, blocks = [], []
-        if parts:
-            return parts, blocks
-    try:
-        return _parse_case_law_json(body)
-    except Exception as exc:
-        print(f"[case.law-text] JSON parse failed: {exc}")
-        return [], []
-
-
-def _case_law_text_record(
-    data, fallback_cite: str = "", json_url: str = "", html: str = "",
-) -> "Optional[_CaseLawTextRecord]":
-    """Turn a static.case.law case JSON object into a text-view record.
-
-    ``html`` is CAP's formatted copy of the same case (see
-    :func:`_case_law_case_html`); without it the record still renders, from
-    the JSON's own paragraphs, but with no reporter pages to show.
-    """
-    if not isinstance(data, dict):
-        return None
-    data = _with_true_citations(data, json_url)
-    reprint = _case_law_reprint_case(json_url)
-
-    name = re.sub(r"\s+", " ", str(
-        data.get("name_abbreviation") or data.get("name") or ""
-    )).strip()
-    citation_rows = data.get("citations") or []
-    cites = [
-        re.sub(r"\s+", " ", str(row.get("cite") or "")).strip()
-        for row in citation_rows if isinstance(row, dict) and row.get("cite")
-    ]
-    official = next((
-        re.sub(r"\s+", " ", str(row.get("cite") or "")).strip()
-        for row in citation_rows
-        if isinstance(row, dict) and row.get("type") == "official"
-        and row.get("cite")
-    ), "")
-    cite_str = official or (cites[0] if cites else "") or fallback_cite
-    court_data = data.get("court") or {}
-    if not isinstance(court_data, dict):
-        court_data = {}
-    court = str(
-        court_data.get("name_abbreviation")
-        or court_data.get("name") or ""
-    ).strip()
-    # CAP's numeric ``id`` is its own court key and means nothing here, so
-    # only a real slug is kept — plus the Supreme Court, whose CAP name the
-    # app already knows how to recognize and whose own id drives the badge
-    # colour and the reports' typeface.  An empty id lets the reader fall
-    # back to reading the court off the opinion itself.
-    court_id = str(court_data.get("slug") or "").strip()
-    if not court_id and CAP_SCOTUS_RE.match(court):
-        court_id = "scotus"
-    date = str(data.get("decision_date") or "")
-    year = date[:4] if len(date) >= 4 else ""
-    paren = " ".join(p for p in (court, year) if p)
-    stem = ", ".join(p for p in (name, cite_str) if p) or cite_str
-    if paren:
-        stem = f"{stem} ({paren})" if stem else f"({paren})"
-
-    body = data.get("casebody") or {}
-    # Some CAP exports nest the opinion under casebody["data"].
-    if isinstance(body, dict) and isinstance(body.get("data"), dict):
-        body = body["data"]
-    if not isinstance(body, dict):
-        return None
-    chunks: list[str] = []
-    head = str(body.get("head_matter") or "").strip()
-    if head:
-        chunks.append(head)
-    for op in body.get("opinions") or []:
-        if not isinstance(op, dict):
-            continue
-        text = str(op.get("text") or "").strip()
-        if text:
-            author = str(op.get("author") or "").strip()
-            chunks.append(
-                f"{author}\n{text}"
-                if author and not text.startswith(author) else text
-            )
-    text = "\n\n".join(chunks).strip()
-    if not text:
-        return None
-    item = {
-        "caseName": name,
-        "citation": cites or ([cite_str] if cite_str else []),
-        "court": court,
-        "court_id": court_id,
-        "dateFiled": date,
-    }
-    parts, blocks = _case_law_case_parts(
-        body, html,
-        (reprint.first, reprint.last) if reprint is not None else None)
-    return _CaseLawTextRecord(text, stem, item, json_url, parts, blocks)
-
-
-def _case_law_text_for_json_url(
-    json_url: str, fallback_cite: str = "",
-) -> "Optional[_CaseLawTextRecord]":
-    """Read one exact CAP case file — its JSON, and the HTML beside it."""
-    if not json_url:
-        return None
-    try:
-        resp = _anon_session.get(json_url, timeout=15)
-        if resp.status_code != 200:
-            return None
-        return _case_law_text_record(
-            resp.json(), fallback_cite, json_url,
-            _case_law_case_html(json_url),
-        )
-    except Exception as exc:
-        print(f"[case.law-text] JSON fetch failed for {json_url}: {exc}")
-        return None
-
-
-def _case_law_text_for_pdf_url(
-    pdf_url: str, fallback_cite: str = "",
-) -> "Optional[_CaseLawTextRecord]":
-    """Fetch the JSON corresponding to this exact numbered CAP case PDF, and
-    the formatted HTML published beside it."""
-    return _case_law_text_for_json_url(
-        _case_law_json_for_pdf_url(pdf_url) or "", fallback_cite)
-
-
-def _case_law_text_for_cite(
-    cite: str, expected_name: str = "",
-) -> "Optional[_CaseLawTextRecord]":
-    """CAP's copy of the case printed at *cite*, or None when it has none.
-
-    A citation-keyed URL names a page of a reporter, and more than one opinion
-    can begin on one page — CAP files the second at ``-02``, the third at
-    ``-03``.  Where that happened the caption decides which is wanted, exactly
-    as it does when the same page is opened as a scan; a page whose opinions
-    *no* caption matches is left alone rather than guessed at, and the caller
-    falls back to whatever else it has.
-    """
-    json_url = _case_law_json_url(cite)
-    if not json_url:
-        return None
-    data = _case_law_metadata(cite)
-    if not data:
-        return None
-    json_url = _case_law_listed_url(cite, json_url)
-    pdf_url = _static_case_law_url(cite)
-    if pdf_url:
-        pdf_url = _case_law_listed_url(cite, pdf_url)
-    siblings = _case_law_page_opinions(pdf_url) if pdf_url else []
-    if len(siblings) > 1:
-        matched = _match_page_opinion(siblings, expected_name)
-        if matched is None:
-            print(f"[case.law-text] {len(siblings)} opinions begin at "
-                  f"{cite!r}; {expected_name!r} names none of them")
-            return None
-        if matched.json_url and matched.json_url != json_url:
-            return _case_law_text_for_json_url(matched.json_url, cite)
-    else:
-        # The one case beginning on the page, in the printing CAP scanned,
-        # may be another than the one cited (see _case_law_named_url): the
-        # named case's own file then, or none at all.
-        named = _case_law_named_url(cite, json_url, expected_name)
-        if not named:
-            return None
-        if named != json_url:
-            return _case_law_text_for_json_url(named, cite)
-    return _case_law_text_record(
-        data, cite, json_url, _case_law_case_html(json_url))
-
-
-def _case_law_json_case(cite: str) -> "Optional[tuple[str, str]]":
-    """Fetch and parse static.case.law's per-case JSON for *cite*, returning
-    ``(opinion_text, bluebook_citation)`` or None.
-
-    The Bluebook citation is built from the JSON's own authoritative fields —
-    the abbreviated case name, the official reporter cite, and the deciding
-    court and year — never from the brief's prose.  The text is the head-matter
-    (parties, docket, panel) followed by every opinion body."""
-    data = _case_law_metadata(cite)
-    if not data:
-        return None
-
-    record = _case_law_text_record(data, cite)
-    return (record.text, record.citation) if record is not None else None
 
 
 def _court_for_citation(client, cite: str, name: str = "") -> tuple[str, str]:
@@ -3340,7 +1921,7 @@ def _court_for_citation(client, cite: str, name: str = "") -> tuple[str, str]:
         if cid:
             return cid, ""
     try:
-        data = _case_law_metadata(cite) or {}
+        data = case_law_files.case_law_metadata(cite) or {}
     except Exception as exc:
         print(f"[spot-court] case.law lookup failed for {cite!r}: {exc}")
         return "", ""
@@ -3532,7 +2113,7 @@ def _scotus_slip_pdf_url(item: dict, cites: list[str]) -> Optional[str]:
             docket=docket,
             date_filed=date_filed,
             citations=tuple(cites),
-            session=_anon_session,
+            session=web_session.anon_session,
             name_scorer=name_match_score,
         )
     except Exception as exc:
@@ -3740,7 +2321,7 @@ def _special_citation_ranges(
     if FED_APPX_RE.search(text):  # cheap guard before the full reporter scan
         for m in _TEXT_CITE_RE.finditer(text):
             cite = re.sub(r"\s+", " ", m.group(0)).strip()
-            if FED_APPX_RE.search(cite) and _static_case_law_url(cite):
+            if FED_APPX_RE.search(cite) and static_case_law_url(cite):
                 targets.append((m.start(), m.end(), ("cite", cite)))
 
     out: list[tuple[int, int, tuple[str, str]]] = []
@@ -3836,8 +2417,8 @@ def _scan_opinion_links_ahead(html: str) -> None:
     worker, so the window that shows it — the T view of its scan, opened
     later — finds both done (see _parsed_opinion, _detected_text_links).
     After any window going up: the T view is not wanted yet, and the scan's
-    window is (see _ui_first)."""
-    _yield_to_ui()
+    window is (see ui_first)."""
+    yield_to_ui()
     try:
         blocks, parts = _parsed_opinion(html)
         _text_opinion_link_ranges(parts)
@@ -3985,16 +2566,16 @@ def _cases_beginning_at(client, cite: str) -> list[dict]:
     cases = (list(cases_bearing_citation(client, cite))
              if client is not None and cite else [])
     page: list = []
-    for form in ([cite, *_official_series_for(cite)] if cite else []):
+    for form in ([cite, *case_law_files.official_series_for(cite)] if cite else []):
         try:
-            page = _case_law_page_cases(normalized_us_cite(form) or form)
+            page = case_law_files.case_law_page_cases(normalized_us_cite(form) or form)
         except Exception as exc:
             print(f"[case.law] listing the cases at {form!r} failed: {exc}")
             page = []
         if page:
             break
     for opinion in page:
-        name = _case_law_opinion_name(opinion) or opinion.name
+        name = case_law_files.case_law_opinion_name(opinion) or opinion.name
         if not name:
             continue
         known = next((case for case in cases
@@ -5280,11 +3861,11 @@ class _CasePdfTextSource:
     item: dict
     parts: list
     blocks: list
-    case_law_record: "Optional[_CaseLawTextRecord]" = None
+    case_law_record: "Optional[CaseLawTextRecord]" = None
 
 
 def _case_law_source_from_record(
-    record: "_CaseLawTextRecord",
+    record: "CaseLawTextRecord",
 ) -> "_CasePdfTextSource":
     """Wrap a parsed CAP record as the text source a viewer renders.
 
@@ -5294,9 +3875,9 @@ def _case_law_source_from_record(
     text the same printing of the case rather than two parallel reporters'.
     """
     item = dict(record.item)
-    item["citation"] = _cites_led_by(
+    item["citation"] = cites_led_by(
         item.get("citation") or [],
-        _case_law_reporter_cite(_case_law_pdf_for_json_url(record.json_url)),
+        _case_law_reporter_cite(case_law_pdf_for_json_url(record.json_url)),
     )
     return _CasePdfTextSource(
         # Under a PDF there is only one text to switch to, so the button says
@@ -5355,25 +3936,25 @@ def _case_law_text_source(
     for raw in list(cites) + [prefer]:
         for cite in (
             re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", str(raw or ""))).strip(),
-            *_official_series_for(str(raw or ""), name, str(date or "")[:4]),
+            *case_law_files.official_series_for(str(raw or ""), name, str(date or "")[:4]),
         ):
             key = re.sub(r"\s+", "", cite).lower()
             if not cite or key in seen:
                 continue
             if (NOISE_CITE_RE.search(cite)
                     or NONSTANDARD_CITE_RE.search(cite)
-                    or not _case_law_json_url(cite)):
+                    or not case_law_json_url(cite)):
                 continue
             seen.add(key)
             bucket = (
                 preferred if key == prefer_key
-                else vendor if _CAP_VENDOR_REPORTER_RE.search(cite)
+                else vendor if CAP_VENDOR_REPORTER_RE.search(cite)
                 else official
             )
             bucket.append(cite)
     for cite in (preferred + official + vendor)[:_CASE_LAW_TEXT_CITE_TRIES]:
         try:
-            record = _case_law_text_for_cite(cite, name)
+            record = case_law_files.case_law_text_for_cite(cite, name)
         except Exception as exc:
             print(f"[case.law-text] lookup failed for {cite!r}: {exc}")
             continue
@@ -5421,7 +4002,7 @@ def _case_law_text_for_scan(
     With no scan on screen (``pdf_url`` empty) there is nothing to match, and
     the ordinary preference among the case's citations applies.
     """
-    record = _case_law_text_for_pdf_url(pdf_url)
+    record = case_law_files.case_law_text_for_pdf_url(pdf_url)
     if record is not None and record.text.strip():
         print(f"[case.law-text] using the scan's own file: {record.json_url}")
         return _case_law_source_from_record(record)
@@ -5436,7 +4017,7 @@ def _case_law_text_for_scan(
 def _courtlistener_text_source(
     client, cites, name: str = "", *, item: "Optional[dict]" = None,
     defaults: "Optional[dict]" = None,
-    case_law_record: "Optional[_CaseLawTextRecord]" = None,
+    case_law_record: "Optional[CaseLawTextRecord]" = None,
 ) -> "Optional[_CasePdfTextSource]":
     """The CourtListener text of a case whose scan is already on screen.
 
@@ -5557,7 +4138,7 @@ def _case_law_decision_year(cites, full_date: bool = False) -> str:
     April 30, 1877 — the term's year, not the decision's.  Worker thread;
     "" when CAP has none."""
     for cite in _plain_cites(cites)[:4]:
-        cap = _case_law_metadata(cite)
+        cap = case_law_files.case_law_metadata(cite)
         decided = str((cap or {}).get("decision_date") or "")
         if full_date and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", decided):
             continue
@@ -5640,7 +4221,7 @@ def _case_pdf_text_source(
     parsed = _parse_citation_line(title or "")
     fallback_cite = parsed[1] if parsed else ""
     fallback_name = parsed[0] if parsed else ""
-    record = _case_law_text_for_pdf_url(pdf_url, fallback_cite)
+    record = case_law_files.case_law_text_for_pdf_url(pdf_url, fallback_cite)
     if record is not None:
         name = str(record.item.get("caseName") or "").strip() or fallback_name
         cites = cluster_citations_to_strings(record.item.get("citation", []))
@@ -5714,27 +4295,27 @@ def _scan_urls_for_cite(cite: str, name: str = "",
                         year: str = "") -> list:
     """The scans *cite* names on its face, the one that would be taken
     first: the Library of Congress's copy of a U.S. Reports page through
-    _LOC_PREFERRED_MAX and GovInfo's after (its stable link, then the file
+    LOC_PREFERRED_MAX and GovInfo's after (its stable link, then the file
     itself), and for any other reporter static.case.law's.  May ask
     static.case.law which file a citation is (worker thread)."""
     us = next((u for u in map(normalized_us_cite,
-                              (cite, *_official_series_for(cite, name, year)))
+                              (cite, *case_law_files.official_series_for(cite, name, year)))
                if u), "")
     if us:
         m = US_CITE_RE.search(us)
-        loc = (_us_reports_loc_url(us)
-               if m and int(m.group(1)) <= _LOC_PREFERRED_MAX else None)
-        return [loc] if loc else list(_us_reports_govinfo_url(us) or ())
-    url = _static_case_law_url(cite)
+        loc = (us_reports_scans.us_reports_loc_url(us)
+               if m and int(m.group(1)) <= LOC_PREFERRED_MAX else None)
+        return [loc] if loc else list(us_reports_scans.us_reports_govinfo_url(us) or ())
+    url = static_case_law_url(cite)
     if url:
-        url = _case_law_named_url(cite, _case_law_listed_url(cite, url), name)
+        url = case_law_named_url(cite, case_law_files.case_law_listed_url(cite, url), name)
     return [url] if url else []
 
 
 def _download_scan_ahead(cite: str, name: str = "", year: str = "",
                          client=None, stop=None) -> str:
     """Download the scan *cite* names (see _scan_urls_for_cite) before
-    anyone asks for it — shared, and kept (see _shared_pdf_bytes) — and say
+    anyone asks for it — shared, and kept (see shared_pdf_bytes) — and say
     which it was ("" when none).  *stop()* says to give up between tries
     (worker thread)."""
     try:
@@ -5746,7 +4327,7 @@ def _download_scan_ahead(cite: str, name: str = "", year: str = "",
         if stop is not None and stop():
             return ""
         try:
-            if url and _shared_pdf_bytes(url, client=client, probe=True):
+            if url and shared_pdf_bytes(url, client=client, probe=True):
                 return url
         except Exception as exc:
             print(f"[scan-ahead] downloading {url} failed: {exc}")
@@ -5932,7 +4513,7 @@ class _CaseOpenRace:
         """The case's U.S. Reports cite, read off the citation itself — an
         early reporter's by its U.S. volume ("1 Cranch 137" is 5 U.S. 137)."""
         for cite in (self.cite,
-                     *_official_series_for(self.cite, self.name, self.year)):
+                     *case_law_files.official_series_for(self.cite, self.name, self.year)):
             us = normalized_us_cite(cite)
             if us:
                 return us
@@ -5940,12 +4521,12 @@ class _CaseOpenRace:
 
     def _speculate(self) -> None:
         """Download the scan the citation itself names, ahead of the lookup
-        that will ask for it (see _shared_pdf_bytes): the lookup's check that
+        that will ask for it (see shared_pdf_bytes): the lookup's check that
         the file is there, and its download of it, then wait on this one
         instead of starting their own.  Only the source that would be chosen
-        — the Library of Congress's copy through _LOC_PREFERRED_MAX, GovInfo's
+        — the Library of Congress's copy through LOC_PREFERRED_MAX, GovInfo's
         after — and, for any other reporter, static.case.law's."""
-        with _watching(self.watch):
+        with reporting_to(self.watch):
             url = _download_scan_ahead(
                 self.cite, self.name, self.year, client=self.client,
                 stop=lambda: (self.watch is not None
@@ -5956,7 +4537,7 @@ class _CaseOpenRace:
     # --- lanes ------------------------------------------------------------------
 
     def _lane(self, lane: str, run) -> None:
-        with _watching(self.watch):
+        with reporting_to(self.watch):
             try:
                 ok, value = run()
             except Exception as exc:
@@ -6056,13 +4637,13 @@ class _CaseOpenRace:
                 or FED_APPX_RE.search(self.cite)):
             return None
         cites = list(dict.fromkeys(
-            [self.cite, *_official_series_for(self.cite, self.name,
+            [self.cite, *case_law_files.official_series_for(self.cite, self.name,
                                               self.year)]))
-        choices = _case_law_pdf_choices_for_cites(cites,
+        choices = case_law_files.case_law_pdf_choices_for_cites(cites,
                                                   expected_name=self.name)
         if not choices:
             return None
-        choice = _settled_choice(choices)
+        choice = settled_choice(choices)
         if choice.pick:
             return None
         self._log(f"static.case.law's scan, CourtListener unasked: "
@@ -6094,7 +4675,7 @@ class _CaseOpenRace:
         """The case's citations, year and state — what a Scholar hit found by
         its name alone must agree with (see _scholar_named_hit)."""
         target = self.cl_item()
-        cites = [self.cite, *_official_series_for(self.cite, self.name,
+        cites = [self.cite, *case_law_files.official_series_for(self.cite, self.name,
                                                   self.year),
                  *[str(c) for c in target.get("citation") or []]]
         year = self.year or str(target.get("dateFiled")
@@ -6126,7 +4707,7 @@ class _CaseOpenRace:
         self._missed_before = missed
         if missed is not None and _decided_before_1900(
                 self.year or missed,
-                [*cites, *_official_series_for(self.cite, self.name,
+                [*cites, *case_law_files.official_series_for(self.cite, self.name,
                                                self.year)]):
             self.quick = True
             self._log(f"decided before 1900 and missed by Scholar before: "
@@ -6219,7 +4800,7 @@ class _CaseOpenRace:
         the very file the scan on screen is — so it is not read twice; None
         otherwise (see _case_law_text_for_scan).  Waits for the lane, when it
         is under way and the scan is static.case.law's own (worker thread)."""
-        json_url = _case_law_json_for_pdf_url(scan_url or "")
+        json_url = case_law_json_for_pdf_url(scan_url or "")
         if json_url and self._lesser_started:
             self._settled["caselaw"].wait(15)
         with self._lock:
@@ -7831,7 +6412,7 @@ class CourtListenerGUI:
             data = bookmark_pdf_read(url)
             if data is None:
                 try:
-                    fetched = _shared_pdf_bytes(url, timeout=30)
+                    fetched = shared_pdf_bytes(url, timeout=30)
                 except Exception as exc:
                     print(f"[bookmark] fetching {url} again failed: {exc}")
                     fetched = None
@@ -7851,7 +6432,7 @@ class CourtListenerGUI:
                 start_page=start, watch=watch, page_meta=meta))
 
         def run() -> None:
-            with _watching(watch):
+            with reporting_to(watch):
                 try:
                     find()
                 except Exception as exc:     # never leave a window waiting
@@ -9426,7 +8007,7 @@ class CourtListenerGUI:
                 pass                # only a connection lost
 
         def run() -> None:
-            hosts = [(_anon_session, u) for u in self._WARM_HOSTS]
+            hosts = [(web_session.anon_session, u) for u in self._WARM_HOSTS]
             if api is not None:
                 # One connection for each search a name sends at once (see
                 # cl_name_ranked_search): asked together, each opens its
@@ -9434,7 +8015,7 @@ class CourtListenerGUI:
                 hosts.extend(
                     [(api, "https://www.courtlistener.com/api/rest/v4/")]
                     * self._WARM_API_CONNECTIONS)
-            _in_parallel(*(lambda s=s, u=u: head(s, u) for s, u in hosts))
+            in_parallel(*(lambda s=s, u=u: head(s, u) for s, u in hosts))
 
         threading.Thread(target=run, daemon=True).start()
 
@@ -10878,7 +9459,7 @@ class CourtListenerGUI:
         lookup_cites = citation_search_variants(
             cite_m.group(0) if cite_m else query
         )
-        appx_url = (_static_case_law_url(cite_m.group(0))
+        appx_url = (static_case_law_url(cite_m.group(0))
                     if cite_m and FED_APPX_RE.search(cite_m.group(0)) else None)
         if appx_url:
             cite_label = re.sub(r"\s+", " ", cite_m.group(0)).strip()
@@ -11544,11 +10125,11 @@ class CourtListenerGUI:
         said it has no copy of the case (see reporter_open_case).
 
         ``context_year``: the year of the opinion the citation was read in.
-        One older than :data:`_PAGE_INSIDE_CASE_BEFORE` may cite a case by a
+        One older than :data:`PAGE_INSIDE_CASE_BEFORE` may cite a case by a
         page inside it — Corfield v. Coryell's "8 Johns. 435" is Putnam v.
         Wyley, 8 Johns. 432 — so where no case begins at the page, the one
         static.case.law's volume says runs over it opens, at that page (see
-        _case_law_case_containing_page).  So does a citation by a reporter's
+        case_law_case_containing_page).  So does a citation by a reporter's
         own name, read anywhere: "9 Wheaton 204" is Gibbons v. Ogden, 22 U.S.
         1, at 204.  The volume's list is read first, on
         a thread of its own, and the lookup begins again by the case's own
@@ -11578,12 +10159,12 @@ class CourtListenerGUI:
         # it is read, Spotlight included.
         if not inside_checked and (
                 (year_read.isdigit()
-                 and int(year_read) < _PAGE_INSIDE_CASE_BEFORE)
+                 and int(year_read) < PAGE_INSIDE_CASE_BEFORE)
                 or official_series_cites(cite)):
             def check_page() -> None:
                 onward, onward_name = action, name
                 try:
-                    inside = _case_law_case_containing_page(cite, name)
+                    inside = case_law_case_containing_page(cite, name)
                 except Exception as exc:
                     print(f"[cite-pdf] reading {cite!r}'s volume failed: "
                           f"{exc}")
@@ -11673,7 +10254,7 @@ class CourtListenerGUI:
             if watch.cancelled:
                 return
             if readings:
-                mates = [_CaseLawPdfChoice(cite=o.cite, url=o.url, pick=True,
+                mates = [CaseLawPdfChoice(cite=o.cite, url=o.url, pick=True,
                                            opinion=o) for o in readings]
                 self._post_root(lambda: ask(mates, {"citation": [cite]}))
                 return
@@ -11706,7 +10287,7 @@ class CourtListenerGUI:
             # nothing opened before.
             opinions = list(item.get("_page_mate_opinions") or [])
             if not url and len(opinions) > 1:
-                mates = [_CaseLawPdfChoice(cite=cite, url=o.url, pick=True,
+                mates = [CaseLawPdfChoice(cite=cite, url=o.url, pick=True,
                                            opinion=o) for o in opinions]
                 self._post_root(lambda: ask(mates, item))
                 return
@@ -11743,7 +10324,7 @@ class CourtListenerGUI:
                 try:
                     # The download sent ahead may be this very one, and a
                     # scan opened before may be kept on disk.
-                    fetched = _shared_pdf_bytes(url, client=client,
+                    fetched = shared_pdf_bytes(url, client=client,
                                                 timeout=30)
                 except Exception as exc:
                     print(f"[cite-pdf] fetching {url} failed: {exc}")
@@ -11807,7 +10388,7 @@ class CourtListenerGUI:
                 safe_status("Case selection cancelled.")
                 watch.finish()
                 return
-            picked = (_case_law_opinion_name(chosen)
+            picked = (case_law_files.case_law_opinion_name(chosen)
                       or str(getattr(chosen, "name", "") or ""))
             # What the scan's T button looks the text up by: the case picked,
             # not whatever the bare citation could not tell apart — nor a
@@ -11826,7 +10407,7 @@ class CourtListenerGUI:
                 item = dict(item, citation=[picked_cite])
 
             def go() -> None:
-                with _watching(watch):
+                with reporting_to(watch):
                     try:
                         open_scan(chosen.url, item, picked, picked_cite)
                     except Exception as exc:
@@ -11838,7 +10419,7 @@ class CourtListenerGUI:
             threading.Thread(target=go, daemon=True).start()
 
         def run() -> None:
-            with _watching(watch):
+            with reporting_to(watch):
                 try:
                     find()
                 except Exception as exc:     # never leave a window waiting
@@ -11931,7 +10512,7 @@ class CourtListenerGUI:
             try:
                 # The page is numbered in the PDF as published, cover and
                 # all: the cover comes out once the page it moves is known.
-                fetched = _fetch_pdf_bytes(pdf_url, timeout=45,
+                fetched = pdf_fetch.fetch_pdf_bytes(pdf_url, timeout=45,
                                            keep_cover=bool(start))
             except Exception as exc:
                 print(f"[scotus] fetching {pdf_url} failed: {exc}")
@@ -11959,7 +10540,7 @@ class CourtListenerGUI:
                 page_meta=meta))
 
         def run() -> None:
-            with _watching(watch):
+            with reporting_to(watch):
                 fetch()
 
         threading.Thread(target=run, daemon=True).start()
@@ -11977,11 +10558,11 @@ class CourtListenerGUI:
         tells a recent decision from the one below it by name (see
         cl_unreported_case)."""
         item: dict = {}
-        official = _official_series_for(cite, name, year)
+        official = case_law_files.official_series_for(cite, name, year)
         if known and (known.get("cluster_id") or known.get("id")):
             item = dict(known)
         elif client is not None:
-            _load_step(f"Looking {cite} up on CourtListener…")
+            load_step(f"Looking {cite} up on CourtListener…")
             # The cite as printed, then — an old nominative it files under
             # another — its official form: "2 Met. 329" is 43 Mass. 329.
             for lookup in (cite, *official):
@@ -12007,7 +10588,7 @@ class CourtListenerGUI:
         # The cite as printed, and — for an old nominative cite — its modern
         # U.S. or Mass. Reports form, which is what the scans are filed under:
         # where the reporter's name could mean two states', the one whose
-        # case the name names first (see _official_series_for).
+        # case the name names first (see case_law_files.official_series_for).
         for extra in (cite, *official):
             if extra and extra not in cites and volume_of(extra) not in held:
                 cites.append(extra)
@@ -12209,7 +10790,7 @@ class CourtListenerGUI:
         # volume whose page labels drift from its citations ("10 Johns. 263",
         # kept as "0267-01").
         cite = named.get("cite") or ""
-        clicked = _static_case_law_url(cite) if cite else None
+        clicked = static_case_law_url(cite) if cite else None
         if clicked and url and (clicked.rsplit("/case-pdfs/", 1)[0].lower()
                                 == url.rsplit("/case-pdfs/", 1)[0].lower()):
             return cite
@@ -12818,17 +11399,17 @@ class CourtListenerGUI:
             quiet: set = set()
             sections: list = []
             # The window comes first: its pages are being drawn just now.
-            _yield_to_ui()
+            yield_to_ui()
             try:
                 pages, italics = extract_pdf_text_and_style(
-                    data, between_pages=_yield_to_ui)
+                    data, between_pages=yield_to_ui)
             except Exception as exc:
                 print(f"[cite-pdf] text extraction failed: {exc}")
             if any(pages or []):
-                _yield_to_ui()
+                yield_to_ui()
                 try:
                     links, quiet = citation_links_from_visible_pdf_text(
-                        data, pages, italics, between_pages=_yield_to_ui)
+                        data, pages, italics, between_pages=yield_to_ui)
                     if state_court:
                         # A state court's "Article I, § 7": its own.
                         links = _federal_constitution_only_pages(links)
@@ -12836,7 +11417,7 @@ class CourtListenerGUI:
                     print(f"[cite-pdf] citation scan failed: {exc}")
                 try:
                     sections = slip_opinion.detect_sections(
-                        pages, between_pages=_yield_to_ui)
+                        pages, between_pages=yield_to_ui)
                 except Exception as exc:
                     print(f"[cite-pdf] section detection failed: {exc}")
             # What the pages call themselves, where they say: a preliminary
@@ -12922,7 +11503,7 @@ class CourtListenerGUI:
         # Federal Appendix cases are scans Google Scholar rarely has — open the
         # static.case.law PDF built straight from the citation.
         if FED_APPX_RE.search(cite):
-            url = _static_case_law_url(cite)
+            url = static_case_law_url(cite)
             if url:
                 title = f"{name} — {cite}" if name else cite
                 self._post_root(
@@ -12965,7 +11546,7 @@ class CourtListenerGUI:
             and CourtListener's record of it — what a hit found by its
             name alone must agree with."""
             target = cl_target() or {}
-            cites = [cite, *_official_series_for(cite, name, year),
+            cites = [cite, *case_law_files.official_series_for(cite, name, year),
                      *[str(c) for c in target.get("citation") or []]]
             case_year = year or str(target.get("dateFiled")
                                     or target.get("date_filed") or "")[:4]
@@ -13064,7 +11645,7 @@ class CourtListenerGUI:
             self._post_root(self._ask_which_case_at, target_parent, cite,
                             pin, cases, fetcher, client, prefetch_pdf, name)
             return True
-        pdf = _case_law_pdf_for_cite(cite, name, year) if cite else None
+        pdf = case_law_files.case_law_pdf_for_cite(cite, name, year) if cite else None
         if pdf:
             self._post_case_law_pdf(
                 pdf, cite, pin, name, parent=target_parent,
@@ -13074,7 +11655,7 @@ class CourtListenerGUI:
         # above answers for it; the page itself does — the order a name picks
         # out, or else the page named for no case (see _resolve_pdf_url).
         us = normalized_us_cite(cite)
-        if us and _orders_only(_case_law_page_cases(us)):
+        if us and orders_only(case_law_files.case_law_page_cases(us)):
             self._post_root(lambda: self.open_cited_case_pdf(
                 target_parent, ("cite", f"{cite}@{pin}" if pin else cite),
                 name, self._safe_root_status, name=name))
@@ -13706,7 +12287,7 @@ class CourtListenerGUI:
                 parent=self.root,
             )
             return
-        pdf_data = _normalize_pdf_bytes(data)
+        pdf_data = normalize_pdf_bytes(data)
         if pdf_data is None:
             messagebox.showerror(
                 "Import PDF", "That doesn't look like a PDF file.",
@@ -14662,7 +13243,7 @@ class CourtListenerGUI:
 
                 self.root.after(0, self._status_var.set, f"Downloading… {pdf_url}")
                 print(f"[download] fetching {pdf_url}")
-                fetched = _fetch_pdf_bytes(pdf_url, client=client, timeout=60)
+                fetched = pdf_fetch.fetch_pdf_bytes(pdf_url, client=client, timeout=60)
                 if fetched is None:
                     raise RuntimeError("The source returned something that isn't a PDF.")
                 data, pdf_url = fetched
@@ -14781,19 +13362,19 @@ class CourtListenerGUI:
             by redirecting to a "page not found" that itself returns 200, and
             taken for the scan, that page stood between the reader and the
             Library of Congress copy behind it."""
-            _load_step(_resolve_step_text(label, url))
+            load_step(resolve_step_text(label, url))
             # A download of it already under way — sent ahead by the case's
             # opening (see _CaseOpenRace) — answers sooner than a HEAD would.
-            if not _is_courtlistener_url(url) and _shared_pdf_answer(url):
+            if not is_courtlistener_url(url) and shared_pdf_answer(url):
                 print(f"[resolve] {label} is already downloaded: {url}")
                 return True
             try:
                 session = (
-                    client._session if _is_courtlistener_url(url)
-                    else _anon_session
+                    client._session if is_courtlistener_url(url)
+                    else web_session.anon_session
                 )
-                headers = dict(_anon_session.headers)
-                if session is not _anon_session:
+                headers = dict(web_session.anon_session.headers)
+                if session is not web_session.anon_session:
                     auth = getattr(session, "headers", {}).get("Authorization")
                     if auth:
                         headers["Authorization"] = auth
@@ -14822,8 +13403,8 @@ class CourtListenerGUI:
         def _which_opinion(cite: str, url: str) -> str:
             """The scan to open of those beginning on the cited page, keeping
             the others for the window's PDF menu when the case name could not
-            say which is which (see :func:`_us_reports_page_choice`)."""
-            chosen, choices = _us_reports_page_choice(
+            say which is which (see :func:`us_reports_page_choice`)."""
+            chosen, choices = us_reports_page_choice(
                 cite, url, expected_name)
             if choices:
                 item["_case_law_pdf_choices"] = choices
@@ -14833,7 +13414,7 @@ class CourtListenerGUI:
             """Whether GovInfo has the scan: ``(link url, the direct PDF's
             url)`` by its stable link, ``("", direct url)`` by the file
             alone, or None."""
-            gov = _us_reports_govinfo_url(cite)
+            gov = us_reports_scans.us_reports_govinfo_url(cite)
             if not gov:
                 return None
             link_url, direct_url = gov
@@ -14856,18 +13437,18 @@ class CourtListenerGUI:
             return link_url if chosen == direct_url else chosen
 
         def _probe_loc(cite: str, preferred: bool = False) -> Optional[str]:
-            loc_url = _us_reports_loc_url(cite)
+            loc_url = us_reports_scans.us_reports_loc_url(cite)
             if not loc_url:
                 return None
             if preferred:
                 # Where its copy is the one wanted, the Library is asked for
                 # the file itself: its HEAD took one to three seconds, the
                 # file a fraction of one — and the download is kept for the
-                # window to show (see _shared_pdf_bytes).  A download that
+                # window to show (see shared_pdf_bytes).  A download that
                 # fails outright leaves it to the HEAD.
-                _load_step(_resolve_step_text("LOC US Reports", loc_url))
+                load_step(resolve_step_text("LOC US Reports", loc_url))
                 try:
-                    if _shared_pdf_bytes(loc_url, client=client, probe=True):
+                    if shared_pdf_bytes(loc_url, client=client, probe=True):
                         return loc_url
                     return None
                 except Exception as exc:
@@ -14884,12 +13465,12 @@ class CourtListenerGUI:
         def _try_official_us_reports(cite: str) -> Optional[str]:
             """Try every official-report source for one U.S. citation."""
             m = US_CITE_RE.search(cite)
-            loc_preferred = bool(m) and int(m.group(1)) <= _LOC_PREFERRED_MAX
+            loc_preferred = bool(m) and int(m.group(1)) <= LOC_PREFERRED_MAX
             # Both are asked at once, and both answers waited for; the
             # preferred one that has the scan is taken.  (Which of a page's
             # opinions to open is settled after, for the source taken alone —
             # what it finds goes on the item.)
-            loc, gov = _in_parallel(lambda: _probe_loc(cite, loc_preferred),
+            loc, gov = in_parallel(lambda: _probe_loc(cite, loc_preferred),
                                     lambda: _probe_govinfo(cite))
             answers = {}
             for name, future in (("loc", loc), ("gov", gov)):
@@ -14915,7 +13496,7 @@ class CourtListenerGUI:
                     return url
             if m and (us_reports_pdf.has_volume(int(m.group(1)))
                       or int(m.group(1)) >= us_reports_pdf.SC_DOWNLOAD_MIN):
-                _load_step(f"Looking for {cite} in the Supreme Court's own "
+                load_step(f"Looking for {cite} in the Supreme Court's own "
                            "volume of the U.S. Reports…")
             local_pdf = us_reports_pdf.extract_citation(cite)
             if local_pdf is not None:
@@ -14968,7 +13549,7 @@ class CourtListenerGUI:
         # Gather EVERY citation we know — the search result often exposes only
         # one (frequently a nominative reporter like "19 How. 393"), while the
         # parallel U.S./F. cite that finds a PDF lives on the cluster record.
-        _load_step("Gathering the case's parallel citations…")
+        load_step("Gathering the case's parallel citations…")
         all_cites = _gather_all_citations(client, item)
         print(f"[resolve] citations to try: {all_cites}")
         known_us = next(
@@ -14989,7 +13570,7 @@ class CourtListenerGUI:
             for c in all_cites
         )
         if is_scotus:
-            _load_step("Asking CourtListener for the U.S. Reports citation…")
+            load_step("Asking CourtListener for the U.S. Reports citation…")
         us_from_sct = _us_reports_cite_via_courtlistener(client, all_cites)
         if us_from_sct and us_from_sct not in all_cites:
             print(f"[resolve] S. Ct. cite resolved to U.S. Reports cite: "
@@ -15014,13 +13595,13 @@ class CourtListenerGUI:
         #      (see ``_orders_page``).  Anything else stops here, every rung
         #      below being a guess — the last one opened another case.
         if known_us:
-            _load_step(f"Checking static.case.law for other cases at "
+            load_step(f"Checking static.case.law for other cases at "
                        f"{known_us}…")
-            page_cases = _case_law_page_cases(known_us)
+            page_cases = case_law_files.case_law_page_cases(known_us)
             if len(page_cases) > 1:
                 chosen = (
-                    _match_page_opinion(page_cases, expected_name)
-                    or _match_page_opinion(
+                    match_page_opinion(page_cases, expected_name)
+                    or match_page_opinion(
                         page_cases, str(item.get("_context_name") or ""))
                 )
                 if chosen is not None and _head_ok(
@@ -15032,7 +13613,7 @@ class CourtListenerGUI:
                 # (A citation typed on its own, with no case read in to
                 # pick the order, asks which instead — see
                 # open_cited_case_pdf's ask_orders.)
-                if (_orders_only(page_cases)
+                if (orders_only(page_cases)
                         and not item.get("_ask_orders")
                         and _head_ok(page_cases[0].url,
                                      "static.case.law page of orders",
@@ -15052,14 +13633,14 @@ class CourtListenerGUI:
         #      parallel cite before giving up; when more than one reporter scan
         #      exists, keep all of them for the case window's PDF menu.
         if not is_scotus:
-            _load_step("Checking static.case.law's scans of the reports…")
-            choices = _case_law_pdf_choices_for_cites(
+            load_step("Checking static.case.law's scans of the reports…")
+            choices = case_law_files.case_law_pdf_choices_for_cites(
                 all_cites, expected_name=expected_name)
             if choices:
                 item["_case_law_pdf_choices"] = choices
                 # A parallel cite that settles which case it is beats a page
                 # of several the reader would have to choose among.
-                url = _settled_choice(choices).url
+                url = settled_choice(choices).url
                 print(f"[resolve] using static.case.law PDF: {url}")
                 return url
 
@@ -15079,7 +13660,7 @@ class CourtListenerGUI:
         if opinion_id:
             try:
                 print(f"[resolve] fetching opinion {opinion_id} for local_path")
-                _load_step("Asking CourtListener for its stored copy…")
+                load_step("Asking CourtListener for its stored copy…")
                 fetched_op = client.get_opinion(
                     int(opinion_id), fields="local_path,download_url")
                 print(f"[resolve] opinion local_path = {fetched_op.get('local_path')!r}")
@@ -15113,7 +13694,7 @@ class CourtListenerGUI:
         if cluster_id:
             try:
                 print(f"[resolve] fetching cluster {cluster_id}")
-                _load_step("Going through CourtListener's record of the "
+                load_step("Going through CourtListener's record of the "
                            "case…")
                 cluster = client.get_cluster(
                     int(cluster_id), fields="sub_opinions,filepath_pdf_harvard")
@@ -15152,7 +13733,7 @@ class CourtListenerGUI:
         # downloadable path on their saved Scholar/CourtListener record.  The
         # Court's term archive is authoritative and carries the released PDF.
         if is_scotus and not skip_metadata_fallback:
-            _load_step("Checking the Supreme Court's slip-opinion archive…")
+            load_step("Checking the Supreme Court's slip-opinion archive…")
             slip_url = _scotus_slip_pdf_url(item, all_cites)
             if slip_url:
                 return slip_url
@@ -15160,7 +13741,7 @@ class CourtListenerGUI:
             # 7. If the saved item was too sparse to expose CourtListener ids,
             # resolve it by citation or SCOTUS name + year/docket, then rerun
             # the existing PDF ladder for that exact cluster.
-            _load_step("Looking the case up on CourtListener by name and "
+            load_step("Looking the case up on CourtListener by name and "
                        "date…")
             target = _courtlistener_pdf_fallback_item(
                 client, item, all_cites,
@@ -15194,7 +13775,7 @@ class CourtListenerGUI:
                         "[resolve] Google Scholar fallback unavailable: "
                         f"{exc}"
                     )
-            _load_step("Looking for a U.S. Reports citation in Google Scholar "
+            load_step("Looking for a U.S. Reports citation in Google Scholar "
                        "and in later opinions…")
             recovered_us = _late_scotus_us_reports_cite(
                 client, fetcher, item, all_cites,
@@ -15715,7 +14296,7 @@ class CourtListenerGUI:
                         return
                     target = cl_item_for_citation(client, cite)
                     if not target:
-                        pdf = _case_law_pdf_for_cite(cite)
+                        pdf = case_law_files.case_law_pdf_for_cite(cite)
                         if pdf:
                             self._post_case_law_pdf(
                                 pdf, cite, pin, expected_name=name)
@@ -15744,7 +14325,7 @@ class CourtListenerGUI:
 
                     self._post_root(open_cl)
                 except Exception as exc:
-                    pdf = _case_law_pdf_for_cite(cite)
+                    pdf = case_law_files.case_law_pdf_for_cite(cite)
                     if pdf:
                         self._post_case_law_pdf(
                             pdf, cite, pin, expected_name=name)
@@ -15760,7 +14341,7 @@ class CourtListenerGUI:
             self._status_var.set(f"Checking case.law for {cite}…")
 
             def try_pdf() -> None:
-                pdf = _case_law_pdf_for_cite(cite)
+                pdf = case_law_files.case_law_pdf_for_cite(cite)
                 if pdf:
                     self._post_case_law_pdf(
                         pdf, cite, pin, expected_name=name)
@@ -15868,7 +14449,7 @@ class CourtListenerGUI:
         fall back to resolving the PDF from the case record."""
         self._restore_buttons()
         cite = fed_appx_cite(item)
-        url = _static_case_law_url(cite) if cite else None
+        url = static_case_law_url(cite) if cite else None
         if url:
             name = re.sub(
                 r"<[^>]+>", "",
@@ -16104,9 +14685,9 @@ class CourtListenerGUI:
         for key, value in (source.item or {}).items():
             if value and not merged.get(key):
                 merged[key] = value
-        merged["citation"] = _cites_led_by(
+        merged["citation"] = cites_led_by(
             merged.get("citation") or [], _case_law_reporter_cite(
-                _case_law_pdf_for_json_url(source.source_url)))
+                case_law_pdf_for_json_url(source.source_url)))
         win = _ScholarTextWindow(
             self.root, self, "", "", item=merged, cl_text=source.text,
             cl_parts=list(source.parts), cl_blocks=list(source.blocks),
@@ -17339,9 +15920,9 @@ def _case_law_likely_cites(cites, year: str = "") -> list[str]:
         m = CITE_PARSE_RE.match(cite)
         if (not m or NOISE_CITE_RE.search(cite)
                 or NONSTANDARD_CITE_RE.search(cite)
-                or not _static_case_law_url(cite)):
+                or not static_case_law_url(cite)):
             continue
-        slug = _slugify_reporter(m.group(2).strip())
+        slug = slugify_reporter(m.group(2).strip())
         if not case_law_reporters.covers(slug, decided):
             continue
         group = west if _CASE_LAW_WEST_SLUG_RE.match(slug) else own
@@ -17375,7 +15956,7 @@ def _case_law_row_details(cite: str, title: str) -> dict:
     case ("Palsgraf Case" → "Palsgraf v. Long Island Railroad"), so the row
     is not renamed to another case begun on the page — and ``snippet``, the
     opening of its opinion.  Empty where static.case.law has no record."""
-    data = _case_law_metadata(cite) or {}
+    data = case_law_files.case_law_metadata(cite) or {}
     details: dict = {}
     name = re.sub(r"\s+", " ", str(
         data.get("name_abbreviation") or data.get("name") or "")).strip()
@@ -19689,211 +18270,6 @@ class _TextFinder:
         self._count_var.set(f"{i + 1} of {len(self._matches)}")
 
 
-# ---------------------------------------------------------------------------
-# Fetching a PDF (see pdf_pages and pdf_text for the work on its pages)
-# ---------------------------------------------------------------------------
-
-
-# PDFium (the C library behind pypdfium2) is NOT thread-safe — concurrent calls,
-# even on *different* documents, can crash the interpreter.  The PDF pane renders
-# on the main thread while the citation-linking worker (detect_pdf_citation_links)
-# reads text/char-boxes on a background thread, so every stretch of PDFium work is
-# serialized through the one process-wide lock in ``pdfium_lock`` — shared with
-# ``us_reports_pdf`` (opinion carving) and ``brief_reader`` (brief text), whose
-# worker-thread PDFium calls used to run unserialized against the pane's render
-# and crash the app when a case link was clicked from the PDF brief viewer.
-_PDF_HEADER_RE = re.compile(br"%PDF-\d")
-
-# A window going up comes before the background reading of a PDF.  Reading a
-# scan's text is work enough — the PDFium lock a page at a time, and the GIL
-# all the while — that a window built meanwhile took seconds to appear: every
-# Tk call waits its turn for the GIL behind it.  So a window being built (and
-# drawing its first pages just after) closes the gate below for a moment, and
-# the readers wait at their next page.  A deadline rather than a count: it
-# can never be left shut.
-_UI_FIRST = {"until": 0.0}
-_UI_FIRST_MAX_S = 3.0      # longest a reader is ever held back at once
-
-
-def _ui_first(seconds: float) -> None:
-    """Hold background PDF reading back for *seconds* from now (Tk thread):
-    called as a window starts to be built, and again — shorter, which opens
-    the gate sooner — once it is up, to cover its first pages' drawing."""
-    _UI_FIRST["until"] = time.monotonic() + seconds
-
-
-#: How long after the reader last moves an opinion the background readers
-#: stay held back (see _ui_busy).
-_SCROLL_HOLD_S = 0.35
-
-
-def _ui_busy(seconds: float = _SCROLL_HOLD_S) -> None:
-    """Hold background PDF reading back for *seconds* more while the reader
-    scrolls (Tk thread).  A scroll makes dozens of Tk calls, and each waits
-    to win the GIL back from a worker reading or aligning a scan, so an
-    opinion opened moments before scrolled in jerks until its scan had been
-    read.  Unlike _ui_first this only ever extends the hold: a scroll must
-    not open a gate a window going up has closed."""
-    _UI_FIRST["until"] = max(_UI_FIRST["until"], time.monotonic() + seconds)
-
-
-def _yield_to_ui() -> None:
-    """Wait while a window is going up (see _ui_first) — never on the Tk
-    thread itself, and never for more than _UI_FIRST_MAX_S."""
-    if threading.current_thread() is threading.main_thread():
-        return
-    give_up = time.monotonic() + _UI_FIRST_MAX_S
-    while True:
-        now = time.monotonic()
-        if now >= _UI_FIRST["until"] or now >= give_up:
-            return
-        time.sleep(min(0.05, _UI_FIRST["until"] - now))
-
-_PDF_LINK_ATTR_RE = re.compile(
-    r"""(?is)\b(?:href|src|data|data-url)=["']([^"']+)["']"""
-)
-_ABS_URL_RE = re.compile(r"""https?://[^\s"'<>]+""", re.IGNORECASE)
-
-
-def _normalize_pdf_bytes(data: bytes) -> Optional[bytes]:
-    """Return PDF bytes, trimming a small non-PDF prefix when present.
-
-    Some court storage endpoints prepend whitespace, a byte-order mark, or a
-    short transport artifact before the real ``%PDF-`` header.  Treat those as
-    PDFs so they still open in the in-app viewer; otherwise return ``None``.
-    """
-    if not data:
-        return None
-    m = _PDF_HEADER_RE.search(data[:1024 * 1024])
-    if not m:
-        return None
-    return data[m.start():] if m.start() else data
-
-
-def _is_courtlistener_url(url: str) -> bool:
-    host = (urllib.parse.urlparse(url or "").netloc or "").lower()
-    return host == "courtlistener.com" or host.endswith(".courtlistener.com")
-
-
-def _looks_like_pdf_url(url: str) -> bool:
-    p = urllib.parse.urlparse(url or "")
-    host = (p.netloc or "").lower()
-    path_q = (p.path + "?" + p.query).lower()
-    return (
-        path_q.endswith(".pdf")
-        or ".pdf?" in path_q
-        or host == "storage.courtlistener.com"
-        or (host.endswith(".courtlistener.com") and "/pdf" in path_q)
-    )
-
-
-def _pdf_link_candidates_from_html(data: bytes, base_url: str) -> list[str]:
-    """PDF-looking links found in a non-PDF response body."""
-    try:
-        text = data[:300_000].decode("utf-8", errors="replace")
-    except Exception:
-        return []
-    found: list[str] = []
-
-    def add(raw: str) -> None:
-        raw = _html.unescape((raw or "").strip())
-        if not raw or raw.startswith(("javascript:", "mailto:", "#")):
-            return
-        url = urllib.parse.urljoin(base_url, raw)
-        if _looks_like_pdf_url(url) and url not in found:
-            found.append(url)
-
-    for raw in _PDF_LINK_ATTR_RE.findall(text):
-        add(raw)
-    for raw in _ABS_URL_RE.findall(text):
-        add(raw.rstrip(").,;"))
-    return found
-
-
-def _pdf_get(url: str, client=None, timeout: int = 30, stream: bool = False):
-    """GET *url* using the CourtListener session only for CourtListener hosts.
-    ``stream`` leaves the body to be read as it comes (see _read_pdf_body)."""
-    session = (
-        client._session
-        if client is not None and _is_courtlistener_url(url)
-        else _anon_session
-    )
-    headers = dict(_anon_session.headers)
-    headers["Accept"] = "application/pdf,text/html,*/*;q=0.8"
-    # storage.courtlistener.com can return PDFs with Content-Encoding: br when
-    # br is advertised.  If the local requests stack lacks Brotli support, the
-    # body remains compressed and no longer starts with %PDF.  Ask for the file
-    # bytes as-is so sniffing and pdfium both see a real PDF.
-    headers["Accept-Encoding"] = "identity"
-    if session is not _anon_session:
-        auth = getattr(session, "headers", {}).get("Authorization")
-        if auth:
-            headers["Authorization"] = auth
-    if stream:
-        return session.get(url, timeout=timeout, allow_redirects=True,
-                           headers=headers, stream=True)
-    return session.get(url, timeout=timeout, allow_redirects=True, headers=headers)
-
-
-def _resolve_step_text(label: str, url: str) -> str:
-    """What checking one copy of a case's scan is called in a slow load's
-    window (see _LoadWatch): the resolver's own label for the copy, in the
-    reader's words."""
-    if label.startswith("GovInfo"):
-        return "Checking GovInfo's scan of the U.S. Reports…"
-    if label.startswith("LOC"):
-        return "Checking the Library of Congress's scan of the U.S. Reports…"
-    if label.startswith("static.case.law"):
-        return "Checking static.case.law's scan…"
-    if label.startswith("local_path"):
-        return "Checking CourtListener's stored copy…"
-    if label.startswith("Harvard"):
-        return "Checking CourtListener's copy of the Harvard scan…"
-    if label.startswith("download_url"):
-        return f"Checking the court's own copy ({_source_name(url)})…"
-    return f"Checking {_source_name(url)}…"
-
-
-def _read_pdf_body(resp) -> bytes:
-    """The whole body of *resp*, telling a watched load (see _LoadWatch) how
-    much of it has come in as it comes."""
-    iter_content = getattr(resp, "iter_content", None)
-    if iter_content is None or not _load_watched():
-        return resp.content
-    try:
-        total = int((getattr(resp, "headers", None) or {}).get(
-            "Content-Length") or 0)
-    except (TypeError, ValueError):
-        total = 0
-    chunks: list[bytes] = []
-    done = 0
-    _load_bytes(0, total)
-    for chunk in iter_content(chunk_size=1 << 16):
-        if chunk:
-            chunks.append(chunk)
-            done += len(chunk)
-            _load_bytes(done, total)
-    return b"".join(chunks)
-
-
-def _source_name(url: str) -> str:
-    """Where a file comes from, as a reader knows the place: "the Library of
-    Congress", "static.case.law" — the host name, for one not known here."""
-    host = (urllib.parse.urlparse(url or "").hostname or "").lower()
-    for suffix, name in (
-            ("loc.gov", "the Library of Congress"),
-            ("govinfo.gov", "GovInfo"),
-            ("supremecourt.gov", "supremecourt.gov"),
-            ("case.law", "static.case.law"),
-            ("courtlistener.com", "CourtListener"),
-            ("archive.org", "the Internet Archive"),
-            ("congress.gov", "Congress.gov"),
-            ("commonlii.org", "CommonLII")):
-        if host == suffix or host.endswith("." + suffix):
-            return name
-    return host.removeprefix("www.") or "the source"
-
-
 class _ProvisionalMeta(list):
     """Page measurements of which only the first ``measured`` pages' crop
     was read; the rest are a guess the pane replaces once it has read them
@@ -19912,318 +18288,12 @@ def _measure_pdf_pages(data: bytes) -> "Optional[list]":
     the window is up); a window going up meanwhile comes first.  None when
     they could not be taken; the pane then takes them itself."""
     try:
-        _load_step("Preparing the pages…")
-        _yield_to_ui()
+        load_step("Preparing the pages…")
+        yield_to_ui()
         return _PdfPane.measure_pdf(data, first=_PdfPane._MEASURE_FIRST)
     except Exception as exc:
         print(f"[pdf] measuring the pages failed: {exc}")
         return None
-
-
-def _maybe_decode_pdf_response(data: bytes, encoding: str) -> bytes:
-    """Best-effort decode when a server ignores our identity encoding request."""
-    enc = (encoding or "").lower()
-    if "br" not in enc or _normalize_pdf_bytes(data) is not None:
-        return data
-    for mod_name in ("brotli", "brotlicffi"):
-        try:
-            mod = __import__(mod_name)
-            return mod.decompress(data)
-        except Exception:
-            continue
-    return data
-
-
-def _fetch_pdf_bytes(
-    url: str,
-    *,
-    client=None,
-    timeout: int = 30,
-    max_hops: int = 3,
-    keep_cover: bool = False,
-) -> "Optional[tuple[bytes, str]]":
-    """Fetch *url* as a PDF, following a small HTML wrapper if necessary.
-    file:// URLs (opinions extracted from local US Reports volumes) are read
-    straight from disk.
-
-    A preliminary print's "Page Proof Pending Publication" stamp and its cover
-    page are taken out here, so every path downstream — the viewer, the
-    printer, Download PDF — gets the clean document.  ``keep_cover`` leaves
-    the cover in, for a caller going to a page by its number in the PDF as
-    published (a ``#page=`` link)."""
-    queue = [url]
-    seen: set[str] = set()
-    while queue and len(seen) < max_hops:
-        cur = queue.pop(0)
-        if not cur or cur in seen:
-            continue
-        seen.add(cur)
-        if cur.startswith("file:"):
-            from urllib.request import url2pathname
-            try:
-                local = Path(url2pathname(urllib.parse.urlparse(cur).path))
-                data = _normalize_pdf_bytes(local.read_bytes())
-            except Exception as exc:
-                print(f"[pdf] local file read failed ({exc}): {cur}")
-                continue
-            if data is not None:
-                return clean_reporter_pdf(data, keep_cover), cur
-            continue
-        watched = _load_watched()
-        if watched:
-            _load_step(f"Downloading from {_source_name(cur)}…")
-            resp = _pdf_get(cur, client=client, timeout=timeout, stream=True)
-        else:
-            resp = _pdf_get(cur, client=client, timeout=timeout)
-        try:
-            resp.raise_for_status()
-            final_url = getattr(resp, "url", None) or cur
-            body = _read_pdf_body(resp) if watched else resp.content
-        finally:
-            if watched:
-                try:
-                    resp.close()
-                except Exception:
-                    pass
-        content = _maybe_decode_pdf_response(
-            body, resp.headers.get("Content-Encoding", ""))
-        data = _normalize_pdf_bytes(content)
-        if data is not None:
-            return clean_reporter_pdf(data, keep_cover), final_url
-        for nxt in _pdf_link_candidates_from_html(content, final_url):
-            if nxt not in seen and nxt not in queue:
-                queue.append(nxt)
-    return None
-
-
-class _SharedFetches:
-    """Network answers more than one lookup asks for at once — a case's scan,
-    wanted by the check that it is there and by the download that shows it —
-    fetched once, and handed to everyone who asks while it is coming.
-
-    A kept answer lasts ``TTL`` seconds (``MAX`` of them at most, the oldest
-    going first): long enough for the lookups of one case's opening to share
-    it, too short to serve anyone a stale copy.  A failure, or an empty
-    answer, is never kept — only waited on by whoever asked meanwhile — so
-    asking again asks again."""
-
-    TTL = 90.0
-    MAX = 6
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._entries: dict = {}     # key -> (when, Future)
-
-    def get(self, key, fetch, *, keep: bool = True):
-        """``fetch()``'s answer for *key*: one already had, one on its way,
-        or else a new one, fetched on this thread.  ``keep=False`` shares an
-        answer only while it is coming."""
-        from concurrent.futures import Future
-        with self._lock:
-            self._expire()
-            entry = self._entries.get(key)
-            if entry is None:
-                future: Future = Future()
-                self._entries[key] = (time.monotonic(), future)
-            else:
-                future = entry[1]
-        if entry is not None:
-            return future.result()
-        try:
-            value = fetch()
-        except BaseException as exc:
-            self._drop(key, future)
-            future.set_exception(exc)
-            raise
-        if value is None or not keep:
-            self._drop(key, future)
-        future.set_result(value)
-        return value
-
-    def pending(self, key):
-        """The answer for *key* had or on its way, as a future; None when
-        nobody has asked."""
-        with self._lock:
-            self._expire()
-            entry = self._entries.get(key)
-        return entry[1] if entry is not None else None
-
-    def clear(self) -> None:
-        with self._lock:
-            self._entries.clear()
-
-    def _drop(self, key, future) -> None:
-        with self._lock:
-            entry = self._entries.get(key)
-            if entry is not None and entry[1] is future:
-                del self._entries[key]
-
-    def _expire(self) -> None:
-        now = time.monotonic()
-        done = sorted((when, key) for key, (when, future)
-                      in self._entries.items() if future.done())
-        stale = [key for when, key in done if now - when > self.TTL]
-        stale += [key for _when, key in done[:max(0, len(done) - self.MAX)]]
-        for key in stale:
-            self._entries.pop(key, None)
-
-
-_SHARED_NET = _SharedFetches()
-
-#: Where the scans of the official reports and static.case.law's are kept
-#: between runs: files that never change, so a case opened again has its
-#: pages at once.  None keeps nothing.  The oldest go first past
-#: _SCAN_CACHE_MAX_BYTES.
-_SCAN_CACHE_DIR: "Optional[Path]" = Path.home() / ".cache" / "getcases_scans"
-_SCAN_CACHE_MAX_BYTES = 500 * 1024 * 1024
-_SCAN_CACHE_HOSTS = frozenset((
-    "tile.loc.gov", "cdn.loc.gov", "www.govinfo.gov", "govinfo.gov",
-    "static.case.law"))
-
-
-def _scan_cache_path(url: str) -> "Optional[Path]":
-    """Where the scan at *url* is kept, or None for one not kept: anything
-    but the Library of Congress's, GovInfo's and static.case.law's."""
-    if _SCAN_CACHE_DIR is None or not url:
-        return None
-    host = (urllib.parse.urlparse(url).hostname or "").lower()
-    if host not in _SCAN_CACHE_HOSTS:
-        return None
-    import hashlib
-    name = hashlib.sha1(url.encode("utf-8")).hexdigest()
-    return Path(_SCAN_CACHE_DIR) / f"{name}.pdf"
-
-
-def _scan_cache_read(url: str) -> "Optional[tuple[bytes, str]]":
-    """The kept scan of *url* — ``(bytes, the address it came from)`` — or
-    None."""
-    path = _scan_cache_path(url)
-    if path is None:
-        return None
-    try:
-        data = path.read_bytes()
-    except OSError:
-        return None
-    if not _PDF_HEADER_RE.search(data[:1024]):
-        return None
-    try:
-        final_url = path.with_suffix(".url").read_text(
-            encoding="utf-8").strip() or url
-    except OSError:
-        final_url = url
-    try:
-        os.utime(path)          # the most recently used goes last
-    except OSError:
-        pass
-    return data, final_url
-
-
-def _scan_cache_write(url: str, fetched) -> None:
-    """Keep the scan just fetched from *url*, and let the oldest go past the
-    limit.  Best-effort: a scan not kept is fetched again next time."""
-    path = _scan_cache_path(url)
-    if path is None or not fetched:
-        return
-    data, final_url = fetched
-    if not data or not _PDF_HEADER_RE.search(data[:1024]):
-        return
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.with_suffix(".url").write_text(final_url or url,
-                                            encoding="utf-8")
-        tmp = path.with_name(f"{path.stem}.{uuid.uuid4().hex}.part")
-        tmp.write_bytes(data)
-        os.replace(tmp, path)
-    except OSError as exc:
-        print(f"[scan-cache] keeping {url} failed: {exc}")
-        return
-    _scan_cache_trim()
-
-
-def _scan_cache_trim() -> None:
-    try:
-        kept = sorted(Path(_SCAN_CACHE_DIR).glob("*.pdf"),
-                      key=lambda p: p.stat().st_mtime)
-        total = sum(p.stat().st_size for p in kept)
-    except (OSError, TypeError):
-        return
-    for path in kept:
-        if total <= _SCAN_CACHE_MAX_BYTES:
-            break
-        try:
-            total -= path.stat().st_size
-            path.unlink()
-            path.with_suffix(".url").unlink(missing_ok=True)
-        except OSError:
-            continue
-
-
-def _shared_pdf_bytes(url: str, *, client=None, timeout: int = 30,
-                      probe: bool = False) -> "Optional[tuple[bytes, str]]":
-    """:func:`_fetch_pdf_bytes`, shared (see _SharedFetches): the scan one of
-    a case's lookups is downloading is the one another is about to ask for.
-    A scan of the official reports or static.case.law's is kept on disk
-    (see _scan_cache_read), and read from there the next time.
-
-    ``probe`` asks for the file itself or nothing — no following a web page
-    to the PDF it links — which is how a download sent ahead of the lookup
-    finds out whether a scan is there at all: GovInfo answers a file it lacks
-    with a 200 web page.  Only a public file is shared; CourtListener's own
-    copies, and a volume read off disk, are fetched as they always were."""
-    if (not url or url.startswith("file:")
-            or _is_courtlistener_url(url)):
-        return _fetch_pdf_bytes(url, client=client, timeout=timeout)
-    kept = _scan_cache_read(url)
-    if kept is not None:
-        return kept
-
-    def fetch():
-        fetched = _fetch_pdf_bytes(url, client=client, timeout=timeout,
-                                   max_hops=1 if probe else 3)
-        _scan_cache_write(url, fetched)
-        return fetched
-
-    return _SHARED_NET.get(("pdf", url), fetch)
-
-
-def _shared_pdf_answer(url: str) -> bool:
-    """Whether a shared download of *url* (see _shared_pdf_bytes), done or
-    under way — waited for — brought a PDF, or the scan is kept on disk.
-    False also when nobody is downloading it, or the download came to
-    nothing: a HEAD must ask."""
-    path = _scan_cache_path(url)
-    if path is not None and path.is_file():
-        return True
-    future = _SHARED_NET.pending(("pdf", url))
-    if future is None:
-        return False
-    try:
-        return bool(future.result(timeout=45))
-    except Exception:
-        return False
-
-
-def _in_parallel(*calls) -> list:
-    """Start each of *calls* (callables taking nothing) on a thread of its
-    own, and hand back their futures in the same order.  Each reports to the
-    load this thread reports to (see _watching), so its steps show where the
-    load's do."""
-    from concurrent.futures import Future
-    watch = getattr(_LOAD_WATCH, "watch", None)
-    futures = []
-    for call in calls:
-        future: Future = Future()
-
-        def run(call=call, future=future) -> None:
-            with _watching(watch):
-                try:
-                    future.set_result(call())
-                except BaseException as exc:
-                    future.set_exception(exc)
-
-        threading.Thread(target=run, daemon=True).start()
-        futures.append(future)
-    return futures
 
 
 # ---------------------------------------------------------------------------
@@ -21200,7 +19270,7 @@ class _PdfPane(ttk.Frame):
 
         ``first``: render only that many pages; the rest are sized, and their
         box left None, for :meth:`measure_pdf` to fill in provisionally.
-        ``between_pages`` is called before each page (see _yield_to_ui)."""
+        ``between_pages`` is called before each page (see yield_to_ui)."""
         full = (0.0, 0.0, 1.0, 1.0)
         meta: list[tuple] = []
         with PDFIUM_LOCK:
@@ -21290,13 +19360,13 @@ class _PdfPane(ttk.Frame):
 
         def run() -> None:
             import pypdfium2 as pdfium
-            _yield_to_ui()
+            yield_to_ui()
             try:
                 with PDFIUM_LOCK:
                     doc = pdfium.PdfDocument(data)
                 try:
                     rest = type(self)._measure(doc, start=start,
-                                               between_pages=_yield_to_ui)
+                                               between_pages=yield_to_ui)
                 finally:
                     with PDFIUM_LOCK:
                         doc.close()
@@ -22787,73 +20857,22 @@ def _beside_geometry(win: tk.Misc, anchor: "Optional[tk.Misc]", width: int,
 # its own saying so, standing where the document will open
 # ---------------------------------------------------------------------------
 
-#: The load the running thread reports to, set with ``_watching`` and read by
-#: ``_load_step`` and ``_load_bytes`` — so the lookups and downloads a load
-#: runs through can say what they are doing without being handed anything.
-_LOAD_WATCH = threading.local()
-
-
-def _load_step(text: str) -> None:
-    """Say what the load running on this thread is trying now ("Checking the
-    Library of Congress's scan…").  Nothing, on a thread no load is being
-    watched on."""
-    watch = getattr(_LOAD_WATCH, "watch", None)
-    if watch is not None:
-        watch.step(text)
-
-
-def _load_bytes(done: int, total: int) -> None:
-    """Say how much of a file the load running on this thread has received:
-    *done* bytes of *total* (0 where the server did not say)."""
-    watch = getattr(_LOAD_WATCH, "watch", None)
-    if watch is not None:
-        watch.received(done, total)
-
-
-def _load_watched() -> bool:
-    """Whether a load is being watched on this thread."""
-    return getattr(_LOAD_WATCH, "watch", None) is not None
-
 
 # The volume downloads and the legislative-history fetches say what they are
 # doing through hooks of their own (they know nothing of the GUI); these read
 # the calling thread's watch, so a download reports to the load it is part
 # of, and to nothing when no load is being watched.
-us_reports_pdf.on_step = leghist_fetch.on_step = _load_step
-scholar_browser.on_step = _load_step
-us_reports_pdf.on_bytes = leghist_fetch.on_bytes = _load_bytes
+us_reports_pdf.on_step = leghist_fetch.on_step = load_step
+scholar_browser.on_step = load_step
+us_reports_pdf.on_bytes = leghist_fetch.on_bytes = load_bytes
 
 
-def _load_given_up() -> bool:
-    """Whether the reader has given up on the load running on this thread —
-    what stops a long download running on for nothing."""
-    watch = getattr(_LOAD_WATCH, "watch", None)
-    return bool(watch is not None and getattr(watch, "cancelled", False))
-
-
-leghist_fetch.stopped = _load_given_up
+leghist_fetch.stopped = load_given_up
 # The English Reports scans' built-in browser says so too when its window
 # comes forward for CloudFlare's check, and closes it when the reader stops
 # waiting (see eng_rep_pdf.fetch_builtin).
-eng_rep_pdf.on_step = _load_step
-eng_rep_pdf.stopped = _load_given_up
-
-
-class _watching:
-    """``with _watching(watch):`` — what runs inside reports to *watch*."""
-
-    def __init__(self, watch) -> None:
-        self._watch = watch
-        self._before = None
-
-    def __enter__(self):
-        self._before = getattr(_LOAD_WATCH, "watch", None)
-        _LOAD_WATCH.watch = self._watch
-        return self._watch
-
-    def __exit__(self, *_exc) -> bool:
-        _LOAD_WATCH.watch = self._before
-        return False
+eng_rep_pdf.on_step = load_step
+eng_rep_pdf.stopped = load_given_up
 
 
 def _toplevel_path(widget) -> str:
@@ -22895,8 +20914,8 @@ class _LoadWatch:
     the same window picks up (CourtListenerGUI.new_case_view_host) and a text
     lookup coming to nothing reports (CourtListenerGUI.end_text_load).
 
-    ``step`` and ``received`` may be called from any thread (_load_step,
-    _load_bytes); everything else belongs to the Tk thread.
+    ``step`` and ``received`` may be called from any thread (load_step,
+    load_bytes); everything else belongs to the Tk thread.
     """
 
     # How long a load may take before its window shows: past what most cases
@@ -23332,8 +21351,8 @@ class _FloatingPdfWindow:
                  anchor: "Optional[tk.Misc]" = None,
                  on_citation_edited=None, geometry: str = "",
                  page_meta: "Optional[list]" = None) -> None:
-        # Background reading of PDFs waits while this goes up (_ui_first).
-        _ui_first(_UI_FIRST_MAX_S)
+        # Background reading of PDFs waits while this goes up (ui_first).
+        ui_first(load_watch.UI_FIRST_MAX_S)
         self._app = app
         # Whoever names this window, told when the reader edits the case's
         # citation beside the pages (see citation_edited).
@@ -23464,7 +21483,7 @@ class _FloatingPdfWindow:
             self.close()
             raise
         # Up: a moment more for its first pages to be drawn.
-        _ui_first(0.5)
+        ui_first(0.5)
 
     # ------------------------------------------------------------------
     # Geometry and the top strip
@@ -24828,10 +22847,10 @@ class _FloatingPdfWindow:
 _CASE_LAW_URL_RE = re.compile(
     r"static\.case\.law/([^/]+)/(\d+)/case-pdfs/0*(\d+)-\d+\.pdf", re.I)
 
-#: Reverse of _slugify_reporter for the reporters case.law hosts — federal,
+#: Reverse of slugify_reporter for the reporters case.law hosts — federal,
 #: regional, and the states' official series — so a bare URL still yields a
 #: citation when neither the metadata JSON nor any caller supplied one.
-_CASE_LAW_SLUG_REPORTERS = {_slugify_reporter(_r): _r for _r in (
+_CASE_LAW_SLUG_REPORTERS = {slugify_reporter(_r): _r for _r in (
     # Federal
     "U.S.", "S. Ct.", "L. Ed.", "L. Ed. 2d", "F.", "F.2d", "F.3d", "F.4th",
     "F. App'x", "F. Cas.", "F. Supp.", "F. Supp. 2d", "F. Supp. 3d", "F.R.D.",
@@ -24864,11 +22883,11 @@ _CASE_LAW_SLUG_REPORTERS = {_slugify_reporter(_r): _r for _r in (
 def _case_law_reporter_cite(url: str) -> str:
     """Reporter, volume, and first page encoded by a static.case.law URL —
     the original's first page, for a reprinted volume's (see
-    _case_law_reprint_case)."""
+    case_law_reprint_case)."""
     match = _CASE_LAW_URL_RE.search(url or "")
     if not match:
         return ""
-    reprint = _case_law_reprint_case(url)
+    reprint = case_law_reprint_case(url)
     family = _reporter_family_in_folder(match.group(1).lower())
     reporter = (family.canonical if family is not None else
                 _CASE_LAW_SLUG_REPORTERS.get(match.group(1).lower()))
@@ -24945,7 +22964,7 @@ def _scan_page_for_pin(scan_cite: str, pin: str, cite: str = "",
     printed number wins, since a volume slice can carry a cover leaf.
 
     The scan *url* of a reprint that sets two or more of the original's pages
-    on each of its own (see _case_law_reprint_case) is the exception: the
+    on each of its own (see case_law_reprint_case) is the exception: the
     page is the one the original's page begins on — the last whose head (the
     number printed at its top, else the index's) is not past it.
     """
@@ -24958,7 +22977,7 @@ def _scan_page_for_pin(scan_cite: str, pin: str, cite: str = "",
         if linked is not None and linked.reporter_key != scan.reporter_key:
             return None
     printed = _printed_page_numbers(pdf_pages) if pdf_pages else {}
-    reprint = _case_law_reprint_case(url)
+    reprint = case_law_reprint_case(url)
     if reprint is not None and reprint.first == scan.page:
         heads = list(reprint.heads)
         for index, number in printed.items():
@@ -25102,11 +23121,11 @@ def _case_law_case_json(url: str, timeout: int = 8) -> "Optional[dict]":
     if not json_url or json_url == url:
         return None
     try:
-        resp = _anon_session.get(json_url, timeout=timeout)
+        resp = web_session.anon_session.get(json_url, timeout=timeout)
         if resp.status_code != 200:
             return None
         data = resp.json()
-        return _with_true_citations(data, json_url)             if isinstance(data, dict) else None
+        return with_true_citations(data, json_url)             if isinstance(data, dict) else None
     except Exception:
         return None
 
@@ -25212,7 +23231,7 @@ def _case_law_print_citation(pdf_bytes: bytes, url: str, title: str = "",
         for source in sources:
             for cm in _ANY_CITE_RE.finditer(source or ""):
                 c = re.sub(r"\s+", " ", cm.group(0)).strip()
-                if (_static_case_law_url(c) or "").lower() \
+                if (static_case_law_url(c) or "").lower() \
                         == (url or "").lower():
                     return c
         return ""
@@ -25225,7 +23244,7 @@ def _case_law_print_citation(pdf_bytes: bytes, url: str, title: str = "",
         folder = (url or "").lower().rsplit("/case-pdfs/", 1)[0]
         cite = next(
             (c for c in m_cites
-             if (_static_case_law_url(c) or "").lower().rsplit(
+             if (static_case_law_url(c) or "").lower().rsplit(
                  "/case-pdfs/", 1)[0] == folder), "")
     if not cite:
         rep = _CASE_LAW_SLUG_REPORTERS.get(slug)
@@ -25669,8 +23688,8 @@ class _ScholarTextWindow:
         chromeless: bool = False,
         scan_pending: bool = False,
     ) -> None:
-        # Background reading of PDFs waits while this goes up (_ui_first).
-        _ui_first(_UI_FIRST_MAX_S)
+        # Background reading of PDFs waits while this goes up (ui_first).
+        ui_first(load_watch.UI_FIRST_MAX_S)
         # ``scan_pending``: the case's opening is still looking for its scan
         # (see _CaseOpenRace) and hands it over when it comes — receive_race_
         # scan, or race_scan_missing — so this window does not look as well.
@@ -25749,7 +23768,7 @@ class _ScholarTextWindow:
         # Background-prefetched PDF (data, url) so "PDF" is instant; set by
         # _prefetch_pdf, consumed by _view_pdf.
         self._pdf_prefetch: Optional[tuple[bytes, str]] = None
-        self._case_law_pdf_choices: list[_CaseLawPdfChoice] = []
+        self._case_law_pdf_choices: list[CaseLawPdfChoice] = []
         # "583 U.S. 48" — the U.S. Reports cite whose scan the PDF view is
         # showing, learned while resolving the URL.  Names saved/printed files
         # even when this case reached us with only its S. Ct. cite.
@@ -25949,7 +23968,7 @@ class _ScholarTextWindow:
                 *self._pdf_prefetch
             )
         # Up: a moment more for its first screen to be drawn.
-        _ui_first(0.5)
+        ui_first(0.5)
         # Fill in whatever the opinion text can't give us for a proper Bluebook
         # citation — chiefly the federal-district / lower-court parenthetical and
         # a missing year — from CourtListener in the background, then refresh the
@@ -28146,7 +26165,7 @@ class _ScholarTextWindow:
         }
 
         def run() -> None:
-            _yield_to_ui()          # the text first: it is being drawn
+            yield_to_ui()          # the text first: it is being drawn
             try:
                 found = _text_opinion_link_ranges(parts,
                                                   state_court=state_court)
@@ -28492,7 +26511,7 @@ class _ScholarTextWindow:
             vsb.set(first, last)
         # The reader moving the opinion — wheel, keys, scrollbar — holds the
         # scan's background reading back until the scrolling stops (see
-        # _ui_busy).  Told apart by the line at the top: Tk also reports here
+        # load_watch.ui_busy).  Told apart by the line at the top: Tk also reports here
         # while it is still measuring a long opinion's lines, which changes
         # the fractions but not what is on screen.
         try:
@@ -28501,7 +26520,7 @@ class _ScholarTextWindow:
             top = None
         if top != getattr(self, "_yscroll_top", None):
             self._yscroll_top = top
-            _ui_busy()
+            load_watch.ui_busy()
         self._draw_page_column()
 
     # ------------------------------------------------------------------
@@ -30546,7 +28565,7 @@ class _ScholarTextWindow:
 
         def run() -> None:
             reference_name = (
-                _case_law_name_for_cites(candidate_cites)
+                case_law_files.case_law_name_for_cites(candidate_cites)
                 if need_caption_case else ""
             )
             # The year the page doesn't print ("71 U.S. 2 (____)"): Google
@@ -32958,7 +30977,7 @@ class _ScholarTextWindow:
                 import scotus_docket
                 if dockets:
                     result = scotus_docket.fetch_case_docket(
-                        dockets, name=name, session=_anon_session,
+                        dockets, name=name, session=web_session.anon_session,
                     )
                     lines = self._details_lines_docket(result)
                 else:
@@ -34137,7 +32156,7 @@ class _ScholarTextWindow:
         # fetching (often the wrong) Scholar text.  Covers both plain-text
         # F. App'x cites and Scholar links we rewrote to ("cite", …).
         if kind == "cite" and FED_APPX_RE.search(cite):
-            appx = _static_case_law_url(cite)
+            appx = static_case_law_url(cite)
             if appx:
                 self._status_var.set(f"Opening {cite} (case.law)…")
                 _open_case_law_pdf(
@@ -34400,7 +32419,7 @@ class _ScholarTextWindow:
                                name: str = "") -> bool:
         if not cite:
             return False
-        pdf = _case_law_pdf_for_cite(cite, name)
+        pdf = case_law_files.case_law_pdf_for_cite(cite, name)
         if not pdf:
             return False
         self._post(self._open_cited_case_pdf, pdf, cite, pin, name)
@@ -34468,7 +32487,7 @@ class _ScholarTextWindow:
                 # (fuzzy) case name.
                 target = (cl_item_for_citation(client, cite, name=name)
                           if cite else None)
-                for alt in (_official_series_for(cite, name)
+                for alt in (case_law_files.official_series_for(cite, name)
                             if target is None and cite else ()):
                     target = cl_item_for_citation(client, alt, name=name)
                     if target is not None:
@@ -34491,7 +32510,7 @@ class _ScholarTextWindow:
                     # ranks by party name and can surface a different case:
                     # clicking "5 Johns. 37" (Kilburn v. Woodworth) must not
                     # open the unrelated "Kilbourn v. Thompson, 103 U.S. 168".
-                    pdf = _case_law_pdf_for_cite(cite, name)
+                    pdf = case_law_files.case_law_pdf_for_cite(cite, name)
                     if pdf:
                         self._post(
                             self._open_cited_case_pdf, pdf, cite, pin, name)
@@ -35179,7 +33198,7 @@ class _ScholarTextWindow:
                     # the source was built (see _location_sources).
                     native_cite=getattr(source, "native_cite", ""),
                     us_cite=us_cite,
-                    between_pages=_yield_to_ui,
+                    between_pages=yield_to_ui,
                 )
             except Exception as exc:
                 print(f"[pdf-location] {mode} alignment failed: {exc}")
@@ -35212,19 +33231,19 @@ class _ScholarTextWindow:
             links: dict = {}
             quiet: set = set()
             sections: list = []
-            # A window going up comes first (see _ui_first).
-            _yield_to_ui()
+            # A window going up comes first (see ui_first).
+            yield_to_ui()
             try:
                 pages, italics = extract_pdf_text_and_style(
-                    data, between_pages=_yield_to_ui)
+                    data, between_pages=yield_to_ui)
             except Exception as exc:
                 print(f"[pdf-text] extraction failed: {exc}")
             cite = pdf_cite
             if any(pages or []):
-                _yield_to_ui()
+                yield_to_ui()
                 try:
                     links, quiet = citation_links_from_visible_pdf_text(
-                        data, pages, italics, between_pages=_yield_to_ui
+                        data, pages, italics, between_pages=yield_to_ui
                     )
                     if state_court:
                         # A state court's "Article I, § 7": its own.
@@ -35233,7 +33252,7 @@ class _ScholarTextWindow:
                     print(f"[pdf-links] citation scan failed: {exc}")
                 try:
                     sections = slip_opinion.detect_sections(
-                        pages, between_pages=_yield_to_ui)
+                        pages, between_pages=yield_to_ui)
                 except Exception as exc:
                     print(f"[pdf-parts] section detection failed: {exc}")
                 if not cite:
@@ -35247,7 +33266,7 @@ class _ScholarTextWindow:
                         print(f"[pdf-location] printed cite scan failed: {exc}")
                     if cite:
                         print(f"[pdf-location] the PDF cites itself as {cite}")
-            _yield_to_ui()
+            yield_to_ui()
             maps = self._align_location_sources(sources, pages, cite)
             result = {
                 "pages": pages,
@@ -35262,7 +33281,7 @@ class _ScholarTextWindow:
             # Taking the result in is Tk work too — a mark in the text for
             # every anchor found, some tens of milliseconds of a long
             # opinion's — so it waits for a scroll to finish, as a page does.
-            _yield_to_ui()
+            yield_to_ui()
             self._post(self._finish_pdf_analysis, key, result)
 
         threading.Thread(target=run, daemon=True).start()
@@ -35794,7 +33813,7 @@ class _ScholarTextWindow:
         finally:
             menu.grab_release()
 
-    def _view_pdf_choice(self, choice: _CaseLawPdfChoice) -> None:
+    def _view_pdf_choice(self, choice: CaseLawPdfChoice) -> None:
         """Open a specific reporter scan chosen from the View PDF menu."""
         try:
             import pypdfium2  # noqa: F401
@@ -35827,7 +33846,7 @@ class _ScholarTextWindow:
 
         def run() -> None:
             try:
-                fetched = _shared_pdf_bytes(choice.url, client=client,
+                fetched = shared_pdf_bytes(choice.url, client=client,
                                             timeout=30)
                 if fetched is None:
                     self._post(
@@ -35973,7 +33992,7 @@ class _ScholarTextWindow:
                 try:
                     import pypdfium2  # noqa: F401
                     from PIL import ImageTk  # noqa: F401
-                    fetched = _shared_pdf_bytes(url, client=client,
+                    fetched = shared_pdf_bytes(url, client=client,
                                                 timeout=30)
                     if fetched is not None:
                         data, final_url = fetched
@@ -36141,7 +34160,7 @@ class _ScholarTextWindow:
                 self._remember_resolved_pdf_info(item)
                 if not url:
                     return
-                fetched = _shared_pdf_bytes(url, client=client, timeout=30)
+                fetched = shared_pdf_bytes(url, client=client, timeout=30)
                 if fetched is not None:
                     data, final_url = fetched
                     self._pdf_prefetch = (data, final_url)
@@ -36204,7 +34223,7 @@ class _ScholarTextWindow:
                                "No PDF is available for this opinion.")
                     return
                 self._pdf_url = url  # so a fetch failure can offer the browser
-                fetched = _shared_pdf_bytes(url, client=client, timeout=30)
+                fetched = shared_pdf_bytes(url, client=client, timeout=30)
                 if fetched is None:
                     self._post(self._on_pdf_error,
                                "The source returned something that isn't a PDF.")
@@ -36829,9 +34848,9 @@ def _stat_cite_from_url(url: str) -> str:
 
 
 def _choose_case_law_page_opinion(
-    parent: tk.Misc, opinions: list[_CaseLawPageOpinion], title: str,
+    parent: tk.Misc, opinions: list[CaseLawPageOpinion], title: str,
     bring_to_front=None,
-) -> Optional[_CaseLawPageOpinion]:
+) -> Optional[CaseLawPageOpinion]:
     """Ask which CAP case to open when several begin on one reporter page.
     *bring_to_front* puts the dialog before whatever is in front — a
     citation clicked in Chrome leaves the app behind the browser."""
@@ -36862,7 +34881,7 @@ def _choose_case_law_page_opinion(
     sb.pack(side="right", fill="y", pady=pad, padx=(0, pad))
     lb.pack(side="left", fill="both", expand=True, padx=(pad, 0), pady=pad)
     for i, opinion in enumerate(opinions, 1):
-        label = _case_law_opinion_name(opinion) or f"Opinion {i}"
+        label = case_law_files.case_law_opinion_name(opinion) or f"Opinion {i}"
         # Cases in different books (see _readings_to_ask): which book each
         # is in, and when and where it was decided.
         if getattr(opinion, "cite", ""):
@@ -36870,7 +34889,7 @@ def _choose_case_law_page_opinion(
             label += f", {opinion.cite}" + (f" ({paren})" if paren else "")
         lb.insert("end", label)
     lb.selection_set(0)
-    chosen: dict[str, Optional[_CaseLawPageOpinion]] = {"opinion": None}
+    chosen: dict[str, Optional[CaseLawPageOpinion]] = {"opinion": None}
 
     def finish(accept: bool) -> None:
         selected = lb.curselection()
@@ -36914,7 +34933,7 @@ def _open_case_law_pdf(
     It is matched against CAP's JSON names automatically.  Direct citation/PDF
     paths deliberately leave it empty, so a multi-opinion page asks the user.
     """
-    m = _CASE_LAW_NUMBERED_PDF_RE.match((url or "").strip())
+    m = CASE_LAW_NUMBERED_PDF_RE.match((url or "").strip())
     if not m or int(m.group(2)) != 1:
         _PdfWindow(parent, url, title, status, app=app, is_case=True)
         return
@@ -36930,9 +34949,9 @@ def _open_case_law_pdf(
         except tk.TclError:
             pass
 
-    def ready(opinions: list[_CaseLawPageOpinion]) -> None:
+    def ready(opinions: list[CaseLawPageOpinion]) -> None:
         chosen = (
-            _match_page_opinion(opinions, expected_name)
+            match_page_opinion(opinions, expected_name)
             if opinions and expected_name else None
         )
         if opinions and chosen is None:
@@ -36945,7 +34964,7 @@ def _open_case_law_pdf(
                 return
         final_url = chosen.url if chosen is not None else url
         final_title = title
-        picked_name = _case_law_opinion_name(chosen) if chosen else ""
+        picked_name = case_law_files.case_law_opinion_name(chosen) if chosen else ""
         if picked_name and picked_name.lower() not in title.lower():
             final_title = f"{picked_name} — {title}"
         _PdfWindow(
@@ -36953,7 +34972,7 @@ def _open_case_law_pdf(
         )
 
     def run() -> None:
-        opinions = _case_law_page_opinions(url)
+        opinions = case_law_files.case_law_page_opinions(url)
         post(ready, opinions)
 
     threading.Thread(target=run, daemon=True).start()
@@ -36986,7 +35005,7 @@ class _PdfWindow:
         self._location_map = None
         self._location_map_running = False
         self._can_discover_text = bool(
-            self._is_case and _case_law_json_for_pdf_url(self._url)
+            self._is_case and case_law_json_for_pdf_url(self._url)
         )
         self._text_lookup_empty = False
 
@@ -37311,7 +35330,7 @@ class _PdfWindow:
                         )
                         else ""
                     ),
-                    between_pages=_yield_to_ui,
+                    between_pages=yield_to_ui,
                 )
             except Exception as exc:
                 print(f"[pdf-location] PDF-first alignment failed: {exc}")
@@ -37431,10 +35450,10 @@ class _PdfWindow:
                         return
                 client = (
                     getattr(self._app, "_client", None)
-                    if self._app is not None and _is_courtlistener_url(self._url)
+                    if self._app is not None and is_courtlistener_url(self._url)
                     else None
                 )
-                fetched = _fetch_pdf_bytes(self._url, client=client, timeout=30)
+                fetched = pdf_fetch.fetch_pdf_bytes(self._url, client=client, timeout=30)
                 if fetched is None:
                     raise ValueError("the source returned something that "
                                      "isn't a PDF")
@@ -37446,7 +35465,7 @@ class _PdfWindow:
                 self._post(self._error, str(exc))
 
         def run() -> None:
-            with _watching(self._watch):
+            with reporting_to(self._watch):
                 fetch()
 
         threading.Thread(target=run, daemon=True).start()
@@ -38638,7 +36657,7 @@ class _LegHistPdfWindow(_PdfWindow):
 
         def run() -> None:
             try:
-                with _watching(self._watch):
+                with reporting_to(self._watch):
                     pages = leghist_fetch.fetch(spec)
                     # Measured here, off the Tk thread.
                     meta = _measure_pdf_pages(pages.data)
@@ -39129,7 +37148,7 @@ class _EngRepPdfWindow(_CloudflarePdfWindow):
 
         def run() -> None:
             try:
-                with _watching(self._watch):
+                with reporting_to(self._watch):
                     data = eng_rep_pdf.fetch_pdf(case.year, case.num,
                                                  case.web_url, routes=routes,
                                                  show=show, say=say)
@@ -39722,7 +37741,7 @@ class _SlipOpinionWindow:
             try:
                 # A #page= link counts the PDF's pages as published, cover
                 # and all.
-                fetched = _fetch_pdf_bytes(
+                fetched = pdf_fetch.fetch_pdf_bytes(
                     self._url, timeout=45,
                     keep_cover=bool(self._start_page))
                 if fetched is None:
@@ -40313,7 +38332,7 @@ def _open_scotus_citation(app: "CourtListenerGUI", parent: tk.Misc,
             import scotus_recent
             match = scotus_recent.find_slip_opinion(
                 name=name, docket=docket, date_filed=spec.get("date") or "",
-                session=_anon_session, name_scorer=name_match_score,
+                session=web_session.anon_session, name_scorer=name_match_score,
             )
         except Exception as exc:
             print(f"[scotus] slip-opinion lookup failed for {label!r}: {exc}")
@@ -40704,7 +38723,7 @@ class _BriefCompileResolver:
 
     def pdf_bytes(self, url: str):
         try:
-            got = _fetch_pdf_bytes(url, client=self._client)
+            got = pdf_fetch.fetch_pdf_bytes(url, client=self._client)
         except Exception as exc:
             print(f"[compile] pdf fetch failed for {url}: {exc}")
             return None
@@ -40719,7 +38738,7 @@ class _BriefCompileResolver:
         layer, so the JSON — which carries the opinion and authoritative
         metadata — is the source."""
         try:
-            return _case_law_json_case(cite)
+            return case_law_json_case(cite)
         except Exception as exc:
             print(f"[compile] case.law JSON failed for {cite!r}: {exc}")
             return None
@@ -42355,8 +40374,8 @@ def _start_gc_timer(root: tk.Misc,
     def tick() -> None:
         now = time.monotonic()
         # How long the reader has been still: below zero while a scroll's
-        # hold or a window going up keeps the gate shut (see _ui_busy).
-        quiet = now - _UI_FIRST["until"]
+        # hold or a window going up keeps the gate shut (see load_watch.ui_busy).
+        quiet = now - load_watch.UI_FIRST["until"]
         freeze = (state["freeze"]
                   and not any(t.is_alive() for t in warmers)
                   and not any(isinstance(w, tk.Toplevel)
