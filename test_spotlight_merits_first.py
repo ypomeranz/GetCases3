@@ -20,14 +20,14 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
-from courtlistener_gui import (
-    _cl_name_search,
-    _looks_like_scotus_order,
-    _rank_scholar_spotlight_results,
-    _saved_merits_first,
-    _SAVED_SCOTUS_OPINION_BYTES,
-    _SCOTUS_COURT_ID,
-    _SPOTLIGHT_SCOTUS_HOLD_MS,
+from case_search import cl_name_search
+from court_hints import SCOTUS_COURT_ID
+from search_ranking import (
+    looks_like_scotus_order,
+    rank_scholar_spotlight_results,
+    saved_merits_first,
+    SAVED_SCOTUS_OPINION_BYTES,
+    SPOTLIGHT_SCOTUS_HOLD_MS,
 )
 from google_scholar import ScholarResult
 
@@ -120,12 +120,12 @@ class OrderSnippetTests(unittest.TestCase):
     def test_orders(self):
         for snippet in self.ORDERS:
             with self.subTest(snippet=snippet[:50]):
-                self.assertTrue(_looks_like_scotus_order(snippet))
+                self.assertTrue(looks_like_scotus_order(snippet))
 
     def test_opinions(self):
         for snippet in self.MERITS:
             with self.subTest(snippet=snippet[:50]):
-                self.assertFalse(_looks_like_scotus_order(snippet))
+                self.assertFalse(looks_like_scotus_order(snippet))
 
 
 class ScholarMeritsFirstTests(unittest.TestCase):
@@ -143,7 +143,7 @@ class ScholarMeritsFirstTests(unittest.TestCase):
             row("Trump v. Slaughter", "Supreme Court, 2026",
                 SLAUGHTER_MERITS, 29, "merits"),
         ]
-        ranked = _rank_scholar_spotlight_results(
+        ranked = rank_scholar_spotlight_results(
             "Trump v. Slaughter", results, 8)
         self.assertEqual(ids(ranked), ["merits", "stay", "order"])
 
@@ -166,7 +166,7 @@ class ScholarMeritsFirstTests(unittest.TestCase):
                 "On June 2, 2023, Hawai`i Governor Josh Green signed", 17,
                 "dhaw"),
         ]
-        ranked = _rank_scholar_spotlight_results(
+        ranked = rank_scholar_spotlight_results(
             "Wolford v. Lopez", results, 8)
         self.assertEqual(ids(ranked), ["merits", "ca9", "cert", "dhaw"])
 
@@ -186,7 +186,7 @@ class ScholarMeritsFirstTests(unittest.TestCase):
                 "Here, Congressman Bost has not alleged that Illinois", 103,
                 "merits"),
         ]
-        ranked = _rank_scholar_spotlight_results(
+        ranked = rank_scholar_spotlight_results(
             "Bost v. Illinois State Board of Elections", results, 8)
         self.assertEqual(ids(ranked), ["merits", "ca7a", "ca7b"])
 
@@ -204,7 +204,7 @@ class ScholarMeritsFirstTests(unittest.TestCase):
                 "petition for a writ of certiorari are granted.", 0,
                 "cert"),
         ]
-        ranked = _rank_scholar_spotlight_results(
+        ranked = rank_scholar_spotlight_results(
             "Pung v. Isabella County", results, 8)
         self.assertEqual(ids(ranked), ["reported", "cert"])
 
@@ -216,7 +216,7 @@ class ScholarMeritsFirstTests(unittest.TestCase):
                 "146 S. Ct. 1964, 609 US __ - Supreme Court, 2026",
                 PUNG_MERITS, 12, "reported"),
         ]
-        ranked = _rank_scholar_spotlight_results(
+        ranked = rank_scholar_spotlight_results(
             "Pung v. Isabella County", results, 8)
         self.assertEqual(ids(ranked), ["reported"])
 
@@ -237,7 +237,7 @@ class ScholarMeritsFirstTests(unittest.TestCase):
                 "If the Fifth Circuit had issued a stay pending appeal, this "
                 "Court would apply the four-factor test", 129, "2024"),
         ]
-        ranked = _rank_scholar_spotlight_results(
+        ranked = rank_scholar_spotlight_results(
             "United States v. Texas", results, 8)
         self.assertEqual(ids(ranked), ["2023", "1950", "2024"])
 
@@ -253,7 +253,7 @@ class ScholarMeritsFirstTests(unittest.TestCase):
                 "2000", "Florida's Supreme Court ordered a manual recount",
                 8408, "merits"),
         ]
-        ranked = _rank_scholar_spotlight_results("Bush v. Gore", results, 8)
+        ranked = rank_scholar_spotlight_results("Bush v. Gore", results, 8)
         self.assertEqual(ids(ranked), ["merits", "stay"])
 
     def test_an_older_same_caption_decision_is_not_taken_for_the_one_below(self):
@@ -263,7 +263,7 @@ class ScholarMeritsFirstTests(unittest.TestCase):
             row("Smith v. Jones", "600 US 1 - Supreme Court, 2023",
                 "We granted certiorari to decide", 50, "scotus"),
         ]
-        ranked = _rank_scholar_spotlight_results("Smith v. Jones", results, 8)
+        ranked = rank_scholar_spotlight_results("Smith v. Jones", results, 8)
         self.assertEqual(ids(ranked), ["ca11", "scotus"])
 
     def test_a_case_with_only_orders_is_left_in_scholars_order(self):
@@ -273,7 +273,7 @@ class ScholarMeritsFirstTests(unittest.TestCase):
             row("Doe v. Roe", "Supreme Court, 2026",
                 "Petition for writ of certiorari denied.", 0, "denied"),
         ]
-        ranked = _rank_scholar_spotlight_results("Doe v. Roe", results, 8)
+        ranked = rank_scholar_spotlight_results("Doe v. Roe", results, 8)
         self.assertEqual(ids(ranked), ["ca9", "denied"])
 
     def test_the_limit_applies_after_the_merits_opinion_is_moved_up(self):
@@ -284,7 +284,7 @@ class ScholarMeritsFirstTests(unittest.TestCase):
             for i in range(3)
         ] + [row("Trump v. Slaughter", "Supreme Court, 2026",
                  SLAUGHTER_MERITS, 29, "merits")]
-        ranked = _rank_scholar_spotlight_results(
+        ranked = rank_scholar_spotlight_results(
             "Trump v. Slaughter", results, 2)
         self.assertEqual(ids(ranked), ["merits", "order0"])
 
@@ -304,7 +304,7 @@ class SavedMeritsFirstTests(unittest.TestCase):
                      27786),
             self.hit("other", "Pung v. Kopke", "2025", 16356, court="ca6"),
         ]
-        self.assertEqual([h["scholar_id"] for h in _saved_merits_first(hits)],
+        self.assertEqual([h["scholar_id"] for h in saved_merits_first(hits)],
                          ["merits", "order", "other"])
 
     def test_two_opinions_of_like_length_are_left_alone(self):
@@ -312,13 +312,13 @@ class SavedMeritsFirstTests(unittest.TestCase):
             self.hit("2023", "United States v. Texas", "2023", 60000),
             self.hit("1950", "United States v. Texas", "1950", 90000),
         ]
-        self.assertEqual([h["scholar_id"] for h in _saved_merits_first(hits)],
+        self.assertEqual([h["scholar_id"] for h in saved_merits_first(hits)],
                          ["2023", "1950"])
 
     def test_unknown_sizes_change_nothing(self):
         hits = [self.hit("a", "Roe v. Wade", "1973", 0),
                 self.hit("b", "Roe v. Wade", "1973", 0)]
-        self.assertEqual([h["scholar_id"] for h in _saved_merits_first(hits)],
+        self.assertEqual([h["scholar_id"] for h in saved_merits_first(hits)],
                          ["a", "b"])
 
     def test_the_database_reports_each_records_size(self):
@@ -353,7 +353,7 @@ class CourtListenerTiebreakTests(unittest.TestCase):
 
         client = SimpleNamespace(search=lambda *a, **k: {
             "results": [item("order", 0), item("merits", 43)]})
-        found = _cl_name_search(client, "Louisiana v. Callais", "scotus",
+        found = cl_name_search(client, "Louisiana v. Callais", "scotus",
                                 limit=2)
         self.assertEqual([it["cluster_id"] for it in found],
                          ["merits", "order"])
@@ -373,8 +373,8 @@ class LoneOpinionTests(unittest.TestCase):
     under its caption is shown without waiting for Scholar."""
 
     def lone(self, *items):
-        from courtlistener_gui import _cl_lone_scotus_opinions
-        found = _cl_lone_scotus_opinions(items)
+        from case_search import cl_lone_scotus_opinions
+        found = cl_lone_scotus_opinions(items)
         return [it["dateFiled"] for it in items if id(it) in found]
 
     def test_the_one_opinion_beside_its_orders(self):
@@ -407,12 +407,12 @@ class LoneOpinionTests(unittest.TestCase):
             cl_item("Chatrie v. United States", "", cites=60)), [])
 
     def test_a_second_writing_arriving_later_waits(self):
-        from courtlistener_gui import _cl_rows_as_they_come
+        from case_search import cl_rows_as_they_come
         merits = cl_item("Trump v. Slaughter", "2026-06-29", cites=40)
         stay = cl_item("Trump v. Slaughter", "2025-09-22", cites=14, cited=30)
         other = cl_item("Slaughter v. Trump", "2025-07-17", cites=30,
                         court="dcd")
-        rows = list(_cl_rows_as_they_come([
+        rows = list(cl_rows_as_they_come([
             [("exact", merits)],
             [("exact", merits), ("ranked", other), ("scotus", stay)],
         ]))
@@ -428,7 +428,7 @@ class RowsAsEachSearchAnswersTests(unittest.TestCase):
     searches answers; the filtered whole is what it always was."""
 
     def test_each_pass_hands_over_its_captioned_matches(self):
-        from courtlistener_gui import _cl_name_ranked_search
+        from case_search import cl_name_ranked_search
 
         def search(q, type="o", court=None, page_size=20, extra=None):
             if court == "scotus":
@@ -442,7 +442,7 @@ class RowsAsEachSearchAnswersTests(unittest.TestCase):
                         court="ny")]}
 
         handed = []
-        whole = _cl_name_ranked_search(
+        whole = cl_name_ranked_search(
             SimpleNamespace(search=search), "Tinker v. Des Moines",
             on_pass=handed.append)
         # Three passes (exact, ranked, Supreme Court), one match each.
@@ -461,8 +461,8 @@ class RowsAsEachSearchAnswersTests(unittest.TestCase):
 
     def test_the_dropdown_shows_them_as_they_come(self):
         cl = _nested("cl_search")
-        self.assertIn("_cl_name_search_batches(client, query)", cl)
-        self.assertIn("_cl_rows_as_they_come(batches)", cl)
+        self.assertIn("cl_name_search_batches(client, query)", cl)
+        self.assertIn("cl_rows_as_they_come(batches)", cl)
 
 
 class SavedNamesTests(unittest.TestCase):
@@ -571,7 +571,7 @@ class HeldRowsTests(unittest.TestCase):
             "scholar_returned": [False],
             "held_scotus": [],
             "_add_result": lambda *args: self.added.append(args),
-            "_SCOTUS_COURT_ID": _SCOTUS_COURT_ID,
+            "SCOTUS_COURT_ID": SCOTUS_COURT_ID,
         }
         exec(_nested("_add_after_scholar"), self.ns)
         exec(_nested("_release_held_scotus"), self.ns)
@@ -635,29 +635,29 @@ class HoldWiringTests(unittest.TestCase):
 
     def test_a_slow_scholar_does_not_keep_them_off_screen(self):
         self.assertIn(
-            "self.root.after(_SPOTLIGHT_SCOTUS_HOLD_MS, "
+            "self.root.after(SPOTLIGHT_SCOTUS_HOLD_MS, "
             "_release_held_scotus_late)", self.src)
-        self.assertLessEqual(_SPOTLIGHT_SCOTUS_HOLD_MS, 8000)
+        self.assertLessEqual(SPOTLIGHT_SCOTUS_HOLD_MS, 8000)
 
     def test_scholar_says_when_its_page_is_in(self):
         search = _nested("search_scholar")
         self.assertLess(search.index("fetcher.search_cases("),
                         search.index("scholar_returned[0] = True"))
         self.assertLess(search.index("scholar_returned[0] = True"),
-                        search.index("_rank_scholar_spotlight_results("))
+                        search.index("rank_scholar_spotlight_results("))
 
     def test_courtlistener_rows_are_held(self):
         # …all but a hit that is plainly the one opinion under its caption
-        # (see _cl_lone_scotus_opinions), which has nothing to wait for.
+        # (see cl_lone_scotus_opinions), which has nothing to wait for.
         cl = _nested("cl_search")
         self.assertIn("_add_after_scholar", cl)
         self.assertIn("_add_result if at_once else _add_after_scholar", cl)
 
     def test_a_saved_merits_opinion_is_shown_at_once(self):
         saved = _nested("opinion_db_search")
-        self.assertIn("_SAVED_SCOTUS_OPINION_BYTES", saved)
+        self.assertIn("SAVED_SCOTUS_OPINION_BYTES", saved)
         self.assertIn("_add_after_scholar", saved)
-        self.assertGreater(_SAVED_SCOTUS_OPINION_BYTES, 8_000)
+        self.assertGreater(SAVED_SCOTUS_OPINION_BYTES, 8_000)
 
 
 if __name__ == "__main__":

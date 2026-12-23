@@ -12,7 +12,6 @@ tkinter, which a headless run does not have.
 import __future__
 import ast
 import dataclasses
-import difflib
 import pathlib
 import re
 import threading
@@ -21,10 +20,10 @@ import unittest
 from types import SimpleNamespace
 
 import brief_reader
+import case_matching
 import cite_forms
 import pdf_pages
 import pdf_text
-from court_catalog import STATE_COURTS
 
 try:
     import pypdfium2  # noqa: F401
@@ -58,7 +57,7 @@ def _load(*names, consts=(), extra=None):
     ns = {"re": re, "PDFIUM_LOCK": threading.RLock()}
     ns.update(extra or {})
     # What works on citations and on a PDF is imported, not lifted.
-    for module in (cite_forms, pdf_pages, pdf_text):
+    for module in (case_matching, cite_forms, pdf_pages, pdf_text):
         ns.update({n: getattr(module, n) for n in (*names, *consts)
                    if hasattr(module, n)})
     names = [n for n in names if n not in ns]
@@ -70,7 +69,7 @@ def _load(*names, consts=(), extra=None):
     if missing:
         raise AssertionError(f"not found at module level: {missing}")
     # Definitions first: a constant can be built out of them (the frequent
-    # party names are a set comprehension over _name_tokens), while a function
+    # party names are a set comprehension over name_tokens), while a function
     # only reaches for a constant when it is called.
     for name in names:
         _exec(found[name], ns)
@@ -551,22 +550,21 @@ PAGE_NS = _load(
     "normalized_us_cite", "_UsReportsPageOpinion", "_CaseLawPdfChoice",
     # The real name matcher and everything under it, so two captions are told
     # apart here exactly as they are everywhere else in the app.
-    "_match_page_opinion", "_match_tier", "_name_match_score", "_name_parties",
-    "_name_tokens", "_party_overlap", "_is_acronym_of", "_is_common_party",
-    "_token_close", "_spell_abbreviations", "_abbreviation_words",
-    "_abbreviated_places",
+    "_match_page_opinion", "match_tier", "name_match_score", "name_parties",
+    "name_tokens", "party_overlap", "is_acronym_of", "is_common_party",
+    "token_close", "spell_abbreviations", "abbreviation_words",
+    "abbreviated_places",
     consts=("US_CITE_RE", "_LOC_CUTOFF", "_GOVINFO_MAX", "_PDF_TITLE_RE",
-            "_ABBREVIATION_RUN_RE",
+            "ABBREVIATION_RUN_RE",
             "_PDF_STRING_ESCAPES", "_LOC_PAGE_SUFFIXES", "_MAX_PAGE_OPINIONS",
             "_LOC_SIBLING_URL_RE", "_LOC_USREP_URL_RE", "_GOVINFO_USREP_URL_RE",
             "_us_reports_page_lock",
-            "_us_reports_page_cache", "_NAME_STOPWORDS", "_NAME_MATCH_MIN",
-            "_NAME_PARTY_SPLIT_RE", "_US_PARTY_RE", "_MAX_CLEAN_PARTY",
-            "_COMMON_PARTY_NAMES"),
+            "_us_reports_page_cache", "NAME_STOPWORDS", "NAME_MATCH_MIN",
+            "NAME_PARTY_SPLIT_RE", "US_PARTY_RE", "MAX_CLEAN_PARTY",
+            "COMMON_PARTY_NAMES"),
     extra={"threading": threading, "dataclass": dataclasses.dataclass,
            "field": dataclasses.field,
-           "Optional": typing.Optional, "difflib": difflib,
-           "_STATE_COURTS": STATE_COURTS,      # the frequent-party names
+           "Optional": typing.Optional,
            "print": lambda *a, **k: None},
 )
 

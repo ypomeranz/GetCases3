@@ -22,6 +22,7 @@ try:  # the app itself needs tkinter, which a headless run may not have
     import tkinter as tk
 
     import courtlistener_gui as gui
+    import case_search
 except Exception:  # pragma: no cover - depends on the machine
     gui = None
 
@@ -49,34 +50,34 @@ class RuleTests(unittest.TestCase):
                            ("Steel Seizure Case",
                             "Youngstown Sheet & Tube Co. v. Sawyer")):
             with self.subTest(name=name):
-                self.assertTrue(gui._cases_by_another_name(
+                self.assertTrue(case_search.cases_by_another_name(
                     name, [{"name": held, "year": ""}]))
 
     def test_two_captions_with_no_party_in_common_are_two_cases(self):
-        self.assertFalse(gui._cases_by_another_name(
+        self.assertFalse(case_search.cases_by_another_name(
             "Smith v. Jones", [{"name": "Brown v. Green", "year": ""}]))
 
     def test_a_case_answering_to_the_name_is_no_question(self):
         # One party in common is the case for every source already.
-        self.assertFalse(gui._cases_by_another_name(
+        self.assertFalse(case_search.cases_by_another_name(
             "Ashcroft v. Raich", [{"name": "Gonzales v. Raich",
                                    "year": "2005"}]))
-        self.assertFalse(gui._cases_by_another_name(
+        self.assertFalse(case_search.cases_by_another_name(
             "Knox v. Lee", [{"name": "Legal Tender Cases", "year": "1871"},
                             {"name": "Knox v. Lee", "year": "1871"}]))
 
     def test_a_case_of_another_time_is_another_case(self):
-        self.assertTrue(gui._cases_by_another_name(
+        self.assertTrue(case_search.cases_by_another_name(
             "Knox v. Lee", LEGAL_TENDER, year="1870"))
-        self.assertFalse(gui._cases_by_another_name(
+        self.assertFalse(case_search.cases_by_another_name(
             "Knox v. Lee", LEGAL_TENDER, year="1950"))
         # …nor can an opinion cite a case decided after it.
-        self.assertFalse(gui._cases_by_another_name(
+        self.assertFalse(case_search.cases_by_another_name(
             "Knox v. Lee", LEGAL_TENDER, latest="1860"))
 
     def test_no_name_or_no_case_asks_nothing(self):
-        self.assertFalse(gui._cases_by_another_name("", LEGAL_TENDER))
-        self.assertFalse(gui._cases_by_another_name("Knox v. Lee", []))
+        self.assertFalse(case_search.cases_by_another_name("", LEGAL_TENDER))
+        self.assertFalse(case_search.cases_by_another_name("Knox v. Lee", []))
 
 
 @unittest.skipIf(gui is None, "courtlistener_gui needs tkinter")
@@ -95,7 +96,7 @@ class AskedTests(unittest.TestCase):
         for patch in (
                 mock.patch.object(gui, "_case_law_text_source",
                                   return_value=None),
-                mock.patch.object(gui, "_cl_item_for_citation",
+                mock.patch.object(gui, "cl_item_for_citation",
                                   return_value=None),
                 mock.patch.object(gui, "_case_law_pdf_for_cite", self.pdf),
                 mock.patch.object(gui, "_case_law_page_cases",

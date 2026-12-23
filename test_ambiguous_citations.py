@@ -21,6 +21,8 @@ try:
     import tkinter as tk
 
     import courtlistener_gui as gui
+    import case_search
+    import case_matching
     from google_scholar import ScholarResult
 except ImportError:  # pragma: no cover - exercised on a bare checkout
     gui = None
@@ -56,18 +58,18 @@ class NameMatchTests(unittest.TestCase):
 
     def test_one_party_cannot_answer_for_both(self):
         self.assertEqual(
-            gui._name_match_score("Pleasants v Pleasants", SUMMUM), 0.5)
-        self.assertEqual(gui._name_match_score(
+            case_matching.name_match_score("Pleasants v Pleasants", SUMMUM), 0.5)
+        self.assertEqual(case_matching.name_match_score(
             "Smith v. Jones", "Smith Jones v. Brown"), 0.5)
 
     def test_a_match_on_either_side_still_counts(self):
-        self.assertEqual(gui._name_match_score(
+        self.assertEqual(case_matching.name_match_score(
             "Pleasants v Pleasants", "Pleasants v. Pleasants"), 1.0)
         self.assertEqual(
-            gui._name_match_score("Roe v. Wade", "Wade v. Roe"), 1.0)
+            case_matching.name_match_score("Roe v. Wade", "Wade v. Roe"), 1.0)
 
     def test_a_hit_on_its_name_alone_must_be_the_case(self):
-        named = gui._is_the_named_case
+        named = case_matching.is_the_named_case
         self.assertFalse(named("Pleasants v Pleasants", SUMMUM))
         self.assertFalse(named("Pleasants v Pleasants",
                                "State ex rel. Billing v. Point Pleasant"))
@@ -96,14 +98,14 @@ class SameNameAnotherCaseTests(unittest.TestCase):
     VA = (["2 Va 319", "2 Va. 319"], "1822", "virginia")
 
     def test_the_state_a_citation_or_a_byline_names(self):
-        self.assertEqual(gui._cite_state("2 Va 319"), "virginia")
-        self.assertEqual(gui._cite_state("100 W. Va. 1"), "west virginia")
-        self.assertEqual(gui._cite_state("10 Mont. 5"), "montana")
-        self.assertEqual(gui._cite_state("12 N.Y.S.2d 345"), "new york")
-        self.assertEqual(gui._cite_state("46 Wn.2d 197"), "washington")
+        self.assertEqual(case_matching.cite_state("2 Va 319"), "virginia")
+        self.assertEqual(case_matching.cite_state("100 W. Va. 1"), "west virginia")
+        self.assertEqual(case_matching.cite_state("10 Mont. 5"), "montana")
+        self.assertEqual(case_matching.cite_state("12 N.Y.S.2d 345"), "new york")
+        self.assertEqual(case_matching.cite_state("46 Wn.2d 197"), "washington")
         for regional in ("543 P.3d 440", "708 NE 2d 943", "2 Call 319",
                          "410 U.S. 113"):
-            self.assertEqual(gui._cite_state(regional), "", regional)
+            self.assertEqual(case_matching.cite_state(regional), "", regional)
         self.assertEqual(gui._scholar_result_state(MASS_CARTER),
                          "massachusetts")
         self.assertEqual(gui._scholar_result_state(ScholarResult(
@@ -151,7 +153,7 @@ class SameNameAnotherCaseTests(unittest.TestCase):
         app._post_root = mock.Mock()
         with mock.patch.object(gui, "_case_law_text_source",
                                return_value=None), \
-                mock.patch.object(gui, "_cl_item_for_citation",
+                mock.patch.object(gui, "cl_item_for_citation",
                                   return_value=target) as lookup, \
                 mock.patch.object(gui, "_assemble_case_parts",
                                   return_value=([], [], "WHITE, J;", {})):
@@ -188,7 +190,7 @@ class LastResortTests(unittest.TestCase):
         app = self._app()
         with mock.patch.object(gui, "_case_law_text_source",
                                return_value=None), \
-                mock.patch.object(gui, "_cl_item_for_citation",
+                mock.patch.object(gui, "cl_item_for_citation",
                                   return_value=target) as lookup, \
                 mock.patch.object(gui, "_assemble_case_parts",
                                   return_value=([], [], "ROANE, Judge.", {})):
@@ -222,11 +224,11 @@ class ConsolidatedOrderTests(unittest.TestCase):
         client = mock.Mock()
         client.lookup_citation.return_value = self._orders(*clusters)
         client.search.return_value = {"results": []}
-        with mock.patch.object(gui, "_cl_case_containing_page",
+        with mock.patch.object(case_search, "cl_case_containing_page",
                                return_value=None), \
-                mock.patch.object(gui, "_cl_unreported_case",
+                mock.patch.object(case_search, "cl_unreported_case",
                                   return_value=None):
-            item = gui._cl_item_for_citation(client, "568 U.S. 1140",
+            item = case_search.cl_item_for_citation(client, "568 U.S. 1140",
                                              name=name)
         return item and item.get("cluster_id")
 
@@ -262,7 +264,7 @@ class SharedCitationTests(unittest.TestCase):
         client = mock.Mock()
         client.lookup_citation.side_effect = (
             lambda cite: VA_319 if cite == "2 Va. 319" else [])
-        self.assertEqual(gui._cases_bearing_citation(client, "2 Va 319"),
+        self.assertEqual(case_search.cases_bearing_citation(client, "2 Va 319"),
                          THREE)
 
     def test_one_case_is_no_choice(self):
@@ -270,29 +272,29 @@ class SharedCitationTests(unittest.TestCase):
         client.lookup_citation.return_value = [{"status": 200, "clusters": [
             _cluster("Pleasants v. Pleasants", 1, "1800-04-15"),
             _cluster("Pleasants v. Pleasants", 2, "1800-04-15")]}]
-        self.assertEqual(gui._cases_bearing_citation(client, "2 Va. 319"),
+        self.assertEqual(case_search.cases_bearing_citation(client, "2 Va. 319"),
                          [{"name": "Pleasants v. Pleasants", "year": "1800"}])
 
     def _sig(self, name, cite="2 Va. 319"):
-        return gui._case_signature(name, cite, "")
+        return case_matching.case_signature(name, cite, "")
 
     def test_cases_sharing_a_citation_are_listed_apart(self):
-        self.assertFalse(gui._same_case(self._sig("Pleasants v. Pleasants"),
+        self.assertFalse(case_matching.same_case(self._sig("Pleasants v. Pleasants"),
                                         self._sig("Commonwealth v. Carter")))
         # A frequent name in common is no party in common.
-        self.assertFalse(gui._same_case(self._sig("Commonwealth v. Carter"),
+        self.assertFalse(case_matching.same_case(self._sig("Commonwealth v. Carter"),
                                         self._sig("Commonwealth v. Smith")))
 
     def test_one_case_named_two_ways_is_still_one(self):
-        self.assertTrue(gui._same_case(
+        self.assertTrue(case_matching.same_case(
             self._sig(SUMMUM, "555 U.S. 460"),
             self._sig("Pleasant Grove City v. Summum", "555 U.S. 460")))
-        self.assertTrue(gui._same_case(
+        self.assertTrue(case_matching.same_case(
             self._sig("Com. v. Pleasants"),
             self._sig("Commonwealth v. Pleasants")))
         # A reverse-caption row carries no name to disagree with.
-        self.assertTrue(gui._same_case(
-            gui._case_signature("Wade v. Roe", "410 U.S. 113", "",
+        self.assertTrue(case_matching.same_case(
+            case_matching.case_signature("Wade v. Roe", "410 U.S. 113", "",
                                 include_name=False),
             self._sig("Roe v. Wade", "410 U.S. 113")))
 
@@ -322,7 +324,7 @@ class WhichCaseTests(unittest.TestCase):
 
     def _open(self, app, name="", choose=True):
         client = mock.Mock()
-        with mock.patch.object(gui, "_cases_bearing_citation",
+        with mock.patch.object(gui, "cases_bearing_citation",
                                return_value=THREE), \
                 mock.patch.object(gui.threading, "Thread", _NowThread):
             app._open_typed_case_citation("2 Va 319", name, "2 Va 319", "",

@@ -32,6 +32,7 @@ from opinion_db import OpinionDB
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 try:  # the app itself needs tkinter, which a headless run may not have
     import courtlistener_gui as gui
+    import case_matching
 except Exception:  # pragma: no cover - depends on the machine
     gui = None
 
@@ -407,12 +408,12 @@ class NameComparisonTests(_SamePageFixture):
 class WithTheApplicationsNameScorerTests(SamePageResultsTests):
     """The same choices with the name matcher the application injects."""
 
-    name_scorer = staticmethod(gui._name_match_score) if gui else None
+    name_scorer = staticmethod(case_matching.name_match_score) if gui else None
 
 
 @unittest.skipIf(gui is None, "courtlistener_gui needs tkinter")
 class CopiesOnHandWithTheApplicationsNameScorerTests(CopiesOnHandTests):
-    name_scorer = staticmethod(gui._name_match_score) if gui else None
+    name_scorer = staticmethod(case_matching.name_match_score) if gui else None
 
 
 @unittest.skipIf(gui is None, "courtlistener_gui needs tkinter")
@@ -461,7 +462,7 @@ class WhatTheAppPassesAlongTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             fetcher = GoogleScholarFetcher(
                 cache_path=Path(tmp) / "c.db", delay=0.0,
-                name_scorer=gui._name_match_score)
+                name_scorer=case_matching.name_match_score)
             try:
                 hits = GoogleScholarFetcher._parse_results(RESULTS)
                 opened = []

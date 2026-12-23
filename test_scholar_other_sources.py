@@ -22,6 +22,7 @@ try:  # the app itself needs tkinter, which a headless run may not have
     import os
     os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
     import courtlistener_gui as gui
+    import court_hints
 except Exception:  # pragma: no cover - depends on the machine
     gui = None
 
@@ -142,14 +143,14 @@ class ItsBylineTests(unittest.TestCase):
     def test_its_year_court_and_citation(self):
         source = ("504 US 428, 112 S. Ct. 2059, 119 L. Ed. 2d 245 - "
                   "Supreme Court, 1992 - law.cornell.edu")
-        self.assertEqual(gui._scholar_source_year(source), "1992")
-        self.assertEqual(gui._scholar_source_to_court_id(source), "scotus")
-        self.assertEqual(gui._scholar_source_segments(source)[-1],
+        self.assertEqual(court_hints.scholar_source_year(source), "1992")
+        self.assertEqual(court_hints.scholar_source_to_court_id(source), "scotus")
+        self.assertEqual(court_hints.scholar_source_segments(source)[-1],
                          "Supreme Court, 1992")
         for tail in ("Google Scholar", "casetext.com",
                      "supreme.justia.com"):
             with self.subTest(tail=tail):
-                self.assertEqual(gui._scholar_source_year(
+                self.assertEqual(court_hints.scholar_source_year(
                     f"937 F. 2d 415 - Court of Appeals, 9th Circuit, 1991 - "
                     f"{tail}"), "1991")
 

@@ -37,6 +37,7 @@ from citations import (
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 try:  # the app itself needs tkinter, which a headless run may not have
     import courtlistener_gui as gui
+    import case_search
     import cite_forms
 except Exception:  # pragma: no cover - depends on the machine
     gui = None
@@ -234,7 +235,7 @@ class GeorgiaReporterLookupTests(unittest.TestCase):
 
     def test_by_the_names_courtlistener_files_them_under(self):
         # Both Charltons are "Charlton" there; a page both books begin a case
-        # on is told apart by the case's name (_cl_item_for_citation).
+        # on is told apart by the case's name (cl_item_for_citation).
         for text, cite, lookup in (
             ("State v. Doon, 1 R. Charlton 1", "1 R. Charlton 1",
              "1 Charlton 1"),
@@ -455,7 +456,7 @@ class PageInsideCaseTests(unittest.TestCase):
 
     def test_the_named_case_is_found_from_a_page_inside_it(self):
         client = self._client([self.CORFIELD])
-        self.assertIs(gui._cl_case_containing_page(
+        self.assertIs(case_search.cl_case_containing_page(
             client, "4 Wash. C.C. 380", "Corfield v. Coryell"), self.CORFIELD)
         query = client.search.call_args.args[0]
         self.assertIn('citation:("4 Wash. C. C.")', query)
@@ -463,7 +464,7 @@ class PageInsideCaseTests(unittest.TestCase):
 
     def test_only_the_case_the_name_names(self):
         client = self._client([self.COATS])
-        self.assertIsNone(gui._cl_case_containing_page(
+        self.assertIsNone(case_search.cl_case_containing_page(
             client, "4 Wash. 380", "Corfield v. Coryell"))
 
     def test_far_from_the_page_only_the_volume_s_one_case_of_the_name(self):
@@ -471,17 +472,17 @@ class PageInsideCaseTests(unittest.TestCase):
         # Court's "State v. Manuel, 20 N.C. 144" is page 20 of the printing
         # CourtListener and static.case.law have).
         client = self._client([self.CORFIELD])
-        self.assertIs(gui._cl_case_containing_page(
+        self.assertIs(case_search.cl_case_containing_page(
             client, "4 Wash. C.C. 900", "Corfield v. Coryell"), self.CORFIELD)
         again = dict(self.CORFIELD, cluster_id=9,
                      citation=["4 Wash. C. C. 600"])
         client = self._client([self.CORFIELD, again])
-        self.assertIsNone(gui._cl_case_containing_page(
+        self.assertIsNone(case_search.cl_case_containing_page(
             client, "4 Wash. C.C. 900", "Corfield v. Coryell"))
 
     def test_without_a_name_nothing_is_guessed(self):
         client = self._client([self.CORFIELD])
-        self.assertIsNone(gui._cl_case_containing_page(
+        self.assertIsNone(case_search.cl_case_containing_page(
             client, "4 Wash. C.C. 380", ""))
         client.search.assert_not_called()
 
@@ -494,9 +495,9 @@ class PageInsideCaseTests(unittest.TestCase):
                 "case_name": self.COATS["caseName"], "id": 2,
                 "citations": [{"volume": "4", "reporter": "Wash.",
                                "page": "375"}]}]}]
-        with mock.patch.object(gui, "_cl_case_containing_page",
+        with mock.patch.object(case_search, "cl_case_containing_page",
                                         return_value=self.CORFIELD) as inside:
-            got = gui._cl_item_for_citation(client, "4 Wash. 380",
+            got = case_search.cl_item_for_citation(client, "4 Wash. 380",
                                             name="Corfield v. Coryell")
         self.assertIs(got, self.CORFIELD)
         inside.assert_called_once()

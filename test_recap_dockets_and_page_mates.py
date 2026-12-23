@@ -361,7 +361,7 @@ class CasesAtAPageTests(unittest.TestCase):
     def test_the_cases_are_courtlistener_s_and_static_case_law_s(self):
         page = [SimpleNamespace(url="u-stuart", name="Stuart v. Laird"),
                 SimpleNamespace(url="u-other", name="Marbury v. Madison")]
-        with mock.patch.object(gui, "_cases_bearing_citation",
+        with mock.patch.object(gui, "cases_bearing_citation",
                                return_value=[dict(c) for c in self.CASES]), \
                 mock.patch.object(gui, "_official_series_for",
                                   return_value=[]), \
@@ -386,7 +386,7 @@ class CasesAtAPageTests(unittest.TestCase):
     def _nothing_opens(self):
         return (mock.patch.object(gui, "_case_law_text_source",
                                   return_value=None),
-                mock.patch.object(gui, "_cl_item_for_citation",
+                mock.patch.object(gui, "cl_item_for_citation",
                                   return_value=None),
                 mock.patch.object(gui, "_case_law_pdf_for_cite",
                                   return_value=None),

@@ -10,15 +10,15 @@ from courtlistener import CourtListenerClient
 from cite_forms import (
     court_result_label,
 )
-from courtlistener_gui import (
-    _courtlistener_full_opinion_preview,
-    _courtlistener_opinion_id,
-    _courtlistener_opinion_preview,
-    _courtlistener_result_snippet,
-    _courtlistener_search_pages,
-    _main_view_scotus_order,
-    _parse_statute_query,
+from search_ranking import (
+    courtlistener_full_opinion_preview,
+    courtlistener_opinion_id,
+    courtlistener_opinion_preview,
+    courtlistener_result_snippet,
+    courtlistener_search_pages,
+    main_view_scotus_order,
 )
+from courtlistener_gui import _parse_statute_query
 from google_scholar import (
     GoogleScholarFetcher,
     scholar_jurisdiction_value,
@@ -94,7 +94,7 @@ class CourtListenerSearchTests(unittest.TestCase):
         }
 
         self.assertEqual(
-            _courtlistener_result_snippet(item),
+            courtlistener_result_snippet(item),
             "The main opinion text",
         )
 
@@ -112,7 +112,7 @@ class CourtListenerSearchTests(unittest.TestCase):
                 }
 
         client = Client()
-        pages = list(_courtlistener_search_pages(
+        pages = list(courtlistener_search_pages(
             client, "example", max_results=7, type="o",
         ))
 
@@ -145,7 +145,7 @@ class CourtListenerSearchTests(unittest.TestCase):
                 }
 
         client = Client()
-        pages = list(_courtlistener_search_pages(
+        pages = list(courtlistener_search_pages(
             client, "example", max_results=35, type="o",
         ))
 
@@ -180,7 +180,7 @@ class CourtListenerSearchTests(unittest.TestCase):
                 }
 
         client = Client()
-        pages = list(_courtlistener_search_pages(
+        pages = list(courtlistener_search_pages(
             client, "example", max_results=None, type="o",
         ))
 
@@ -202,7 +202,7 @@ class CourtListenerSearchTests(unittest.TestCase):
             ],
         }
 
-        self.assertEqual(_courtlistener_opinion_id(item), 22)
+        self.assertEqual(courtlistener_opinion_id(item), 22)
 
     def test_full_opinion_preview_skips_caption_and_author_byline(self):
         opinion = """
@@ -216,7 +216,7 @@ class CourtListenerSearchTests(unittest.TestCase):
         """
 
         self.assertEqual(
-            _courtlistener_opinion_preview(opinion),
+            courtlistener_opinion_preview(opinion),
             (
                 "The first real paragraph explains the dispute and the "
                 "governing legal question presented to the Court in this "
@@ -243,7 +243,7 @@ class CourtListenerSearchTests(unittest.TestCase):
                 )
 
         client = Client()
-        preview = _courtlistener_full_opinion_preview(
+        preview = courtlistener_full_opinion_preview(
             client, {"cluster_id": 33},
         )
 
@@ -278,10 +278,10 @@ class CourtListenerSearchTests(unittest.TestCase):
             "opinions": [{"cites": ["a"]}],
         }
 
-        self.assertFalse(_main_view_scotus_order(old_merits, today))
-        self.assertTrue(_main_view_scotus_order(old_order, today))
-        self.assertFalse(_main_view_scotus_order(recent_merits, today))
-        self.assertTrue(_main_view_scotus_order(recent_order, today))
+        self.assertFalse(main_view_scotus_order(old_merits, today))
+        self.assertTrue(main_view_scotus_order(old_order, today))
+        self.assertFalse(main_view_scotus_order(recent_merits, today))
+        self.assertTrue(main_view_scotus_order(recent_order, today))
 
 
 class GoogleScholarJurisdictionTests(unittest.TestCase):

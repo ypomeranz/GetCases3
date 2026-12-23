@@ -790,7 +790,7 @@ def _pdfwin_ns(pages=(("some text",),)):
              "detect_sections": staticmethod(lambda pages: ["section"])}),
          # These scans are no state court's: their Constitution links stay.
          "detect_brief_links": lambda text: [],
-         "_state_court_cite": lambda cite: False,
+         "state_court_cite": lambda cite: False,
          "_federal_constitution_only_pages": lambda links: links,
          },
     )

@@ -480,7 +480,7 @@ class RaceLaneTests(unittest.TestCase):
         app = SimpleNamespace()
         item = {"cluster_id": 9, "caseName": "Roe v. Wade",
                 "citation": ["410 U.S. 113"]}
-        with mock.patch.object(gui, "_cl_item_for_citation") as lookup:
+        with mock.patch.object(gui, "cl_item_for_citation") as lookup:
             got = gui.CourtListenerGUI._cited_case_pdf_item(
                 app, "client", "410 U.S. 113", "Roe v. Wade", known=item)
         lookup.assert_not_called()

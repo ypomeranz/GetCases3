@@ -21,6 +21,8 @@ from unittest import mock
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 try:  # the app itself needs tkinter, which a headless run may not have
     import courtlistener_gui as gui
+    import case_search
+    import case_matching
 except Exception:  # pragma: no cover - depends on the machine
     gui = None
 
@@ -47,9 +49,9 @@ class AbbreviationTests(unittest.TestCase):
     def test_the_abbreviated_name_is_the_case_either_way(self):
         for cited, held in ABBREVIATED:
             with self.subTest(cited=cited):
-                self.assertTrue(gui._is_the_named_case(cited, held))
-                self.assertTrue(gui._is_the_named_case(held, cited))
-                self.assertEqual(gui._match_tier(cited, held), 3)
+                self.assertTrue(case_matching.is_the_named_case(cited, held))
+                self.assertTrue(case_matching.is_the_named_case(held, cited))
+                self.assertEqual(case_matching.match_tier(cited, held), 3)
 
     def test_other_cases_are_still_other_cases(self):
         for cited, held in (
@@ -58,31 +60,31 @@ class AbbreviationTests(unittest.TestCase):
                 ("Incredible Techs., Inc. v. Smith",
                  "Incredible Technologies, Inc. v. Jones")):
             with self.subTest(cited=cited):
-                self.assertFalse(gui._is_the_named_case(cited, held))
+                self.assertFalse(case_matching.is_the_named_case(cited, held))
 
     def test_an_abbreviation_is_one_token(self):
-        self.assertEqual(gui._name_tokens("Nat'l Ass'n of Mfrs."),
+        self.assertEqual(case_matching.name_tokens("Nat'l Ass'n of Mfrs."),
                          ["natl", "assn", "mfrs"])
-        self.assertEqual(gui._name_tokens("Erie R.R. Co."), ["erie", "rr"])
-        self.assertTrue(gui._token_close("techs", "technologies"))
-        self.assertTrue(gui._token_close("dept", "department"))
-        self.assertFalse(gui._token_close("techs", "teachers"))
+        self.assertEqual(case_matching.name_tokens("Erie R.R. Co."), ["erie", "rr"])
+        self.assertTrue(case_matching.token_close("techs", "technologies"))
+        self.assertTrue(case_matching.token_close("dept", "department"))
+        self.assertFalse(case_matching.token_close("techs", "teachers"))
 
     def test_a_place_s_initials_are_the_place(self):
-        self.assertEqual(gui._name_tokens("N.Y. Times"),
+        self.assertEqual(case_matching.name_tokens("N.Y. Times"),
                          ["new", "york", "times"])
-        self.assertEqual(gui._name_tokens("N. Y. Times"),
+        self.assertEqual(case_matching.name_tokens("N. Y. Times"),
                          ["new", "york", "times"])
-        self.assertEqual(gui._name_tokens("W. Va. Univ."),
+        self.assertEqual(case_matching.name_tokens("W. Va. Univ."),
                          ["west", "virginia", "univ"])
-        self.assertEqual(gui._name_tokens("D.C. Water"),
+        self.assertEqual(case_matching.name_tokens("D.C. Water"),
                          ["district", "columbia", "water"])
 
     def test_other_initials_and_apostrophes_as_before(self):
-        self.assertEqual(gui._name_tokens("J.P. Morgan & Co."), ["morgan"])
-        self.assertEqual(gui._name_tokens("Chevron U.S.A. Inc."), ["chevron"])
-        self.assertEqual(gui._name_tokens("O'Brien"), ["brien"])
-        self.assertEqual(gui._name_tokens("Children's Hosp."),
+        self.assertEqual(case_matching.name_tokens("J.P. Morgan & Co."), ["morgan"])
+        self.assertEqual(case_matching.name_tokens("Chevron U.S.A. Inc."), ["chevron"])
+        self.assertEqual(case_matching.name_tokens("O'Brien"), ["brien"])
+        self.assertEqual(case_matching.name_tokens("Children's Hosp."),
                          ["children", "hosp"])
 
 
@@ -106,7 +108,7 @@ class ReportedCaseTests(unittest.TestCase):
             "id": 7, "case_name": HELD, "date_filed": "2005-03-08",
             "citations": [{"volume": 400, "reporter": "F.3d",
                            "page": 1007}]}]}]
-        item = gui._cl_item_for_citation(client, "400 F.3d 1007",
+        item = case_search.cl_item_for_citation(client, "400 F.3d 1007",
                                          name=INCREDIBLE)
         self.assertEqual((item or {}).get("cluster_id"), 7)
 

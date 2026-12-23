@@ -306,7 +306,7 @@ class SlipArchiveResolverTests(unittest.TestCase):
         ]
 
         with patch(
-            "courtlistener_gui._cl_name_search",
+            "courtlistener_gui.cl_name_search",
             return_value=candidates,
         ):
             matched = _courtlistener_pdf_fallback_item(
@@ -327,7 +327,7 @@ class SlipArchiveResolverTests(unittest.TestCase):
         }
 
         with patch(
-            "courtlistener_gui._cl_item_for_citation",
+            "courtlistener_gui.cl_item_for_citation",
             return_value=merits_opinion,
         ):
             matched = _courtlistener_pdf_fallback_item(

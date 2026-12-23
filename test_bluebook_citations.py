@@ -46,6 +46,7 @@ from cite_forms import (
     nominative_display_cite,
     wisconsin_display_cite,
 )
+from case_search import cl_item_for_citation
 from courtlistener_gui import (
     detect_brief_links,
     _scholar_item_from_blocks,
@@ -75,7 +76,6 @@ from courtlistener_gui import (
     _match_page_opinion,
     _opinion_db_spotlight_results,
     _citation_link_name,
-    _cl_item_for_citation,
     _combined_parts_cover_typed,
     _cut_companion_cases,
     _dump_to_rtf,
@@ -169,7 +169,7 @@ class MassachusettsNominativeTests(unittest.TestCase):
         self.assertEqual(detect_brief_links("He had 30 Gray 5 hairs."), [])
 
     def test_a_lookup_tries_the_mass_cite_after_the_one_typed(self):
-        from courtlistener_gui import citation_search_variants
+        from cite_forms import citation_search_variants
         self.assertEqual(citation_search_variants("19 Pick. 234"),
                          ("19 Pick. 234", "36 Mass. 234"))
         self.assertEqual(
@@ -185,7 +185,7 @@ class MassachusettsNominativeTests(unittest.TestCase):
                 "id": 36, "case_name": "Smith v. Jones",
                 "citations": ["36 Mass. 234"], "court_id": "mass"}]}],
         ]
-        item = _cl_item_for_citation(client, "19 Pick. 234")
+        item = cl_item_for_citation(client, "19 Pick. 234")
         self.assertEqual(item["cluster_id"], 36)
         self.assertEqual(client.lookup_citation.call_args_list,
                          [call("19 Pick. 234"), call("36 Mass. 234")])
@@ -247,7 +247,7 @@ class RenamedAndRenumberedReporterTests(unittest.TestCase):
         self.assertEqual(links[0][2], ("cite", "61 Ky. 1"))
 
     def test_a_lookup_tries_every_official_series_it_could_be(self):
-        from courtlistener_gui import citation_search_variants
+        from cite_forms import citation_search_variants
         self.assertEqual(citation_search_variants("4 Met. 111"),
                          ("4 Met. 111", "45 Mass. 111", "61 Ky. 111"))
 
@@ -2849,7 +2849,7 @@ class ReporterConveysCourtTests(unittest.TestCase):
     abbreviation may not spell them out."""
 
     def paren(self, cite, court_id):
-        from courtlistener_gui import court_for_paren
+        from cite_forms import court_for_paren
         return court_for_paren(cite, court_id, "")
 
     def check(self, court_id, *pairs):
@@ -3110,7 +3110,7 @@ class NominativeCitationSearchTests(unittest.TestCase):
             }],
         ]
 
-        item = _cl_item_for_citation(client, "8 Wall 168")
+        item = cl_item_for_citation(client, "8 Wall 168")
 
         self.assertEqual(item["cluster_id"], 75)
         self.assertEqual(
@@ -3133,7 +3133,7 @@ class NominativeCitationSearchTests(unittest.TestCase):
             }],
         ]
 
-        item = _cl_item_for_citation(client, "18 Fed. Cas. 9")
+        item = cl_item_for_citation(client, "18 Fed. Cas. 9")
 
         self.assertEqual(item["cluster_id"], 18)
         self.assertEqual(
@@ -3153,7 +3153,7 @@ class NominativeCitationSearchTests(unittest.TestCase):
             }],
         }]
 
-        item = _cl_item_for_citation(client, "1 Cranch 299")
+        item = cl_item_for_citation(client, "1 Cranch 299")
 
         self.assertEqual(item["cluster_id"], 8)
         client.lookup_citation.assert_called_once_with("1 Cranch 299")
@@ -3178,7 +3178,7 @@ class NominativeCitationSearchTests(unittest.TestCase):
             ],
         }]
 
-        item = _cl_item_for_citation(
+        item = cl_item_for_citation(
             client, "243 F. 797", name="The Buena Ventura",
         )
 
@@ -3203,7 +3203,7 @@ class NominativeCitationSearchTests(unittest.TestCase):
             ],
         }]
 
-        item = _cl_item_for_citation(
+        item = cl_item_for_citation(
             client, "243 F. 797", name="The Buena Ventura",
         )
 
@@ -3230,11 +3230,11 @@ class NominativeCitationSearchTests(unittest.TestCase):
         # Acevedo's "We granted certiorari, 498 U. S. 807" opened Carnival
         # Cruise Lines, CourtListener's first record for the page.
         client = self._orders_client()
-        self.assertIsNone(_cl_item_for_citation(client, "498 U.S. 807"))
+        self.assertIsNone(cl_item_for_citation(client, "498 U.S. 807"))
         client.search.assert_not_called()   # nor guessed by full-text search
 
     def test_a_name_picks_its_order_off_the_page(self):
-        item = _cl_item_for_citation(
+        item = cl_item_for_citation(
             self._orders_client(), "498 U.S. 807",
             name="California v. Acevedo")
         self.assertEqual(item["cluster_id"], 9099737)   # the fuller record
@@ -3248,7 +3248,7 @@ class NominativeCitationSearchTests(unittest.TestCase):
              "citations": ["498 U.S. 807", "111 S. Ct. 39"]},
         ]}]
         self.assertEqual(
-            _cl_item_for_citation(client, "498 U.S. 807")["cluster_id"], 2)
+            cl_item_for_citation(client, "498 U.S. 807")["cluster_id"], 2)
 
     def test_highlighted_text_supplies_name_to_ambiguous_cite_dispatch(self):
         self.assertEqual(
@@ -4605,7 +4605,7 @@ class CaseLawPdfTextTests(unittest.TestCase):
         with (
             patch("courtlistener_gui._case_law_text_for_pdf_url",
                   return_value=record),
-            patch("courtlistener_gui._cl_item_for_citation") as find,
+            patch("courtlistener_gui.cl_item_for_citation") as find,
         ):
             source = _case_pdf_text_source(
                 "https://static.case.law/f-appx/123/case-pdfs/0456-01.pdf",
@@ -4641,7 +4641,7 @@ class CaseLawPdfTextTests(unittest.TestCase):
         with (
             patch("courtlistener_gui._case_law_text_for_pdf_url",
                   return_value=record),
-            patch("courtlistener_gui._cl_item_for_citation",
+            patch("courtlistener_gui.cl_item_for_citation",
                   return_value=target) as find,
             patch("courtlistener_gui._assemble_case_parts",
                   return_value=(["part"], ["block"], "CL opinion", {})),
@@ -4671,7 +4671,7 @@ class CaseLawPdfTextTests(unittest.TestCase):
         with (
             patch("courtlistener_gui._case_law_text_for_pdf_url",
                   return_value=record),
-            patch("courtlistener_gui._cl_item_for_citation",
+            patch("courtlistener_gui.cl_item_for_citation",
                   return_value=None),
         ):
             source = _case_pdf_text_source(
@@ -4866,7 +4866,7 @@ class CitationEnrichmentTriggerTests(unittest.TestCase):
             patch("courtlistener_gui.threading.Thread") as thread,
             patch("courtlistener_gui._case_law_name_for_cites") as cap_name,
             patch("courtlistener_gui._case_law_metadata") as cap_metadata,
-            patch("courtlistener_gui._cl_item_for_citation") as cl_lookup,
+            patch("courtlistener_gui.cl_item_for_citation") as cl_lookup,
         ):
             win._enrich_citation()
 
@@ -4963,7 +4963,7 @@ class CitationEnrichmentTriggerTests(unittest.TestCase):
                 ),
             ) as cap_name,
             patch("courtlistener_gui._case_law_metadata") as cap_metadata,
-            patch("courtlistener_gui._cl_item_for_citation") as cl_lookup,
+            patch("courtlistener_gui.cl_item_for_citation") as cl_lookup,
         ):
             win._enrich_citation()
 
@@ -5064,7 +5064,7 @@ class HistoricalFederalCourtTests(unittest.TestCase):
         self.assertEqual(COURT_BLUEBOOK["arb"], "Bankr. D. Ariz.")
 
     def test_unknown_court_id_is_never_printed_raw(self):
-        from courtlistener_gui import court_for_paren
+        from cite_forms import court_for_paren
         self.assertEqual(
             court_for_paren("100 F. 1", "someunknownid", "someunknownid"),
             "",

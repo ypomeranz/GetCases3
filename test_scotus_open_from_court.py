@@ -18,13 +18,12 @@ from types import SimpleNamespace
 from unittest.mock import ANY, patch
 
 import scotus_recent
+from search_ranking import page_decided_on, supreme_court_writing_urls
 from courtlistener_gui import (
     CourtListenerGUI,
     _ScholarTextWindow,
     _open_scotus_citation,
-    _page_decided_on,
     _slip_text_source,
-    _supreme_court_writing_urls,
 )
 from google_scholar import ScholarResult
 
@@ -352,7 +351,7 @@ class WritingUrlTests(unittest.TestCase):
     likeliest first."""
 
     def order_of(self, decided, writing="merits"):
-        return [case_id(url) for url in _supreme_court_writing_urls(
+        return [case_id(url) for url in supreme_court_writing_urls(
             CALLAIS, "Louisiana v. Callais", decided, writing)]
 
     def test_the_merits_opinion_of_its_year_leads(self):
@@ -392,20 +391,20 @@ class PageDateTests(unittest.TestCase):
     """Only the page can say which day a writing was decided."""
 
     def test_an_orders_bare_date(self):
-        self.assertTrue(_page_decided_on((NOEM_URL, NOEM_PAGE), "2025-10-03"))
-        self.assertFalse(_page_decided_on((NOEM_URL, NOEM_PAGE), "2025-10-04"))
-        self.assertFalse(_page_decided_on((NOEM_URL, NOEM_PAGE), ""))
+        self.assertTrue(page_decided_on((NOEM_URL, NOEM_PAGE), "2025-10-03"))
+        self.assertFalse(page_decided_on((NOEM_URL, NOEM_PAGE), "2025-10-04"))
+        self.assertFalse(page_decided_on((NOEM_URL, NOEM_PAGE), ""))
 
     def test_decided_not_argued(self):
         page = NOEM_PAGE.replace(
             "<center>October 3, 2025.</center>",
             "<center>Argued January 12, 2026.</center>"
             "<center>Decided June 26, 2026.</center>")
-        self.assertTrue(_page_decided_on((NOEM_URL, page), "2026-06-26"))
-        self.assertFalse(_page_decided_on((NOEM_URL, page), "2026-01-12"))
+        self.assertTrue(page_decided_on((NOEM_URL, page), "2026-06-26"))
+        self.assertFalse(page_decided_on((NOEM_URL, page), "2026-01-12"))
 
     def test_a_page_that_is_not_scholars(self):
-        self.assertFalse(_page_decided_on(
+        self.assertFalse(page_decided_on(
             ("https://example.com/opinion", NOEM_PAGE), "2025-10-03"))
 
 
@@ -456,7 +455,7 @@ class TextByDateTests(unittest.TestCase):
             _describe_warmed_case=lambda *_a: None)
         with patch("courtlistener_gui.threading.Thread", Now), \
                 patch("courtlistener_gui.threading.Timer"), \
-                patch("courtlistener_gui._page_decided_on",
+                patch("courtlistener_gui.page_decided_on",
                       side_effect=decided_on):
             CourtListenerGUI._warm_case_text(
                 gui, cite, "Louisiana v. Callais",
@@ -523,7 +522,7 @@ class TextByDateTests(unittest.TestCase):
             asked.append((list(cites), item["cluster_id"]))
             return "the text"
 
-        with patch("courtlistener_gui._cl_name_search",
+        with patch("courtlistener_gui.cl_name_search",
                    return_value=hits) as search, \
                 patch("courtlistener_gui._case_law_text_for_scan",
                       return_value=None), \
@@ -545,7 +544,7 @@ class TextByDateTests(unittest.TestCase):
 
     def test_the_pdfs_own_text_is_the_last_resort(self):
         kept = []
-        with patch("courtlistener_gui._cl_name_search", return_value=[]), \
+        with patch("courtlistener_gui.cl_name_search", return_value=[]), \
                 patch("courtlistener_gui._case_law_text_for_scan",
                       return_value=None), \
                 patch("courtlistener_gui._courtlistener_text_source",

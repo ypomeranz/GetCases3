@@ -16,6 +16,7 @@ import citations
 
 try:
     import courtlistener_gui as gui
+    import case_search
 except ImportError:  # pragma: no cover - exercised on a bare checkout
     gui = None
 
@@ -177,14 +178,14 @@ class CourtListenerRecordTests(unittest.TestCase):
             "id": 7217775, "case_name": "Sanders v. Bank of Kentucky",
             "citations": [{"volume": 2, "reporter": "Met.", "page": 327}],
         }]}]
-        self.assertIsNone(gui._cl_item_for_citation(
+        self.assertIsNone(case_search.cl_item_for_citation(
             client, "2 Met. 329", name="Commonwealth v. Dana"))
         # One of the same name is taken, however written.
         client.lookup_citation.return_value = [{"status": 200, "clusters": [{
             "id": 6534076, "case_name": "Com. v. Dana",
             "citations": [{"volume": 43, "reporter": "Mass.", "page": 329}],
         }]}]
-        item = gui._cl_item_for_citation(client, "43 Mass. 329",
+        item = case_search.cl_item_for_citation(client, "43 Mass. 329",
                                          name="Commonwealth v. Dana")
         self.assertEqual(item["cluster_id"], 6534076)
 

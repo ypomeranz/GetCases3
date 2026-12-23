@@ -20,7 +20,6 @@ from __future__ import annotations
 import bisect
 import contextlib
 import datetime as _dt
-import difflib
 import gc
 import heapq
 import html as _html
@@ -54,7 +53,6 @@ import tkinter as tk
 import urllib.parse
 import uuid
 import webbrowser
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, replace as _dc_replace
 from functools import lru_cache
 
@@ -1335,6 +1333,68 @@ import scholar_window
 import us_reports_pdf
 import brief_reader
 import browser_links
+from case_matching import (
+    case_signature,
+    cite_state,
+    is_common_party,
+    is_the_named_case,
+    match_tier,
+    NAME_MATCH_MIN,
+    name_match_score,
+    name_parties,
+    NAME_PARTY_SPLIT_RE,
+    name_tokens,
+    party_overlap,
+    same_case,
+    scholar_result_identity,
+    state_court_cite,
+    state_of_abbreviation,
+)
+from case_search import (
+    answers_to_name,
+    cases_bearing_citation,
+    cases_by_another_name,
+    cl_item_for_citation,
+    cl_item_for_name,
+    cl_name_search,
+    cl_name_search_batches,
+    cl_rows_as_they_come,
+    item_from_cluster,
+    PIN_AS_CITE_SPAN,
+)
+from court_hints import (
+    detect_jurisdiction,
+    scholar_byline_trial_court,
+    scholar_court_id,
+    scholar_header_court,
+    scholar_source_segments,
+    scholar_source_to_court_id,
+    scholar_source_year,
+    scholar_trial_court,
+    SCOTUS_COURT_ID,
+    spotlight_court_priority,
+)
+from search_ranking import (
+    BUCKET_CAPS,
+    courtlistener_full_opinion_preview,
+    courtlistener_main_opinion,
+    courtlistener_opinion_id,
+    courtlistener_opinion_preview,
+    courtlistener_result_snippet,
+    courtlistener_search_pages,
+    is_scotus_order_item,
+    main_view_scotus_order,
+    page_decided_on,
+    prefer_source,
+    rank_scholar_spotlight_results,
+    saved_merits_first,
+    SAVED_SCOTUS_OPINION_BYTES,
+    SPOTLIGHT_PHRASE_CL_WAIT_S,
+    spotlight_phrase_page,
+    spotlight_query_kind,
+    SPOTLIGHT_SCOTUS_HOLD_MS,
+    supreme_court_writing_urls,
+)
 import app_settings
 from app_settings import (
     COPY_MODE_LABELS,
@@ -1383,7 +1443,6 @@ from cite_forms import (
     nominative_display_component_keys,
     NONSTANDARD_CITE_RE,
     normalized_us_cite,
-    official_series_cite,
     official_series_cites,
     pick_citation,
     REGIONAL_REPORTER_RE,
@@ -1447,7 +1506,6 @@ from citations import (
     NOMINATIVE_CITE_RE as _NOMINATIVE_TEXT_CITE_RE,
     state_nominative_cites as _state_nominative_cites,
     cite_for_era as _cite_for_era,
-    reporter_variants as _reporter_variants,
     EARLY_FED_CITE_RE as _EARLY_FED_CITE_RE,
     early_fed_cite_text as _early_fed_cite_text,
     SHORT_CITE_RE as _SHORT_CITE_RE,
@@ -1473,14 +1531,10 @@ from court_catalog import (
     CATALOG as _COURT_CATALOG,
     CIRCUIT_COURTS as _CIRCUIT_COURTS,
     COURT_BLUEBOOK as _COURT_BLUEBOOK,
-    DISTRICT_COURTS as _DISTRICT_COURTS,
     STATE_BLUEBOOK as _STATE_BLUEBOOK,
-    STATE_COURTS as _STATE_COURTS,
     all_court_ids as _all_court_ids,
     bluebook_court_from_name as _bluebook_court_from_name,
-    bluebook_federal_trial_court as _bluebook_federal_trial_court,
     is_federal_court as _is_federal_court,
-    plain_state_names as _plain_state_names,
     state_of_court as _state_of_court,
 )
 
@@ -1564,9 +1618,6 @@ class _CitedScanBookmark:
         else:
             bookmark_pdf_save(url, self._named.get("data"))  # a local copy
             app.add_bookmark(desc)
-
-
-# --- opinion-block (de)serialization for offline case copies ---------------
 
 
 def _verify_token(token: str) -> Optional[str]:
@@ -2313,20 +2364,20 @@ def _case_law_named_url(cite: str, url: str, name: str) -> str:
     m = _CASE_LAW_FILE_URL_RE.match(url or "")
     cm = CITE_PARSE_RE.match((cite or "").split("@", 1)[0].strip())
     name = re.sub(r"<[^>]+>", "", name or "").strip()
-    if not (m and cm and name and len(_name_parties(name)) == 2):
+    if not (m and cm and name and len(name_parties(name)) == 2):
         return url
     files, names, _lengths = _case_law_volume(m.group(2), m.group(3))
     page = m.group(4)
     on_page = [stem for stem in names if stem.split("-")[0] == page]
     if not on_page or any(
-            max(_match_tier(name, names[stem]), _match_tier(names[stem], name))
+            max(match_tier(name, names[stem]), match_tier(names[stem], name))
             >= 1 for stem in on_page):
         return url
     prefix = _case_law_cite_key(f"{cm.group(1)} {cm.group(2).strip()} ")
     named = sorted({
         stem for key, stems in files.items()
         if key.startswith(prefix) and key[len(prefix):].isdigit()
-        for stem in stems if _is_the_named_case(name, names.get(stem, ""))})
+        for stem in stems if is_the_named_case(name, names.get(stem, ""))})
     held = names[on_page[0]]
     if len(named) != 1:
         print(f"[case.law] {cite!r} begins {held!r} in static.case.law's "
@@ -2356,7 +2407,7 @@ def _case_law_case_containing_page(
     Putnam v. Wyley, 8 Johns. 432–36; 11 Johns. 385 is in Van Brunt v.
     Schenck, 11 Johns. 377–89.  The case is the last to begin before the page
     — of several begun on one page, the last of them — so long as it runs on
-    to the page, as far as the list says it runs (or :data:`_PIN_AS_CITE_SPAN`
+    to the page, as far as the list says it runs (or :data:`PIN_AS_CITE_SPAN`
     pages, where it says nothing).
 
     A reporter that goes by another name is looked for under the official
@@ -2398,10 +2449,10 @@ def _case_law_case_containing_page(
         first, stem = begun[-1]
         length = lengths.get(stem, 0)
         if page > (first + length - 1 if length > 0
-                   else first + _PIN_AS_CITE_SPAN):
+                   else first + PIN_AS_CITE_SPAN):
             continue
         held = names.get(stem, "")
-        if name and not _is_the_named_case(name, held):
+        if name and not is_the_named_case(name, held):
             continue
         found.append((f"{vol} {rep} {first}", held))
     if len(found) != 1:
@@ -2574,9 +2625,9 @@ def _match_page_opinion(opinions: list, expected_name: str):
     for opinion in opinions:
         if not opinion.name:
             continue
-        tier = _match_tier(expected, opinion.name)
-        score = _name_match_score(expected, opinion.name)
-        if tier >= 0 and score >= _NAME_MATCH_MIN:
+        tier = match_tier(expected, opinion.name)
+        score = name_match_score(expected, opinion.name)
+        if tier >= 0 and score >= NAME_MATCH_MIN:
             rated.append((tier, score, opinion))
     if not rated:
         return None
@@ -2584,7 +2635,7 @@ def _match_page_opinion(opinions: list, expected_name: str):
     best = rated[0]
     # A two-sided source caption should match both CAP parties.  Falling back
     # to a one-party coincidence is precisely when the user should choose.
-    if len(_name_parties(expected)) == 2 and best[0] < 2:
+    if len(name_parties(expected)) == 2 and best[0] < 2:
         return None
     if (len(rated) > 1 and rated[1][0] == best[0]
             and abs(rated[1][1] - best[1]) < 0.01):
@@ -2720,7 +2771,7 @@ def _official_series_for(cite: str, name: str = "", year: str = "") -> list:
         meta = _case_law_metadata(official) or {}
         held = str(meta.get("name_abbreviation") or meta.get("name") or "")
         named = bool(name and held) and max(
-            _match_tier(name, held), _match_tier(held, name)) >= 1
+            match_tier(name, held), match_tier(held, name)) >= 1
         other = bool(name and held) and not named
         dated = bool(year) and str(meta.get("decision_date") or "")[:4] == year
         rated.append((named, dated, not other, -index, official))
@@ -2774,8 +2825,8 @@ def _readings_to_ask(cite: str, name: str = "", year: str = "",
                  for case in cases]
     if name:
         named = [(decided, case) for decided, case in held
-                 if max(_match_tier(name, case.name),
-                        _match_tier(case.name, name)) >= 1]
+                 if max(match_tier(name, case.name),
+                        match_tier(case.name, name)) >= 1]
         if len(named) <= 1:
             return []
         held = named
@@ -2858,7 +2909,7 @@ def _scholar_named_hit(fetcher, name: str, lookup_cite: str, year: str,
     hits = fetcher.search_cases(f"{name} {lookup_cite}", limit=3)
     hit = fetcher.pick_cited_result(hits, lookup_cite, name, year)
     if hit is None:
-        named = [h for h in hits if _is_the_named_case(name, h.title or "")]
+        named = [h for h in hits if is_the_named_case(name, h.title or "")]
         facts = case_facts() if named else ()
         hit = next((h for h in named
                     if _named_hit_is_the_case(h, name, *facts)), None)
@@ -3281,7 +3332,7 @@ def _court_for_citation(client, cite: str, name: str = "") -> tuple[str, str]:
         return "", ""
     if client is not None:
         try:
-            item = _cl_item_for_citation(client, cite, name)
+            item = cl_item_for_citation(client, cite, name)
         except Exception as exc:
             print(f"[spot-court] CourtListener lookup failed for {cite!r}: {exc}")
             item = None
@@ -3402,7 +3453,7 @@ def _recap_docket_for_case(client, dockets: list, court: str, cite: str,
     does."""
     court = (court or "").strip().lower()
     if not (dockets and court) and cite:
-        hit = _cl_item_for_citation(client, cite, name=name) or {}
+        hit = cl_item_for_citation(client, cite, name=name) or {}
         court = court or str(hit.get("court_id") or "").strip().lower()
         dockets = dockets or _docket_number_list(
             hit.get("docketNumber") or hit.get("docket_number") or "")
@@ -3421,7 +3472,7 @@ def _recap_docket_for_case(client, dockets: list, court: str, cite: str,
                                               or "")
                 court = court or str(record.get("court_id")
                                      or "").strip().lower()
-    if (not dockets or not court or court == _SCOTUS_COURT_ID
+    if (not dockets or not court or court == SCOTUS_COURT_ID
             or not _is_federal_court(court)):
         return None
     session = getattr(client, "_session", None)
@@ -3482,7 +3533,7 @@ def _scotus_slip_pdf_url(item: dict, cites: list[str]) -> Optional[str]:
             date_filed=date_filed,
             citations=tuple(cites),
             session=_anon_session,
-            name_scorer=_name_match_score,
+            name_scorer=name_match_score,
         )
     except Exception as exc:
         print(f"[resolve] Supreme Court slip-opinion lookup failed: {exc}")
@@ -3518,7 +3569,7 @@ def _courtlistener_pdf_fallback_item(
     wanted_date = date_filed
     for cite in cites:
         try:
-            target = _cl_item_for_citation(client, cite, name=name)
+            target = cl_item_for_citation(client, cite, name=name)
         except Exception:
             target = None
         if target:
@@ -3532,8 +3583,8 @@ def _courtlistener_pdf_fallback_item(
         return None
     wanted_dockets = _scotus_docket_tokens(_item_docket_text(item))
     try:
-        candidates = _cl_name_search(
-            client, name, _SCOTUS_COURT_ID,
+        candidates = cl_name_search(
+            client, name, SCOTUS_COURT_ID,
             page_size=20, limit=20, drop_scotus_orders=False,
         )
     except Exception as exc:
@@ -3545,8 +3596,8 @@ def _courtlistener_pdf_fallback_item(
             r"<[^>]+>", "",
             str(candidate.get("caseName") or candidate.get("case_name") or ""),
         ).strip()
-        score = _name_match_score(name, candidate_name)
-        if score < _NAME_MATCH_MIN:
+        score = name_match_score(name, candidate_name)
+        if score < NAME_MATCH_MIN:
             continue
         candidate_date = str(
             candidate.get("dateFiled") or candidate.get("date_filed") or ""
@@ -3924,73 +3975,14 @@ def _scholar_anchors(spans) -> "list[tuple[int, int, str, str]]":
     return anchors
 
 
-def _item_from_cluster(cluster: dict) -> dict:
-    """A search-result-shaped item from a citation-lookup OpinionCluster,
-    carrying just the fields the result rows and PDF resolver need."""
-    cites: list[str] = []
-    for c in cluster.get("citations") or []:
-        if isinstance(c, str):
-            cites.append(c)
-        elif isinstance(c, dict):
-            v, r, p = c.get("volume"), c.get("reporter"), c.get("page")
-            if v and r and p:
-                cites.append(f"{v} {r} {p}")
-    short_name = cluster.get("case_name") or ""
-    full_name = cluster.get("case_name_full") or ""
-    item: dict = {
-        "cluster_id": cluster.get("id"),
-        "caseName": short_name or full_name,
-        "case_name": short_name,
-        "case_name_full": full_name,
-        "citation": cites,
-        "dateFiled": cluster.get("date_filed") or "",
-    }
-    court = cluster.get("court_id") or cluster.get("court") or ""
-    if isinstance(court, str) and court and "/" not in court:
-        item["court_id"] = court
-    return item
-
-
-def _cases_bearing_citation(client, cite: str) -> list[dict]:
-    """The different cases CourtListener has at *cite* — ``{"name", "year"}``
-    each, oldest first, one however many records it keeps of a case — what a
-    citation alone cannot choose among when there are several.  [] when it
-    has none, or cannot be asked."""
-    cases: list[dict] = []
-    for lookup_cite in citation_search_variants(
-            (cite or "").split("@", 1)[0].strip()):
-        try:
-            entries = client.lookup_citation(lookup_cite)
-        except Exception as exc:
-            print(f"[cl-cite] citation-lookup failed for {lookup_cite!r}: "
-                  f"{exc}")
-            continue
-        for entry in entries:
-            if entry.get("status") not in (200, 300):
-                continue
-            for cl in entry.get("clusters") or []:
-                name = re.sub(r"<[^>]+>", "", str(
-                    cl.get("case_name") or cl.get("case_name_full") or ""))
-                year = str(cl.get("date_filed") or "")[:4]
-                if name and not any(
-                        seen["year"] == year
-                        and (_name_tokens(name) == _name_tokens(seen["name"])
-                             or _match_tier(seen["name"], name) == 3)
-                        for seen in cases):
-                    cases.append({"name": name, "year": year})
-        if cases:
-            break
-    return sorted(cases, key=lambda case: case["year"] or "9999")
-
-
 def _cases_beginning_at(client, cite: str) -> list[dict]:
     """The different cases that begin at *cite*, for the reader to choose
     among where nothing said which and nothing opened: CourtListener's (see
-    :func:`_cases_bearing_citation`) and the ones static.case.law's volume
+    :func:`cases_bearing_citation`) and the ones static.case.law's volume
     lists on the page, each case once — ``{"name", "year"}``, with ``url``,
     its scan, where static.case.law has it."""
     cite = (cite or "").split("@", 1)[0].strip()
-    cases = (list(_cases_bearing_citation(client, cite))
+    cases = (list(cases_bearing_citation(client, cite))
              if client is not None and cite else [])
     page: list = []
     for form in ([cite, *_official_series_for(cite)] if cite else []):
@@ -4006,530 +3998,13 @@ def _cases_beginning_at(client, cite: str) -> list[dict]:
         if not name:
             continue
         known = next((case for case in cases
-                      if _is_the_named_case(name, case["name"])
-                      or _is_the_named_case(case["name"], name)), None)
+                      if is_the_named_case(name, case["name"])
+                      or is_the_named_case(case["name"], name)), None)
         if known is not None:
             known.setdefault("url", opinion.url)
         else:
             cases.append({"name": name, "year": "", "url": opinion.url})
     return cases
-
-
-def _answers_to_name(name: str, held: str) -> bool:
-    """Whether *held*, a source's name for the case at a citation, answers to
-    *name*, the name the citation came with, as the sources' own checks take
-    it (see _case_law_named_url): the two share a party that is no frequent
-    name."""
-    return max(_match_tier(name, held), _match_tier(held, name)) >= 1
-
-
-def _named_otherwise(name: str, held: str) -> bool:
-    """Whether *held* may be another name for the case *name* names, though
-    the two share no party: one of them is no "A v. B" caption at all, but a
-    name the case goes by — "Legal Tender Cases" for Knox v. Lee, 79 U.S.
-    457; "Civil Rights Cases" for United States v. Stanley, 109 U.S. 3; "The
-    Brig Amy Warwick" for the Prize Cases; "Steel Seizure Case" for
-    Youngstown Sheet & Tube Co. v. Sawyer.  Two "A v. B" captions with no
-    party in common are two cases."""
-    return bool(name and held) and (len(_name_parties(name)) != 2
-                                    or len(_name_parties(held)) != 2)
-
-
-def _cases_by_another_name(name: str, cases: list, year: str = "",
-                           latest: str = "") -> bool:
-    """Whether to offer the reader *cases* — those beginning at a citation
-    (see _cases_beginning_at) — because none answers to *name*, the name the
-    citation came with, yet one may be its case by another name (see
-    _named_otherwise).  The sources each turn away a case that does not
-    answer to the name, so the case cited by the name it goes by opened
-    nowhere, and "No case found" came of it.
-
-    A case decided more than a year from *year* (the citation's own) or
-    after *latest* (that of the opinion citing it) is another case."""
-    name = re.sub(r"<[^>]+>", "", name or "").strip()
-    if not (name and cases) or any(_answers_to_name(name, case["name"])
-                                   for case in cases):
-        return False
-
-    def dated_right(case: dict) -> bool:
-        held = str(case.get("year") or "")[:4]
-        if not held.isdigit():
-            return True
-        cited, before = str(year or "")[:4], str(latest or "")[:4]
-        return not ((cited.isdigit() and abs(int(held) - int(cited)) > 1)
-                    or (before.isdigit() and int(held) > int(before)))
-
-    return any(_named_otherwise(name, case["name"]) and dated_right(case)
-               for case in cases)
-
-
-#: How far into a case a page cited as though the case began there may lie.
-_PIN_AS_CITE_SPAN = 250
-
-
-def _cl_case_containing_page(client, cite: str,
-                             name: str) -> Optional[dict]:
-    """The case *name* names, found in *cite*'s volume beginning a little
-    before the page cited — the cluster as a search-result item, or None.
-
-    Old opinions often cite the page they draw on as though the case began
-    there: McCready v. Virginia's "Corfield v. Coryell, 4 Wash. C.C. 380"
-    is the case at 4 Wash. C.C. 371, Ex parte Lange's "United States v.
-    Haskell, 4 Washington, 410" the case at 402.  CourtListener's citation
-    lookup finds a case from a page inside it in some reporters but not in
-    others (the circuit reporters it knows through the Federal Cases).  Only
-    the name can say which case it is, so without one nothing is found; the
-    hit must answer to it (see :func:`_is_the_named_case`) and begin within
-    :data:`_PIN_AS_CITE_SPAN` pages before the page cited — or, failing
-    that, be the volume's only case of the name, at whatever page: the
-    volume as CourtListener has it may be another printing, paginated
-    otherwise (see _case_law_named_url).  The party names are asked for with
-    OR, as an old opinion may spell them its own way ("Warder vs. Arrell" is
-    Warder v. Arell, 2 Va. 282)."""
-    m = CITE_PARSE_RE.match((cite or "").split("@", 1)[0].strip())
-    words = _name_tokens(name)
-    if client is None or not m or not words:
-        return None
-    vol, rep, page = m.group(1), m.group(2).strip(), int(m.group(3))
-    key = _canonical_reporter_key(rep)
-    best: Optional[tuple[int, dict]] = None
-    # Named cases in the volume at no page near the one cited, by cluster:
-    # the one case of the name in a volume another printing paginates
-    # differently (see _case_law_named_url).
-    elsewhere: dict = {}
-    for form in _reporter_variants(rep):
-        query = (f'citation:("{vol} {form}") AND '
-                 f'caseName:({" OR ".join(dict.fromkeys(words))})')
-        try:
-            results = client.search(query, type="o",
-                                    page_size=20).get("results") or []
-        except Exception as exc:
-            print(f"[cl-cite] searching {query!r} failed: {exc}")
-            continue
-        for item in results if isinstance(results, list) else ():
-            if not isinstance(item, dict):
-                continue
-            if not _is_the_named_case(
-                    name, re.sub(r"<[^>]+>", "",
-                                 str(item.get("caseName") or ""))):
-                continue
-            for raw in item.get("citation") or ():
-                cm = CITE_PARSE_RE.match(re.sub(r"<[^>]+>", "", str(raw)))
-                if (not cm or cm.group(1) != vol
-                        or _canonical_reporter_key(cm.group(2)) != key):
-                    continue
-                first = int(cm.group(3))
-                if (first <= page <= first + _PIN_AS_CITE_SPAN
-                        and (best is None or first > best[0])):
-                    best = (first, item)
-                elif not first <= page <= first + _PIN_AS_CITE_SPAN:
-                    ident = item.get("cluster_id") or item.get("id") or first
-                    elsewhere.setdefault(ident, (first, item))
-        if best is not None or elsewhere:
-            break
-    if best is None and len(elsewhere) == 1:
-        first, item = next(iter(elsewhere.values()))
-        print(f"[cl-cite] {cite!r}: {item.get('caseName')!r} is at page "
-              f"{first} of the volume as CourtListener has it — another "
-              f"printing's pages")
-        return item
-    if best is None:
-        return None
-    print(f"[cl-cite] {cite!r} lies inside {best[1].get('caseName')!r}, "
-          f"which begins at page {best[0]}")
-    return best[1]
-
-
-def _cl_item_for_citation(client, cite: str, name: str = "",
-                          year: str = "") -> Optional[dict]:
-    """Resolve a reporter citation to the CourtListener cluster that actually
-    bears it, as a search-result-shaped item (or ``None``).
-
-    CourtListener's full-text search ranks by relevance and very often returns
-    the wrong case first for a bare citation — ``citation:(410 U.S. 113)``
-    surfaces a case that merely *cites* Roe, not Roe itself.  So resolve through
-    the citation-lookup endpoint (exact), and fall back to full-text search only
-    if that finds nothing — and even then accept a result only when its own
-    citations include the requested one, rather than blindly taking the first.
-    Returning ``None`` (so the caller reports "not found") is preferable to
-    opening the wrong case.
-
-    A citation can be *ambiguous*: CourtListener answers "1 Cranch 299" with
-    status 300 and two clusters, because the D.C. Circuit's Cranch reports are
-    normalized to the same form — Stuart v. Laird (5 U.S. 299, 1803) and
-    Wiggins v. Wiggins (1806) both "bear" it.  Rather than skipping those (and
-    falling into the even less careful full-text search), the candidates are
-    scored: the cluster also bearing the citation's modern U.S.-Reports
-    parallel wins, then a match on the case ``name`` the caller knows, then
-    the Supreme Court for a nominative SCOTUS cite.  Where that still leaves
-    different cases level — the page of orders "498 U.S. 807" is borne by all
-    eleven cases whose certiorari it grants — nothing is returned.
-
-    Where nothing at all is filed at the citation, or only a case of another
-    name, the page may lie inside the case the name names (see
-    :func:`_cl_case_containing_page`)."""
-    cite = (cite or "").split("@", 1)[0].strip()
-    if not cite:
-        return None
-    lookup_cites = citation_search_variants(cite)
-    # Set when a case of another name is all that is filed at the citation.
-    mismatched: list = []
-    want_keys = {
-        re.sub(r"\s+", "", variant).lower()
-        for variant in lookup_cites
-    }
-    alt = official_series_cite(cite)
-    altkey = re.sub(r"\s+", "", alt).lower() if alt else ""
-
-    def norm_cites(raw) -> set[str]:
-        out: set[str] = set()
-        for c in raw or []:
-            if isinstance(c, dict):
-                v, r, p = c.get("volume"), c.get("reporter"), c.get("page")
-                if v and r and p:
-                    out.add(re.sub(r"\s+", "", f"{v}{r}{p}").lower())
-            else:
-                out.add(re.sub(r"\s+", "", re.sub(r"<[^>]+>", "", str(c))).lower())
-        return out
-
-    def tier(case_name: str, full_name: str = "") -> int:
-        """How well *name* matches a record: its own name, or one of the
-        cases its full name lists together (see
-        _names_a_consolidated_case)."""
-        if not name:
-            return -1
-        clean = re.sub(r"<[^>]+>", "", case_name or "")
-        best = max(_match_tier(name, clean), _match_tier(clean, name))
-        if best < 3 and _names_a_consolidated_case(
-                name, re.sub(r"<[^>]+>", "", full_name or "")):
-            return 3
-        return _match_tier(name, clean)
-
-    def score(case_name: str, cites: set[str], court: str,
-              full_name: str = "") -> tuple:
-        # Keep the original priority order, but retain the full name score
-        # instead of reducing every acceptable match to the same +2 tie.  Two
-        # short opinions can legitimately begin on the same reporter page
-        # (The Buena Ventura and In re Cooper both bear 243 F. 797); the printed
-        # caption is then the signal that identifies the intended cluster.
-        clean_name = re.sub(r"<[^>]+>", "", case_name or "")
-        name_tier = tier(clean_name, full_name)
-        name_score = _name_match_score(name, clean_name) if name else 0.0
-        query_tokens = _name_tokens(name) if name else []
-        candidate_tokens = _name_tokens(clean_name) if name else []
-        return (
-            bool(altkey and altkey in cites),
-            name_tier,
-            bool(query_tokens and query_tokens == candidate_tokens),
-            name_score,
-            -abs(len(query_tokens) - len(candidate_tokens)),
-            bool(altkey and (court or "").lower() == _SCOTUS_COURT_ID),
-        )
-
-    def pick(candidates: list, name_of, cites_of, court_of,
-             full_of=lambda c: ""):
-        """The candidate the signals above single out — or None where they
-        leave more than one *case* level at the top: the cases sharing a page
-        of orders ("498 U.S. 807" begins eleven grants of certiorari), with no
-        name to say which is meant.  CourtListener's first is no answer, and
-        opening it opened the wrong case.  Two records of one case (Court-
-        Listener keeps some orders twice) are no choice; the fuller wins."""
-        def plain(c) -> str:
-            return re.sub(r"<[^>]+>", "", name_of(c) or "")
-
-        rated = [(score(plain(c), cites_of(c), court_of(c),
-                        str(full_of(c) or "")), c)
-                 for c in candidates]
-        top = max(s for s, _c in rated)
-        tied = [c for s, c in rated if s == top]
-        first = plain(tied[0])
-        # A name that answers to none of them says this is another case at
-        # the citation — or past it: asked for "2 Met. 329" (Commonwealth
-        # v. Dana, Massachusetts), CourtListener answered with Sanders v.
-        # Bank of Kentucky, 2 Met. 327, a Kentucky case running onto the
-        # page — and none is better than that.
-        if (name and len(_name_parties(name)) == 2
-                and tier(first, str(full_of(tied[0]) or "")) < 0
-                and _match_tier(first, name) < 0):
-            print(f"[cl-cite] {cite!r}: CourtListener's {first!r} is not "
-                  f"{name!r}")
-            mismatched.append(first)
-            return None
-        for other in tied[1:]:
-            other_name = plain(other)
-            if (_name_tokens(other_name) != _name_tokens(first)
-                    and _match_tier(first, other_name) < 3):
-                print(f"[cl-cite] {cite!r} is borne by {len(candidates)} "
-                      f"records of different cases ({first!r}, "
-                      f"{other_name!r}, …) and nothing says which is meant")
-                return None
-        return max(tied, key=lambda c: len(cites_of(c)))
-
-    # 1) Resolution via the citation-lookup endpoint (exact; 300 = ambiguous).
-    # Try the form the user entered first.  A Cranch citation can also denote a
-    # D.C. Circuit reporter, so consulting its U.S.-Reports counterpart is a
-    # fallback rather than an unconditional preference.
-    for lookup_cite in lookup_cites:
-        try:
-            clusters = []
-            for entry in client.lookup_citation(lookup_cite):
-                if entry.get("status") in (200, 300):
-                    clusters.extend(entry.get("clusters") or [])
-            if clusters:
-                best = pick(
-                    clusters,
-                    lambda cl: cl.get("case_name") or cl.get("case_name_full"),
-                    lambda cl: norm_cites(cl.get("citations")),
-                    lambda cl: str(
-                        cl.get("court_id") or cl.get("court") or ""),
-                    lambda cl: cl.get("case_name_full") or "",
-                )
-                if best is None and mismatched:
-                    break           # another case's page: see below
-                if best is None:
-                    return None     # ambiguous: a guess is worse than none
-                item = _item_from_cluster(best)
-                if item.get("cluster_id"):
-                    return item
-        except Exception as exc:
-            print(f"[cl-cite] citation-lookup failed for {lookup_cite!r}: {exc}")
-
-    # 2) Fall back to full-text search, trusting only a real citation match
-    # (and preferring the same disambiguation signals when several match).
-    for lookup_cite in (() if mismatched else lookup_cites):
-        matched = []
-        seen_items: set[str] = set()
-        for q in (f"citation:({lookup_cite})", f'"{lookup_cite}"'):
-            try:
-                results = client.search(q, type="o", page_size=5).get("results") or []
-            except Exception:
-                continue
-            for item in results:
-                if not (want_keys & norm_cites(item.get("citation"))):
-                    continue
-                key = str(item.get("cluster_id") or item.get("id") or id(item))
-                if key not in seen_items:
-                    seen_items.add(key)
-                    matched.append(item)
-        if matched:
-            best = pick(
-                matched,
-                lambda it: it.get("caseName") or it.get("case_name"),
-                lambda it: norm_cites(it.get("citation")),
-                lambda it: str(it.get("court_id") or ""),
-                lambda it: (it.get("caseNameFull")
-                            or it.get("case_name_full") or ""),
-            )
-            if best is not None or not mismatched:
-                return best
-            break
-    # 3) The page cited may lie inside the case rather than begin it.
-    inside = _cl_case_containing_page(client, cite, name) if name else None
-    if inside is not None or mismatched:
-        return inside
-    # 4) A decision too recent for CourtListener to have its reporter cite.
-    return _cl_unreported_case(client, cite, name, year) if name else None
-
-
-#: How many years back a decision CourtListener files without its reporter
-#: citation may be: the reporter's pages come within a year or two.
-_CL_UNREPORTED_YEARS = 3
-
-#: Words of a party's name that say nothing of which party it is.
-_PARTY_FILLER_WORDS = frozenset({
-    "of", "the", "and", "in", "for", "on", "a", "an", "ex", "rel", "by",
-    "through", "his", "her", "their", "next", "friend", "inc", "llc", "llp",
-    "lp", "co", "corp", "ltd", "et", "al", "na", "pc", "pllc",
-})
-
-
-def _abbreviation_words() -> dict:
-    """Each Bluebook-table abbreviation's letters → the words it stands for
-    ("enters" → {"enterprises"}, "tenn" → {"tennessee"})."""
-    words = getattr(_abbreviation_words, "_cache", None)
-    if words is None:
-        import bluebook_names
-        words = {}
-        for full, abbr in bluebook_names._WORD_MAP.items():
-            words.setdefault(re.sub(r"[^a-z]", "", abbr.lower()),
-                             set()).add(full)
-        _abbreviation_words._cache = words
-    return words
-
-
-def _party_word_choices(side: str) -> list:
-    """The words that identify one side of a case name, each as the set of
-    spellings it may take: lowercased, and a Bluebook abbreviation with the
-    words it stands for ("Werner Enters., Inc." → {werner}, {enters,
-    enterprises}; "Acad." → {acad, academy, academic}).  Initials ("D.J."),
-    filler and designators go."""
-    out = []
-    table = _abbreviation_words()
-    for raw in re.findall(r"[A-Za-z][A-Za-z'’.]*", side or ""):
-        word = re.sub(r"[^a-z]", "", raw.lower())
-        if word not in table and re.search(r"['’]", raw):
-            # "O'Connor", "Children's": the piece a search's index keeps.
-            word = max(re.split(r"['’]", re.sub(r"[^a-z'’]", "", raw.lower())),
-                       key=len)
-        if (len(word) <= 2 or word in _PARTY_FILLER_WORDS
-                or re.fullmatch(r"(?:[A-Za-z]\.)+", raw)):
-            continue
-        out.append(frozenset({word} | table.get(word, set())))
-    return out
-
-
-def _party_initials(side: str) -> list:
-    """The initials a party goes by, as letters ("D.J. ex rel. R.J." → dj,
-    rj): how a minor or a protected party is named."""
-    return [re.sub(r"\W", "", m).lower() for m in re.findall(
-        r"(?<![\w.])(?:[A-Z]\.\s?){2,4}(?!\w)", side or "")]
-
-
-def _party_answers_to(wanted: str, side: str) -> bool:
-    """Whether *side*, one side of a case name as a court record has it,
-    answers to *wanted*, the same side as cited: every word of it there in
-    one of its spellings (see :func:`_party_word_choices`) — or the record's
-    name the shorter, at least two words of it and every one cited
-    ("Academy of Allergy & Asthma" for "Acad. of Allergy & Asthma in Primary
-    Care").  A party cited by initials alone ("D.J. ex rel. R.J.") must have
-    the record's initials."""
-    asked_words = _party_word_choices(wanted)
-    if not asked_words:
-        initials = _party_initials(wanted)
-        return bool(initials) and initials[0] in _party_initials(side)
-    theirs = _party_word_choices(side)
-    if not theirs:
-        return False
-    have = set().union(*theirs)
-    if all(choices & have for choices in asked_words):
-        return True
-    asked = set().union(*asked_words)
-    return len(theirs) >= 2 and all(choices & asked for choices in theirs)
-
-
-#: The states whose courts' decisions each of West's regional reporters prints.
-_REGIONAL_REPORTER_STATES = {
-    "a.": {"connecticut", "delaware", "district of columbia", "maine",
-           "maryland", "new hampshire", "new jersey", "pennsylvania",
-           "rhode island", "vermont"},
-    "n.e.": {"illinois", "indiana", "massachusetts", "new york", "ohio"},
-    "n.w.": {"iowa", "michigan", "minnesota", "nebraska", "north dakota",
-             "south dakota", "wisconsin"},
-    "p.": {"alaska", "arizona", "california", "colorado", "hawaii", "idaho",
-           "kansas", "montana", "nevada", "new mexico", "oklahoma", "oregon",
-           "utah", "washington", "wyoming"},
-    "s.e.": {"georgia", "north carolina", "south carolina", "virginia",
-             "west virginia"},
-    "s.w.": {"arkansas", "kentucky", "missouri", "tennessee", "texas"},
-    "so.": {"alabama", "florida", "louisiana", "mississippi"},
-}
-
-
-def _reporter_holds_court(cite: str, court_id: str) -> bool:
-    """Whether a decision of *court_id* could be printed in *cite*'s reporter:
-    the Federal Reporter the courts of appeals', the Federal Supplement the
-    district courts', the U.S. Reports the Supreme Court's, a regional
-    reporter its own states' courts ("S.W.3d" Missouri's, not Georgia's),
-    and a state's reporter the state courts'.  True where it can't tell."""
-    m = CITE_PARSE_RE.match((cite or "").split("@", 1)[0].strip())
-    if not m or not court_id:
-        return True
-    rep = re.sub(r"\s+", "", m.group(2)).lower()
-    court = court_id.lower()
-    if rep in ("u.s.", "s.ct.", "l.ed.", "l.ed.2d"):
-        return court == _SCOTUS_COURT_ID
-    if re.fullmatch(r"f\.(?:2d|3d|4th)?|f\.app'?x", rep):
-        return court.startswith("ca")
-    if rep.startswith("f.supp"):
-        return _is_federal_court(court) and not court.startswith("ca")
-    if _is_federal_court(court):
-        return False
-    states = (_REGIONAL_REPORTER_STATES.get(re.sub(r"(?:2d|3d|4th)$", "", rep))
-              or {_cite_state(cite)} - {""})
-    state = _state_of_court(court)
-    return not (states and state) or state in states
-
-
-def _cl_unreported_case(client, cite: str, name: str,
-                        year: str = "") -> Optional[dict]:
-    """The recent decision a citation CourtListener knows nothing of names,
-    found by its parties' names — or None.
-
-    CourtListener files a decision from the court's own release, and attaches
-    its reporter citation only later: "Randolph v. Macauley, 155 F.4th 859
-    (6th Cir. 2025)", "D.J. ex rel. R.J. v. First Student, Inc., 707 S.W.3d
-    581 (Mo. 2025)" and "Werner Enters., Inc. v. Blake, 719 S.W.3d 525 (Tex.
-    2025)" are all there, with no citation yet, and the lookup by citation
-    finds none of them — nor did anything else once Google Scholar stopped
-    answering.  A case is taken only when it answers to *name*, carries no
-    other reporter citation (or carries this one), comes from a court the
-    reporter prints, and was decided in *year* (the citation's) — or, with
-    no year, within :data:`_CL_UNREPORTED_YEARS` years.  Two decisions of
-    different days that answer leave it unknown: the ruling and the order
-    denying rehearing it en banc share their name."""
-    sides = re.split(r"\s+v\.?\s+", name or "", maxsplit=1)
-    if client is None or len(sides) != 2:
-        return None
-    wanted = [_party_word_choices(s) for s in sides]
-    first, second = wanted
-    if len(first) + len(second) < 2:
-        return None     # "D.J. v. Smith": too little to tell one case by
-    want = {re.sub(r"\s+", "", v).lower() for v in citation_search_variants(
-        cite)}
-    year = str(year or "").strip()[:4]
-    if not year.isdigit():
-        year = ""
-    since = (f"{year}-01-01" if year
-             else f"{_dt.date.today().year - _CL_UNREPORTED_YEARS}-01-01")
-    # The leading words of each side, which a record's shorter name keeps,
-    # each in every spelling an abbreviation may stand for.
-    terms = list(dict.fromkeys(
-        tuple(sorted(choices))
-        for choices in (first[:2] + second[:1] if first and second
-                        else (first or second)[:3])))
-    query = " AND ".join(
-        f"caseName:{c[0]}" if len(c) == 1
-        else "caseName:(" + " OR ".join(c) + ")" for c in terms)
-    try:
-        results = client.search(
-            query, type="o", page_size=20, date_filed_min=since,
-            **({"date_filed_max": f"{year}-12-31"} if year else {}),
-        ).get("results") or []
-    except Exception as exc:
-        print(f"[cl-cite] searching {query!r} failed: {exc}")
-        return None
-    hits = []
-    for item in results if isinstance(results, list) else ():
-        if not isinstance(item, dict):
-            continue
-        case_name = re.sub(r"<[^>]+>", "", str(item.get("caseName") or ""))
-        theirs = re.split(r"\s+v\.?\s+", case_name, maxsplit=1)
-        # Each party in its place: "Smith v. Jones" is no "Jones v. Smith".
-        if len(theirs) != 2 or not all(
-                _party_answers_to(asked, side)
-                for asked, side in zip(sides, theirs)):
-            continue
-        if year and not str(item.get("dateFiled") or "").startswith(year):
-            continue
-        cites = {re.sub(r"\s+", "", re.sub(r"<[^>]+>", "", str(c))).lower()
-                 for c in item.get("citation") or ()}
-        if cites and not (cites & want):
-            continue    # reported, under another citation: another case
-        if not _reporter_holds_court(cite, str(item.get("court_id") or "")):
-            continue    # a court whose decisions the reporter doesn't print
-        hits.append(item)
-    if not hits:
-        return None
-    # CourtListener keeps some decisions more than once (Werner Enterprises
-    # three times, one day): the same case either way.
-    first = re.sub(r"<[^>]+>", "", str(hits[0].get("caseName") or ""))
-    if any(str(h.get("dateFiled")) != str(hits[0].get("dateFiled"))
-           for h in hits[1:]):
-        print(f"[cl-cite] {cite!r}: several recent cases answer to {name!r}")
-        return None
-    print(f"[cl-cite] {cite!r} is not yet on CourtListener under its "
-          f"citation; {first!r} ({hits[0].get('dateFiled')}) is")
-    return hits[0]
 
 
 def _us_reports_cite_via_courtlistener(
@@ -4544,7 +4019,7 @@ def _us_reports_cite_via_courtlistener(
     case ("93 S. Ct. 705", no "410 U.S. 113"), which leaves the official-PDF
     paths — all keyed on the U.S. Reports cite — with nothing to work from.
     CourtListener's citation-lookup resolves the S. Ct. cite to the cluster that
-    bears it (via :func:`_cl_item_for_citation`, which only accepts a cluster
+    bears it (via :func:`cl_item_for_citation`, which only accepts a cluster
     whose own citations include the one asked for), and that cluster's parallel
     citations carry the U.S. cite.  Returning it lets the caller pull the
     official opinion scan behind the "PDF" button.  The index of the Court's
@@ -4561,7 +4036,7 @@ def _us_reports_cite_via_courtlistener(
     if not sct:
         return None
     try:
-        item = _cl_item_for_citation(client, sct)
+        item = cl_item_for_citation(client, sct)
     except Exception as exc:
         print(f"[resolve] S. Ct. -> U.S. lookup failed for {sct!r}: {exc}")
         return None
@@ -4619,7 +4094,7 @@ def _us_reports_cite_from_scholar_parallel(
         results = fetcher.search_cases(
             query,
             limit=10,
-            courts={_SCOTUS_COURT_ID},
+            courts={SCOTUS_COURT_ID},
             allow_db_fallback=False,
         )
     except Exception as exc:
@@ -4638,7 +4113,7 @@ def _us_reports_cite_from_scholar_parallel(
             )
         if not bears_sct:
             continue
-        if _name_match_score(clean_name, title) < _NAME_MATCH_MIN:
+        if name_match_score(clean_name, title) < NAME_MATCH_MIN:
             continue
         us_cite = normalized_us_cite(f"{title} ; {source}")
         if us_cite:
@@ -4697,7 +4172,7 @@ def _cited_opinion_ids(
     cluster_id = item.get("cluster_id")
     if not cluster_id:
         try:
-            matched = _cl_item_for_citation(client, sct_cite, name=case_name)
+            matched = cl_item_for_citation(client, sct_cite, name=case_name)
         except Exception:
             matched = None
         cluster_id = (matched or {}).get("cluster_id")
@@ -4770,18 +4245,18 @@ def _target_name_near_citation(
     # A semicolon separates authorities in a citation string; a target name on
     # its left cannot identify the U.S. cite belonging to the case on its right.
     context = context.rsplit(";", 1)[-1]
-    context_tokens = set(_name_tokens(context))
-    parties = _name_parties(case_name)
+    context_tokens = set(name_tokens(context))
+    parties = name_parties(case_name)
     if not parties or not context_tokens:
         return False
-    distinctive = [party for party in parties if not _is_common_party(party)]
+    distinctive = [party for party in parties if not is_common_party(party)]
     if distinctive:
         return any(
-            _party_overlap(party, context_tokens) >= 0.6
+            party_overlap(party, context_tokens) >= 0.6
             for party in distinctive
         )
     return all(
-        _party_overlap(party, context_tokens) >= 0.6 for party in parties
+        party_overlap(party, context_tokens) >= 0.6 for party in parties
     )
 
 
@@ -4978,384 +4453,6 @@ def _late_scotus_us_reports_cite(
     )
 
 
-def _cl_item_for_name(client, name: str,
-                      cited_by_year: str = "") -> Optional[dict]:
-    """Resolve a case *name* to the best-matching CourtListener cluster as a
-    search-result-shaped item (or None).  The fallback for locating a cited case
-    when its citation can't be parsed or resolved — e.g. a Scholar hyperlink
-    whose text is just the case name, followed when Google Scholar is blocked.
-
-    Nothing but the name says which case it is, so the hit must be the case
-    the name names (see :func:`_is_the_named_case`): both parties of an "A v.
-    B" name.  The quick search's ranker also offers a hit sharing one party,
-    and taking it opened "Durant, Nichols, Houston, Hodgson & Cortese-Costa,
-    P.C. v. Dupont" (2d Cir. 2009) for Isaacson v. Durant, the English case
-    Wong Kim Ark cites.  Nor can a case be cited by one decided before it:
-    *cited_by_year*, the year of the opinion the link is in, passes over any
-    hit decided later."""
-    name = re.sub(r"<[^>]+>", "", name or "").strip()
-    if not name:
-        return None
-    try:
-        ranked = _cl_name_ranked_search(client, name)
-    except Exception as exc:
-        print(f"[cl-name] lookup failed for {name!r}: {exc}")
-        return None
-    limit = int(cited_by_year) if str(cited_by_year).isdigit() else None
-    for _score, item in ranked:
-        if not _is_the_named_case(name, str(item.get("caseName") or "")):
-            continue
-        filed = str(item.get("dateFiled") or "")[:4]
-        if limit is not None and filed.isdigit() and int(filed) > limit:
-            continue
-        return item
-    return None
-
-
-# ======================================================================
-# Spotlight name-ranked case search
-# ======================================================================
-# CourtListener's full-text search ranks by relevance and gives the case
-# *name* no special weight over the body text, so a quick search for a case
-# by name (e.g. "Pennoyer v. Neff") can bury the case itself under opinions
-# that merely discuss it.  When the query is a name rather than a reporter
-# citation, these helpers instead restrict the search to the caseName field,
-# rank hits by how closely their names match the query, and surface the most
-# authoritative close matches first — ordering by citation count (how often a
-# case is cited), which stands in for court level as the authority signal, and
-# adding a dedicated Supreme Court pass so a recent, as-yet-uncited SCOTUS
-# decision isn't buried by that citation-count ordering.
-
-_SCOTUS_COURT_ID = "scotus"
-
-# A close name match must clear this score (see _name_match_score): a query
-# whose single party fully matches a candidate party scores exactly 0.5, so
-# "match one or both of the parties" is the floor for "reasonably close".
-_NAME_MATCH_MIN = 0.5
-
-# Articles, conjunctions, the "v.", and corporate/procedural boilerplate are
-# dropped before comparing names so they don't dominate the token overlap.
-_NAME_STOPWORDS = {
-    "the", "of", "and", "a", "an", "in", "on", "for", "re", "ex", "parte",
-    "matter", "v", "vs", "et", "al", "co", "cos", "corp", "inc", "ltd",
-    "llc", "llp", "lp", "lllp", "plc", "company", "companies",
-    "incorporated", "corporation", "no", "nos",
-}
-
-_NAME_PARTY_SPLIT_RE = re.compile(r"\s+v(?:s)?\.?\s+", re.IGNORECASE)
-
-# A party that is *only* the United States abbreviation, in any spelling
-# ("US", "U.S.", "U. S.", "USA", "U.S.A.").  Such a side stands for the United
-# States as a party, so it is mapped to the spelled-out tokens and "U.S. v.
-# Texas" matches "United States v. Texas".  Matched against the whole side, so
-# an embedded "Chevron U.S.A. Inc." is left alone.
-_US_PARTY_RE = re.compile(r"^\s*u\.?\s*s\.?\s*a?\.?\s*$", re.IGNORECASE)
-
-
-#: A Bluebook abbreviation that splitting a name at its punctuation would
-#: break apart: a run of initials ("N.Y.", "R.R.", "U. S."), West Virginia's
-#: "W. Va.", or a contraction ("Ass'n", "Dep't", "Int'l").
-_ABBREVIATION_RUN_RE = re.compile(
-    r"(?<![\w.'’])(?:(?:[A-Za-z]\.\s?)+[A-Za-z]\.(?![A-Za-z])"
-    r"|W\.\s?Va\.(?!\w)|[A-Za-z]+['’][A-Za-z]+\b)")
-
-
-def _abbreviated_places() -> dict:
-    """The places of several words tables T6 and T10 abbreviate to initials,
-    by the initials' letters ("ny" → "new york", "wva" → "west virginia",
-    "us" → "united states")."""
-    places = getattr(_abbreviated_places, "_cache", None)
-    if places is None:
-        import bluebook_names
-        places = {}
-        for words, abbr in (bluebook_names._PHRASES
-                            + bluebook_names._T10_CITY_PHRASES):
-            places.setdefault(re.sub(r"[^a-z]", "", abbr.lower()), words)
-        _abbreviated_places._cache = places
-    return places
-
-
-def _spell_abbreviations(name: str) -> str:
-    """*name* with the Bluebook abbreviations a word split would break apart
-    put back together: one tables T6 and T10 make of a word is written as its
-    letters ("Ass'n" → "Assn", "R.R." → "RR"), which :func:`_token_close`
-    takes for the word, and one they make of a place of several words as the
-    place ("N.Y." → "new york", "W. Va." → "west virginia").  Any other
-    ("O'Brien", "J.P.") is left as it is."""
-    words, places = _abbreviation_words(), _abbreviated_places()
-
-    def spell(m: "re.Match") -> str:
-        run = m.group(0)
-        letters = re.sub(r"[^a-z]", "", run.lower())
-        if "." in run and letters in places:
-            return f" {places[letters]} "
-        return letters if letters in words else run
-
-    return _ABBREVIATION_RUN_RE.sub(spell, name or "")
-
-
-def _name_tokens(name: str) -> list[str]:
-    """Significant lowercased word tokens of a case (or party) name, with
-    HTML, punctuation, articles, bare numbers and one-letter tokens removed.
-    A Bluebook abbreviation stays one token, or becomes the place it stands
-    for (see :func:`_spell_abbreviations`)."""
-    name = _spell_abbreviations(re.sub(r"<[^>]+>", " ", name or ""))
-    name = re.sub(r"[^\w\s]", " ", name.lower())
-    return [
-        t for t in name.split()
-        if len(t) > 1 and not t.isdigit() and t not in _NAME_STOPWORDS
-    ]
-
-
-def _name_parties(name: str) -> list[set[str]]:
-    """Token sets for each side of a case name ("A v. B" → [{a}, {b}]).  A side
-    that is just the United States abbreviation becomes {united, states} (see
-    :data:`_US_PARTY_RE`)."""
-    out: list[set[str]] = []
-    for side in _NAME_PARTY_SPLIT_RE.split(name or "", maxsplit=1):
-        toks = {"united", "states"} if _US_PARTY_RE.match(side) else set(_name_tokens(side))
-        if toks:
-            out.append(toks)
-    return out
-
-
-def _token_close(a: str, b: str) -> bool:
-    """Two name tokens match when equal, one is a prefix of the other, one is
-    the other's Bluebook abbreviation ("techs" for "technologies", "assn" for
-    "association": see :func:`_abbreviation_words`), or they are
-    near-identical spellings (handles plurals and minor variants)."""
-    if a == b:
-        return True
-    if len(a) >= 4 and len(b) >= 4 and (a.startswith(b) or b.startswith(a)):
-        return True
-    words = _abbreviation_words()
-    if b in words.get(a, ()) or a in words.get(b, ()):
-        return True
-    if len(a) >= 5 and len(b) >= 5:
-        return difflib.SequenceMatcher(None, a, b).ratio() >= 0.85
-    return False
-
-
-def _is_acronym_of(acro: set[str], words: set[str]) -> bool:
-    """True if a one-token party *acro* is the initialism of multi-word party
-    *words*: "nrdc" ↔ {natural, resources, defense, council}, "fec" ↔ {federal,
-    election, commission}, "cfpb" ↔ {consumer, financial, protection, bureau}.
-
-    Lets an agency acronym match its spelled-out name.  The initials are
-    compared as a sorted multiset (party word order is already lost to the set),
-    so it also matches when the words are listed in another order; the exact
-    letter-count match keeps an ordinary short word from matching a party with a
-    different number of words."""
-    if len(acro) != 1 or not (2 <= len(words) <= 6):
-        return False
-    (a,) = acro
-    return 2 <= len(a) <= 6 and sorted(a) == sorted(w[0] for w in words)
-
-
-def _party_overlap(query_party: set[str], cand_party: set[str]) -> float:
-    """Fraction of a query party's tokens found (token-close) in a candidate
-    party — how completely that side of the query name is present."""
-    if not query_party:
-        return 0.0
-    # An agency-style acronym and its spelled-out name are a full match.
-    if (_is_acronym_of(query_party, cand_party)
-            or _is_acronym_of(cand_party, query_party)):
-        return 1.0
-    hit = sum(1 for t in query_party
-              if any(_token_close(t, c) for c in cand_party))
-    return hit / len(query_party)
-
-
-# Frequent party names — every state, "United States", and the generic
-# government plaintiffs — that are too common to identify a case on their own.
-# A match on such a name *alone* (one side of the query) is the weakest kind of
-# hit and is shown only when nothing better turns up; as one side of a genuine
-# two-party match it still counts, so "U.S. v. Texas" matches "United States v.
-# Texas".  Keyed by the party's token set so "New York" → {new, york} is
-# recognized while a distinctive name that merely contains a state word
-# ("Texas Instruments" → {texas, instruments}) is not.
-_COMMON_PARTY_NAMES: set[frozenset[str]] = {
-    frozenset(_name_tokens(_n)) for _n in (
-        [_state for _state, _courts in _STATE_COURTS]
-        + ["United States", "United States of America",
-           "People", "State", "Commonwealth"]
-    )
-}
-_COMMON_PARTY_NAMES.discard(frozenset())
-
-
-def _is_common_party(party: set[str]) -> bool:
-    """True when *party* is a frequent name (a state, "United States", or a
-    generic government plaintiff) — see :data:`_COMMON_PARTY_NAMES`."""
-    return frozenset(party) in _COMMON_PARTY_NAMES
-
-
-# A real party name is short.  A consolidated caption merges dozens of parties
-# into one side ("Foltz, Consumer Action, United Policyholders, Texas Watch … v.
-# State Farm, …"); such a giant blob contains so many tokens it matches almost
-# any query, so a side longer than this is not treated as a clean party.
-_MAX_CLEAN_PARTY = 8
-
-# A reverse-caption match (parties on swapped sides — tier 2) is normally
-# outranked by the case as typed (tier 3) and dropped when a tier-3 match
-# exists.  But a reverse-caption case cited at least this often is a major
-# precedent in its own right and is shown alongside the tier-3 match.
-_REVERSED_PARTY_MIN_CITES = 1000
-
-
-def _name_match_score(query: str, candidate: str) -> float:
-    """Closeness (0..1) of a candidate case name to the query name, scored on
-    how well the query's parties match the candidate's.  Matching one party
-    well scores ~0.5; matching both scores near 1.0."""
-    q_parties = _name_parties(query)
-    c_parties = _name_parties(candidate)
-    if not q_parties or not c_parties:
-        # One-sided name ("In re Gault"), or an unparseable caption: compare
-        # the whole token sets directly.
-        q = set(_name_tokens(query))
-        c = set(_name_tokens(candidate))
-        return _party_overlap(q, c) if q else 0.0
-    if len(q_parties) == 2 and len(c_parties) == 2:
-        # Each side of the query against a side of its own, as captioned or
-        # swapped: one candidate party cannot answer for both.  Matched
-        # freely, "Pleasants v. Pleasants" found itself twice in "Pleasant
-        # Grove City v. Summum" and scored it a perfect match.
-        (qa, qb), (ca, cb) = q_parties, c_parties
-        per_side = max(
-            [_party_overlap(qa, ca), _party_overlap(qb, cb)],
-            [_party_overlap(qa, cb), _party_overlap(qb, ca)],
-            key=sum)
-    else:
-        per_side = [max(_party_overlap(qp, cp) for cp in c_parties)
-                    for qp in q_parties]
-    avg = sum(per_side) / len(per_side)
-    # Reward a both-sides hit so an exact "A v. B" outranks a one-party match.
-    bonus = 0.15 if sum(1 for s in per_side if s >= 0.6) >= 2 else 0.0
-    # Require at least one party to match solidly, so two weak half-matches
-    # don't masquerade as a close hit.
-    if max(per_side) < 0.6:
-        return 0.0
-    return min(1.0, avg + bonus)
-
-
-def _names_a_consolidated_case(query: str, full_name: str) -> bool:
-    """Whether *query* is one of the cases a record's full name lists
-    together — as CourtListener runs them on: "Chadbourne & Parke LLP v.
-    Troice Willis of Colorado Inc. v. Troice and Proskauer Rose LLP v.
-    Troice", the one entry on a page of orders (568 U.S. 1140) granting all
-    three petitions.  Each party of "Willis of Colo. Inc. v. Troice" must be
-    in its place, in the words either side of one of the name's "v."s."""
-    parties = _name_parties(query)
-    seps = list(re.finditer(r"\s+vs?\.\s+", full_name or ""))
-    if len(parties) != 2 or len(seps) < 2:
-        return False    # a name of one case: the ordinary match decides
-    for k, sep in enumerate(seps):
-        left = full_name[seps[k - 1].end() if k else 0:sep.start()]
-        right = full_name[sep.end():seps[k + 1].start()
-                          if k + 1 < len(seps) else len(full_name)]
-        if (_party_overlap(parties[0], set(_name_tokens(left))) >= 0.6
-                and _party_overlap(parties[1],
-                                   set(_name_tokens(right))) >= 0.6
-                and not all(_is_common_party(p) for p in parties)):
-            return True
-    return False
-
-
-def _match_tier(query: str, candidate: str) -> int:
-    """How strongly *candidate*'s name matches *query*, as a coarse priority
-    tier (higher wins); only the best tier present is shown — see
-    :func:`_filter_to_best_tier`:
-
-      3 — both parties match on the *same* sides as the query ("Roe v. Wade" →
-          "Roe v. Wade"): the case as captioned; frequent names count here, so
-          "U.S. v. Texas" matches "United States v. Texas".
-      2 — both parties match but on *swapped* sides ("Roe v. Wade" → "Wade v.
-          Roe"): usually a related or reverse-caption case.
-      1 — exactly one party matches and it is distinctive.
-      0 — the only matching party is a frequent name (a state, "United States",
-          a generic government plaintiff), which alone is too weak to mean much
-          — shown only when nothing better was found.
-
-    Returns -1 when the names don't match (the 0.6 per-side floor mirrors
-    :func:`_name_match_score`)."""
-    q_parties = _name_parties(query)
-    c_parties = _name_parties(candidate)
-    if not q_parties or not c_parties:
-        # One-sided name ("In re Gault") or unparseable caption: a whole-set
-        # overlap stands in, treated as a distinctive one-party hit.
-        q = set(_name_tokens(query))
-        c = set(_name_tokens(candidate))
-        return 1 if q and _party_overlap(q, c) >= 0.6 else -1
-
-    def m(qp: set[str], cp: set[str]) -> bool:
-        return len(cp) <= _MAX_CLEAN_PARTY and _party_overlap(qp, cp) >= 0.6
-
-    # Two-party match: the parties must land on *different* candidate sides
-    # (requiring opposite sides stops both matching inside one long name —
-    # "United States Dist. Court for W. Texas" is not "U.S. v. Texas").  Same
-    # orientation as the query (tier 3) beats the swapped caption (tier 2).
-    if len(q_parties) == 2 and len(c_parties) == 2:
-        (qa, qb), (ca, cb) = q_parties, c_parties
-        if m(qa, ca) and m(qb, cb):
-            return 3
-        if m(qa, cb) and m(qb, ca):
-            return 2
-
-    matched = [qp for qp in q_parties if any(m(qp, cp) for cp in c_parties)]
-    if not matched:
-        return -1
-    # One side matched (or both, but on the same candidate party): distinctive
-    # unless every matched party is a frequent name.
-    return 0 if all(_is_common_party(qp) for qp in matched) else 1
-
-
-def _is_the_named_case(name: str, candidate: str) -> bool:
-    """Whether *candidate* is the case *name* names, on the names alone — a
-    search hit that does not bear the citation asked for, taken for the case
-    only on the strength of its caption.  Both parties of an "A v. B" name
-    must answer to it: a hit sharing one party with it is another case
-    ("Pleasant Grove City v. Summum" is no "Pleasants v. Pleasants"), and
-    taking it opened that case in place of the one asked for."""
-    if _match_tier(name, candidate) < (2 if len(_name_parties(name)) == 2
-                                        else 1):
-        return False
-    return _name_match_score(name, candidate) >= _NAME_MATCH_MIN
-
-
-#: The states by the words of their Bluebook abbreviation, longest first:
-#: (("W", "Va"), "west virginia"), … (("Va",), "virginia").
-_STATE_ABBR_WORDS: list[tuple[tuple[str, ...], str]] = sorted(
-    {(tuple(re.findall(r"[A-Za-z]+", abbr)), name)
-     for name, abbr in _STATE_BLUEBOOK.items()
-     if name != "hawai'i"},
-    key=lambda pair: -len(pair[0]))
-
-
-def _state_of_abbreviation(abbr: str) -> str:
-    """The state a reporter's or court's abbreviation opens with — "Va." and
-    "Va. App." → "virginia", "N.Y.S.2d" → "new york", "W Va" → "west
-    virginia" — or "" for a regional, federal or nominative reporter.  The
-    words must match whole: "Mont." is no "Mo."."""
-    family = _reporter_family(abbr or "")
-    words = re.findall(r"[A-Za-z]+", family.canonical if family else abbr or "")
-    for state_words, name in _STATE_ABBR_WORDS:
-        if tuple(words[:len(state_words)]) == state_words:
-            return name
-    return ""
-
-
-def _cite_state(cite: str) -> str:
-    """The state whose reports *cite* is to ("2 Va. 319" → "virginia")."""
-    m = CITE_PARSE_RE.match((cite or "").strip())
-    return _state_of_abbreviation(m.group(2)) if m else ""
-
-
-def _state_court_cite(cite: str) -> bool:
-    """Whether *cite* is to a state court's reports — a state's own ("43
-    Mass. 329", "53 Cal. 2d 284") or a regional reporter ("543 P.3d 440")."""
-    return bool(_cite_state(cite) or REGIONAL_REPORTER_RE.match(cite or ""))
-
-
 #: A Constitution citation that says it is the United States': "U.S. Const.
 #: art. I, § 8".  In a state court's opinion "Article I, Section 8" or
 #: "Amendment XIV, § 1" is as likely the state's own constitution.
@@ -5386,13 +4483,13 @@ def _scholar_result_state(result) -> str:
     """The state whose court decided a Google Scholar result: its byline's
     prefix ("429 Mass. 266 - Mass: Supreme Judicial Court, 1999"), else the
     reporter of its first citation; "" for a federal court."""
-    segs = _scholar_source_segments(getattr(result, "source", "") or "")
+    segs = scholar_source_segments(getattr(result, "source", "") or "")
     if segs:
         m = re.match(r"\s*([A-Za-z][A-Za-z. ]{0,8}):", segs[-1])
         if m:
-            return _state_of_abbreviation(m.group(1))
+            return state_of_abbreviation(m.group(1))
         if len(segs) > 1:
-            return _cite_state(re.split(r"\s*,\s*", segs[0])[0])
+            return cite_state(re.split(r"\s*,\s*", segs[0])[0])
     return ""
 
 
@@ -5400,1358 +4497,18 @@ def _named_hit_is_the_case(hit, name: str, case_cites: list, year: str,
                            state: str) -> bool:
     """Whether a search *hit* that does not bear the citation asked for is
     the case all the same, on its name: the caption must be the case's (see
-    :func:`_is_the_named_case`), and then it must bear one of the case's
+    :func:`is_the_named_case`), and then it must bear one of the case's
     other citations — those CourtListener keeps for it — or be of the same
     year from the same state's courts.  A name alone is no proof: picking
     Commonwealth v. Carter at "2 Va. 319" (Virginia, 1822) opened
     Commonwealth v. Carter, 429 Mass. 266 (1999)."""
-    if not _is_the_named_case(name, getattr(hit, "title", "") or ""):
+    if not is_the_named_case(name, getattr(hit, "title", "") or ""):
         return False
     if any(_scholar_bears_citation(hit, c) for c in case_cites if c):
         return True
     return bool(year and state
-                and _scholar_source_year(getattr(hit, "source", "")) == year
+                and scholar_source_year(getattr(hit, "source", "")) == year
                 and _scholar_result_state(hit) == state)
-
-
-def _filter_to_best_tier(query: str,
-                         tagged: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
-    """Across all sources, keep only the best match tier present (see
-    :func:`_match_tier`): the case as captioned if found, else the swapped
-    caption, else distinctive one-party matches, else frequent-name ones.
-    Applied to the combined results so a strong hit found by *any* pass
-    suppresses the weaker fillers of *every* pass — otherwise the Supreme Court
-    pass, searching by relevance, pads a clean query with one-sided state-name
-    matches ("Smith v. Arizona" for "Miranda v. Arizona").
-
-    One exception: when the best tier is the as-captioned match (3), a
-    swapped-caption match (2) that is itself heavily cited
-    (:data:`_REVERSED_PARTY_MIN_CITES`) is kept alongside it — a major
-    precedent shouldn't vanish just because its caption runs the other way."""
-    rated = [
-        (_match_tier(query, re.sub(
-            r"<[^>]+>", "",
-            it.get("caseName") or it.get("case_name") or "").strip()),
-         bucket, it)
-        for bucket, it in tagged
-    ]
-    best = max((t for t, _b, _it in rated), default=-1)
-    out: list[tuple[str, dict]] = []
-    for t, bucket, it in rated:
-        if t == best:
-            out.append((bucket, it))
-        elif (best == 3 and t == 2
-              and (it.get("citeCount") or 0) >= _REVERSED_PARTY_MIN_CITES):
-            # Re-tag the heavily-cited swapped-caption match into its own bucket
-            # so the as-captioned matches don't crowd it out of the display.
-            out.append(("reversed", it))
-    return out
-
-
-def _scholar_result_identity(url: str) -> str:
-    """Stable opinion identity carried by a Scholar ``case=`` URL."""
-    try:
-        values = urllib.parse.parse_qs(
-            urllib.parse.urlparse(url or "").query
-        ).get("case") or []
-    except Exception:
-        values = []
-    sid = str(values[0]).strip() if values else ""
-    return f"scholar:{sid}" if sid.isdigit() else ""
-
-
-def _case_signature(name: str, cite: str, year: str, court: str = "",
-                    *, include_name: bool = True,
-                    opinion_id: str = "") -> dict:
-    """Structured identity of a case for spotlight de-duplication:
-
-    * ``cites``  — exact reporter citations as (series, volume, page) tuples;
-    * ``series`` — the reporter series those citations belong to;
-    * ``nk``     — a name key (order-insensitive party tokens + the decision
-      year), or ``None`` when the name is suppressed (a reverse-caption match);
-    * ``court``  — the normalized court id, or "" when the source doesn't say.
-
-    Reporter spelling is normalized ("410 U.S. 113" and "410 US 113" collapse),
-    and a citation string carrying parallel cites ("59 N.W.2d 336, 157 Neb.
-    226") contributes all of them.  :func:`_same_case` compares two signatures."""
-    cites: set[tuple[str, str, str]] = set()
-    series: set[str] = set()
-    for part in re.split(r"[;,]", re.sub(r"<[^>]+>", "", cite or "")):
-        m = CITE_PARSE_RE.match(part.strip())
-        if m:
-            rep = _canonical_reporter_key(m.group(2))
-            if rep:
-                cites.add((rep, m.group(1), m.group(3)))
-                series.add(rep)
-    nk = None
-    if include_name:
-        toks = _name_tokens(name)
-        if toks:
-            nk = "n:" + " ".join(sorted(set(toks)))
-            yr = re.sub(r"\D", "", year or "")
-            if yr:
-                nk += ":" + yr
-    return {
-        "nk": nk, "cites": cites, "series": series,
-        "court": re.sub(r"[^a-z0-9]", "", (court or "").lower()),
-        "opinion_id": str(opinion_id or "").strip().lower(),
-        "name": re.sub(r"<[^>]+>", "", name or "").strip()
-        if include_name else "",
-    }
-
-
-def _same_case(a: dict, b: dict) -> bool:
-    """Whether two case signatures (see :func:`_case_signature`) denote one
-    case.  An exact shared reporter citation settles it outright.  Otherwise the
-    names-with-year must match *and* the two must not actively disagree: two
-    known-but-different courts, or two distinct citations within the same
-    reporter series, mark genuinely different cases (a common caption like
-    "McGuire v. McGuire" recurs across jurisdictions and even years).  A court
-    known to one side but not the other is not a disagreement — the cases may
-    still be one, so name-and-year still merges them.  Parallel citations in
-    different series ("59 N.W.2d 336" and "157 Neb. 226") do not disagree, so a
-    case reported two ways still collapses to one row.
-
-    A shared citation is not proof when the two names have no party in
-    common: a page can open more than one case, and a reporter normalized
-    past its nominatives files several under one cite — CourtListener has
-    Pleasants v. Pleasants, Commonwealth v. Carter and Swope v. Chambers all
-    at "2 Va. 319", which came out as a single row.  A shared frequent name
-    ("Commonwealth") is no party in common; one source's "Com." for
-    another's "Commonwealth" still is, by the other party."""
-    if (
-        a.get("opinion_id")
-        and a["opinion_id"] == b.get("opinion_id")
-    ):
-        return True
-    if a["cites"] & b["cites"]:
-        na, nb = a.get("name") or "", b.get("name") or ""
-        return not (na and nb and max(_match_tier(na, nb),
-                                      _match_tier(nb, na)) <= 0)
-    if a["nk"] and a["nk"] == b["nk"]:
-        if a["court"] and b["court"] and a["court"] != b["court"]:
-            return False
-        # A recent Supreme Court caption/year can cover the merits opinion,
-        # separate writings, and several orders before any reporter cite has
-        # been assigned.  Keep those rows distinct unless the exact Scholar
-        # opinion id above proves they are the same writing.
-        if (
-            "scotus" in {a["court"], b["court"]}
-            and (not a["cites"] or not b["cites"])
-        ):
-            return False
-        if a["series"] & b["series"]:
-            return False
-        return True
-    return False
-
-
-# How many *distinct* cases each spotlight source/court-tier may display.  A
-# source over-fetches a couple of spare candidates beyond its cap so that, when
-# one of its results duplicates a case already shown by another source, the
-# next-best result takes the slot and the source still shows its full quota.
-_BUCKET_CAPS: dict[str, int] = {
-    "index": 3,       # the Supreme Court index on this machine
-    "scholar": 6,     # Google Scholar (best of the first results page)
-    # Cases on the same page Scholar has only the citation of, opened from
-    # static.case.law (see _scholar_citation_case_law_cite).
-    "caselaw": 3,
-    "opiniondb": 3,   # already-saved Google Scholar opinions
-    "exact": 3,       # strict AND match of two distinctive parties
-    "ranked": 4,      # CourtListener name matches, ranked by citation count
-    "reversed": 2,    # heavily-cited swapped-caption ("Texas v. United States")
-    "scotus": 3,      # dedicated Supreme Court pass (catches recent/uncited)
-    "juris": 3,       # a single jurisdiction named in the query
-    "cl": 3,          # CourtListener citation-lookup results
-    "engrep": 1,      # English Reports
-    # Google Scholar's first page read as a subject search, shown only when
-    # the name filters left the dropdown empty — so it may fill it.
-    "phrase": 10,
-}
-
-#: The buckets CourtListener's searches fill (see _BUCKET_CAPS).
-_COURTLISTENER_BUCKETS = frozenset(
-    {"exact", "ranked", "reversed", "scotus", "juris", "cl"})
-
-
-#: How few rows count as "the filters left nothing".  One survivor is as much
-#: a miss as none: a subject query that happens to share a word with one case
-#: name should not be answered by that case alone.
-_SPOTLIGHT_PHRASE_MAX_ROWS = 1
-
-#: The longest a Supreme Court row from the saved-opinion database or
-#: CourtListener waits for Google Scholar's merits-first page before it is
-#: shown anyway (see _show_spotlight_dropdown).  Scholar usually answers in a
-#: second or two; a search spaced out behind an earlier request (the fetcher
-#: waits about three seconds between them) takes nearer five.
-_SPOTLIGHT_SCOTUS_HOLD_MS = 6000
-
-#: How long a query read as a phrase waits for Google Scholar's page before
-#: CourtListener's full text is searched for it as well.  Scholar answers in
-#: a second or two, nearer five when it spaces a search out behind an earlier
-#: one; past this it is blocked or stuck, and CourtListener answers instead.
-_SPOTLIGHT_PHRASE_CL_WAIT_S = 8.0
-
-
-# --- Reading a Spotlight query: a case's name, or a phrase -----------------
-#
-# Spotlight searches a case *name* by ranking every source's hits on how
-# close their captions are to it, and asks CourtListener three name searches
-# that take two or three seconds cold.  A subject or a quotation ("qualified
-# immunity clearly established") is none of that: it is Google Scholar's
-# full-text page, as Scholar ranked it, that answers it.  A query plainly
-# one or the other is read so from the start; one that might be either is
-# searched as a name, and read as a phrase the moment Scholar's page shows
-# that no case is called that (see _show_spotlight_dropdown).
-#
-# Checked against the names of the saved opinions, the English Reports and
-# the reprinted volumes as a reader would type them — without the "v.", or
-# one side alone, six words at most: 196 of 66,619 are read as phrases,
-# nearly all of them old English captions ("Lateward, an Infant", "Hall
-# was heard"); of the saved opinions' names, 7 of 3,373.
-
-#: Quotation marks around words: an exact phrase, in Google Scholar's syntax.
-_QUOTED_PHRASE_RE = re.compile(r'["“”„][^"“”„]*[A-Za-z][^"“”„]*["“”„]')
-
-#: What marks a query as a case's name whatever else it holds: the "v.", a
-#: procedural opening ("In re", "Ex parte", "Matter of", "Estate of"), "ex
-#: rel.", "et al.", a business's suffix ("Inc.", "Co.") or a Bluebook
-#: contraction ("Ass'n", "Comm'n", "Nat'l", "Att'y", "Dep't", "Env't") —
-#: but not a sentence's "don't" or "isn't".
-_CASE_NAME_MARK_RE = re.compile(
-    r"\s+vs?\.?\s+"
-    r"|^\s*(?:in\s+re|ex\s+parte|(?:in\s+(?:the\s+)?)?matter\s+of"
-    r"|estate\s+of|petition\s+of|application\s+of|re:)(?!\w)"
-    r"|\bex\s+rel\b|\bet\s+al\b"
-    r"|(?<![\w'’-])(?:inc|corp|co|ltd|llc|l\.l\.c|llp|plc|bros|bd|univ"
-    r"|cnty|twp|ry|r\.r)\.?(?![\w'’-])"
-    r"|\b[A-Za-z]+['’](?:n|l|y|r|x|rs|ns)\b"
-    r"|\b[A-Za-z]*[A-MO-Za-mo-z]['’]t\b",
-    re.IGNORECASE)
-
-#: Words a sentence or a subject is made of and a caption all but never
-#: holds: the verbs of being and the modals, negation, pronouns, the
-#: subordinating conjunctions.  Left out on purpose: the small words names
-#: of every kind use ("of", "the", "and", "for", "to" — "Friends of the
-#: Earth", "Right to Life"); words that are surnames as well ("May", "Will",
-#: "More", "Do", "He", "How"); and words a Bluebook abbreviation reads as
-#: once its period is gone ("Am.", "No.", "So.", "Can.").  "his", "her" and
-#: "their" are in old captions ("by her Next Friend") and phrases hardly
-#: need them.
-_PHRASE_WORDS = frozenset("""
-is are was were be been being not nor but if unless whether because although
-though whereas that which whose what when where why this these those it its
-they them there must shall should would could cannot does did has have had
-than then such very only also even just without within into onto she we our
-you your
-""".split())
-
-#: Words of legal doctrine that no caption the corpora hold is made of.
-_SUBJECT_WORDS = frozenset("""
-immunity immunities doctrine doctrines clause clauses scrutiny preemption
-preempt preempts preempted abstention deference mootness ripeness
-justiciability justiciable negligence negligent estoppel laches hearsay
-admissibility admissible inadmissible warrantless probable suspicion
-reasonableness unreasonable arbitrary capricious vagueness overbreadth
-overbroad retroactivity retroactive harmless proximate foreseeability
-foreseeable punitive irreparable injunctive exclusionary dormant enumerated
-waiver forfeiture tolling textualism originalism stare decisis dicta dictum
-overruled overruling balancing prong presumption rebuttable scienter
-culpability recklessness reckless willful knowingly intentionally
-indifference excessive custodial interrogation voluntariness coerced coercion
-entrapment jeopardy incrimination ineffective prejudice pretext pretextual
-animus heightened compelling narrowly tailored viewpoint takings
-nondelegation unconstitutional unconstitutionally constitutionality
-procedural substantive deprivation finality preclusion judicata plausibility
-pleading pleadings remand jurisdictional conveniens purposeful availment
-liability liable malicious clearly plainly reasonably necessarily
-substantially materially objectively subjectively facially willfully
-wilfully deliberately manifestly erroneous erroneously expressly impliedly
-unlawfully lawfully unlawful lawful conscience malice nuisance enrichment
-perpetuities restraint punishment threats discretion incitement imminent
-warnings disparate unjust intelligible unusual cruel veil expectation
-possession
-""".split())
-
-#: The last word of a subject search for a test or a rule of law ("felony
-#: murder rule", "good faith exception"), in a query of three words or more
-#: — of two it is as often a surname ("Strong Rule", "Deane Test").
-_SUBJECT_TAIL_WORDS = frozenset("""
-rule rules test tests standard exception requirement requirements factors
-analysis framework
-""".split())
-
-#: Latin a lawyer searches for and a caption does not hold.
-_LATIN_PHRASE_RE = re.compile(
-    r"\b(?:mens\s+rea|actus\s+reus|de\s+novo|de\s+minimis|res\s+ipsa"
-    r"|res\s+judicata|habeas\s+corpus|prima\s+facie|per\s+se|sua\s+sponte"
-    r"|ultra\s+vires|ex\s+post\s+facto|voir\s+dire|nunc\s+pro\s+tunc"
-    r"|in\s+pari\s+delicto|quantum\s+meruit|respondeat\s+superior"
-    r"|parens\s+patriae|in\s+loco\s+parentis|ejusdem\s+generis"
-    r"|expressio\s+unius|noscitur\s+a\s+sociis|contra\s+proferentem"
-    r"|ab\s+initio|inter\s+alia)\b", re.IGNORECASE)
-
-#: A word as the reader typed it: not a piece of a hyphenated or slashed
-#: one ("Match-e-be-nash-she-wish", "d/b/a").
-_QUERY_WORD_RE = re.compile(
-    r"(?<![/\w'’-])[A-Za-z]+(?:['’][A-Za-z]+)*(?![/\w'’-])")
-
-
-def _spotlight_query_kind(query: str) -> str:
-    """How Spotlight is to search *query*: ``"name"`` for a case's name or
-    citation, ``"phrase"`` for a subject or a quotation — Google Scholar's
-    full-text page, shown as it comes — and ``"either"`` for words that
-    could be both ("qualified immunity", "Citizens United"), searched as a
-    name and read as a phrase as soon as Scholar finds no case called that.
-
-    A citation, a "v." or another mark of a caption makes a name, whatever
-    else the query holds; quotation marks make a phrase.  Otherwise a phrase
-    is told by a word no caption uses (see :data:`_PHRASE_WORDS`,
-    :data:`_SUBJECT_WORDS`, :data:`_LATIN_PHRASE_RE`), and a single word is
-    always a name ("Miranda", "Chevron")."""
-    q = re.sub(r"\s+", " ", query or "").strip()
-    if not q or _LINE_CITE_RE.search(q):
-        return "name"
-    if _CASE_NAME_MARK_RE.search(q) or _detect_jurisdiction(q):
-        return "name"
-    if _QUOTED_PHRASE_RE.search(q):
-        return "phrase"
-    if len(re.findall(r"[A-Za-z]+", q)) < 2:
-        return "name"
-    if _LATIN_PHRASE_RE.search(q):
-        return "phrase"
-    words = _QUERY_WORD_RE.findall(q)
-    if len(words) >= 3 and words[-1].lower() in _SUBJECT_TAIL_WORDS:
-        return "phrase"
-    for i, word in enumerate(words):
-        low = word.lower().replace("’", "'")
-        if low in _PHRASE_WORDS or low in _SUBJECT_WORDS or low.endswith("n't"):
-            return "phrase"
-        # "a" and "an" typed in lower case ("A" may be an initial), and not
-        # a name's "for a" ("Citizens for a Better Environment").
-        if word in ("a", "an") and not (i and words[i - 1].lower() == "for"):
-            return "phrase"
-    return "either"
-
-
-def _spotlight_phrase_page(scholar_page: list, rows_shown: int,
-                           is_reporter_cite: bool,
-                           top_listed: bool = False) -> list:
-    """Google Scholar's first results page, to be shown as a subject search —
-    or nothing, when the dropdown should be left as it is.
-
-    Spotlight ranks Scholar and CourtListener hits on how close each case
-    *name* is to the query, and drops the rest.  That is right when the query
-    is a caption and wrong when it is a subject ("qualified immunity clearly
-    established"), where every hit is dropped and the dropdown comes back all
-    but empty.  So when the name pass leaves at most
-    :data:`_SPOTLIGHT_PHRASE_MAX_ROWS` rows, Scholar's own page is offered as
-    it stands — the query read as a phrase, which is what it turned out to be.
-    For a query that might not be a name (see :func:`_spotlight_query_kind`)
-    that is decided as soon as Scholar's page is in; for a name, once every
-    source has answered.
-
-    A query carrying a reporter citation is exempt: it pins one case, so
-    finding none of it is a genuine miss rather than a filtering accident.
-    So is a name whose one row is Scholar's own first result (*top_listed*,
-    which the caller gives only for a query read as a name): Scholar put the
-    case of that name first — "Palsgraf", whose page opens with the case's
-    citation, and which CourtListener, when it does not answer, adds no rows
-    to.  Words that may be either ("Terry stop") still read as a phrase:
-    there the case the words begin with is often Scholar's first result.
-    """
-    if is_reporter_cite or rows_shown > _SPOTLIGHT_PHRASE_MAX_ROWS:
-        return []
-    if rows_shown and top_listed:
-        return []
-    return list(scholar_page or [])
-
-
-def _prefer_source(new_bucket: str, shown_bucket: str) -> bool:
-    """Whether a *new* result should take over an already-shown duplicate from
-    *shown_bucket*.  The Google Scholar opinion page is the app's first-choice
-    source, so a Scholar hit replaces a CourtListener row for the same case
-    rather than being dropped; every other collision keeps the row already
-    shown (first arrival wins).
-
-    A case Scholar lists by its citation alone (``caselaw``, opened from
-    static.case.law) takes over a CourtListener row of it: Scholar has said
-    it has no text, so the row opens without asking it."""
-    if new_bucket == "scholar" and shown_bucket == "opiniondb":
-        return True
-    if new_bucket == "caselaw":
-        return shown_bucket in _COURTLISTENER_BUCKETS
-    scholar_sources = {"scholar", "opiniondb"}
-    return (
-        new_bucket in scholar_sources
-        and shown_bucket not in scholar_sources
-    )
-
-
-def _rank_scholar_spotlight_results(
-    query: str, results: list, limit: int,
-) -> list:
-    """Rank a Scholar name-search page, each Supreme Court case led by its
-    merits opinion.
-
-    Match tier and caption closeness remain authoritative: rows are ordered by
-    them, Scholar's own order breaking ties, and only the best tier present is
-    kept.  Within that order :func:`_scotus_merits_first` then moves each
-    Supreme Court case's merits opinion ahead of the orders filed under its
-    caption, and ahead of the decisions below it, and drops a second listing
-    of one writing.
-    """
-    scored = [
-        (
-            _match_tier(query, getattr(result, "title", "") or ""),
-            _name_match_score(
-                query, getattr(result, "title", "") or "",
-            ),
-            index,
-            result,
-        )
-        for index, result in enumerate(results)
-    ]
-    scored = [row for row in scored if row[1] >= _NAME_MATCH_MIN]
-    scored.sort(key=lambda row: (-row[0], -row[1], row[2]))
-    best_tier = scored[0][0] if scored else -1
-    ranked = [
-        result for tier, _score, _index, result in scored
-        if tier == best_tier
-    ]
-    return _scotus_merits_first(ranked)[:limit]
-
-
-# A Supreme Court case reaches Google Scholar as a family of writings under one
-# caption: the merits opinion, and the orders issued along the way — the grant
-# of certiorari, a stay, argument and briefing motions, a recall of the
-# judgment — some with a dissent of their own.  A caption search lists them in
-# Scholar's relevance order, and that often puts an order first.  Citation
-# counts do not settle it: a stay with a dissent, even a bare grant of
-# certiorari that the courts below cite as "cert. granted", can be cited more
-# often than a merits opinion only months old; and the orders of an earlier
-# Term carry an earlier year than the merits opinion they led to.  So what
-# gives an order away is what its snippet says.  Nor is the newest writing
-# the merits opinion: one caption can name several cases ("United States v.
-# Texas", 2023 and 2024), and Scholar's order among them is kept.
-
-# What an order looks like in a Scholar snippet, which for a caption search is
-# usually the head of the writing: the Supreme Court Reporter's heading with a
-# bare date after the Court's name, where an opinion's reads "Argued … Decided
-# …"; or the order's own operative words.
-_SCOTUS_ORDER_SNIPPET_RE = re.compile(
-    r"Supreme\s+Court\s+of\s+(?:the\s+)?United\s+States\.?\s+"
-    r"(?:January|February|March|April|May|June|July|August|September|"
-    r"October|November|December)\b"
-    r"|\bIT\s+IS\s+(?:HEREBY\s+)?ORDERED\b"
-    r"|^[\W\d]*(?:the\s+)?(?:motions?|applications?|petitions?)\s+"
-    r"(?:of|for|to|by)\b"
-    r"|\b(?:motions?|applications?|petitions?)\b[^.]{0,160}?\b(?:is|are)\s+"
-    r"(?:hereby\s+)?(?:granted|denied|dismissed)\b"
-    r"|\b(?:is|are)\s+directed\s+to\s+file\b"
-    r"|\bpresented\s+to\s+(?:the\s+Chief\s+)?Justice\b"
-    r"|\b(?:certiorari|rehearing)\s+(?:granted|denied|dismissed)\b"
-    r"|\bfor\s+further\s+consideration\s+in\s+light\s+of\b"
-    r"|\b(?:dissent(?:s|ing)?|concur(?:s|ring)?|statement)\b[^.]{0,40}?"
-    r"\b(?:from|in|respecting)\s+the\s+(?:denial|grant)\b"
-    r"|\bdissent(?:s|ing)?\s+from\s+the\s+Court(?:'s|’s)\s+"
-    r"(?:decision|order|refusal)\s+to\b"
-    r"|\bthe\s+Court(?:'s|’s)?\s+(?:today\s+)?(?:issues|grants|denies)\b"
-    r"[^.]{0,60}?\b(?:stay|application|certiorari|motion|petition|"
-    r"rehearing|injunction)",
-    re.IGNORECASE,
-)
-
-# A U.S. Reports citation in a Scholar byline: "607 US 71", or "608 US __" for
-# a decision whose page is not yet fixed.  Of two listings of one writing (the
-# slip opinion and the reported one) it marks the one to keep.
-_US_REPORTS_CITE_RE = re.compile(
-    r"\b\d{1,3}\s+U\.?\s?S\.?\s+(?:\d{1,4}\b|_{2,})")
-
-# How many years before the Supreme Court's decision a lower-court decision
-# under the same caption may be and still be taken for the decision below it.
-_SCOTUS_BELOW_YEARS = 5
-
-
-def _looks_like_scotus_order(snippet: str) -> bool:
-    """Whether a Supreme Court writing's Scholar snippet reads as an order —
-    see :data:`_SCOTUS_ORDER_SNIPPET_RE`.  A per curiam opinion does not."""
-    text = re.sub(r"\s+", " ", snippet or "").strip()
-    if not text or re.search(r"\bper\s+curiam\b", text, re.IGNORECASE):
-        return False
-    return bool(_SCOTUS_ORDER_SNIPPET_RE.search(text))
-
-
-def _scholar_year(result) -> int:
-    year = _scholar_source_year(getattr(result, "source", "") or "")
-    return int(year) if year.isdigit() else 0
-
-
-def _scholar_cited_by(result) -> int:
-    return int(getattr(result, "cited_by", 0) or 0)
-
-
-def _same_caption(a: str, b: str) -> bool:
-    """Whether two case names are one caption as written, allowing for the
-    abbreviations and trimmed parties Scholar's titles vary by ("Bost v.
-    Illinois State Bd. of Elections" / "... Board of Elections")."""
-    ta, tb = set(_name_tokens(a)), set(_name_tokens(b))
-    if ta and ta == tb:
-        return True
-    return _match_tier(a, b) == 3 or _match_tier(b, a) == 3
-
-
-def _index_of(rows: list, row) -> int:
-    """Position of *row* itself in *rows* (Scholar results are dataclasses,
-    which compare equal field by field)."""
-    return next(i for i, other in enumerate(rows) if other is row)
-
-
-def _scotus_merits_first(rows: list) -> list:
-    """Reorder ranked Scholar rows so each Supreme Court case leads with its
-    merits opinion.
-
-    A case's writings are its Supreme Court rows under one caption, of any
-    year.  The one to lead them is the first that does not read as an order
-    (:func:`_looks_like_scotus_order`) — or, of the writings from that one's
-    year, the most cited, since the orders beside a merits opinion are cited
-    far less once it has been out a while.  It moves to the first of the
-    case's places and, unless it reads as an order itself, ahead of the
-    lower-court rows under that caption from the years just before it: the
-    decisions it reviewed.  Every other row keeps its place and order.
-    Scholar lists some writings twice, as the slip opinion and as reported;
-    the second listing, with the same year and snippet, is dropped.
-    """
-    def court(row) -> str:
-        return _scholar_source_to_court_id(getattr(row, "source", "") or "")
-
-    def title(row) -> str:
-        return getattr(row, "title", "") or ""
-
-    def is_order(row) -> bool:
-        return _looks_like_scotus_order(getattr(row, "snippet", "") or "")
-
-    def reported(row) -> bool:
-        segs = _scholar_source_segments(getattr(row, "source", "") or "")
-        return len(segs) >= 2 and bool(_US_REPORTS_CITE_RE.search(segs[0]))
-
-    groups: list[list] = []
-    for row in rows:
-        if court(row) != _SCOTUS_COURT_ID:
-            continue
-        for group in groups:
-            if _same_caption(title(group[0]), title(row)):
-                group.append(row)
-                break
-        else:
-            groups.append([row])
-
-    dropped: set[int] = set()
-    for group in groups:
-        seen: set[tuple] = set()
-        kept_first = sorted(
-            group, key=lambda r: (reported(r), _scholar_cited_by(r)),
-            reverse=True,
-        )
-        for row in kept_first:
-            snippet = re.sub(
-                r"[\W_]+", " ", getattr(row, "snippet", "") or "",
-            ).strip().lower()
-            if len(snippet) < 60:
-                continue
-            key = (_scholar_year(row), snippet)
-            if key in seen:
-                dropped.add(id(row))
-            else:
-                seen.add(key)
-    out = [row for row in rows if id(row) not in dropped]
-
-    for group in groups:
-        members = [row for row in group if id(row) not in dropped]
-        candidates = [row for row in members if not is_order(row)] or members
-        year = _scholar_year(candidates[0])
-        lead = max(
-            (row for row in candidates if _scholar_year(row) == year),
-            key=lambda r: (_scholar_cited_by(r), -_index_of(out, r)),
-        )
-        target = min(_index_of(out, row) for row in members)
-        if year and not is_order(lead):
-            for i in range(target):
-                row = out[i]
-                below = _scholar_year(row)
-                if (court(row) != _SCOTUS_COURT_ID and below
-                        and year - _SCOTUS_BELOW_YEARS <= below <= year
-                        and _same_caption(title(row), title(lead))):
-                    target = i
-                    break
-        at = _index_of(out, lead)
-        if at != target:
-            out.insert(target, out.pop(at))
-    return out
-
-
-def _supreme_court_writing_urls(results: list, name: str, decided: str,
-                                writing: str = "merits") -> list:
-    """The Google Scholar pages that may be one Supreme Court writing — the
-    one decided *decided* (an ISO date) — from a search for its case's name,
-    likeliest first.
-
-    A caption search lists the whole family — the merits opinion and the
-    orders around it, over more than one Term — and a Scholar result shows
-    only a year.  So the year narrows it; then a snippet that prints the
-    exact date leads, and after it the merits opinion
-    (:func:`_rank_scholar_spotlight_results`) — or, for *writing* "order",
-    the writings that read as orders.  Only the page itself can say which
-    day it was decided (:func:`_page_decided_on`): a writing Scholar has not
-    got yet leaves the others of its year in the list."""
-    year = (decided or "")[:4]
-    if not year.isdigit():
-        return []
-    ranked = _rank_scholar_spotlight_results(name, results, len(results))
-    rows = [r for r in ranked
-            if _scholar_source_to_court_id(getattr(r, "source", "") or "")
-            == _SCOTUS_COURT_ID and _scholar_year(r) == int(year)]
-    try:
-        day = _dt.date.fromisoformat(decided[:10])
-        printed = f"{day:%B} {day.day}, {day.year}"
-    except ValueError:
-        printed = ""
-
-    def dated(r) -> bool:
-        return bool(printed) and printed in (r.snippet or "")
-
-    def order(r) -> bool:
-        return _looks_like_scotus_order(r.snippet)
-
-    if writing == "order":
-        rows.sort(key=lambda r: (not dated(r), not order(r)))
-    else:
-        rows.sort(key=lambda r: (not (dated(r) and not order(r)), order(r)))
-    return [r.url for r in rows]
-
-
-def _page_decided_on(fetched, decided: str) -> bool:
-    """Whether a fetched opinion page, ``(url, html)``, prints *decided* (an
-    ISO date) as the day it was decided."""
-    try:
-        import opinion_db
-        record = opinion_db.extract_record(*fetched) or {}
-    except Exception as exc:
-        print(f"[cite-pdf] reading the decision date failed: {exc}")
-        return False
-    return bool(decided) and \
-        str(record.get("date_filed") or "")[:10] == decided[:10]
-
-
-def _is_scotus_order_item(item: dict) -> bool:
-    """True for a SCOTUS "order" entry — a docket/order with no real opinion —
-    which the main search routes out of the primary results and the spotlight
-    likewise drops.  A genuine opinion is recognized by either having been
-    cited by other cases (the top-level ``citeCount``) or citing cases itself
-    (its main opinion's outbound ``cites``); an order does neither.
-
-    The inbound ``citeCount`` check is essential: CourtListener leaves the
-    outbound ``cites`` array empty in *search* payloads even for foundational
-    opinions (Marbury v. Madison, cited ~6000 times, comes back with
-    ``cites == []``), so keying on outbound cites alone wrongly discards them —
-    which made name searches for such cases return nothing at all."""
-    court_val = str(item.get("court_id") or item.get("court") or "")
-    if "scotus" not in court_val.lower():
-        return False
-    if (item.get("citeCount") or 0) > 0:
-        return False
-    opinions = item.get("opinions") or []
-    main_op = max(opinions, key=lambda o: len(o.get("cites") or []),
-                  default=None)
-    cites_count = len(main_op.get("cites") or []) if main_op else 0
-    return cites_count <= 2
-
-
-def _courtlistener_main_opinion(item: dict) -> dict:
-    """The opinion represented most strongly by a CourtListener search hit."""
-    return max(
-        item.get("opinions") or [],
-        key=lambda opinion: len(opinion.get("cites") or []),
-        default={},
-    )
-
-
-def _courtlistener_result_snippet(item: dict, limit: int = 300) -> str:
-    """Plain-text search snippet carried by a CourtListener result."""
-    main_op = _courtlistener_main_opinion(item)
-    raw = (
-        main_op.get("snippet")
-        or item.get("snippet")
-        or item.get("text")
-        or ""
-    )
-    text = _html.unescape(re.sub(r"<[^>]+>", " ", str(raw)))
-    text = re.sub(r"\s+", " ", text).strip()
-    if len(text) > limit:
-        return text[:limit].rstrip() + "…"
-    return text
-
-
-_CL_OPINION_ID_RE = re.compile(r"/opinions?/(\d+)(?:/|$)")
-_CL_FRONT_MATTER_RE = re.compile(
-    r"^(?:"
-    r"(?:chief\s+)?justice\s+\S+.*(?:delivered|announced|filed|concurring|"
-    r"dissenting)|"
-    r"per\s+curiam\.?|"
-    r"(?:argued|submitted|decided|filed)\b|"
-    r"(?:no\.?|nos\.?|docket\s+no\.?)\s+\S+|"
-    r"(?:appeal|certiorari)\s+from\b|"
-    r"(?:before|present):\s|"
-    r"(?:counsel|attorneys?)\s+for\b"
-    r")",
-    re.IGNORECASE,
-)
-
-
-def _courtlistener_opinion_id(item: dict) -> Optional[int]:
-    """Return the main nested opinion ID from a search-shaped result."""
-    opinion = _courtlistener_main_opinion(item)
-    for value in (
-        opinion.get("id"),
-        opinion.get("resource_uri"),
-        opinion.get("absolute_url"),
-        opinion.get("download_url"),
-    ):
-        if isinstance(value, int):
-            return value
-        value = str(value or "").strip()
-        if value.isdigit():
-            return int(value)
-        match = _CL_OPINION_ID_RE.search(value)
-        if match:
-            return int(match.group(1))
-    return None
-
-
-def _courtlistener_opinion_preview(raw: str, limit: int = 300) -> str:
-    """Extract the first real prose paragraph from a full CL opinion.
-
-    Search snippets highlight the matching text.  For a case-name search that
-    is usually the caption, so Spotlight instead fetches the opinion itself
-    and skips captions, court/date headings, and opinion-author bylines.
-    """
-    raw = str(raw or "").strip()
-    if not raw:
-        return ""
-
-    paragraphs: list[tuple[str, str]] = []
-    if re.search(r"<[A-Za-z][^>]*>", raw):
-        blocks, _footnotes = _parse_cl_html(raw)
-        paragraphs = [
-            (str(getattr(block, "kind", "para")), block.text())
-            for block in blocks
-        ]
-    else:
-        # CourtListener's plain_text field uses blank lines for paragraph
-        # breaks and single newlines for hard wrapping within a paragraph.
-        for chunk in re.split(r"(?:\r?\n\s*){2,}", raw):
-            paragraphs.append(("para", re.sub(r"\s*\r?\n\s*", " ", chunk)))
-
-    fallback = ""
-    for kind, paragraph in paragraphs:
-        text = _html.unescape(re.sub(r"<[^>]+>", " ", str(paragraph)))
-        text = re.sub(r"\s+", " ", text).strip()
-        if not text or kind in {"center", "heading"}:
-            continue
-        if not fallback and len(text) >= 30:
-            fallback = text
-        # Skip the common front matter that is not opinion prose.
-        if _CL_FRONT_MATTER_RE.search(text):
-            continue
-        if re.search(r"\b(?:v\.?|versus)\s+", text, re.IGNORECASE):
-            caption_probe = re.sub(
-                r"\b(?:v\.?|versus)\s+", " versus ", text,
-                flags=re.IGNORECASE,
-            )
-            if not re.search(r"[.!?]", caption_probe):
-                continue
-        letters = [char for char in text if char.isalpha()]
-        if letters and len(text.split()) < 20:
-            upper_ratio = sum(char.isupper() for char in letters) / len(letters)
-            if upper_ratio > 0.78:
-                continue
-        # A substantive paragraph normally has at least a short sentence.  We
-        # still retain the first longer candidate as a fallback for unusually
-        # terse or poorly segmented source material.
-        if len(text) < 40 or len(text.split()) < 7:
-            continue
-        return text[:limit].rstrip() + ("…" if len(text) > limit else "")
-
-    if fallback:
-        return fallback[:limit].rstrip() + ("…" if len(fallback) > limit else "")
-    return ""
-
-
-def _courtlistener_full_opinion_preview(
-    client: CourtListenerClient, item: dict, limit: int = 300,
-) -> str:
-    """Fetch and summarize the main opinion for one Spotlight result."""
-    opinion_ids: list[int] = []
-    direct_id = _courtlistener_opinion_id(item)
-    if direct_id is not None:
-        opinion_ids.append(direct_id)
-
-    if not opinion_ids:
-        cluster_id = item.get("cluster_id") or item.get("id")
-        if cluster_id:
-            cluster = client.get_cluster(int(cluster_id), fields="sub_opinions")
-            for ref in cluster.get("sub_opinions") or []:
-                if isinstance(ref, int):
-                    opinion_ids.append(ref)
-                    continue
-                match = _CL_OPINION_ID_RE.search(str(ref or ""))
-                if match:
-                    opinion_ids.append(int(match.group(1)))
-
-    for opinion_id in opinion_ids:
-        preview = _courtlistener_opinion_preview(
-            client.get_opinion_text(opinion_id), limit=limit,
-        )
-        if preview:
-            return preview
-    return ""
-
-
-def _courtlistener_search_pages(
-    client: CourtListenerClient,
-    query: str,
-    *,
-    max_results: Optional[int],
-    **search_kwargs,
-):
-    """Yield cursor-paginated search pages capped at an exact result total.
-
-    CourtListener's search endpoint pages at no more than 20 results and may
-    return 20 even when a smaller ``page_size`` is requested.  The main-window
-    selector therefore controls the total locally: pages are followed until
-    the requested count is reached, and the last page is sliced as needed.
-
-    Each yielded tuple is ``(page, done, exhausted)``.  ``done`` means the UI
-    should stop loading; ``exhausted`` distinguishes reaching the end of the
-    API result set from intentionally stopping at the user's limit.
-    """
-    if max_results is not None and max_results <= 0:
-        return
-
-    loaded = 0
-    cursor = None
-    seen_cursors: set[str] = set()
-    while True:
-        data = client.search(
-            query,
-            cursor=cursor,
-            page_size=20,
-            **search_kwargs,
-        )
-        api_results = list(data.get("results") or [])
-        results = api_results
-        if max_results is not None:
-            remaining = max_results - loaded
-            results = api_results[:remaining]
-        loaded += len(results)
-
-        next_url = data.get("next") or ""
-        next_cursor = None
-        if next_url:
-            parsed = urllib.parse.urlparse(next_url)
-            next_cursor = urllib.parse.parse_qs(
-                parsed.query
-            ).get("cursor", [None])[0]
-
-        exhausted = (
-            not next_cursor
-            or next_cursor in seen_cursors
-            or not api_results
-        )
-        limit_reached = (
-            max_results is not None and loaded >= max_results
-        )
-        done = exhausted or limit_reached
-        page = dict(data)
-        page["results"] = results
-        yield page, done, exhausted
-        if done:
-            break
-
-        seen_cursors.add(next_cursor)
-        cursor = next_cursor
-
-
-def _main_view_scotus_order(
-    item: dict, today: Optional[_dt.date] = None,
-) -> bool:
-    """Whether the main search should put a SCOTUS row in its orders pane.
-
-    CourtListener's inbound ``citeCount`` is the stronger minor-order signal
-    once an opinion has had time to be cited. Decisions from the trailing
-    twelve months retain the former outbound-citation heuristic because even a
-    merits opinion can legitimately have no inbound citations yet.
-    """
-    court_val = str(item.get("court_id") or item.get("court") or "").lower()
-    if "scotus" not in court_val:
-        return False
-
-    current = today or _dt.date.today()
-    try:
-        cutoff = current.replace(year=current.year - 1)
-    except ValueError:  # February 29
-        cutoff = current.replace(year=current.year - 1, day=28)
-    filed_raw = str(item.get("dateFiled") or item.get("date_filed") or "")[:10]
-    try:
-        filed = _dt.date.fromisoformat(filed_raw)
-    except ValueError:
-        filed = None
-
-    if filed is not None and filed >= cutoff:
-        opinions = item.get("opinions") or []
-        main_op = max(
-            opinions,
-            key=lambda opinion: len(opinion.get("cites") or []),
-            default=None,
-        )
-        return (
-            main_op is not None
-            and len(main_op.get("cites") or []) <= 2
-        )
-    return _is_scotus_order_item(item)
-
-
-# --- Jurisdiction hint parsing ----------------------------------------------
-# A query may pin the court itself — "Doe v. Roe (7th Cir. 2009)" — in which
-# case the search is aimed straight at that jurisdiction.  Only a court hint
-# set off from the name (a trailing parenthetical, a trailing clause after a
-# comma, or a bare trailing "Nth Cir.") is recognized, so an ordinary party
-# name is never mistaken for a jurisdiction.
-
-_CIRCUIT_ORDINAL_IDS = {
-    "1st": "ca1", "2d": "ca2", "2nd": "ca2", "3d": "ca3", "3rd": "ca3",
-    "4th": "ca4", "5th": "ca5", "6th": "ca6", "7th": "ca7", "8th": "ca8",
-    "9th": "ca9", "10th": "ca10", "11th": "ca11",
-    "first": "ca1", "second": "ca2", "third": "ca3", "fourth": "ca4",
-    "fifth": "ca5", "sixth": "ca6", "seventh": "ca7", "eighth": "ca8",
-    "ninth": "ca9", "tenth": "ca10", "eleventh": "ca11",
-}
-
-# Reverse lookup of a federal district court's Bluebook abbreviation, with
-# periods/spaces removed ("S.D.N.Y." → "sdny", "N.D. Cal." → "ndcal").
-_DISTRICT_ABBR_IDS = {
-    abbr.replace(".", "").replace(" ", "").lower(): cid
-    for cid, abbr in _DISTRICT_COURTS.items()
-}
-
-# State name → that state's court list, and every state court's Bluebook
-# abbreviation (all levels) → its CourtListener court id, for resolving a
-# state court hint ("Cal." → cal, "Cal. Ct. App." → calctapp).
-_STATE_NAME_COURTS = {state.lower(): courts for state, courts in _STATE_COURTS}
-_STATE_COURT_ABBR_IDS = {
-    abbr.replace(".", "").replace(" ", "").lower(): cid
-    for _state, courts in _STATE_COURTS for cid, abbr, _label in courts
-}
-
-_CIRCUIT_HINT_RE = re.compile(
-    r"(?P<ord>\d{1,2}(?:st|nd|rd|d|th)|first|second|third|fourth|fifth|"
-    r"sixth|seventh|eighth|ninth|tenth|eleventh)\s+cir(?:cuit)?\.?",
-    re.IGNORECASE,
-)
-_DC_CIRCUIT_HINT_RE = re.compile(r"\bd\.?\s*c\.?\s+cir(?:cuit)?\.?", re.IGNORECASE)
-_FED_CIRCUIT_HINT_RE = re.compile(r"\bfed(?:eral)?\.?\s+cir(?:cuit)?\.?",
-                                  re.IGNORECASE)
-_SCOTUS_HINT_RE = re.compile(
-    r"\b(?:scotus|u\.?\s*s\.?\s+supreme\s+court|united\s+states\s+supreme\s+"
-    r"court|supreme\s+court\s+of\s+the\s+united\s+states)\b",
-    re.IGNORECASE,
-)
-_YEAR_TAIL_RE = re.compile(r"[\s,]*(?:19|20)\d{2}\s*$")
-
-
-def _classify_court_hint(hint: str) -> Optional[tuple[str, str]]:
-    """Resolve a court-hint string ("7th Cir.", "S.D.N.Y.", "Cal.") to
-    (space-separated court ids, label), or None when it names no known court."""
-    h = _YEAR_TAIL_RE.sub("", (hint or "").strip()).strip(" ,.;()[]")
-    if not h:
-        return None
-    low = h.lower()
-
-    if _SCOTUS_HINT_RE.search(low):
-        return _SCOTUS_COURT_ID, "U.S. Supreme Court"
-    m = _CIRCUIT_HINT_RE.search(low)
-    if m:
-        cid = _CIRCUIT_ORDINAL_IDS.get(m.group("ord").lower())
-        if cid:
-            return cid, _CIRCUIT_COURTS.get(cid, cid)
-    if _DC_CIRCUIT_HINT_RE.search(low):
-        return "cadc", _CIRCUIT_COURTS["cadc"]
-    if _FED_CIRCUIT_HINT_RE.search(low):
-        return "cafc", _CIRCUIT_COURTS["cafc"]
-
-    # Federal district court, by its Bluebook abbreviation.
-    key = low.replace(".", "").replace(" ", "")
-    cid = _DISTRICT_ABBR_IDS.get(key)
-    if cid:
-        return cid, _DISTRICT_COURTS[cid]
-
-    # State court by its Bluebook abbreviation, any level ("Cal." → cal,
-    # "Cal. Ct. App." → calctapp, "Tex. App." → texapp).
-    cid = _STATE_COURT_ABBR_IDS.get(key)
-    if cid:
-        return cid, _COURT_BLUEBOOK.get(cid, cid)
-
-    # State named in full ("California", "California Court of Appeal"):
-    # identify the state, then classify the specific court it names.
-    for state_low, courts in _STATE_NAME_COURTS.items():
-        if low == state_low or low.startswith(state_low + " "):
-            cid = _classify_state_court(low, courts)
-            return cid, _COURT_BLUEBOOK.get(cid, cid)
-    return None
-
-
-def _detect_jurisdiction(query: str) -> Optional[tuple[str, str, str]]:
-    """If *query* pins a court — "Doe v. Roe (7th Cir. 2009)", "Smith, 9th
-    Cir." — return (court_ids, name_without_hint, label).  None otherwise."""
-    q = (query or "").strip()
-
-    # 1. A trailing parenthetical: "... (7th Cir. 2009)".
-    m = re.search(r"[(\[]([^)\]]*)[)\]]\s*$", q)
-    if m:
-        hit = _classify_court_hint(m.group(1))
-        if hit:
-            name = q[:m.start()].strip(" ,;-–—")
-            return hit[0], name, hit[1]
-
-    # 2. A trailing clause after the last comma: "..., 9th Cir.".
-    if "," in q:
-        head, tail = q.rsplit(",", 1)
-        if tail.strip() and len(tail.split()) <= 4:
-            hit = _classify_court_hint(tail)
-            if hit:
-                return hit[0], head.strip(" ,;-–—"), hit[1]
-
-    # 3. A bare trailing circuit, with no delimiter: "... 7th Cir.".
-    for rx in (_CIRCUIT_HINT_RE, _DC_CIRCUIT_HINT_RE, _FED_CIRCUIT_HINT_RE):
-        m = rx.search(q)
-        if m and _YEAR_TAIL_RE.sub("", q[m.end():]).strip() == "":
-            hit = _classify_court_hint(q[m.start():])
-            if hit:
-                return hit[0], q[:m.start()].strip(" ,;-–—"), hit[1]
-    return None
-
-
-# --- Name-restricted CourtListener search -----------------------------------
-
-def _cl_casename_query(name: str, *, strict: bool = False) -> str:
-    """A flexible ``caseName`` query that retrieves a candidate when a
-    *distinctive* party of an "A v. B" name is present.
-
-    CourtListener's ``caseName`` field is AND-by-default, so the obvious
-    ``caseName:(chevron nrdc)`` finds *nothing* for "Chevron v. NRDC": the
-    stored caption is "Chevron U.S.A. Inc. v. Natural Resources Defense
-    Council, Inc.", which contains "chevron" but not the abbreviation "nrdc".
-    Instead each distinctive party's tokens are AND'd within their own
-    ``caseName`` group and the groups are OR'd, so an opinion matching one side
-    is still retrieved; ranking then sorts the genuinely relevant ones up.
-
-    A frequent party (a state, "United States" — see
-    :data:`_COMMON_PARTY_NAMES`) is deliberately left out of the OR: it is a
-    party in an unmanageable number of cases ("United States v. …" alone is
-    hundreds of thousands), so OR-ing it would crowd the actual case off the
-    page.  Its presence is confirmed afterwards by :func:`_match_tier`.  Only
-    when *every* party is a frequent name ("U.S. v. Texas") are all parties
-    AND'd together — their combination is specific enough to find the case.
-
-    With ``strict``, the distinctive parties are AND'd into a single group
-    rather than OR'd — a precise query that pins the exact two-party case even
-    when it is too lightly cited to surface among the broad OR results, and
-    that leans on CourtListener's own acronym expansion ("FEC v. Cruz" →
-    ``caseName:(cruz fec)`` finds "Ted Cruz for Senate v. Federal Election
-    Commission")."""
-    parties = _name_parties(name)
-    distinctive = [p for p in parties if not _is_common_party(p)]
-    if distinctive and not strict:
-        return " OR ".join(
-            f"caseName:({' '.join(sorted(p))})" for p in distinctive
-        )
-    pool = distinctive or parties
-    if pool:
-        return f"caseName:({' '.join(sorted(set().union(*pool)))})"
-    toks = _name_tokens(name)
-    return f"caseName:({' '.join(toks)})" if toks else (name or "").strip()
-
-
-def _cl_name_search(client, name: str, court_ids: Optional[str], *,
-                    page_size: int = 20, limit: int = 3, spare: int = 0,
-                    drop_scotus_orders: bool = False,
-                    order_by_citecount: bool = False,
-                    strict: bool = False) -> list[dict]:
-    """Search a (set of) court(s) for a case *name*, restricting the query to
-    the caseName field (matching either party — see :func:`_cl_casename_query`),
-    then return the items whose names are reasonably close to *name*, best
-    first.  Up to ``limit + spare`` are returned: the caller displays ``limit``
-    of them and keeps the spares to replace any that turn out to duplicate a
-    case already shown by another source.
-
-    ``order_by_citecount`` controls which candidates are *fetched* (the API
-    returns one page): when set, the most-cited matches are retrieved, which is
-    essential for the either-party search — the canonical case (e.g. Chevron)
-    often matches only one party and would otherwise fall outside the page,
-    while its huge citation count pulls it in.  When unset (the Supreme Court
-    pass), the API's relevance order is used so a recent, as-yet-uncited
-    decision is still fetched.  ``strict`` AND's the distinctive parties into
-    one precise query (see :func:`_cl_casename_query`) to pin a lightly-cited
-    exact case."""
-    q = _cl_casename_query(name, strict=strict)
-    if not q:
-        return []
-    extra = {"order_by": "citeCount desc"} if order_by_citecount else None
-    try:
-        data = client.search(q, type="o", court=court_ids or None,
-                             page_size=page_size, extra=extra)
-        results = data.get("results") or []
-    except Exception as exc:
-        print(f"[cl-name] search failed for court={court_ids!r}: {exc}")
-        return []
-    if drop_scotus_orders:
-        results = [it for it in results if not _is_scotus_order_item(it)]
-
-    scored: list[tuple[int, float, int, int, dict]] = []
-    for it in results:
-        cand = re.sub(
-            r"<[^>]+>", "",
-            it.get("caseName") or it.get("case_name") or "",
-        ).strip()
-        score = _name_match_score(name, cand)
-        if score >= _NAME_MATCH_MIN:
-            scored.append((
-                _match_tier(name, cand), score, it.get("citeCount") or 0,
-                len(_courtlistener_main_opinion(it).get("cites") or []), it,
-            ))
-    # Sort by match tier first (as-captioned over swapped over one-party over
-    # frequent-name — see _match_tier), so a stronger match is never crowded out
-    # of the page by a more-cited but weaker one; then by closeness, then by
-    # citation count (the authority signal that stands in for walking the court
-    # hierarchy, so "Brown v. Board of Education", cited thousands of times,
-    # outranks a one-off "Board of Education v. Brown").  Last, by how many
-    # cases the opinion cites itself: a Supreme Court case too recent to have
-    # been cited yet then leads with its merits opinion, which cites dozens,
-    # rather than an order under the same caption, which cites none.  The
-    # caller's _filter_to_best_tier then drops the lower tiers once every
-    # source's results are pooled.
-    scored.sort(key=lambda x: (x[0], x[1], x[2], x[3]), reverse=True)
-    kept = scored[:limit + spare]
-    # Carry through any heavily-cited swapped-caption (tier 2) match the page cap
-    # cut, so a major reverse-caption precedent reaches _filter_to_best_tier even
-    # when the as-captioned matches fill the page (e.g. six "United States v. …
-    # Texas" cases ahead of "Texas v. United States").
-    kept += [t for t in scored[limit + spare:]
-             if t[0] == 2 and t[2] >= _REVERSED_PARTY_MIN_CITES]
-    return [it for _tier, _score, _cites, _out, it in kept]
-
-
-def _cl_name_ranked_search(client, query: str,
-                           on_pass=None) -> list[tuple[str, dict]]:
-    """Name-ranked CourtListener results for a quick-search *query* that is a
-    case name (not a reporter citation), as ``(bucket, item)`` pairs whose
-    bucket carries each result's display cap (see ``_BUCKET_CAPS``).
-
-    *on_pass*, when given, is handed each pass's as-captioned matches the
-    moment that pass answers (on its worker thread, so two may call at once):
-    they are the best tier there is, so the pooled filter below keeps every
-    one of them whatever the other passes bring, and a caller showing rows
-    need not wait for the slowest pass to show these.  CourtListener takes
-    two or three seconds over a name it has not been asked lately — its
-    all-courts pass the longest — and now and then ten times that.
-
-    When the query pins a jurisdiction ("... (7th Cir. 2009)"), the best name
-    matches in that court are returned.  Otherwise these passes run in parallel:
-
-    * ``exact`` — only when the query names two distinctive parties: an AND of
-      both, which pins the exact case even when it is too lightly cited to
-      surface in the broad passes ("FEC v. Cruz", "NRDC v. EPA").
-    * ``ranked`` — across all courts, retrieving the most-cited name matches
-      and ordering them by closeness then citation count.  Citation count is
-      the authority signal that replaces walking the court hierarchy, and it
-      lets a case that matches only one party (e.g. Chevron) still surface.
-    * ``scotus`` — the Supreme Court alone, by relevance, so a recent,
-      as-yet-uncited SCOTUS decision (which the citation-count ordering would
-      bury) is still shown.
-
-    The groups are concatenated exact-, then ranked-, then scotus-first, and
-    cross-source de-duplication keeps each later pass to the cases the earlier
-    ones didn't already surface.  Each pass over-fetches a couple of spares so
-    duplicates dropped during display can be replaced.  Finally the pooled
-    results are reduced to their best match tier (see
-    :func:`_filter_to_best_tier`), so one-party fillers are dropped whenever a
-    genuine two-party match was found by any pass."""
-    juris = _detect_jurisdiction(query)
-    if juris:
-        court_ids, name, _label = juris
-        items = _cl_name_search(
-            client, name or query, court_ids, limit=3, spare=2,
-            drop_scotus_orders=(court_ids == _SCOTUS_COURT_ID),
-        )
-        return _filter_to_best_tier(name or query,
-                                    [("juris", it) for it in items])
-
-    # (bucket, court ids, how many to show, drop SCOTUS orders, citeCount, strict)
-    passes = [
-        ("ranked", None, 4, False, True, False),
-        ("scotus", _SCOTUS_COURT_ID, 3, True, False, False),
-    ]
-    # A two-distinctive-party query also gets a strict AND pass that pins the
-    # exact case when it is too lightly cited for the broad passes to reach.
-    if len([p for p in _name_parties(query) if not _is_common_party(p)]) >= 2:
-        passes.insert(0, ("exact", None, 3, False, True, True))
-    groups: list[list[tuple[str, dict]]] = [[] for _ in passes]
-
-    def run_pass(i: int) -> None:
-        bucket, court_ids, lim, drop, by_cites, strict = passes[i]
-        groups[i] = [
-            (bucket, it) for it in _cl_name_search(
-                client, query, court_ids, limit=lim, spare=2,
-                drop_scotus_orders=drop, order_by_citecount=by_cites,
-                strict=strict,
-            )
-        ]
-        if on_pass is None:
-            return
-        captioned = [
-            (tag, it) for tag, it in groups[i]
-            if _match_tier(query, re.sub(
-                r"<[^>]+>", "",
-                it.get("caseName") or it.get("case_name") or "").strip()) == 3
-        ]
-        if captioned:
-            try:
-                on_pass(captioned)
-            except Exception as exc:
-                print(f"[cl-name] showing the {bucket} pass failed: {exc}")
-
-    # Run the passes in parallel, then concatenate exact-/ranked-first.
-    with ThreadPoolExecutor(max_workers=len(passes)) as ex:
-        for _ in as_completed([ex.submit(run_pass, i) for i in range(len(passes))]):
-            pass
-    out: list[tuple[str, dict]] = []
-    for group in groups:
-        out.extend(group)
-    return _filter_to_best_tier(query, out)
-
-
-#: What shows a CourtListener Supreme Court hit to be an opinion, not an order
-#: of the Court's: its main writing cites this many cases, or this many cases
-#: cite it.  (An order can be cited a few dozen times — the 1969 order in
-#: Miranda v. Arizona, 396 U.S. 868, is cited by 49 — and cites nothing.)
-_CL_OPINION_MIN_CITES = 10
-_CL_OPINION_MIN_CITED = 100
-
-
-def _cl_lone_scotus_opinions(items) -> set:
-    """The Supreme Court hits among CourtListener's *items* that Spotlight
-    shows without waiting for Google Scholar, as a set of their ``id()``.
-
-    Supreme Court rows wait for Scholar because a case comes back as a family
-    of writings and Scholar's page puts the merits opinion first (see
-    ``_show_spotlight_dropdown``).  Where CourtListener's own answer leaves no
-    doubt which writing that is, there is nothing to wait for: the opinions
-    under a caption (:data:`_CL_OPINION_MIN_CITES`) were all filed the one
-    day, so they are one decision — CourtListener often holds it twice.
-    Opinions of two dates under a caption — a stay with a dissent and the
-    merits opinion after it, or two cases of one name — are for Scholar to
-    put in order, and wait; so do the orders."""
-    groups: list[list[dict]] = []
-    for item in items:
-        court = str(item.get("court_id") or item.get("court") or "")
-        if court.strip().lower() != _SCOTUS_COURT_ID:
-            continue
-        cited = len(_courtlistener_main_opinion(item).get("cites") or [])
-        if (cited < _CL_OPINION_MIN_CITES
-                and (item.get("citeCount") or 0) < _CL_OPINION_MIN_CITED):
-            continue
-        name = re.sub(r"<[^>]+>", "", str(
-            item.get("caseName") or item.get("case_name") or "")).strip()
-        for group in groups:
-            if _same_caption(group[0][0], name):
-                group.append((name, item))
-                break
-        else:
-            groups.append([(name, item)])
-    lone: set = set()
-    for group in groups:
-        dates = {str(item.get("dateFiled") or item.get("date_filed") or "")[:10]
-                 for _name, item in group}
-        if len(dates) == 1 and "" not in dates:
-            lone.update(id(item) for _name, item in group)
-    return lone
-
-
-def _cl_rows_as_they_come(batches):
-    """CourtListener's Spotlight rows, in the order they are to go up, as
-    ``(bucket, item, at_once)``: *at_once* for a Supreme Court hit that need
-    not wait for Google Scholar (see :func:`_cl_lone_scotus_opinions`).
-
-    *batches* yields lists of ``(bucket, item)`` — a pass's as-captioned
-    matches as each pass answers, then the whole filtered result (see
-    :func:`_cl_name_ranked_search`).  A hit is passed on the first time it
-    comes, and is judged the one opinion under its caption against every hit
-    seen till then: a stay with a dissent arriving after the merits opinion
-    is the second writing of its case, and waits."""
-    seen: set = set()
-    known: list[dict] = []
-    for batch in batches:
-        fresh = [(bucket, item) for bucket, item in batch
-                 if id(item) not in seen]
-        seen.update(id(item) for _bucket, item in fresh)
-        known.extend(item for _bucket, item in fresh)
-        lone = _cl_lone_scotus_opinions(known)
-        for bucket, item in fresh:
-            yield bucket, item, id(item) in lone
-
-
-def _cl_name_search_batches(client, query: str):
-    """:func:`_cl_name_ranked_search`'s results as they come: each pass's
-    as-captioned matches when that pass answers, then the filtered whole —
-    for :func:`_cl_rows_as_they_come`."""
-    batches: queue.Queue = queue.Queue()
-
-    def search() -> None:
-        whole: list = []
-        try:
-            whole = _cl_name_ranked_search(client, query, on_pass=batches.put)
-        except Exception as exc:
-            print(f"[cl-name] search failed: {exc}")
-        finally:
-            batches.put(whole)
-            batches.put(None)
-
-    threading.Thread(target=search, daemon=True).start()
-    return iter(batches.get, None)
-
-
-_STATE_HIGH_COURT_IDS = {
-    courts[0][0] for _state, courts in _STATE_COURTS if courts
-}
-
-
-def _spotlight_court_priority(court_id: str) -> int:
-    """Coarse authority order for saved opinions lacking a citation count.
-
-    CourtListener's broad name pass uses citation count as its authority
-    signal and adds a dedicated Supreme Court pass.  The local opinion store
-    has no citation counts, so court level is the stable equivalent tie-break:
-    SCOTUS, then federal circuits/state high courts, then other known courts.
-    Name tier and name closeness still control before this value.
-    """
-    cid = (court_id or "").strip().lower()
-    if cid == _SCOTUS_COURT_ID:
-        return 4
-    if cid in _CIRCUIT_COURTS or cid in _STATE_HIGH_COURT_IDS:
-        return 3
-    if cid in _DISTRICT_COURTS or cid in _COURT_BLUEBOOK:
-        return 2
-    return 1 if cid else 0
 
 
 def _bluebook_saved_opinion_name(db, hit: dict, *,
@@ -6811,7 +4568,7 @@ def _opinion_db_spotlight_results(db, query: str, limit: int = 3, *,
     if not q or db is None:
         return []
 
-    juris = _detect_jurisdiction(q)
+    juris = detect_jurisdiction(q)
     name_query = juris[1] if juris and juris[1] else q
     allowed_courts = set(juris[0].split()) if juris else set()
     is_cite = bool(_LINE_CITE_RE.search(q))
@@ -6833,18 +4590,18 @@ def _opinion_db_spotlight_results(db, query: str, limit: int = 3, *,
         if is_cite:
             tier, score = 3, 1.0
         else:
-            tier = _match_tier(name_query, cand_name)
-            score = _name_match_score(name_query, cand_name)
+            tier = match_tier(name_query, cand_name)
+            score = name_match_score(name_query, cand_name)
             # Tier 0 — the only party that matched is a frequent name (a
             # state, "United States", a generic government plaintiff) — is
             # dropped outright here, not kept as a last-resort filler the way
             # the wider search keeps it.  Spotlight shows three rows beside
             # live results, and a shelf of unrelated "United States v. …" is
             # worse than a short list: nothing else in the query matched.
-            if tier < 1 or score < _NAME_MATCH_MIN:
+            if tier < 1 or score < NAME_MATCH_MIN:
                 continue
         scored.append((
-            tier, score, _spotlight_court_priority(court_id),
+            tier, score, spotlight_court_priority(court_id),
             str(hit.get("year") or ""), hit,
         ))
 
@@ -6853,7 +4610,7 @@ def _opinion_db_spotlight_results(db, query: str, limit: int = 3, *,
         scored = [row for row in scored if row[0] == best_tier]
     scored.sort(key=lambda row: (row[0], row[1], row[2], row[3]),
                 reverse=True)
-    ranked = _saved_merits_first([row[-1] for row in scored])
+    ranked = saved_merits_first([row[-1] for row in scored])
 
     out: list[dict] = []
     for hit in ranked[:limit]:
@@ -6862,49 +4619,6 @@ def _opinion_db_spotlight_results(db, query: str, limit: int = 3, *,
         saved["name"] = _bluebook_saved_opinion_name(
             db, saved, read_text=read_text)
         out.append(saved)
-    return out
-
-
-#: A saved Supreme Court writing at least this long (its stored record, in
-#: bytes) is an opinion: an order runs to a kilobyte or so, one with a dissent
-#: to a few, a merits opinion with its separate writings to tens.  Shorter
-#: ones may be either — a summary per curiam can be as short as a dissent.
-_SAVED_SCOTUS_OPINION_BYTES = 20_000
-
-
-def _saved_merits_first(hits: list[dict]) -> list[dict]:
-    """Saved Supreme Court writings under one caption, the merits opinion
-    first.
-
-    The writing first in line keeps its place unless another under its
-    caption is at least four times its length (the stored record's ``size``):
-    a merits opinion beside an order, which the year and name ordering can
-    put first — an order after the decision is from the same year.  The
-    longest then leads.  Two opinions of like length are two cases under one
-    caption, and stay as they are; so does every other hit."""
-    groups: list[list[dict]] = []
-    for hit in hits:
-        if str(hit.get("court") or "").strip().lower() != _SCOTUS_COURT_ID:
-            continue
-        name = str(hit.get("name") or "")
-        for group in groups:
-            if _same_caption(str(group[0].get("name") or ""), name):
-                group.append(hit)
-                break
-        else:
-            groups.append([hit])
-    out = list(hits)
-
-    def size(hit: dict) -> int:
-        return int(hit.get("size") or 0)
-
-    for group in groups:
-        first = group[0]
-        lead = max(group, key=size)
-        if size(lead) < 4 * size(first) or lead is first:
-            continue
-        at, target = _index_of(out, lead), _index_of(out, first)
-        out.insert(target, out.pop(at))
     return out
 
 
@@ -7750,7 +5464,7 @@ def _courtlistener_text_source(
             for cite in cites:
                 if not str(cite or "").strip():
                     continue
-                found = _cl_item_for_citation(client, cite, name=name)
+                found = cl_item_for_citation(client, cite, name=name)
                 if found:
                     target = dict(found)
                     break
@@ -8315,7 +6029,7 @@ class _CaseOpenRace:
         if not (us and self.name):
             return None
         item = {"citation": list(dict.fromkeys([self.cite, us])),
-                "caseName": self.name, "court_id": _SCOTUS_COURT_ID,
+                "caseName": self.name, "court_id": SCOTUS_COURT_ID,
                 "_us_reports_cite": us, "_official_only": True}
         url = self.app._resolve_pdf_url(self.client, item)
         item.pop("_official_only", None)
@@ -8385,7 +6099,7 @@ class _CaseOpenRace:
                  *[str(c) for c in target.get("citation") or []]]
         year = self.year or str(target.get("dateFiled")
                                 or target.get("date_filed") or "")[:4]
-        state = next((s for s in map(_cite_state, cites) if s), "")
+        state = next((s for s in map(cite_state, cites) if s), "")
         return cites, year, state
 
     def _known_year(self) -> str:
@@ -9413,7 +7127,7 @@ class CourtListenerGUI:
                     target.get("cluster_id") or target.get("id")):
                 cite = pick_citation(target.get("citation", []))
                 if cite:
-                    found = _cl_item_for_citation(client, cite)
+                    found = cl_item_for_citation(client, cite)
                     if found:
                         target = found
             if not (target.get("cluster_id") or target.get("id")
@@ -11715,7 +9429,7 @@ class CourtListenerGUI:
             hosts = [(_anon_session, u) for u in self._WARM_HOSTS]
             if api is not None:
                 # One connection for each search a name sends at once (see
-                # _cl_name_ranked_search): asked together, each opens its
+                # cl_name_ranked_search): asked together, each opens its
                 # own, and none of the three waits on a handshake.
                 hosts.extend(
                     [(api, "https://www.courtlistener.com/api/rest/v4/")]
@@ -11849,8 +9563,8 @@ class CourtListenerGUI:
                 }
             caption = case.caption if case.caption != case.name else ""
             return {
-                "court": self._spot_court_label(_SCOTUS_COURT_ID),
-                "color": self._spot_tier_color(_SCOTUS_COURT_ID),
+                "court": self._spot_court_label(SCOTUS_COURT_ID),
+                "color": self._spot_tier_color(SCOTUS_COURT_ID),
                 "name": case.name, "detail": case.full_cite,
                 "snippet": normal_case_caption(caption[:110]),
                 "year": case.year,
@@ -12225,7 +9939,7 @@ class CourtListenerGUI:
             ):
                 return
             cases = _cases_beginning_at(client, cite) if choose else []
-            if _cases_by_another_name(name, cases, year):
+            if cases_by_another_name(name, cases, year):
                 self._post_root(self._ask_which_cited_case, query, cite,
                                 pin, cases, fetcher, client, name)
                 return
@@ -12265,7 +9979,7 @@ class CourtListenerGUI:
         # Scholar's titles come in capitals as often as not ("NAT INST OF
         # HEALTH v. AM PUBLIC HEALTH ASSN").
         cases = [{"name": normal_case_caption(r.title) or r.title,
-                  "year": _scholar_source_year(r.source)} for r in mates]
+                  "year": scholar_source_year(r.source)} for r in mates]
         self._ask_which_case_at(parent, cite, pin, cases, fetcher, client,
                                 prefetch_pdf)
 
@@ -12278,7 +9992,7 @@ class CourtListenerGUI:
         (``url``) where one came with it.  Asked once: a case picked that
         cannot be opened either is a miss, said so.  *name*: the name the
         citation came with, where none of them answers to it (see
-        _cases_by_another_name)."""
+        cases_by_another_name)."""
         try:
             host = parent if parent.winfo_exists() else self.root
         except (AttributeError, tk.TclError):
@@ -12658,14 +10372,14 @@ class CourtListenerGUI:
             # de-duplicates only by citation and sits beside the as-captioned
             # case rather than being eaten by it.  *also_cites*: the case's
             # other citations, which it is known by but not shown under.
-            sig = _case_signature(name, ", ".join(filter(None, (cite,
+            sig = case_signature(name, ", ".join(filter(None, (cite,
                                                                also_cites))),
                                   year, court_id,
                                   include_name=(bucket != "reversed"),
                                   opinion_id=opinion_id)
             for entry in shown:
-                if _same_case(sig, entry["sig"]):
-                    if _prefer_source(bucket, entry["bucket"]):
+                if same_case(sig, entry["sig"]):
+                    if prefer_source(bucket, entry["bucket"]):
                         old_bucket = entry["bucket"]
                         _replace_row(entry["row"], cite, year, source_label,
                                      open_fn, snippet)
@@ -12695,7 +10409,7 @@ class CourtListenerGUI:
             # of their own: a case of that name found after them (Scholar
             # found none, CourtListener's name searches answering later)
             # still has rows of its own beneath them.
-            if bucket and bucket_counts.get(bucket, 0) >= _BUCKET_CAPS.get(
+            if bucket and bucket_counts.get(bucket, 0) >= BUCKET_CAPS.get(
                     bucket, 99):
                 return
             if len(result_rows) - (0 if bucket == "phrase" else
@@ -12925,9 +10639,9 @@ class CourtListenerGUI:
         })
 
         # A case's name, a phrase, or words that could be either (see
-        # _spotlight_query_kind): a phrase is Google Scholar's alone to
+        # spotlight_query_kind): a phrase is Google Scholar's alone to
         # answer, and its page goes up as soon as it is in.
-        query_kind = _spotlight_query_kind(query)
+        query_kind = spotlight_query_kind(query)
         searching = ("Searching Google Scholar for this phrase…"
                      if query_kind == "phrase" else "Searching…")
 
@@ -12996,7 +10710,7 @@ class CourtListenerGUI:
         # shown, so a saved order or a CourtListener hit would otherwise take
         # the top of the list from the merits opinion.  Their Supreme Court
         # rows are held until Scholar has answered, or for at most
-        # _SPOTLIGHT_SCOTUS_HOLD_MS, and then follow its rows.  A saved
+        # SPOTLIGHT_SCOTUS_HOLD_MS, and then follow its rows.  A saved
         # opinion long enough to be a merits opinion is shown at once.
         scholar_answered = [False]
         scholar_returned = [False]   # its page is in, its rows on their way
@@ -13005,7 +10719,7 @@ class CourtListenerGUI:
         def _add_after_scholar(*args) -> None:
             """_add_result, holding a Supreme Court row (args[1] is its court)
             until Scholar's rows are up."""
-            if not scholar_answered[0] and args[1] == _SCOTUS_COURT_ID:
+            if not scholar_answered[0] and args[1] == SCOTUS_COURT_ID:
                 held_scotus.append(args)
                 return
             _add_result(*args)
@@ -13052,13 +10766,13 @@ class CourtListenerGUI:
 
         def _phrase_fallback(as_phrase: bool = False) -> None:
             """Show Scholar's page as a subject search when the name pass left
-            the dropdown empty — see :func:`_spotlight_phrase_page` — or,
+            the dropdown empty — see :func:`spotlight_phrase_page` — or,
             *as_phrase*, because the query was read as a phrase from the
             start."""
             if phrase_done[0]:
                 return
             page = (list(scholar_page) if as_phrase
-                    else _spotlight_phrase_page(
+                    else spotlight_phrase_page(
                         scholar_page, len(result_rows), is_reporter_cite,
                         scholar_top_listed[0] and query_kind == "name"))
             if not page:
@@ -13069,12 +10783,12 @@ class CourtListenerGUI:
                 cite = _scholar_result_cite(result)
                 _add_result(
                     "phrase",
-                    _scholar_source_to_court_id(result.source),
+                    scholar_source_to_court_id(result.source),
                     result.title, cite,
-                    _scholar_source_year(result.source),
+                    scholar_source_year(result.source),
                     "Scholar (phrase match)",
                     self._scholar_result_opener(result, cite),
-                    _scholar_result_identity(result.url),
+                    scholar_result_identity(result.url),
                     result.snippet,
                 )
             phrase_added[0] = len(result_rows) - before
@@ -13188,7 +10902,7 @@ class CourtListenerGUI:
             machine: up at once, ahead of any source that must be asked."""
             for case in scotus_index.named(query, limit=3):
                 _add_result(
-                    "index", _SCOTUS_COURT_ID, case.name, case.full_cite,
+                    "index", SCOTUS_COURT_ID, case.name, case.full_cite,
                     case.year, "Supreme Court",
                     lambda c=case: self._open_suggested_case(c),
                     also_cites=", ".join((case.cite, *case.cites)))
@@ -13273,31 +10987,31 @@ class CourtListenerGUI:
                 # Just a name: Google Scholar, like CourtListener, ranks on
                 # the whole opinion text, so rank the entire first page of
                 # its results the way the CourtListener name passes are
-                # ranked (see _cl_name_search): score each title's closeness
+                # ranked (see cl_name_search): score each title's closeness
                 # to the query and drop the weak ones, order by match tier
                 # (the caption as typed beats a swapped caption beats a
                 # one-party match) then by closeness — Scholar's own
                 # relevance order stands in for CourtListener's
                 # citation-count tiebreak — and keep only the best tier
-                # present, as _filter_to_best_tier does across the pooled CL
+                # present, as filter_to_best_tier does across the pooled CL
                 # passes; then lead each Supreme Court case with its merits
                 # opinion rather than an order under the same caption.  Up
                 # to the best six are shown (the scholar bucket cap); a
                 # couple of spares are kept past those so a duplicate of a
                 # case another source already listed can be replaced.
-                results = _rank_scholar_spotlight_results(
+                results = rank_scholar_spotlight_results(
                     scholar_suggested[0] or query,
                     results,
-                    _BUCKET_CAPS["scholar"] + 2,
+                    BUCKET_CAPS["scholar"] + 2,
                 )
             # Scholar's own first result is a case of that name: words read
             # as a name are its name, not a phrase (see
-            # _spotlight_phrase_page).
+            # spotlight_phrase_page).
             scholar_top_listed[0] = bool(page) and any(
                 r is page[0] for r in results)
             for r in results:
-                court_id = _scholar_source_to_court_id(r.source)
-                year = _scholar_source_year(r.source)
+                court_id = scholar_source_to_court_id(r.source)
+                year = scholar_source_year(r.source)
                 # The case's own reporter citation sits in the source byline.
                 cite = _scholar_result_cite(r)
                 case_law_cite = case_law_cites.get(id(r))
@@ -13339,7 +11053,7 @@ class CourtListenerGUI:
                 self.root.after(
                     0, _add_result, "scholar", court_id, r.title, cite, year,
                     "Scholar", self._scholar_result_opener(r, cite),
-                    _scholar_result_identity(r.url),
+                    scholar_result_identity(r.url),
                     r.snippet,
                 )
 
@@ -13358,7 +11072,7 @@ class CourtListenerGUI:
                 # full text is searched for it only when Scholar has nothing
                 # — blocked, or a genuine miss — or is too slow to say; its
                 # snippets, highlighted, show the words where they fall.
-                scholar_done.wait(_SPOTLIGHT_PHRASE_CL_WAIT_S)
+                scholar_done.wait(SPOTLIGHT_PHRASE_CL_WAIT_S)
                 results = []
                 if not scholar_page and my_gen == self._spotlight_generation:
                     try:
@@ -13366,7 +11080,7 @@ class CourtListenerGUI:
                                              highlight=True)
                         results = [
                             it for it in (data.get("results") or [])
-                            if not _is_scotus_order_item(it)
+                            if not is_scotus_order_item(it)
                         ]
                     except Exception as exc:
                         print(f"[spotlight] CourtListener phrase search "
@@ -13391,7 +11105,7 @@ class CourtListenerGUI:
                             if entry.get("status") not in (200, 300):
                                 continue
                             for cl in entry.get("clusters") or []:
-                                candidate_results.append(_item_from_cluster(cl))
+                                candidate_results.append(item_from_cluster(cl))
                     except Exception:
                         candidate_results = []
                     if candidate_results:
@@ -13405,7 +11119,7 @@ class CourtListenerGUI:
                             )
                             candidate_results = [
                                 it for it in (data.get("results") or [])
-                                if not _is_scotus_order_item(it)
+                                if not is_scotus_order_item(it)
                             ]
                         except Exception:
                             candidate_results = []
@@ -13424,11 +11138,11 @@ class CourtListenerGUI:
                 # court tier that caps how many of it are shown.  The matches
                 # as captioned go up as each of its searches answers, not
                 # when the slowest has.
-                batches = _cl_name_search_batches(client, query)
+                batches = cl_name_search_batches(client, query)
 
             # A Supreme Court hit that is plainly the one opinion under its
             # caption has nothing to wait for Scholar for (at_once).
-            for bucket, item, at_once in _cl_rows_as_they_come(batches):
+            for bucket, item, at_once in cl_rows_as_they_come(batches):
                 case_name = re.sub(
                     r"<[^>]+>", "",
                     item.get("caseName") or item.get("case_name") or "",
@@ -13440,8 +11154,8 @@ class CourtListenerGUI:
                 date = item.get("dateFiled") or item.get("date_filed") or ""
                 year = date[:4] if len(date) >= 4 else ""
                 preview_key = (
-                    f"opinion:{_courtlistener_opinion_id(item)}"
-                    if _courtlistener_opinion_id(item) is not None
+                    f"opinion:{courtlistener_opinion_id(item)}"
+                    if courtlistener_opinion_id(item) is not None
                     else f"cluster:{item.get('cluster_id') or item.get('id')}"
                 )
 
@@ -13486,7 +11200,7 @@ class CourtListenerGUI:
                             cached = self._spotlight_snippet_cache.get(key)
                         if cached is not None:
                             return cached
-                        preview = _courtlistener_full_opinion_preview(
+                        preview = courtlistener_full_opinion_preview(
                             client, it,
                         )
                         if preview:
@@ -13495,7 +11209,7 @@ class CourtListenerGUI:
                         return preview
                     return load
 
-                nested_opinion_id = _courtlistener_opinion_id(item)
+                nested_opinion_id = courtlistener_opinion_id(item)
                 identity = (
                     f"courtlistener:{nested_opinion_id}"
                     if nested_opinion_id is not None
@@ -13512,7 +11226,7 @@ class CourtListenerGUI:
                     ("CourtListener (phrase match)" if phrase_row
                      else "CourtListener"),
                     make_opener(), identity,
-                    _courtlistener_result_snippet(item),
+                    courtlistener_result_snippet(item),
                     None if phrase_row else make_snippet_loader(),
                 )
             search_done[0] += 1
@@ -13561,7 +11275,7 @@ class CourtListenerGUI:
                     add = (
                         _add_result
                         if int(hit.get("size") or 0)
-                        >= _SAVED_SCOTUS_OPINION_BYTES
+                        >= SAVED_SCOTUS_OPINION_BYTES
                         else _add_after_scholar
                     )
                     self.root.after(
@@ -13635,7 +11349,7 @@ class CourtListenerGUI:
                 threading.Thread(target=opinion_db_search, daemon=True).start()
             threading.Thread(target=engrep_search, daemon=True).start()
         # A slow Scholar does not keep the held Supreme Court rows off screen.
-        self.root.after(_SPOTLIGHT_SCOTUS_HOLD_MS, _release_held_scotus_late)
+        self.root.after(SPOTLIGHT_SCOTUS_HOLD_MS, _release_held_scotus_late)
 
     @staticmethod
     def _win_force_foreground(popup: tk.Misc) -> bool:
@@ -14102,7 +11816,7 @@ class CourtListenerGUI:
                 known = str(item.get("caseName") or item.get("case_name")
                             or "")
                 item = (dict(item, caseName=picked)
-                        if not known or _is_the_named_case(picked, known)
+                        if not known or is_the_named_case(picked, known)
                         else {"citation": list(item.get("citation") or []),
                               "caseName": picked})
             # One of the books a shared name may mean: by its own citation
@@ -14207,7 +11921,7 @@ class CourtListenerGUI:
             cite = f"No. {docket}" if docket else ""
         pdf_url = url.partition("#")[0]
         start = pdf_link_page_index(url)
-        item = {"caseName": name, "court_id": _SCOTUS_COURT_ID,
+        item = {"caseName": name, "court_id": SCOTUS_COURT_ID,
                 "dateFiled": decided, "docketNumber": docket,
                 "citation": [cite] if paged else []}
         status(f"Opening {name}…")
@@ -14261,7 +11975,7 @@ class CourtListenerGUI:
         hand (a CourtListener search result clicked), not looked up again.
         ``year``: the decision's, from the citation's parenthetical, which
         tells a recent decision from the one below it by name (see
-        _cl_unreported_case)."""
+        cl_unreported_case)."""
         item: dict = {}
         official = _official_series_for(cite, name, year)
         if known and (known.get("cluster_id") or known.get("id")):
@@ -14272,7 +11986,7 @@ class CourtListenerGUI:
             # another — its official form: "2 Met. 329" is 43 Mass. 329.
             for lookup in (cite, *official):
                 try:
-                    item = dict(_cl_item_for_citation(client, lookup,
+                    item = dict(cl_item_for_citation(client, lookup,
                                                       name=name,
                                                       year=year) or {})
                 except Exception as exc:
@@ -14288,7 +12002,7 @@ class CourtListenerGUI:
                     if m else ())
 
         # A page inside a case the record already cites in that volume
-        # (see _cl_case_containing_page) is no citation of its own.
+        # (see cl_case_containing_page) is no citation of its own.
         held = {volume_of(c) for c in cites} - {()}
         # The cite as printed, and — for an old nominative cite — its modern
         # U.S. or Mass. Reports form, which is what the scans are filed under:
@@ -14468,7 +12182,7 @@ class CourtListenerGUI:
         status(f"Showing the PDF of {cite}"
                + (f" at {_pin_display(pin)}" if pin else "") + ".")
         self._request_cited_pdf_analysis(window, data, url, named,
-                                         state_court=_state_court_cite(cite))
+                                         state_court=state_court_cite(cite))
 
     def _scan_cite_for(self, named: dict) -> str:
         """The citation the scan in *named* is itself filed under — the pages
@@ -14708,7 +12422,7 @@ class CourtListenerGUI:
         for a citation with a page to look it up by, so it is found by name
         and date instead — ``writing`` "order" for an order's separate
         writings rather than a merits opinion (see
-        :func:`_supreme_court_writing_urls`).  A page is kept only if it
+        :func:`supreme_court_writing_urls`).  A page is kept only if it
         prints that date: no text at all is better than the text of another
         of the case's writings.  ``own_text`` is the last resort when nobody
         has the writing yet — called on the worker, it returns the text the
@@ -14788,14 +12502,14 @@ class CourtListenerGUI:
                     return True
                 if decided and name:
                     found = fetcher.search_cases(
-                        name, limit=10, courts=[_SCOTUS_COURT_ID])
+                        name, limit=10, courts=[SCOTUS_COURT_ID])
                     # A few of the likeliest, each read for its date: the
                     # stay granted a fortnight before a per curiam Scholar
                     # has yet to add is not the per curiam.
-                    for url in _supreme_court_writing_urls(
+                    for url in supreme_court_writing_urls(
                             found, name, decided, writing)[:3]:
                         fetched = fetcher.fetch_by_url(url)
-                        if fetched and _page_decided_on(fetched, decided):
+                        if fetched and page_decided_on(fetched, decided):
                             keep(fetched)
                             return True
             except Exception as exc:
@@ -14810,7 +12524,7 @@ class CourtListenerGUI:
             if not (decided and client is not None and name):
                 return None
             same_day = [
-                it for it in _cl_name_search(client, name, _SCOTUS_COURT_ID,
+                it for it in cl_name_search(client, name, SCOTUS_COURT_ID,
                                              limit=10)
                 if str(it.get("dateFiled") or "")[:10] == decided[:10]
             ]
@@ -14819,7 +12533,7 @@ class CourtListenerGUI:
             if writing == "order":
                 return same_day[0]
             return max(same_day, key=lambda it: len(
-                _courtlistener_main_opinion(it).get("cites") or []))
+                courtlistener_main_opinion(it).get("cites") or []))
 
         cl_lock = threading.Lock()
         cl_loaded = False
@@ -14943,7 +12657,7 @@ class CourtListenerGUI:
         # rest ("818 F.3d 1230 (11th Cir. 2016)").
         if not record.get("court"):
             try:
-                record["court"] = _scholar_header_court(blocks)
+                record["court"] = scholar_header_court(blocks)
             except Exception as exc:
                 print(f"[cite-pdf] reading the court failed: {exc}")
         if caption:
@@ -15202,7 +12916,7 @@ class CourtListenerGUI:
         picked opens by its name — True then too: the lookup ended in the
         question, not in nothing.  So too where the name answers to none of
         the cases there but one may be its case by another name (see
-        _cases_by_another_name): the reader is told there is no exact
+        cases_by_another_name): the reader is told there is no exact
         match, and picks or cancels."""
         target_parent = self.root if view_parent is None else view_parent
         # Federal Appendix cases are scans Google Scholar rarely has — open the
@@ -15240,7 +12954,7 @@ class CourtListenerGUI:
                 cl_case["item"] = None
                 if client is not None and cite:
                     try:
-                        cl_case["item"] = _cl_item_for_citation(
+                        cl_case["item"] = cl_item_for_citation(
                             client, cite, name=name)
                     except Exception as exc:
                         print(f"[citelist] courtlistener {cite!r}: {exc}")
@@ -15255,7 +12969,7 @@ class CourtListenerGUI:
                      *[str(c) for c in target.get("citation") or []]]
             case_year = year or str(target.get("dateFiled")
                                     or target.get("date_filed") or "")[:4]
-            state = next((s for s in map(_cite_state, cites) if s), "")
+            state = next((s for s in map(cite_state, cites) if s), "")
             return cites, case_year, state
 
         if fetcher is not None:
@@ -15338,13 +13052,13 @@ class CourtListenerGUI:
             except Exception as exc:
                 print(f"[citelist] courtlistener {cite!r}: {exc}")
         # The name answers to no case at the citation, though one there may
-        # be its case by another name (see _cases_by_another_name): the
+        # be its case by another name (see cases_by_another_name): the
         # reader picks, rather than that case's scan opening unasked below
         # (or, with no scan, nothing) — or, not to ask (*choose*), nothing
         # opens, and the caller asks.
         cases = (_cases_beginning_at(client, cite)
                  if cite and (name or "").strip() else None)
-        if cases and _cases_by_another_name(name, cases, year):
+        if cases and cases_by_another_name(name, cases, year):
             if not choose:
                 return False
             self._post_root(self._ask_which_case_at, target_parent, cite,
@@ -16763,7 +14477,7 @@ class CourtListenerGUI:
 
         def run() -> None:
             try:
-                for data, done, exhausted in _courtlistener_search_pages(
+                for data, done, exhausted in courtlistener_search_pages(
                     client,
                     query,
                     max_results=max_results,
@@ -16815,13 +14529,13 @@ class CourtListenerGUI:
 
         for page_index, item in enumerate(results):
             i = first_index + page_index
-            text = _courtlistener_result_snippet(item)
+            text = courtlistener_result_snippet(item)
             if text:
                 self._preview_cache[i] = text
 
             # Published minor orders are a SCOTUS-only distinction.
             row = self._format_row(item)
-            if _main_view_scotus_order(item):
+            if main_view_scotus_order(item):
                 self._orders_tree.insert("", "end", iid=str(i), values=row)
             else:
                 self._tree.insert("", "end", iid=str(i), values=row)
@@ -17517,8 +15231,8 @@ class CourtListenerGUI:
                 # database candidates the same way (see search_cases' fallback).
                 self._scholar = GoogleScholarFetcher(
                     db=db,
-                    name_scorer=_name_match_score,
-                    name_min=_NAME_MATCH_MIN,
+                    name_scorer=name_match_score,
+                    name_min=NAME_MATCH_MIN,
                     routes=self._scholar_routes(),
                 )
             elif db is not None and hasattr(self._scholar, "set_opinion_db"):
@@ -17838,7 +15552,7 @@ class CourtListenerGUI:
             name = self._scholar_case_law_names.get(idx)
             self._case_law_citation_opener(
                 case_law_cite, {"name": name or r.title},
-                _scholar_source_year(r.source))()
+                scholar_source_year(r.source))()
             return
         self._open_scholar_url(r.url, _scholar_result_cite(r), r.title)
 
@@ -17999,7 +15713,7 @@ class CourtListenerGUI:
 
                         self._post_root(open_case_law)
                         return
-                    target = _cl_item_for_citation(client, cite)
+                    target = cl_item_for_citation(client, cite)
                     if not target:
                         pdf = _case_law_pdf_for_cite(cite)
                         if pdf:
@@ -19547,250 +17261,10 @@ def _titlecase_caps(s: str) -> str:
     return normal_case_caption(s)
 
 
-_CIRCUIT_ORDINALS = {
-    # Spelled-out (opinion headers) and digit ordinals (results bylines).
-    "first": "ca1", "second": "ca2", "third": "ca3", "fourth": "ca4",
-    "fifth": "ca5", "sixth": "ca6", "seventh": "ca7", "eighth": "ca8",
-    "ninth": "ca9", "tenth": "ca10", "eleventh": "ca11",
-    "1st": "ca1", "2nd": "ca2", "3rd": "ca3", "4th": "ca4", "5th": "ca5",
-    "6th": "ca6", "7th": "ca7", "8th": "ca8", "9th": "ca9", "10th": "ca10",
-    "11th": "ca11",
-}
-
-# Google Scholar prefixes a state result's court with the state's Bluebook
-# abbreviation minus periods/spaces ("N.D." → "ND", "Cal." → "Cal").  Map
-# that key to the state's court list (court of last resort first) so the
-# prefix selects the right CourtListener court ids.
-_SCHOLAR_STATE_PREFIX: dict[str, list[tuple[str, str, str]]] = {}
-for _state_name, _state_courts in _STATE_COURTS:
-    _pref_key = _state_courts[0][1].replace(".", "").replace(" ", "").lower()
-    _SCHOLAR_STATE_PREFIX.setdefault(_pref_key, _state_courts)
-
-
-def _classify_state_court(text: str, courts: list[tuple[str, str, str]]) -> str:
-    """Pick a state's CourtListener court id from a court description,
-    matching against the catalog's court labels (rule of last resort first)."""
-    t = re.sub(r"\s+", " ", text or "").strip().lower()
-    high = courts[0][0]
-    inter = courts[1][0] if len(courts) > 1 else ""
-
-    def by_label(*keywords: str) -> str:
-        for cid, _abbr, label in courts:
-            ll = label.lower()
-            if any(k in ll for k in keywords):
-                return cid
-        return ""
-
-    # Most specific named courts first, matched to the catalog's labels.
-    if "criminal" in t:
-        hit = by_label("criminal")
-        if hit:
-            return hit
-    if "civil" in t:
-        hit = by_label("civil")
-        if hit:
-            return hit
-    if "appellate division" in t:
-        return "nyappdiv" if high == "ny" else (by_label("appellate division")
-                                                or inter or high)
-    if "special appeals" in t:
-        return by_label("special") or inter or high
-    if "commonwealth" in t:
-        return by_label("commonwealth") or inter or high
-    if "superior" in t:
-        return by_label("superior") or inter or high
-    # Generic intermediate appellate court (its name varies by state:
-    # "Court of Appeal(s)", "Appeals Court", "Appellate Court", "District
-    # Court of Appeal").  Maryland, New York, and D.C. name their highest
-    # court this way instead.
-    if (re.search(r"courts? of appeal", t) or "appeals court" in t
-            or "appellate court" in t):
-        return high if high in ("md", "ny", "dc") else (inter or high)
-    if "supreme" in t:
-        return high
-    return high
-
-
-#: Federal courts outside the circuits, the districts and the states, as a
-#: Scholar header names them, by CourtListener id — courts whose citations
-#: still name them: "Brown v. United States, 524 F.2d 693 (Ct. Cl. 1975)".
-#: A header line must open with the name; one that only mentions the court
-#: ("On appeal from the United States Court of Claims") is about another.
-_SCHOLAR_FEDERAL_COURTS = (
-    ("united states court of federal claims", "uscfc"),
-    ("united states court of claims", "cc"),
-    ("court of claims of the united states", "cc"),
-    ("united states court of international trade", "cit"),
-    ("united states customs court", "cusc"),
-    ("united states court of customs and patent appeals", "ccpa"),
-    ("united states tax court", "tax"),
-    ("tax court of the united states", "tax"),
-    ("united states court of appeals for veterans claims", "cavet"),
-    ("united states court of appeals for the armed forces", "caaf"),
-)
-
-
-def _scholar_court_id(blocks) -> str:
-    """CourtListener court ID inferred from the Scholar header's court line
-    (used when a case was opened from Scholar with no CourtListener record)."""
-    for b in blocks[:8]:
-        if b.kind != "center":
-            continue
-        # "Supreme Court of Hawai`i" is the Hawaii Supreme Court.
-        t = re.sub(r"\s+", " ", _plain_state_names(b.text())
-                   ).strip().rstrip(".").lower()
-        if not t or "court" not in t or "district court" in t or "bankruptcy" in t:
-            continue
-        # …and so is a federal circuit court of old, which names its state:
-        # "Circuit Court, D. Virginia." (26 F. Cas. 979) is C.C.D. Va.
-        # (_scholar_trial_court), not Virginia's own courts.
-        if _bluebook_federal_trial_court(re.sub(r"\s+", " ", b.text()).strip()):
-            continue
-        # The caption is no court line, though its parties may name a state
-        # and a "court" — "WP Company LLC, d/b/a The Washington Post" put a
-        # Fourth Circuit case in the Supreme Court of Washington.  A court
-        # line is short and names no adversaries.
-        if len(t) > 160 or re.search(r"\svs?\.\s", t):
-            continue
-        if "supreme court" in t and "united states" in t:
-            return "scotus"
-        for court_name, court_id in _SCHOLAR_FEDERAL_COURTS:
-            if t.startswith(court_name):
-                return court_id
-        m = re.search(
-            r"court of appeals,? (?:for the )?(\w+(?: of columbia)?) circuit", t
-        )
-        if m:
-            word = m.group(1)
-            if word == "federal":
-                return "cafc"
-            if "columbia" in word:
-                return "cadc"
-            return _CIRCUIT_ORDINALS.get(word, "")
-        for state, courts in _STATE_COURTS:
-            if state.lower() not in t:
-                continue
-            return _classify_state_court(t, courts)
-    return ""
-
-
-def _scholar_trial_court(blocks) -> str:
-    """The federal district or bankruptcy court a Scholar header names, as
-    the Bluebook abbreviates it ("United States District Court N. D.
-    Illinois, E. D." → "N.D. Ill."), or "".  :func:`_scholar_court_id`
-    leaves those to this: an F. Supp. or B.R. citation says nothing of the
-    court, so its parenthetical has to (rule 10.4(a))."""
-    for b in blocks[:8]:
-        if b.kind != "center":
-            continue
-        abbr = _bluebook_federal_trial_court(
-            re.sub(r"\s+", " ", b.text()).strip())
-        if abbr:
-            return abbr
-    return ""
-
-
-def _scholar_header_court(blocks) -> str:
-    """The court a Scholar page's header names, as a CourtListener court id
-    where there is exactly one for it ("ca11", "ilnd"), else as the
-    Bluebook abbreviation — "" when the header names none."""
-    court = _scholar_court_id(blocks)
-    if court:
-        return court
-    abbr = _scholar_trial_court(blocks)
-    ids = [cid for cid, bb in _COURT_BLUEBOOK.items() if bb == abbr]
-    return ids[0] if abbr and len(ids) == 1 else abbr
-
-
 # Shared with opinion_db's caption extraction; the implementation lives in
 # bluebook_names.cut_companion_cases (tkinter-free).  The private alias keeps
 # this module's call sites and tests stable.
 _cut_companion_cases = cut_companion_cases
-
-
-def _scholar_source_segments(source: str) -> list[str]:
-    """A Scholar result byline reads "<citations> - <court>, <year> -
-    Google Scholar"; split it on the dashes and drop the publisher tail —
-    Scholar's own, or the site a result links to instead ("504 US 428, 112
-    S. Ct. 2059, … - Supreme Court, 1992 - law.cornell.edu" is Burdick v.
-    Takushi's, which had been dated by its S. Ct. page, 2059)."""
-    segs = [s.strip() for s in re.split(r"\s+-\s+", source or "") if s.strip()]
-    while segs and (segs[-1].lower() == "google scholar"
-                    or re.fullmatch(r"[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}",
-                                    segs[-1].lower())):
-        segs.pop()
-    return segs
-
-
-def _scholar_court_desc_to_id(desc: str) -> str:
-    """Map a Scholar court description to a CourtListener court id.  Handles
-    state-prefixed bylines ("Cal: Court of Appeal", "La: Court of Appeals,
-    4th Circuit") and federal ones ("Supreme Court", "Court of Appeals, 9th
-    Circuit"), keeping a state's own appellate circuits out of the federal
-    circuits."""
-    desc = re.sub(r"\s+", " ", desc or "").strip().rstrip(".")
-    if not desc:
-        return ""
-    # State-prefixed: a Bluebook state abbreviation, then a colon.
-    m = re.match(r"([A-Za-z][A-Za-z.]{0,5}):\s*(.+)$", desc)
-    if m:
-        key = m.group(1).replace(".", "").lower()
-        courts = _SCHOLAR_STATE_PREFIX.get(key)
-        if courts:
-            return _classify_state_court(m.group(2), courts)
-        desc = m.group(2)  # unknown prefix — classify the remainder generically
-    low = desc.lower()
-    if low in ("supreme court", "us supreme court", "u.s. supreme court",
-               "united states supreme court") or (
-            "supreme court" in low and "united states" in low):
-        return "scotus"
-    m = re.search(
-        r"court of appeals,?\s*(?:for the\s+)?(\w+(?: of columbia)?)\s+circuit", low
-    )
-    if m:
-        word = m.group(1)
-        if word == "federal":
-            return "cafc"
-        if "columbia" in word or word == "dc":
-            return "cadc"
-        return _CIRCUIT_ORDINALS.get(word, "")
-    return ""
-
-
-def _scholar_source_to_court_id(source: str) -> str:
-    """Parse a Scholar result's source byline into a CourtListener court id."""
-    segs = _scholar_source_segments(source)
-    if not segs:
-        return ""
-    court_year = re.sub(r",?\s*(1[6-9]\d{2}|20\d{2})\s*$", "", segs[-1])
-    return _scholar_court_desc_to_id(court_year)
-
-
-def _scholar_byline_trial_court(desc: str) -> str:
-    """A federal trial court as Scholar's byline names it, in Bluebook form
-    — "Dist. Court, WD Texas" → "W.D. Tex.", "Dist. Court, Dist. of
-    Columbia" → "D.D.C." — or "" for any other court."""
-    m = re.match(r"(Dist\.|District|Bankr\.|Bankruptcy)\s+Court,\s*(.+)$",
-                 (desc or "").strip())
-    if not m:
-        return ""
-    kind = ("Bankruptcy Court" if m.group(1).startswith("Bankr")
-            else "District Court")
-    place = re.sub(r"\b([NSEWMC])D\b", r"\1.D.", m.group(2))
-    place = re.sub(r"\bDist\.\s+of\b", "District of", place)
-    return _bluebook_federal_trial_court(f"United States {kind}, {place}")
-
-
-def _scholar_source_year(source: str) -> str:
-    """Extract the decision year from a Scholar source byline (preferring the
-    year trailing the court segment over any stray year in the citations)."""
-    segs = _scholar_source_segments(source)
-    if segs:
-        m = re.search(r"(1[6-9]\d{2}|20\d{2})\s*$", segs[-1])
-        if m:
-            return m.group(1)
-    m = re.search(r"\b(1[6-9]\d{2}|20\d{2})\b", source or "")
-    return m.group(1) if m else ""
 
 
 def _normalize_scholar_cite(cite: str) -> str:
@@ -19812,7 +17286,7 @@ def _scholar_source_cites(source: str) -> list[str]:
     """Every whole reporter citation in a Scholar byline's leading citation
     segment ("529 NW 2d 155" / "512 US 477, 114 S. Ct. 2364 …"), in its
     order, normalized to Bluebook form."""
-    segs = _scholar_source_segments(source)
+    segs = scholar_source_segments(source)
     if len(segs) < 2:
         return []  # only a court/year segment, no citations
     cites = []
@@ -19887,7 +17361,7 @@ def _scholar_citation_case_law_cite(r) -> str:
             < _SCHOLAR_CITATION_ROW_MIN_CITED_BY):
         return ""
     source = getattr(r, "source", "") or ""
-    year = _scholar_source_year(source)
+    year = scholar_source_year(source)
     if not _case_law_may_hold(year):
         return ""
     likely = _case_law_likely_cites(_scholar_source_cites(source), year)
@@ -19905,8 +17379,8 @@ def _case_law_row_details(cite: str, title: str) -> dict:
     details: dict = {}
     name = re.sub(r"\s+", " ", str(
         data.get("name_abbreviation") or data.get("name") or "")).strip()
-    if name and (not title or max(_match_tier(title, name),
-                                  _match_tier(name, title)) > 0):
+    if name and (not title or max(match_tier(title, name),
+                                  match_tier(name, title)) > 0):
         details["name"] = name
     else:
         return details
@@ -19919,7 +17393,7 @@ def _case_law_row_details(cite: str, title: str) -> dict:
         author = str((opinion or {}).get("author") or "").strip()
         if lines and author and lines[0].strip() == author:
             lines = lines[1:]
-        snippet = _courtlistener_opinion_preview("\n\n".join(lines))
+        snippet = courtlistener_opinion_preview("\n\n".join(lines))
         if snippet:
             details["snippet"] = snippet
             break
@@ -20305,7 +17779,7 @@ def _scholar_item_from_blocks(blocks, fallback_name: str = "",
     # (rule 10.4(a)) — "In re Gill, 93 B.R. 684 (Bankr. W.D. Mo. 1988)", not
     # "(1988)".  An id where the abbreviation names one court; else the
     # abbreviation itself, as the court's name.
-    court = _scholar_header_court(blocks)
+    court = scholar_header_court(blocks)
     is_id = bool(re.fullmatch(r"[a-z0-9]+", court or ""))
     return {
         "caseName": name,
@@ -27772,7 +25246,7 @@ def _case_law_print_citation(pdf_bytes: bytes, url: str, title: str = "",
     cl_court = ""
     if client is not None and not (name and year and have_court):
         try:
-            cl = _cl_item_for_citation(client, cite, name=name) or {}
+            cl = cl_item_for_citation(client, cite, name=name) or {}
         except Exception as exc:
             print(f"[pdf] header CL lookup failed for {cite!r}: {exc}")
             cl = {}
@@ -30869,14 +28343,14 @@ class _ScholarTextWindow:
         court_name = str(item.get("court") or "")
         if not court_id and getattr(self, "_blocks", None):
             try:
-                court_id = _scholar_court_id(self._blocks)
+                court_id = scholar_court_id(self._blocks)
             except Exception:
                 court_id = ""
         if court_id or court_name:
             return bool(_state_of_court(court_id, court_name))
         cites = [str(c) for c in item.get("citation") or []]
         cites += [str(c) for c in getattr(self, "_header_cites", None) or []]
-        return any(_state_court_cite(c) for c in cites)
+        return any(state_court_cite(c) for c in cites)
 
     def _clear_part_region_marks(self) -> None:
         txt = getattr(self, "_text", None)
@@ -32177,7 +29651,7 @@ class _ScholarTextWindow:
 
         court_id = str(item.get("court_id") or "").strip().lower()
         if not court_id:
-            court_id = _scholar_court_id(blocks)
+            court_id = scholar_court_id(blocks)
         is_scotus = "scotus" in court_id or bool(
             re.match(r"\d+\s+(U\.S\.|S\.\s?Ct\.|L\.\s?Ed\.)", cite)
         )
@@ -32216,10 +29690,10 @@ class _ScholarTextWindow:
             court_abbr = court_for_paren(cite, court_id, fallback)
             if not court_abbr and not court_id:
                 # A federal district/bankruptcy court read from the Scholar
-                # header — ``_scholar_court_id`` leaves those unmapped, but
+                # header — ``scholar_court_id`` leaves those unmapped, but
                 # an F. Supp. / B.R. date parenthetical requires the court
                 # (rule 10.4(a)): "627 F. Supp. 3d 520 (M.D.N.C. 2022)".
-                court_abbr = _scholar_trial_court(blocks)
+                court_abbr = scholar_trial_court(blocks)
         # Rule 10.2.1(f) needs the deciding court to finish a "People of the
         # State of …" party: its own state's courts cite it as "People v.
         # Zackowitz", everyone else's as "New York v. Zackowitz".
@@ -33101,7 +30575,7 @@ class _ScholarTextWindow:
                 # Caselaw Access Project's (to the day only: its month-only
                 # dates are the term's).  Each only if it is the page's
                 # year or the next.
-                own_court = (_SCOTUS_COURT_ID if self._is_scotus
+                own_court = (SCOTUS_COURT_ID if self._is_scotus
                              else str(bb.get("court_id") or ""))
                 found, counts = (_citing_decision_year(
                     client, cite, item, case_name, term_year, own_court)
@@ -33163,7 +30637,7 @@ class _ScholarTextWindow:
         term's (see decision_year)."""
         cluster_id = item.get("cluster_id") or item.get("id")
         if not cluster_id:
-            t = _cl_item_for_citation(client, cite, name=name)
+            t = cl_item_for_citation(client, cite, name=name)
             cluster_id = (t or {}).get("cluster_id")
         if not cluster_id:
             return "", ""
@@ -35152,7 +32626,7 @@ class _ScholarTextWindow:
         every parallel citation, precedential status and the panel, plus a link
         to the opinion on CourtListener.  Returns [] when the citation resolves
         to no cluster."""
-        item = _cl_item_for_citation(client, cite, name=name)
+        item = cl_item_for_citation(client, cite, name=name)
         if not item:
             return []
         cluster_id = item.get("cluster_id") or item.get("id")
@@ -35514,7 +32988,7 @@ class _ScholarTextWindow:
         item = self._pdf_item()
         court = str(self._bb.get("court_id") or item.get("court_id")
                     or "").strip().lower()
-        if court and (court == _SCOTUS_COURT_ID
+        if court and (court == SCOTUS_COURT_ID
                       or not _is_federal_court(court)):
             self._recap_checked = True
             return
@@ -35804,7 +33278,7 @@ class _ScholarTextWindow:
         item = self._item or {}
         cluster_id = item.get("cluster_id") or item.get("id")
         court_id = (str(item.get("court_id") or "").strip().lower()
-                    or _scholar_court_id(self._blocks))
+                    or scholar_court_id(self._blocks))
         name = re.sub(r"<[^>]+>", "", str(
             item.get("caseName") or item.get("case_name") or "")).strip()
         if not name:
@@ -35964,9 +33438,9 @@ class _ScholarTextWindow:
                 if not sid or sid in ids:
                     continue
                 if (len(hits) == 1 and not name) or (
-                        name and _name_match_score(
+                        name and name_match_score(
                             name, str(hit.get("name") or ""))
-                        >= _NAME_MATCH_MIN):
+                        >= NAME_MATCH_MIN):
                     ids.append(sid)
         return ids
 
@@ -36310,16 +33784,16 @@ class _ScholarTextWindow:
         what the depth means · cited by, passage, opener)."""
         source = case.source or ""
         cite = _scholar_source_cite(source)
-        court_id = _scholar_source_to_court_id(source)
-        segs = _scholar_source_segments(source)
+        court_id = scholar_source_to_court_id(source)
+        segs = scholar_source_segments(source)
         desc = re.sub(r",?\s*(1[6-9]\d{2}|20\d{2})\s*$", "",
                       segs[-1]).strip() if segs else ""
         if court_id == "scotus":
             court = "Supreme Court"
         else:
             court = (_COURT_BLUEBOOK.get(court_id, "") if court_id else ""
-                     ) or _scholar_byline_trial_court(desc) or desc
-        year = _scholar_source_year(source)
+                     ) or scholar_byline_trial_court(desc) or desc
+        year = scholar_source_year(source)
         meta = " · ".join(p for p in (cite, court, year) if p)
         extra = []
         if case.depth:
@@ -36992,21 +34466,21 @@ class _ScholarTextWindow:
                 # nominative SCOTUS cite — by its modern "U.S." form; then the
                 # citation-keyed case.law PDF; and only as a last resort the
                 # (fuzzy) case name.
-                target = (_cl_item_for_citation(client, cite, name=name)
+                target = (cl_item_for_citation(client, cite, name=name)
                           if cite else None)
                 for alt in (_official_series_for(cite, name)
                             if target is None and cite else ()):
-                    target = _cl_item_for_citation(client, alt, name=name)
+                    target = cl_item_for_citation(client, alt, name=name)
                     if target is not None:
                         break
                 cases = None
                 if target is None and cite and name:
                     # Nothing at the citation answers to the name, though a
                     # case there may be it by another name (see
-                    # _cases_by_another_name): the reader picks, rather than
+                    # cases_by_another_name): the reader picks, rather than
                     # that case opening unasked, or another of the name.
                     cases = _cases_beginning_at(client, cite)
-                    if _cases_by_another_name(name, cases,
+                    if cases_by_another_name(name, cases,
                                               latest=cited_by_year):
                         self._post(self._ask_cases_at, cite, pin, cases, name)
                         return
@@ -37023,7 +34497,7 @@ class _ScholarTextWindow:
                             self._open_cited_case_pdf, pdf, cite, pin, name)
                         return
                 if target is None and name:
-                    target = _cl_item_for_name(client, name, cited_by_year)
+                    target = cl_item_for_name(client, name, cited_by_year)
                 if not target and cite:
                     # Several cases begin at the cite and nothing here said
                     # which: the reader picks, rather than hearing that
@@ -37315,7 +34789,7 @@ class _ScholarTextWindow:
                         raise RuntimeError(
                             "No citation available to locate this case on CourtListener."
                         )
-                    target = _cl_item_for_citation(client, cite, name=case_name)
+                    target = cl_item_for_citation(client, cite, name=case_name)
                     if not target:
                         raise RuntimeError(f"No CourtListener match for {cite!r}.")
                 parts, blocks, plain, cluster = _assemble_case_parts(
@@ -40105,7 +37579,7 @@ class _PdfWindow:
                          if action[0] == "cite"), "")
         except Exception:
             cite = ""
-        return bool(cite) and _state_court_cite(cite)
+        return bool(cite) and state_court_cite(cite)
 
     def _reporter_analysis(self, viewer, data: bytes) -> None:
         """Read the scan's text layer once, for both sides: the viewer gets
@@ -41840,17 +39314,17 @@ def _choose_cited_case(parent: tk.Misc, cite: str,
                        bring_to_front=None, name: str = "") -> "Optional[dict]":
     """Several cases bear one citation and nothing typed says which — let the
     reader pick, as :func:`_choose_eng_rep_case` does for an E.R. page.
-    *cases* are ``{"name", "year"}`` (see :func:`_cases_bearing_citation`).
+    *cases* are ``{"name", "year"}`` (see :func:`cases_bearing_citation`).
     *bring_to_front* puts the dialog in front of whatever the reader went to
     while the lookup ran: it comes up seconds after Spotlight closed, and
     Windows keeps a program that is not in front from putting itself there.
     *name*, the name the citation came with, where none of *cases* answers
     to it: the dialog says there is no exact match, and lists the case or
     cases bearing the citation — one may be it by another name (see
-    _cases_by_another_name).  Returns the chosen case, or None if cancelled
+    cases_by_another_name).  Returns the chosen case, or None if cancelled
     or closed."""
     unmatched = bool(name) and not any(
-        _answers_to_name(name, case["name"]) for case in cases)
+        answers_to_name(name, case["name"]) for case in cases)
     dlg = _ui_toplevel(parent)
     _ensure_modern_ttk_styles(dlg)
     dlg.title(f"{cite} — no exact match" if unmatched
@@ -42417,7 +39891,7 @@ def _er_caption_to_modern(name: str) -> str:
     semicolon dividing an Appellant; Respondent caption does ("George
     Booth,-Appellant; George, Earl of Warrington,-Respondent")."""
     s = _ER_CAPTION_VS_RE.sub(" v ", name)
-    if ";" in s and not _NAME_PARTY_SPLIT_RE.search(s):
+    if ";" in s and not NAME_PARTY_SPLIT_RE.search(s):
         s = s.replace(";", " v ", 1)
     return s
 
@@ -42429,20 +39903,20 @@ def _eng_rep_name_search(query: str, cap: int = 250) -> "list[eng_rep.ERCase]":
 
     Candidates (any indexed case sharing an identifying word with the query)
     are ranked the way the spotlight ranks CourtListener name results: each is
-    tiered by :func:`_match_tier` and only the best tier present survives (the
+    tiered by :func:`match_tier` and only the best tier present survives (the
     case as captioned beats a swapped caption beats a one-party match — see
-    :func:`_filter_to_best_tier`), ordered within the tier by
-    :func:`_name_match_score`, then exact-word hits before prefix/fuzzy ones,
+    :func:`filter_to_best_tier`), ordered within the tier by
+    :func:`name_match_score`, then exact-word hits before prefix/fuzzy ones,
     then the shorter (more precise) name."""
     query = _er_caption_to_modern(query)
-    qtokens = _name_tokens(query)
+    qtokens = name_tokens(query)
     if not qtokens:
         return []
 
     def shares_a_word(nset: frozenset) -> bool:
         # Cheap necessary condition before the real scoring: some query word
         # appears in the name — equal, or a ≥4-letter prefix either way as in
-        # _token_close (whose fuzzy tail is left to _match_tier).
+        # token_close (whose fuzzy tail is left to match_tier).
         return any(
             qt in nset or (len(qt) >= 4 and any(
                 nt.startswith(qt) or (len(nt) >= 4 and qt.startswith(nt))
@@ -42455,11 +39929,11 @@ def _eng_rep_name_search(query: str, cap: int = 250) -> "list[eng_rep.ERCase]":
         if not shares_a_word(nset):
             continue
         name = _er_caption_to_modern(case.name)
-        tier = _match_tier(query, name)
+        tier = match_tier(query, name)
         if tier < 0:
             continue
         exact = sum(1 for qt in qtokens if qt in nset) / len(qtokens)
-        scored.append((tier, _name_match_score(query, name), exact, case))
+        scored.append((tier, name_match_score(query, name), exact, case))
     if not scored:
         return []
     best = max(t for t, _s, _e, _c in scored)
@@ -42552,7 +40026,7 @@ def _recap_opinion_is_cited(html: str, court: str, date: str) -> bool:
     except Exception:
         return False
     from opinion_db import decision_date_from_blocks
-    header_court = _scholar_header_court(blocks)
+    header_court = scholar_header_court(blocks)
     if court and (not header_court or (
             header_court != court
             and _COURT_BLUEBOOK.get(court, "") != header_court)):
@@ -42692,7 +40166,7 @@ def _open_recap_citation(app: "CourtListenerGUI", parent: tk.Misc,
                        else f"its docket ({found['docket_number']})")
                     + " in your browser"
                     + (f", filed as {filed}." if filed and name
-                       and not _is_the_named_case(name, filed) else "."))
+                       and not is_the_named_case(name, filed) else "."))
             app._post_root(lambda: safe_status(note))
             return
         # Said where it can be seen: the status line alone made a click that
@@ -42839,7 +40313,7 @@ def _open_scotus_citation(app: "CourtListenerGUI", parent: tk.Misc,
             import scotus_recent
             match = scotus_recent.find_slip_opinion(
                 name=name, docket=docket, date_filed=spec.get("date") or "",
-                session=_anon_session, name_scorer=_name_match_score,
+                session=_anon_session, name_scorer=name_match_score,
             )
         except Exception as exc:
             print(f"[scotus] slip-opinion lookup failed for {label!r}: {exc}")
@@ -43274,7 +40748,7 @@ class _BriefCompileResolver:
         # 2) CourtListener.
         if not blocks and self._client is not None:
             try:
-                item = _cl_item_for_citation(self._client, cite, name=name)
+                item = cl_item_for_citation(self._client, cite, name=name)
                 if item is not None:
                     _parts, cl_blocks, _plain, _cluster = _assemble_case_parts(
                         self._client, item)
@@ -43303,7 +40777,7 @@ class _BriefCompileResolver:
         # resolved the case above).
         if item is None and self._client is not None:
             try:
-                item = _cl_item_for_citation(self._client, cite, name=name)
+                item = cl_item_for_citation(self._client, cite, name=name)
             except Exception:
                 item = None
         stem = self._case_stem(item, blocks, cite, name)

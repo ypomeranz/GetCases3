@@ -10,7 +10,7 @@ So when the name pass leaves at most one row, Scholar's own first results page
 — which is already a plain full-text search — is shown as it stands, in
 Scholar's relevance order, and the status line says that is what happened.
 
-A query is also read before it is searched (``_spotlight_query_kind``): one
+A query is also read before it is searched (``spotlight_query_kind``): one
 plainly a phrase goes to Scholar alone and its page is up the moment it is in;
 one that might be either is searched as a name, and read as a phrase as soon
 as Scholar's page shows no case called that — not after CourtListener's
@@ -25,11 +25,15 @@ import pathlib
 import re
 import sys
 import types
-import typing
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-from citations import HAND_TYPED_CITE_RE  # noqa: E402
+import search_ranking  # noqa: E402
+from search_ranking import (  # noqa: E402
+    BUCKET_CAPS,
+    spotlight_phrase_page as phrase_page,
+    spotlight_query_kind as query_kind,
+)
 
 
 SRC = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
@@ -39,31 +43,6 @@ TREE = ast.parse(SRC)
 class _Tk:
     TclError = Exception
     Misc = Menu = Frame = Toplevel = Entry = object
-
-
-def _load_functions(names, extra=None) -> dict:
-    found = {n.name: ast.get_source_segment(SRC, n) for n in TREE.body
-             if isinstance(n, ast.FunctionDef) and n.name in names}
-    missing = [n for n in names if n not in found]
-    if missing:
-        raise AssertionError(f"module-level functions not found: {missing}")
-    ns = {"tk": _Tk, "re": re, "Optional": typing.Optional}
-    ns.update(extra or {})
-    for name in names:
-        exec(found[name], ns)
-    return ns
-
-
-def _module_value(name: str):
-    for node in TREE.body:
-        targets = (
-            node.targets if isinstance(node, ast.Assign)
-            else [node.target] if isinstance(node, ast.AnnAssign) else []
-        )
-        if any(isinstance(t, ast.Name) and t.id == name for t in targets):
-            return eval(ast.get_source_segment(SRC, node.value),  # noqa: S307
-                        {"frozenset": frozenset})
-    raise AssertionError(f"module-level constant not found: {name}")
 
 
 def _source_of(cls: str, name: str) -> str:
@@ -86,14 +65,6 @@ def _nested_source(cls: str, method: str, inner: str) -> str:
         if isinstance(node, ast.FunctionDef) and node.name == inner:
             return ast.get_source_segment(SRC, node)
     raise AssertionError(f"{cls}.{method} has no {inner}")
-
-
-NS = _load_functions(["_spotlight_phrase_page"],
-                     {"_SPOTLIGHT_PHRASE_MAX_ROWS":
-                      _module_value("_SPOTLIGHT_PHRASE_MAX_ROWS")})
-phrase_page = NS["_spotlight_phrase_page"]
-
-BUCKET_CAPS = _module_value("_BUCKET_CAPS")
 
 
 def _hits(n: int) -> list:
@@ -148,7 +119,7 @@ class WhenItFiresTests(unittest.TestCase):
                          [r.title for r in page])
 
     def test_the_threshold_is_stated_once(self):
-        self.assertEqual(_module_value("_SPOTLIGHT_PHRASE_MAX_ROWS"), 1)
+        self.assertEqual(search_ranking.SPOTLIGHT_PHRASE_MAX_ROWS, 1)
 
 
 # ---------------------------------------------------------------------------
@@ -165,7 +136,7 @@ class PhraseRowTests(unittest.TestCase):
     def test_the_unfiltered_page_is_kept_as_scholar_ranked_it(self):
         self.assertIn("scholar_page[:] = results", self.src)
         self.assertLess(self.src.index("scholar_page[:] = results"),
-                        self.src.index("_rank_scholar_spotlight_results"))
+                        self.src.index("rank_scholar_spotlight_results"))
 
     def test_for_a_name_the_fallback_waits_for_everything(self):
         # Firing while CourtListener is still working would fill the dropdown
@@ -212,36 +183,6 @@ class PhraseRowTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 # Reading the query before it is searched
 # ---------------------------------------------------------------------------
-
-
-def _load_query_kind():
-    """``_spotlight_query_kind`` with its tables, the real citation regex,
-    and a stand-in for the court-hint parser (whose own tests are
-    elsewhere): it reads a trailing "(7th Cir. 2009)"."""
-    wanted = {"_QUOTED_PHRASE_RE", "_CASE_NAME_MARK_RE", "_PHRASE_WORDS",
-              "_SUBJECT_WORDS", "_SUBJECT_TAIL_WORDS", "_LATIN_PHRASE_RE",
-              "_QUERY_WORD_RE"}
-    ns = {
-        "re": re,
-        "_LINE_CITE_RE": HAND_TYPED_CITE_RE,
-        "_detect_jurisdiction": lambda q: (
-            ("ca7", q, "7th Cir.")
-            if re.search(r"\(\d+(?:st|nd|rd|th) Cir\.[^)]*\)\s*$", q)
-            else None),
-    }
-    for node in TREE.body:
-        if (isinstance(node, ast.Assign)
-                and any(isinstance(t, ast.Name) and t.id in wanted
-                        for t in node.targets)):
-            exec(ast.get_source_segment(SRC, node), ns)
-            wanted -= {t.id for t in node.targets}
-    if wanted:
-        raise AssertionError(f"module-level tables not found: {wanted}")
-    return _load_functions(["_spotlight_query_kind"], ns)[
-        "_spotlight_query_kind"]
-
-
-query_kind = _load_query_kind()
 
 
 class QueryKindTests(unittest.TestCase):
@@ -368,12 +309,12 @@ class EarlyFallbackTests(unittest.TestCase):
             "scholar_top_listed": [False],
             "scholar_page": _hits(8),
             "is_reporter_cite": False,
-            "_spotlight_phrase_page": phrase_page,
+            "spotlight_phrase_page": phrase_page,
             "_add_result": lambda *a: self.rows.append(a),
             "_scholar_result_cite": lambda r: "",
-            "_scholar_source_to_court_id": lambda s: "scotus",
-            "_scholar_source_year": lambda s: "1973",
-            "_scholar_result_identity": lambda u: u,
+            "scholar_source_to_court_id": lambda s: "scotus",
+            "scholar_source_year": lambda s: "1973",
+            "scholar_result_identity": lambda u: u,
         }
         for inner in ("_update_status", "_phrase_fallback",
                       "_scholar_rows_up"):
@@ -490,7 +431,7 @@ class PhraseWiringTests(unittest.TestCase):
         branch = search.index('if query_kind == "phrase":')
         self.assertLess(search.index("scholar_page[:] = results"), branch)
         self.assertLess(branch,
-                        search.index("_rank_scholar_spotlight_results("))
+                        search.index("rank_scholar_spotlight_results("))
         self.assertIn("self.root.after(0, _phrase_fallback, True)", search)
 
     def test_scholars_rows_are_up_before_its_page_is_read(self):
@@ -500,11 +441,11 @@ class PhraseWiringTests(unittest.TestCase):
 
     def test_courtlistener_answers_a_phrase_only_when_scholar_does_not(self):
         cl = self.nested("cl_search")
-        self.assertIn("scholar_done.wait(_SPOTLIGHT_PHRASE_CL_WAIT_S)", cl)
+        self.assertIn("scholar_done.wait(SPOTLIGHT_PHRASE_CL_WAIT_S)", cl)
         self.assertIn("if not scholar_page", cl)
         self.assertIn('("phrase", it)', cl)
         self.assertIn('"CourtListener (phrase match)"', cl)
-        self.assertLessEqual(_module_value("_SPOTLIGHT_PHRASE_CL_WAIT_S"), 10)
+        self.assertLessEqual(search_ranking.SPOTLIGHT_PHRASE_CL_WAIT_S, 10)
 
     def test_a_phrase_is_not_searched_as_a_name(self):
         src = _source_of("CourtListenerGUI", "_show_spotlight_dropdown")

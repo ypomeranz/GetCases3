@@ -391,7 +391,7 @@ class CitationListTests(unittest.TestCase):
             if isinstance(n, ast.FunctionDef) and n.name == "_try_open_citation"
         ))
         self.assertLess(src.index("_case_law_text_source"),
-                        src.index("_cl_item_for_citation"))
+                        src.index("cl_item_for_citation"))
         self.assertIn("self._open_case_law_text(", src)
         self.assertIn('primary_source_kind=cap.kind',
                       self._gui_src("_open_case_law_text"))
@@ -425,7 +425,7 @@ class FollowedCitationTests(unittest.TestCase):
     def test_static_case_law_is_asked_before_courtlistener(self):
         src = self._src("_follow_cite_via_cl")
         self.assertLess(src.index("_case_law_text_source"),
-                        src.index("_cl_item_for_citation"))
+                        src.index("cl_item_for_citation"))
 
     def test_without_a_token_the_case_law_scan_is_still_reachable(self):
         src = self._src("_follow_cite_via_cl")

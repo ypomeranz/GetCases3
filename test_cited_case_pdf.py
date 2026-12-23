@@ -221,7 +221,7 @@ def _fetch_pdf_bytes(url, client=None, timeout=30):
     return FETCHED.get(url)
 
 
-def _cl_item_for_citation(client, cite, name="", year=""):
+def cl_item_for_citation(client, cite, name="", year=""):
     CL_LOOKUPS.append((cite, name))
     return CL_ITEMS.get(cite)
 
@@ -241,7 +241,7 @@ CASE_PDF_TEXT_SOURCE = _load_dataclass("_CasePdfTextSource")
 COURTLISTENER_TEXT_SOURCE = _load_function(
     "_courtlistener_text_source",
     {"_CasePdfTextSource": CASE_PDF_TEXT_SOURCE,
-     "_cl_item_for_citation": _cl_item_for_citation,
+     "cl_item_for_citation": cl_item_for_citation,
      "_assemble_case_parts": _assemble_case_parts,
      "_assemble_case_text": lambda client, item: ""})
 
@@ -392,12 +392,12 @@ APP_NS = _load(
      "bookmark_pdf_read": lambda url: BOOKMARKED_SCANS.get(url),
      "_citation_link_name": lambda snippet, cite="": snippet.strip(),
      # The court a fetched page's header names, keyed like CAPTIONS.
-     "_scholar_header_court": lambda blocks: _header_court(blocks),
+     "scholar_header_court": lambda blocks: _header_court(blocks),
      # The citations the reader has saved: none, unless a test saves one.
      "load_config": lambda: dict(SAVED_CONFIG),
      "citation_identity_keys": citation_identity_keys,
      "find_override": find_override,
-     "_cl_item_for_citation": _cl_item_for_citation,
+     "cl_item_for_citation": cl_item_for_citation,
      "_fetch_pdf_bytes": _fetch_pdf_bytes,
      "_shared_pdf_bytes": _fetch_pdf_bytes,
      "_CaseOpenRace": _ScanOnlyRace,
@@ -484,13 +484,13 @@ APP_NS = _load(
          or (PICKED[0](opinions) if PICKED else None)),
      "_case_law_opinion_name": lambda opinion: opinion.name,
      "_CaseLawPdfChoice": lambda **kw: SimpleNamespace(**kw),
-     "_is_the_named_case": lambda name, other: name == other,
+     "is_the_named_case": lambda name, other: name == other,
      # The official forms, with no ambiguous reporter here to choose among
      # by name; and no state court's scan to keep the Constitution from.
      "_official_series_for": lambda cite, name="", year="": (
          ["5 U.S. 137"] if "Cranch" in cite
          else citations.state_nominative_cites(cite)),
-     "_state_court_cite": lambda cite: False,
+     "state_court_cite": lambda cite: False,
      },
 )
 

@@ -26,6 +26,7 @@ from unittest.mock import Mock, patch
 os.environ["GETCASES_SKIP_DEPENDENCY_PROMPT"] = "1"
 
 import courtlistener_gui as g
+import court_hints
 import cite_forms
 from google_scholar import Block, Span
 from opinion_db import decision_date_from_blocks
@@ -78,28 +79,28 @@ class HeaderCourtTests(unittest.TestCase):
                  "cavet"),
                 ("United States Court of Appeals for the Armed Forces.",
                  "caaf")):
-            self.assertEqual(g._scholar_court_id(centers(line)), court, line)
-        self.assertEqual(g._scholar_court_id(BROWN_HEADER), "cc")
+            self.assertEqual(court_hints.scholar_court_id(centers(line)), court, line)
+        self.assertEqual(court_hints.scholar_court_id(BROWN_HEADER), "cc")
 
     def test_an_old_federal_circuit_court_is_no_state_s(self):
         # United States v. The Little Charles, 26 F. Cas. 979, was cited
         # "(Va. 1818)": "Circuit Court, D. Virginia." named Virginia.
-        self.assertEqual(g._scholar_court_id(centers(
+        self.assertEqual(court_hints.scholar_court_id(centers(
             "Circuit Court, D. Virginia.")), "")
-        self.assertEqual(g._scholar_trial_court(centers(
+        self.assertEqual(court_hints.scholar_trial_court(centers(
             "Circuit Court, D. Virginia.")), "C.C.D. Va.")
         # Virginia's own circuit courts are still Virginia's.
-        self.assertEqual(g._scholar_court_id(centers(
+        self.assertEqual(court_hints.scholar_court_id(centers(
             "Supreme Court of Virginia.")), "va")
 
     def test_a_line_that_only_mentions_one_is_about_another(self):
-        self.assertEqual(g._scholar_court_id(centers(
+        self.assertEqual(court_hints.scholar_court_id(centers(
             "On Appeal from the United States Court of Claims.")), "")
 
     def test_the_caption_is_no_court_line(self):
         # Blankenship v. NBCUniversal, 60 F.4th 744 (4th Cir. 2023), had
         # been cited "(Wash. 2023)": a party is The Washington Post.
-        self.assertEqual(g._scholar_court_id(centers(
+        self.assertEqual(court_hints.scholar_court_id(centers(
             "60 F.4th 744 (2023)",
             "Don BLANKENSHIP, Plaintiff-Appellant, v. NBCUNIVERSAL, LLC; "
             "Fox News Network, L.L.C.; WP Company LLC, d/b/a The "
@@ -107,7 +108,7 @@ class HeaderCourtTests(unittest.TestCase):
             "No. 22-1198.",
             "United States Court of Appeals, Fourth Circuit.")), "ca4")
         # Bristol-Myers Squibb Co. v. Superior Court of California.
-        self.assertEqual(g._scholar_court_id(centers(
+        self.assertEqual(court_hints.scholar_court_id(centers(
             "137 S.Ct. 1773 (2017)",
             "BRISTOL-MYERS SQUIBB COMPANY, Petitioner v. SUPERIOR COURT OF "
             "CALIFORNIA, SAN FRANCISCO COUNTY, et al.",
@@ -115,9 +116,9 @@ class HeaderCourtTests(unittest.TestCase):
             "Supreme Court of United States.")), "scotus")
 
     def test_the_circuits_and_the_supreme_court_as_before(self):
-        self.assertEqual(g._scholar_court_id(centers(
+        self.assertEqual(court_hints.scholar_court_id(centers(
             "United States Court of Appeals, Ninth Circuit.")), "ca9")
-        self.assertEqual(g._scholar_court_id(centers(
+        self.assertEqual(court_hints.scholar_court_id(centers(
             "Supreme Court of United States.")), "scotus")
 
 

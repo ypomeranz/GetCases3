@@ -9,6 +9,8 @@ from unittest import mock
 
 try:
     import courtlistener_gui as gui
+    import case_search
+    import case_matching
 except Exception:  # pragma: no cover - tkinter missing
     gui = None
 
@@ -52,14 +54,14 @@ class UnreportedCaseTests(unittest.TestCase):
 
     def test_found_by_its_parties(self):
         client = _client([RANDOLPH])
-        self.assertIs(gui._cl_unreported_case(
+        self.assertIs(case_search.cl_unreported_case(
             client, "155 F.4th 859", "Randolph v. Macauley", "2025"), RANDOLPH)
         kwargs = client.search.call_args.kwargs
         self.assertEqual(kwargs["date_filed_min"], "2025-01-01")
         self.assertEqual(kwargs["date_filed_max"], "2025-12-31")
 
     def test_the_parties_in_their_places(self):
-        self.assertIsNone(gui._cl_unreported_case(
+        self.assertIsNone(case_search.cl_unreported_case(
             _client([RANDOLPH]), "155 F.4th 859", "Macauley v. Randolph",
             "2025"))
 
@@ -68,7 +70,7 @@ class UnreportedCaseTests(unittest.TestCase):
         # but not to D.J., and the South Western Reporter prints no Georgia
         # case.  New York's is reported, under its own citation.
         client = _client([GRUBBS, ALMONTE, DJ_MO])
-        self.assertIs(gui._cl_unreported_case(
+        self.assertIs(case_search.cl_unreported_case(
             client, "707 S.W.3d 581", "D.J. ex rel. R.J. v. First Student, "
             "Inc.", "2025"), DJ_MO)
 
@@ -76,23 +78,23 @@ class UnreportedCaseTests(unittest.TestCase):
         # The Court of Appeals' 2024 opinion in the same case, by the same
         # name.
         name = "D.J. ex rel. R.J. v. First Student, Inc."
-        self.assertIs(gui._cl_unreported_case(
+        self.assertIs(case_search.cl_unreported_case(
             _client([DJ_MOCTAPP, DJ_MO]), "707 S.W.3d 581", name, "2025"),
             DJ_MO)
         # Without a year, two decisions answer: neither is guessed at.
-        self.assertIsNone(gui._cl_unreported_case(
+        self.assertIsNone(case_search.cl_unreported_case(
             _client([DJ_MOCTAPP, DJ_MO]), "707 S.W.3d 581", name))
 
     def test_an_abbreviation_is_searched_in_every_spelling(self):
         client = _client([WERNER])
-        self.assertIs(gui._cl_unreported_case(
+        self.assertIs(case_search.cl_unreported_case(
             client, "719 S.W.3d 525", "Werner Enters., Inc. v. Blake",
             "2025"), WERNER)
         query = client.search.call_args.args[0]
         self.assertIn("caseName:(enterprises OR enters)", query)
         # "Acad." stands for "Academy" or "Academic".
         client = _client([ACADEMY])
-        self.assertIs(gui._cl_unreported_case(
+        self.assertIs(case_search.cl_unreported_case(
             client, "155 F.4th 795", ACADEMY_NAME, "2025"), ACADEMY)
         self.assertIn("caseName:(acad OR academic OR academy)",
                       client.search.call_args.args[0])
@@ -100,30 +102,30 @@ class UnreportedCaseTests(unittest.TestCase):
     def test_a_record_s_shorter_name(self):
         # The order denying rehearing en banc, 164 F.4th 529, is filed as
         # "Academy of Allergy & Asthma v. Amerigroup Tennessee, Inc."
-        self.assertIs(gui._cl_unreported_case(
+        self.assertIs(case_search.cl_unreported_case(
             _client([ACADEMY_EN_BANC]), "164 F.4th 529", ACADEMY_NAME,
             "2026"), ACADEMY_EN_BANC)
 
     def test_a_court_the_reporter_does_not_print(self):
         # A Federal Reporter citation is no state court's decision.
         state = dict(RANDOLPH, court_id="mich")
-        self.assertIsNone(gui._cl_unreported_case(
+        self.assertIsNone(case_search.cl_unreported_case(
             _client([state]), "155 F.4th 859", "Randolph v. Macauley",
             "2025"))
 
     def test_a_case_reported_elsewhere_is_another_case(self):
         reported = dict(RANDOLPH, citation=["99 F.4th 100"])
-        self.assertIsNone(gui._cl_unreported_case(
+        self.assertIsNone(case_search.cl_unreported_case(
             _client([reported]), "155 F.4th 859", "Randolph v. Macauley",
             "2025"))
 
     def test_the_resolver_turns_to_it_last(self):
         client = _client([])
-        with mock.patch.object(gui, "_cl_case_containing_page",
+        with mock.patch.object(case_search, "cl_case_containing_page",
                                return_value=None), \
-                mock.patch.object(gui, "_cl_unreported_case",
+                mock.patch.object(case_search, "cl_unreported_case",
                                   return_value=RANDOLPH) as unreported:
-            got = gui._cl_item_for_citation(
+            got = case_search.cl_item_for_citation(
                 client, "155 F.4th 859", name="Randolph v. Macauley",
                 year="2025")
         self.assertIs(got, RANDOLPH)
@@ -135,7 +137,7 @@ class UnreportedCaseTests(unittest.TestCase):
 class ReporterCourtTests(unittest.TestCase):
 
     def test_the_courts_each_reporter_prints(self):
-        holds = gui._reporter_holds_court
+        holds = case_matching.reporter_holds_court
         self.assertTrue(holds("155 F.4th 859", "ca6"))
         self.assertFalse(holds("155 F.4th 859", "mich"))
         self.assertTrue(holds("600 F. Supp. 3d 1", "nysd"))

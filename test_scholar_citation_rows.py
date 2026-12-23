@@ -22,6 +22,8 @@ from urllib.parse import parse_qs, urlparse
 
 import case_law_reporters
 import courtlistener_gui as gui
+import search_ranking
+import case_matching
 from google_scholar import GoogleScholarFetcher, ScholarResult
 
 SRC = Path(gui.__file__).read_text(encoding="utf-8")
@@ -230,29 +232,29 @@ class DetailsTests(unittest.TestCase):
 class SpotlightTests(unittest.TestCase):
     def test_it_takes_over_a_courtlistener_row(self):
         for bucket in ("exact", "ranked", "scotus", "juris", "cl"):
-            self.assertTrue(gui._prefer_source("caselaw", bucket), bucket)
+            self.assertTrue(search_ranking.prefer_source("caselaw", bucket), bucket)
         for bucket in ("scholar", "opiniondb", "caselaw", "phrase"):
-            self.assertFalse(gui._prefer_source("caselaw", bucket), bucket)
+            self.assertFalse(search_ranking.prefer_source("caselaw", bucket), bucket)
         # Scholar's own text, or a saved copy of it, takes over from it.
-        self.assertTrue(gui._prefer_source("scholar", "caselaw"))
-        self.assertTrue(gui._prefer_source("opiniondb", "caselaw"))
+        self.assertTrue(search_ranking.prefer_source("scholar", "caselaw"))
+        self.assertTrue(search_ranking.prefer_source("opiniondb", "caselaw"))
 
     def test_it_is_one_case_with_courtlisteners_row_of_it(self):
-        mine = gui._case_signature("Palsgraf Case",
+        mine = case_matching.case_signature("Palsgraf Case",
                                    "248 N.Y. 339, 162 N.E. 99", "1928")
-        theirs = gui._case_signature("Palsgraf v. Long Island R.R. Co.",
+        theirs = case_matching.case_signature("Palsgraf v. Long Island R.R. Co.",
                                      "162 N.E. 99", "1928", "ny")
-        below = gui._case_signature("Palsgraf v. Long Island Railroad",
+        below = case_matching.case_signature("Palsgraf v. Long Island Railroad",
                                     "222 A.D. 166", "1927", "nyappdiv")
-        self.assertTrue(gui._same_case(mine, theirs))
-        self.assertFalse(gui._same_case(mine, below))
+        self.assertTrue(case_matching.same_case(mine, theirs))
+        self.assertFalse(case_matching.same_case(mine, below))
 
     def test_scholars_first_result_is_no_stray(self):
         page = [_row(url="u1"), _row(url="u2")]
-        self.assertEqual(gui._spotlight_phrase_page(page, 1, False, True), [])
-        self.assertEqual(gui._spotlight_phrase_page(page, 1, False, False),
+        self.assertEqual(search_ranking.spotlight_phrase_page(page, 1, False, True), [])
+        self.assertEqual(search_ranking.spotlight_phrase_page(page, 1, False, False),
                          page)
-        self.assertEqual(gui._spotlight_phrase_page(page, 0, False, True),
+        self.assertEqual(search_ranking.spotlight_phrase_page(page, 0, False, True),
                          page)
 
     def _nested(self, inner: str) -> str:

@@ -17,6 +17,7 @@ from bluebook_names import abbreviate_case_name, normal_case_caption
 
 try:
     import courtlistener_gui as gui
+    import case_matching
     from google_scholar import parse_opinion_blocks
 except ImportError:  # pragma: no cover - exercised on a bare checkout
     gui = None
@@ -124,7 +125,7 @@ class StateConstitutionTests(unittest.TestCase):
                             ("410 U.S. 113", False), ("100 F.3d 1", False),
                             ("93 B.R. 684", False)):
             with self.subTest(cite=cite):
-                self.assertEqual(gui._state_court_cite(cite), state)
+                self.assertEqual(case_matching.state_court_cite(cite), state)
         win = object.__new__(gui._PdfWindow)
         win._is_case = True
         win._title = "Dittus v. Cranston — 53 Cal. 2d 284"

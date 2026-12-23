@@ -76,7 +76,7 @@ class LookupTests(unittest.TestCase):
 
     def _find(self, dockets, court, hit=None, found=dict(FLOYD)):
         client = SimpleNamespace(_session="session")
-        with mock.patch.object(gui, "_cl_item_for_citation",
+        with mock.patch.object(gui, "cl_item_for_citation",
                                return_value=hit) as by_cite, \
                 mock.patch.object(gui.cl_api, "find_recap_docket",
                                   return_value=found) as find, \
@@ -113,7 +113,7 @@ class LookupTests(unittest.TestCase):
             get_cluster=mock.Mock(return_value={"docket_id": 6160901}),
             get_docket=mock.Mock(return_value={"docket_number": "15-1202",
                                                "court_id": "cadc"}))
-        with mock.patch.object(gui, "_cl_item_for_citation",
+        with mock.patch.object(gui, "cl_item_for_citation",
                                return_value={"cluster_id": 4255,
                                              "court_id": "cadc"}), \
                 mock.patch.object(gui.cl_api, "find_recap_docket",
