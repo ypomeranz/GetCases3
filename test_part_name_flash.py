@@ -23,6 +23,7 @@ import unittest
 import app_source
 import bylines
 import part_rail
+import reader_margins
 
 
 TREE = app_source.TREE
@@ -603,22 +604,14 @@ class ScanRowTests(unittest.TestCase):
         self.assertEqual(self._rows([]), [])
 
 
-TEXT_NS = _load(
-    "_ScholarTextWindow", ["_flash_part_rows"],
-    {"AUTHORED_PART_KINDS": AUTHORED, "part_flash_name": FLASH_NAME},
-)
-
-
 class TextRowTests(unittest.TestCase):
     """The text: the names come off the same rows the rail was drawn from."""
 
     def _rows(self, rows, chromeless=True):
-        reader = type("_Reader", (), {
-            "_PARTMAP_COLORS": PART_COLORS,
-            "_chromeless": chromeless,
-            "_partmap_rows": rows,
-        })()
-        return TEXT_NS["_flash_part_rows"].__get__(reader)()
+        strip = object.__new__(
+            reader_margins.PartRail if chromeless else reader_margins.PartMap)
+        strip.rows = rows
+        return strip.names()
 
     def test_the_writings_on_the_rail_are_named_where_they_begin(self):
         rows = self._rows([
@@ -677,7 +670,7 @@ class WiringTests(unittest.TestCase):
 
     def test_the_text_s_scrollbar_and_rail_both_do(self):
         for line in ("PartNameFlash(", "self._part_flash.watch(vsb)",
-                     "self._part_flash.watch(self._partmap)"):
+                     "self._part_flash.watch(parts_strip)"):
             self.assertTrue(
                 self._wires("_ScholarTextWindow", "_build_ui", line), line)
 

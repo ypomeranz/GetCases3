@@ -3426,6 +3426,7 @@ class CopyWithCitationTests(unittest.TestCase):
         win._link_actions = {}
         win._mode = "courtlistener"
         win._win = Mock()
+        win._copy_preview = Mock()
         win._status_var = Mock()
         return win
 

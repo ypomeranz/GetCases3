@@ -21,6 +21,7 @@ import types
 import typing
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import app_source
 import citations
@@ -334,9 +335,8 @@ class InstalledPageTrackTests(unittest.TestCase):
         reader._fn_region_fids = {}
         reader._current_part = None
         reader._clear_location_map_marks = lambda: None
-        reader._clear_justification = lambda: None
-        reader._schedule_text_justify = lambda: None
-        reader._schedule_gutter_redraw = lambda: None
+        reader._justifier = mock.Mock()
+        reader._margins = mock.Mock()
         reader._retry_pending_pin_jump = lambda: None
         reader._retry_pdf_viewport_request = lambda: None
         reader._fn_marker_pos = lambda _side, _fid: None

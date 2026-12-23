@@ -1079,7 +1079,7 @@ class UiFirstTests(unittest.TestCase):
         # opinion's lines; that moves nothing on screen.
         win = object.__new__(gui._ScholarTextWindow)
         win._vsb = None
-        win._draw_page_column = mock.Mock()
+        win._margins = mock.Mock()
         win._text = mock.Mock()
         tops = iter(["1.0", "1.0", "14.3"])
         win._text.index.side_effect = lambda _i: next(tops)
@@ -1088,7 +1088,7 @@ class UiFirstTests(unittest.TestCase):
             win._on_yscroll("0.0", "0.08")     # re-measured: same line
             win._on_yscroll("0.2", "0.28")     # scrolled
         self.assertEqual(busy.call_count, 2)
-        self.assertEqual(win._draw_page_column.call_count, 3)
+        self.assertEqual(win._margins.text_scrolled.call_count, 3)
 
     def test_text_extraction_gives_way_page_by_page(self):
         calls = []
@@ -1287,8 +1287,7 @@ class LinkInPlaceTests(unittest.TestCase):
         self.addCleanup(self.root.destroy)
         self.txt = tk.Text(self.root)
         self.txt.tag_configure(self.HIDE, elide=True)
-        win = SimpleNamespace(_JUSTIFY_PAD_TAG=self.PAD, _link_actions={},
-                              _link_n=0)
+        win = SimpleNamespace(_link_actions={}, _link_n=0)
 
         def new_link(action):
             win._link_n += 1
@@ -1298,9 +1297,6 @@ class LinkInPlaceTests(unittest.TestCase):
 
         win._new_link = new_link
         win._scholar_link_action = lambda text, href: ("url", href)
-        win._justify_padding = (
-            lambda txt, mark, upto: gui._ScholarTextWindow._justify_padding(
-                win, txt, mark, upto))
         self.win = win
 
     def _block(self, *spans):

@@ -286,7 +286,7 @@ class RestoreTargetTests(unittest.TestCase):
         reader._location_map_mark_names = ["ordinary-map-anchor"]
         reader._location_index_for_address = lambda _address: "8.4"
         reader._text = Text()
-        reader._draw_page_column = lambda: None
+        reader._margins = types.SimpleNamespace(text_scrolled=lambda: None)
         reader._win = types.SimpleNamespace(
             after_idle=lambda callback: callbacks.append(callback),
             after=lambda _delay, callback: callbacks.append(callback),

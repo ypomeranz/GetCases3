@@ -116,7 +116,7 @@ class TextViewTests(unittest.TestCase):
         win = self._window("326 U.S. 99 (1945)", "GUARANTY TRUST CO. v. YORK.")
         win._win = Mock()
         win._status_var = Mock()
-        win._show_copy_preview = Mock()
+        win._copy_preview = Mock()
         with patch("rtf_output.copy_rich_clipboard",
                    return_value="formatted text") as copy:
             win._copy_text_citation_to_clipboard()

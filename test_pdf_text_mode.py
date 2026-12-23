@@ -20,12 +20,15 @@ absent on a headless run) and driven against stubs.
 import ast
 import re
 import sys
+import textwrap
 import typing
 import unittest
 from unittest import mock
 
 import app_source
 import bylines
+import part_rail
+import reader_margins
 
 
 TREE = app_source.TREE
@@ -107,9 +110,8 @@ RAIL_TICK_H = _class_attr("PdfPane", "_RAIL_TICK_H")
 RAIL_MIN_BAND_H = _class_attr("PdfPane", "_RAIL_MIN_BAND_H")
 RAIL_EDGE = _class_attr("PdfPane", "_RAIL_EDGE")
 RAIL_BAND_WASH = _class_attr("PdfPane", "_RAIL_BAND_WASH")
-PAGECOL_W = _class_attr("_ScholarTextWindow", "_PAGECOL_W")
-PAGECOL_W_TIGHT = _class_attr("_ScholarTextWindow", "_PAGECOL_W_TIGHT")
-PARTMAP_W = _class_attr("_ScholarTextWindow", "_PARTMAP_W")
+PAGECOL_W = reader_margins.COLUMN_W
+PARTMAP_W = reader_margins.MAP_W
 PART_COLORS = {"majority": "#1a3e72", "concurrence": "#1a7a3c",
                "dissent": "#a31515", "separate": "#59636f",
                "syllabus": "#7a5c1a"}
@@ -1019,17 +1021,9 @@ class ChromelessReaderTests(unittest.TestCase):
         self.assertIn("self._prefetch_ok or self._standalone_embed", src)
 
 
-PAGECOL_DIGITS = _class_attr("_ScholarTextWindow", "_PAGECOL_DIGITS")
-PAGECOL_PAD = _class_attr("_ScholarTextWindow", "_PAGECOL_PAD")
-PAGECOL_W_MIN = _class_attr("_ScholarTextWindow", "_PAGECOL_W_MIN")
-US_PAGE_COLOR = "#0f7b7b"
-PAGE_COLOR = _class_attr("_ScholarTextWindow", "_GUTTER_PAGE_COLOR")
-
-PAGECOL_NS = _load(
-    "_ScholarTextWindow",
-    ["_pagecol_width", "_fit_pagecol_font", "_pagecol_single_column",
-     "_pagecol_base_size", "_pagecol_ruler", "_pagecol_rows",
-     "_pagecol_one_column"])
+PAGECOL_PAD = reader_margins.COLUMN_PAD
+US_PAGE_COLOR = reader_margins.US_PAGE_COLOR
+PAGE_COLOR = reader_margins.PAGE_COLOR
 
 
 class _FakeFont:
@@ -1066,117 +1060,120 @@ class _GutterText:
         return [self.dlineinfo(index) for index in indices]
 
 
-class _GutterReader:
-    _PAGECOL_W = PAGECOL_W
-    _PAGECOL_W_TIGHT = PAGECOL_W_TIGHT
-    _PAGECOL_DIGITS = PAGECOL_DIGITS
-    _PAGECOL_PAD = PAGECOL_PAD
-    _PAGECOL_W_MIN = PAGECOL_W_MIN
-    _MAPPED_US_PAGE_COLOR = US_PAGE_COLOR
-    _GUTTER_PAGE_COLOR = PAGE_COLOR
-
-    def __init__(self, chromeless=False, per_digit=6, base_size=11, text=None):
-        self._chromeless = chromeless
-        self._base_size = base_size
-        self._pagecol_font = _FakeFont(max(base_size - 2, 7), per_digit)
-        # Its measuring twin: nothing is drawn with it, so resizing it to take
-        # a measurement cannot bring the gutter round to be redrawn.
-        self._pagecol_ruler_font = _FakeFont(max(base_size - 2, 7), per_digit)
-        self._text = text if text is not None else _GutterText()
-        for name in ("_pagecol_width", "_fit_pagecol_font",
-                     "_pagecol_single_column", "_pagecol_base_size",
-                     "_pagecol_ruler", "_pagecol_rows", "_pagecol_one_column"):
-            setattr(self, name, PAGECOL_NS[name].__get__(self))
+def _gutter(chromeless=False, per_digit=6, base_size=11, text=None):
+    """The page column of a reader — *chromeless* or a window of its own —
+    with fonts that measure *per_digit* to the figure."""
+    column = object.__new__(reader_margins.PageColumn)
+    column._narrow = chromeless
+    column._size = max(base_size - 2, 7)
+    column.font = _FakeFont(column._size, per_digit)
+    # Its measuring twin: nothing is drawn with it, so resizing it to take a
+    # measurement cannot bring the gutter round to be redrawn.
+    column._ruler_font = _FakeFont(column._size, per_digit)
+    column._widths = {}
+    column._text = text if text is not None else _GutterText()
+    column.painted = []
+    column._paint = lambda width, numbers: column.painted.append(
+        (width, numbers))
+    return column
 
 
 class PageGutterTests(unittest.TestCase):
     def test_a_window_reader_keeps_the_roomy_gutter(self):
-        self.assertEqual(_GutterReader()._pagecol_width(), PAGECOL_W)
+        self.assertEqual(_gutter().width(), PAGECOL_W)
 
     def test_the_embedded_one_is_cut_to_four_figures(self):
-        reader = _GutterReader(chromeless=True, per_digit=6)
-        self.assertEqual(reader._pagecol_width(),
-                         reader._pagecol_font.measure("0000") + PAGECOL_PAD)
-        self.assertLess(reader._pagecol_width(), PAGECOL_W)
+        reader = _gutter(chromeless=True, per_digit=6)
+        self.assertEqual(reader.width(),
+                         reader.font.measure("0000") + PAGECOL_PAD)
+        self.assertLess(reader.width(), PAGECOL_W)
 
     def test_the_cut_is_taken_at_the_ordinary_size(self):
         # A number that shrank to fit must not shrink the gutter with it.
-        reader = _GutterReader(chromeless=True, per_digit=6)
-        wide = reader._pagecol_width()
-        reader._pagecol_font.configure(size=6)
-        reader._pagecol_ruler_font.configure(size=6)
-        self.assertEqual(reader._pagecol_width(), wide)
+        reader = _gutter(chromeless=True, per_digit=6)
+        wide = reader.width()
+        reader.font.configure(size=6)
+        reader._ruler_font.configure(size=6)
+        self.assertEqual(reader.width(), wide)
 
     def test_measuring_never_touches_the_font_on_screen(self):
         # Resizing the drawn font re-lays-out every widget using it, which
         # brings the gutter round to be redrawn — and a redraw that resizes
         # the font to measure it would never settle.
-        reader = _GutterReader(chromeless=True)
-        reader._pagecol_font.configure(size=6)
-        reader._pagecol_width()
-        reader._pagecol_ruler(7)
-        self.assertEqual(reader._pagecol_font.cget("size"), 6)
+        reader = _gutter(chromeless=True)
+        reader.font.configure(size=6)
+        reader.width()
+        reader._ruler(7)
+        self.assertEqual(reader.font.cget("size"), 6)
 
     def test_the_ruler_is_a_font_of_its_own(self):
-        reader = _GutterReader(chromeless=True)
-        self.assertIsNot(reader._pagecol_ruler(), reader._pagecol_font)
-        src = _source_of("_ScholarTextWindow", "_build_ui")
-        self.assertIn("self._pagecol_ruler_font = tkfont.Font", src)
+        reader = _gutter(chromeless=True)
+        self.assertIsNot(reader._ruler(), reader.font)
+        src = _source_of("PageColumn", "__init__")
+        self.assertEqual(src.count("= tkfont.Font("), 2)
 
     def test_a_larger_body_size_takes_the_gutter_with_it(self):
-        small = _GutterReader(chromeless=True, base_size=11)._pagecol_width()
-        large = _GutterReader(chromeless=True, base_size=16)._pagecol_width()
+        small = _gutter(chromeless=True, base_size=11).width()
+        large = _gutter(chromeless=True, base_size=16).width()
         self.assertGreater(large, small)
 
     def test_four_digit_pages_are_set_at_the_ordinary_size(self):
         # The gutter is cut for them, so they do not shrink.
-        reader = _GutterReader(chromeless=True)
-        width = reader._pagecol_width()
-        reader._fit_pagecol_font({1132: "a", 1133: "b"}, {}, width)
-        self.assertEqual(reader._pagecol_font.cget("size"), 9)
+        reader = _gutter(chromeless=True)
+        width = reader.width()
+        reader._fit_font({1132: "a", 1133: "b"}, {}, width)
+        self.assertEqual(reader.font.cget("size"), 9)
 
     def test_nor_do_shorter_ones(self):
-        reader = _GutterReader(chromeless=True)
-        reader._fit_pagecol_font({113: "a"}, {}, reader._pagecol_width())
-        self.assertEqual(reader._pagecol_font.cget("size"), 9)
+        reader = _gutter(chromeless=True)
+        reader._fit_font({113: "a"}, {}, reader.width())
+        self.assertEqual(reader.font.cget("size"), 9)
 
     def test_only_a_fifth_digit_shrinks_them(self):
-        reader = _GutterReader(chromeless=True)
-        width = reader._pagecol_width()
-        reader._fit_pagecol_font({11321: "a"}, {}, width)
-        self.assertLess(reader._pagecol_font.cget("size"), 9)
-        self.assertLessEqual(reader._pagecol_font.measure("00000"),
+        reader = _gutter(chromeless=True)
+        width = reader.width()
+        reader._fit_font({11321: "a"}, {}, width)
+        self.assertLess(reader.font.cget("size"), 9)
+        self.assertLessEqual(reader.font.measure("00000"),
                              width - PAGECOL_PAD)
 
     def test_a_font_shrunk_for_one_opinion_is_restored_for_the_next(self):
-        reader = _GutterReader(chromeless=True)
-        reader._pagecol_font.configure(size=6)
-        reader._fit_pagecol_font({113: "a"}, {}, reader._pagecol_width())
-        self.assertEqual(reader._pagecol_font.cget("size"), 9)
+        reader = _gutter(chromeless=True)
+        reader.font.configure(size=6)
+        reader._fit_font({113: "a"}, {}, reader.width())
+        self.assertEqual(reader.font.cget("size"), 9)
 
     def test_it_never_shrinks_past_legibility(self):
-        reader = _GutterReader(chromeless=True, per_digit=40)
-        reader._fit_pagecol_font({112345: "a"}, {}, 20)
-        self.assertGreaterEqual(reader._pagecol_font.cget("size"), 6)
+        reader = _gutter(chromeless=True, per_digit=40)
+        reader._fit_font({112345: "a"}, {}, 20)
+        self.assertGreaterEqual(reader.font.cget("size"), 6)
 
     def test_no_pages_leaves_the_font_alone(self):
-        reader = _GutterReader(chromeless=True)
-        reader._fit_pagecol_font({}, {}, reader._pagecol_width())
-        self.assertEqual(reader._pagecol_font.cget("size"), 9)
+        reader = _gutter(chromeless=True)
+        reader._fit_font({}, {}, reader.width())
+        self.assertEqual(reader.font.cget("size"), 9)
 
     def test_the_roomy_gutter_still_splits_itself_between_two_tracks(self):
-        reader = _GutterReader(chromeless=False, per_digit=12)
-        reader._fit_pagecol_font({11321: "a"}, {45012: "b"}, PAGECOL_W)
-        shared = reader._pagecol_font.cget("size")
-        alone = _GutterReader(chromeless=False, per_digit=12)
-        alone._fit_pagecol_font({11321: "a"}, {}, PAGECOL_W)
-        self.assertLess(shared, alone._pagecol_font.cget("size"))
+        reader = _gutter(chromeless=False, per_digit=12)
+        reader._fit_font({11321: "a"}, {45012: "b"}, PAGECOL_W)
+        shared = reader.font.cget("size")
+        alone = _gutter(chromeless=False, per_digit=12)
+        alone._fit_font({11321: "a"}, {}, PAGECOL_W)
+        self.assertLess(shared, alone.font.cget("size"))
 
     def test_the_gutter_is_drawn_at_the_width_the_reader_allows(self):
-        src = _source_of("_ScholarTextWindow", "_draw_page_column")
-        self.assertIn("width = self._pagecol_width()", src)
-        self.assertIn("self._fit_pagecol_font(page_pos, us_page_pos, width)",
-                      src)
+        reader = _gutter(chromeless=True)
+        reader._pages = lambda: ({11321: "a"}, {})
+        reader.draw()
+        self.assertEqual([width for width, _n in reader.painted],
+                         [reader.width()])
+        self.assertLess(reader.font.cget("size"), 9)    # and set to fit it
+
+    def test_a_text_with_no_pages_gives_the_gutter_up(self):
+        reader = _gutter(chromeless=True)
+        reader._pages = lambda: ({}, {})
+        reader.draw()
+        self.assertEqual(reader.painted, [(1, [])])
 
 
 class OneColumnGutterTests(unittest.TestCase):
@@ -1185,35 +1182,46 @@ class OneColumnGutterTests(unittest.TestCase):
     LINES = {"a": 0, "b": 20, "c": 40, "d": 60}   # index -> line top
 
     def _reader(self, **kw):
-        return _GutterReader(chromeless=True,
+        return _gutter(chromeless=True,
                              text=_GutterText(self.LINES, height=20), **kw)
 
     def test_the_embedded_reader_uses_one_column(self):
-        self.assertTrue(_GutterReader(chromeless=True)._pagecol_single_column())
+        reader = self._reader()
+        reader._pages = lambda: ({450: "a"}, {113: "c"})
+        reader.draw()
+        (width, numbers), = reader.painted
+        # Right-aligned against the text, the two of them.
+        self.assertEqual({number[:3] for number in numbers},
+                         {(width - 4, 10, "e"), (width - 4, 50, "e")})
 
     def test_the_case_window_keeps_its_two(self):
-        self.assertFalse(_GutterReader()._pagecol_single_column())
+        reader = _gutter(text=_GutterText(self.LINES, height=20))
+        reader._pages = lambda: ({450: "a"}, {113: "a"})
+        reader.draw()
+        self.assertEqual(reader.painted, [(PAGECOL_W, [
+            (4, 10, "w", "113", US_PAGE_COLOR),
+            (PAGECOL_W - 5, 10, "e", "450", PAGE_COLOR)])])
 
     def test_both_tracks_land_in_it(self):
         reader = self._reader()
-        placed = reader._pagecol_one_column({450: "a"}, {113: "c"})
+        placed = reader._one_column({450: "a"}, {113: "c"})
         self.assertEqual(placed[10], (450, PAGE_COLOR))
         self.assertEqual(placed[50], (113, US_PAGE_COLOR))
 
     def test_a_conflict_leaves_the_us_page_where_it_is(self):
         reader = self._reader()
-        placed = reader._pagecol_one_column({450: "b"}, {113: "b"})
+        placed = reader._one_column({450: "b"}, {113: "b"})
         self.assertEqual(placed[30], (113, US_PAGE_COLOR))
 
     def test_and_moves_the_other_up_a_line(self):
         reader = self._reader()
-        placed = reader._pagecol_one_column({450: "b"}, {113: "b"})
+        placed = reader._one_column({450: "b"}, {113: "b"})
         self.assertEqual(placed[10], (450, PAGE_COLOR))
 
     def test_it_goes_down_a_line_when_the_one_above_is_taken(self):
         # A U.S. page on the line above as well, so up is not available.
         reader = self._reader()
-        placed = reader._pagecol_one_column(
+        placed = reader._one_column(
             {450: "b"}, {112: "a", 113: "b"})
         self.assertEqual(placed[50], (450, PAGE_COLOR))
         self.assertEqual(placed[10], (112, US_PAGE_COLOR))
@@ -1221,37 +1229,33 @@ class OneColumnGutterTests(unittest.TestCase):
 
     def test_nor_above_the_top_of_the_view(self):
         reader = self._reader()
-        placed = reader._pagecol_one_column({450: "a"}, {113: "a"})
+        placed = reader._one_column({450: "a"}, {113: "a"})
         self.assertEqual(placed[10], (113, US_PAGE_COLOR))
         self.assertEqual(placed[30], (450, PAGE_COLOR))
 
     def test_a_page_with_no_line_either_side_is_left_out(self):
         reader = self._reader()
-        placed = reader._pagecol_one_column(
+        placed = reader._one_column(
             {450: "b"}, {112: "a", 113: "b", 114: "c"})
         self.assertNotIn((450, PAGE_COLOR), placed.values())
         self.assertEqual(len(placed), 3)
 
     def test_a_page_that_is_off_screen_is_not_drawn(self):
         reader = self._reader()
-        placed = reader._pagecol_one_column({450: "elsewhere"}, {113: "a"})
+        placed = reader._one_column({450: "elsewhere"}, {113: "a"})
         self.assertEqual(list(placed.values()), [(113, US_PAGE_COLOR)])
 
     def test_two_pages_on_one_line_keep_the_first(self):
         reader = self._reader()
-        rows = reader._pagecol_rows({113: "a", 114: "a"})
+        rows = reader._rows({113: "a", 114: "a"})
         self.assertEqual(rows, {10: (113, 20)})
 
     def test_the_later_us_page_wins_a_shared_line(self):
         # A boundary the source and the scan both mark: show the page the
         # reader is entering, not the one being left.
         reader = self._reader()
-        rows = reader._pagecol_rows({113: "a", 114: "a"}, prefer_later_page=True)
+        rows = reader._rows({113: "a", 114: "a"}, prefer_later_page=True)
         self.assertEqual(rows, {10: (114, 20)})
-
-    def test_the_column_is_right_aligned_against_the_text(self):
-        src = _source_of("_ScholarTextWindow", "_draw_page_column")
-        self.assertIn('(w - 4, y, "e", str(page), color)', src)
 
 
 # ---------------------------------------------------------------------------
@@ -1386,21 +1390,10 @@ class _RailCanvas:
 
 PART_AUTHOR = bylines.part_author
 PART_TIP_TEXT = bylines.part_tip_text
-
-RAIL_NS = _load(
-    "_ScholarTextWindow",
-    ["_draw_part_map", "_draw_part_rail", "_partmap_short_label",
-     "_partmap_row_at", "_partmap_tip_text", "_partmap_start_page",
-     "_on_partmap_click"],
-    {"part_author": PART_AUTHOR, "part_tip_text": PART_TIP_TEXT,
-     "PdfPane": type("PdfPane", (), {
-        "_RAIL_W": RAIL_W, "_RAIL_TICK_H": RAIL_TICK_H,
-        "_RAIL_MIN_BAND_H": RAIL_MIN_BAND_H,
-        "_RAIL_EDGE": RAIL_EDGE, "_RAIL_BAND_WASH": RAIL_BAND_WASH}),
-     "wash_hex": lambda color, toward: f"wash({color})",
-     "rail_bands": _load_function("rail_bands"),
-     "_PARTMAP_COLORS": PART_COLORS},
-)
+PART_COLORS = reader_margins.PART_COLORS
+#: The washes a band is filled with, as against the ticks that begin them.
+WASHES = {part_rail.wash_hex(color, RAIL_BAND_WASH) for color in
+          (*PART_COLORS.values(), reader_margins._NOBODYS_COLOR)}
 
 
 class _Part:
@@ -1408,78 +1401,67 @@ class _Part:
         self.kind, self.label = kind, label or kind.title()
 
 
-class _RailReader:
-    _PARTMAP_W = PARTMAP_W
-    _PARTMAP_COLORS = PART_COLORS
+def _strip(kinds, starts, total=10000, chromeless=True, height=600,
+           labels=None, pages=None):
+    """The rail of a *chromeless* reader, or a window's labelled map, over
+    parts of *kinds* that begin at the offsets *starts*.  *pages* is the star
+    pagination the tip quotes: ``{page: start index}``."""
+    strip = object.__new__(
+        reader_margins.PartRail if chromeless else reader_margins.PartMap)
+    strip.canvas = _RailCanvas(height)
+    strip.rows = []
+    offsets = {f"s{i}": start for i, start in enumerate(starts)}
+    strip._parts = lambda: [
+        (f"s{i}", kind, (labels or {}).get(kind) or kind.title())
+        for i, kind in enumerate(kinds)]
+    strip._pages = lambda: (pages or {}, {})
+    strip._offset = lambda index: (
+        total if index == "end-1c" else offsets[index])
+    strip._text = mock.Mock(winfo_height=lambda: height)
+    strip._text.compare = lambda mark, op, index: mark <= index
+    strip._font = mock.Mock(metrics=lambda _w: 15)
+    strip._on_jump = mock.Mock()
+    return strip
 
-    def __init__(self, kinds, starts, total=10000, chromeless=True,
-                 height=600, labels=None, pages=None):
-        self._chromeless = chromeless
-        self._partmap = _RailCanvas(height)
-        self._partmap_rows = []
-        self._mode = "scholar"
-        self._current_part = None
-        self._rendered_parts = [
-            _Part(k, (labels or {}).get(k, "")) for k in kinds]
-        # {page: start index} — the star pagination the tip quotes.
-        self._page_pos = pages or {}
-        self._text = mock.Mock(winfo_height=lambda: height)
-        self._text.compare = lambda mark, op, index: mark <= index
-        self._total = total
-        self._starts = {f"s{i}": s for i, s in enumerate(starts)}
-        self._regions = [(f"s{i}", f"e{i}", i) for i in range(len(kinds))]
-        self._partmap_font = mock.Mock(metrics=lambda _w: 15)
-        for name in ("_draw_part_map", "_draw_part_rail", "_partmap_row_at",
-                     "_partmap_tip_text", "_partmap_start_page",
-                     "_on_partmap_click"):
-            setattr(self, name, RAIL_NS[name].__get__(self))
-        self._partmap_short_label = RAIL_NS["_partmap_short_label"]
-        self._draw_page_column = lambda: None
 
-    def point_at(self, y):
-        """Put the pointer on the strip at height *y* and read the tip."""
-        canvas = self._partmap
-        canvas.winfo_pointerx = lambda: 5
-        canvas.winfo_rootx = lambda: 0
-        canvas.winfo_pointery = lambda: y
-        canvas.winfo_rooty = lambda: 0
-        canvas.winfo_width = lambda: RAIL_W
-        return self._partmap_tip_text()
-
-    def _part_region_indices(self):
-        return self._regions
-
-    def _ypixels(self, index):
-        return self._total if index == "end-1c" else self._starts[index]
+def _point_at(strip, y):
+    """Put the pointer on *strip* at height *y* and read the tip."""
+    canvas = strip.canvas
+    canvas.winfo_pointerx = lambda: 5
+    canvas.winfo_rootx = lambda: 0
+    canvas.winfo_pointery = lambda: y
+    canvas.winfo_rooty = lambda: 0
+    canvas.winfo_width = lambda: RAIL_W
+    return strip.tip_text()
 
 
 def _rail(**kw):
-    reader = _RailReader(["majority", "concurrence", "dissent"],
-                         [0, 5000, 8000], **kw)
-    reader._draw_part_map()
+    reader = _strip(["majority", "concurrence", "dissent"],
+                    [0, 5000, 8000], **kw)
+    reader.draw()
     return reader
 
 
 class PartRailTests(unittest.TestCase):
     def test_a_chromeless_reader_gets_the_rail_not_the_map(self):
         reader = _rail()
-        self.assertEqual(reader._partmap.width_set, RAIL_W)
-        self.assertEqual(reader._partmap.texts, [])   # no labels on a rail
+        self.assertEqual(reader.canvas.width_set, RAIL_W)
+        self.assertEqual(reader.canvas.texts, [])   # no labels on a rail
 
     def test_a_window_reader_still_gets_the_labelled_map(self):
-        reader = _RailReader(["majority", "dissent"], [0, 8000],
+        reader = _strip(["majority", "dissent"], [0, 8000],
                              chromeless=False)
-        reader._draw_part_map()
-        self.assertEqual(reader._partmap.width_set, PARTMAP_W)
-        self.assertTrue(reader._partmap.texts)
+        reader.draw()
+        self.assertEqual(reader.canvas.width_set, PARTMAP_W)
+        self.assertTrue(reader.canvas.texts)
 
     def test_the_rail_is_narrow_enough_to_leave_the_text_the_window(self):
         self.assertLess(RAIL_W, PARTMAP_W // 4)
 
     def test_each_part_covers_the_stretch_it_occupies(self):
         reader = _rail()
-        bands = [c for c, fill in reader._partmap.rects
-                 if str(fill).startswith("wash(")]
+        bands = [c for c, fill in reader.canvas.rects
+                 if fill in WASHES]
         self.assertEqual(len(bands), 3)
         # 0/10000, 5000/10000, 8000/10000 of a 600px rail.
         self.assertEqual([round(b[1]) for b in bands], [0, 300, 480])
@@ -1487,15 +1469,15 @@ class PartRailTests(unittest.TestCase):
 
     def test_the_bands_tile_the_rail_with_no_gaps(self):
         reader = _rail()
-        bands = sorted(c for c, fill in reader._partmap.rects
-                       if str(fill).startswith("wash("))
+        bands = sorted(c for c, fill in reader.canvas.rects
+                       if fill in WASHES)
         for earlier, later in zip(bands, bands[1:]):
             self.assertEqual(round(earlier[3]), round(later[1]))
 
     def test_each_band_is_tipped_in_its_own_colour(self):
         reader = _rail()
-        ticks = [(c, fill) for c, fill in reader._partmap.rects
-                 if not str(fill).startswith("wash(")]
+        ticks = [(c, fill) for c, fill in reader.canvas.rects
+                 if not fill in WASHES]
         self.assertEqual([fill for _c, fill in ticks],
                          [PART_COLORS["majority"], PART_COLORS["concurrence"],
                           PART_COLORS["dissent"]])
@@ -1504,55 +1486,56 @@ class PartRailTests(unittest.TestCase):
 
     def test_the_rail_is_drawn_beside_the_scrollbar_not_over_the_text(self):
         reader = _rail()
-        self.assertEqual([c for c, fill in reader._partmap.lines
+        self.assertEqual([c for c, fill in reader.canvas.lines
                           if fill == RAIL_EDGE][0][:2], (0, 0))
 
     def test_a_click_on_a_band_jumps_to_that_part(self):
         reader = _rail()
-        self.assertEqual([row[2] for row in reader._partmap_rows],
+        self.assertEqual([row[2] for row in reader.rows],
                          ["s0", "s1", "s2"])
         # Bands: majority 0-300, concurrence 300-480, dissent 480-600.
-        reader._on_partmap_click(mock.Mock(y=520))
+        reader._on_click(mock.Mock(y=520))
         reader._text.yview.assert_called_once_with("s2")
+        reader._on_jump.assert_called_once_with()    # the page numbers
 
     def test_an_opinion_with_nothing_to_map_takes_no_rail_at_all(self):
-        reader = _RailReader(["majority"], [0])
-        reader._draw_part_map()
-        self.assertEqual(reader._partmap.width_set, 0)
-        self.assertEqual(reader._partmap_rows, [])
+        reader = _strip(["majority"], [0])
+        reader.draw()
+        self.assertEqual(reader.canvas.width_set, 0)
+        self.assertEqual(reader.rows, [])
 
     def test_the_syllabus_is_a_band_of_its_own(self):
         # On a scan it is the first thing the rail shows; the text is no
         # different.
-        reader = _RailReader(["syllabus", "majority"], [0, 2000])
-        reader._draw_part_map()
-        self.assertEqual(len(reader._partmap_rows), 2)
+        reader = _strip(["syllabus", "majority"], [0, 2000])
+        reader.draw()
+        self.assertEqual(len(reader.rows), 2)
 
     def test_a_single_part_view_takes_the_rail_away(self):
         reader = _rail()
-        reader._current_part = 1
-        reader._draw_part_map()
-        self.assertEqual(reader._partmap.width_set, 0)
+        reader._parts = lambda: []
+        reader.draw()
+        self.assertEqual(reader.canvas.width_set, 0)
 
     def test_a_short_writing_at_the_end_is_given_room_to_click(self):
         # A few lines of dissent after a long opinion are a sliver of the
         # rail at its own scale; its band is drawn tall enough to aim at.
-        reader = _RailReader(["majority", "concurrence", "dissent"],
+        reader = _strip(["majority", "concurrence", "dissent"],
                              [0, 5000, 9990])
-        reader._draw_part_map()
-        top, bottom = reader._partmap_rows[2][:2]
+        reader.draw()
+        top, bottom = reader.rows[2][:2]
         self.assertGreaterEqual(bottom - top, RAIL_MIN_BAND_H)
         self.assertEqual(bottom, 600)
-        reader._on_partmap_click(mock.Mock(y=top + 1))
+        reader._on_click(mock.Mock(y=top + 1))
         reader._text.yview.assert_called_once_with("s2")
 
     def test_so_is_one_between_two_long_opinions(self):
-        reader = _RailReader(["majority", "concurrence", "dissent"],
+        reader = _strip(["majority", "concurrence", "dissent"],
                              [0, 5000, 5010])
-        reader._draw_part_map()
-        top, bottom = reader._partmap_rows[1][:2]
+        reader.draw()
+        top, bottom = reader.rows[1][:2]
         self.assertGreaterEqual(bottom - top, RAIL_MIN_BAND_H)
-        reader._on_partmap_click(mock.Mock(y=bottom - 1))
+        reader._on_click(mock.Mock(y=bottom - 1))
         reader._text.yview.assert_called_once_with("s1")
 
     def test_the_top_of_a_band_belongs_to_that_band(self):
@@ -1560,7 +1543,7 @@ class PartRailTests(unittest.TestCase):
         # slack the labelled strip allows round its markers must not hand the
         # first pixels of a band to the one above it.
         reader = _rail()
-        reader._on_partmap_click(mock.Mock(y=301))
+        reader._on_click(mock.Mock(y=301))
         reader._text.yview.assert_called_once_with("s1")
 
 
@@ -1569,53 +1552,53 @@ class RailHeadTests(unittest.TestCase):
     rail goes back to them, as the syllabus band does on a scan."""
 
     def _reader(self, kinds, starts):
-        reader = _RailReader(kinds, starts)
-        reader._draw_part_map()
+        reader = _strip(kinds, starts)
+        reader.draw()
         return reader
 
     def test_they_are_a_band_at_the_top_of_the_rail(self):
         reader = self._reader(["header", "majority", "dissent"],
                               [0, 1200, 8000])
-        self.assertEqual([row[4] for row in reader._partmap_rows],
+        self.assertEqual([row[4] for row in reader.rows],
                          ["header", "majority", "dissent"])
-        top, bottom = reader._partmap_rows[0][:2]
+        top, bottom = reader.rows[0][:2]
         # 1200/10000 of a 600px rail, down to where the opinion begins.
         self.assertEqual((round(top), round(bottom)), (0, 72))
 
     def test_clicking_the_top_of_the_rail_goes_to_the_beginning(self):
         reader = self._reader(["header", "majority", "dissent"],
                               [0, 1200, 8000])
-        reader._on_partmap_click(mock.Mock(y=2))
+        reader._on_click(mock.Mock(y=2))
         reader._text.yview.assert_called_once_with("s0")
 
     def test_the_caption_and_the_headmatter_after_it_are_one_band(self):
         reader = self._reader(["header", "header", "majority", "dissent"],
                               [0, 300, 1200, 8000])
-        self.assertEqual([row[2] for row in reader._partmap_rows],
+        self.assertEqual([row[2] for row in reader.rows],
                          ["s0", "s2", "s3"])
 
     def test_they_are_not_coloured_as_anybody_s_writing(self):
         reader = self._reader(["header", "majority", "dissent"],
                               [0, 1200, 8000])
-        ticks = [fill for _c, fill in reader._partmap.rects
-                 if not str(fill).startswith("wash(")]
+        ticks = [fill for _c, fill in reader.canvas.rects
+                 if not fill in WASHES]
         self.assertNotIn(ticks[0], PART_COLORS.values())
 
     def test_an_opinion_that_opens_the_document_has_no_band_above_it(self):
         reader = self._reader(["majority", "dissent"], [0, 8000])
-        self.assertEqual([row[4] for row in reader._partmap_rows],
+        self.assertEqual([row[4] for row in reader.rows],
                          ["majority", "dissent"])
 
     def test_a_case_of_one_opinion_still_takes_no_rail(self):
         # The caption is not a second writing to navigate to.
         reader = self._reader(["header", "majority"], [0, 1200])
-        self.assertEqual(reader._partmap.width_set, 0)
-        self.assertEqual(reader._partmap_rows, [])
+        self.assertEqual(reader.canvas.width_set, 0)
+        self.assertEqual(reader.rows, [])
 
     def test_a_short_caption_is_still_given_room_to_click(self):
         reader = self._reader(["header", "majority", "dissent"],
                               [0, 30, 8000])
-        top, bottom, _start, _label, kind = reader._partmap_rows[0]
+        top, bottom, _start, _label, kind = reader.rows[0]
         self.assertEqual(kind, "header")
         self.assertGreaterEqual(bottom - top, RAIL_MIN_BAND_H)
 
@@ -1675,7 +1658,7 @@ class PartNameTests(unittest.TestCase):
         self.assertEqual(PART_AUTHOR("MR. JUSTICE REHNQUIST, dissenting."),
                          "Rehnquist")
         self.assertEqual(
-            RAIL_NS["_partmap_short_label"](
+            reader_margins.short_label(
                 "MR. JUSTICE REHNQUIST, dissenting.", "dissent"),
             "Rehnquist")
 
@@ -1689,15 +1672,15 @@ class PartHoverTests(unittest.TestCase):
     leaves nothing for a popup naming one part at a time to add."""
 
     def _reader(self, **kw):
-        reader = _RailReader(["majority", "concurrence", "dissent"],
+        reader = _strip(["majority", "concurrence", "dissent"],
                              [0, 5000, 8000], labels=HEADINGS,
                              chromeless=False, **kw)
-        reader._draw_part_map()
+        reader.draw()
         return reader
 
     def _at(self, reader, i):
         """Rest the pointer on the marker for part *i* and read the tip."""
-        return reader.point_at(reader._partmap_rows[i][0] + 1)
+        return _point_at(reader, reader.rows[i][0] + 1)
 
     def test_resting_on_a_part_names_that_writing(self):
         # The strip shows a surname at most; the tip is what says whether it
@@ -1719,20 +1702,20 @@ class PartHoverTests(unittest.TestCase):
                          "Dissent — Rehnquist")
 
     def test_a_pointer_that_has_left_says_nothing(self):
-        self.assertEqual(self._reader().point_at(-20), "")
+        self.assertEqual(_point_at(self._reader(), -20), "")
 
     def test_nor_does_a_strip_with_nothing_on_it(self):
-        reader = _RailReader([], [], labels=HEADINGS, chromeless=False)
-        reader._draw_part_map()
-        self.assertEqual(reader.point_at(100), "")
+        reader = _strip([], [], labels=HEADINGS, chromeless=False)
+        reader.draw()
+        self.assertEqual(_point_at(reader, 100), "")
 
     def test_the_rail_is_given_no_tip_at_all(self):
-        body = ast.parse(_source_of("_ScholarTextWindow", "_build_ui"))
+        self.assertTrue(reader_margins.PartMap._TIPS)
+        self.assertFalse(reader_margins.PartRail._TIPS)
+        body = ast.parse(textwrap.dedent(_source_of("PartMap", "__init__")))
         tipped = [n for n in ast.walk(body)
-                  if isinstance(n, ast.If) and "_chromeless" in ast.dump(n.test)
-                  and "_partmap_tip_text" in ast.dump(n)]
+                  if isinstance(n, ast.If) and "_TIPS" in ast.dump(n.test)]
         self.assertEqual(len(tipped), 1, "the strip's tip is not guarded")
-        self.assertIsInstance(tipped[0].test, ast.UnaryOp)   # "if not …"
         tip = next(n for n in ast.walk(tipped[0]) if isinstance(n, ast.Call))
         self.assertTrue(any(kw.arg == "follow_motion" and kw.value.value
                             for kw in tip.keywords))

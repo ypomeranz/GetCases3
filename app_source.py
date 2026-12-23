@@ -32,6 +32,9 @@ FILES = (
     "spotlight_rows.py",
     "spotlight_search.py",
     "saved_opinion_search.py",
+    "text_justify.py",
+    "reader_margins.py",
+    "reader_popups.py",
 )
 
 SRC = "\n\n".join(

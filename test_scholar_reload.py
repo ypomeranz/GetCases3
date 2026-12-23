@@ -106,7 +106,7 @@ class ShowScholarInPlaceTests(_TkCase):
             _scholar_text="text" if scholar else "",
             _pending_pin_jump=("1 U.S. 1", "5"), forgot=[],
             _render_scholar=render_scholar,
-            _draw_page_column=lambda: None)
+            _margins=SimpleNamespace(text_scrolled=lambda: None))
         reader._forget_pdf_viewport_request = lambda: reader.forgot.append(1)
         return reader
 

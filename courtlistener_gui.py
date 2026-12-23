@@ -210,6 +210,9 @@ import scholar_window
 import us_reports_pdf
 import brief_reader
 import browser_links
+from reader_margins import ReaderMargins
+from reader_popups import CopyPreview, FootnoteTip
+from text_justify import Justifier, padding_in
 from spotlight_list import (
     SpotlightList,
 )
@@ -256,12 +259,7 @@ import pdf_pane
 import widgets
 import window_menus
 from page_images import flush_tk_image_graveyard
-from part_rail import (
-    PartNameFlash,
-    PDF_PART_COLORS,
-    rail_bands,
-    wash_hex,
-)
+from part_rail import PartNameFlash, PDF_PART_COLORS
 from pdf_pane import (
     brief_action_category,
     BRIEF_TINTS,
@@ -287,7 +285,6 @@ from widgets import (
     ensure_modern_theme,
     ensure_modern_ttk_styles,
     fit_toplevel_geometry,
-    HoverTip,
     install_status_label,
     set_ui_button_width,
     style_ui_button,
@@ -386,7 +383,6 @@ from latex_output import (
 )
 from rtf_output import (
     dump_statute_rtf,
-    elide_preview_runs,
     flip_quotes,
     flip_rtf_quotes,
     opinion_rtf_from_blocks,
@@ -396,21 +392,16 @@ from rtf_output import (
     QUOTE_OPEN,
     rtf_escape,
     RTF_HEADER,
-    rtf_preview_runs,
 )
 import case_text
 import us_reports_cites
 from bylines import (
-    AUTHORED_PART_KINDS,
     byline_writers,
     fix_name_case,
     IN_CHAMBERS_BYLINE_RE,
     IN_CHAMBERS_HEADING_RE,
     joint_writers,
     JUSTICE_BYLINE_RE,
-    part_author,
-    part_flash_name,
-    part_tip_text,
 )
 from case_text import (
     assemble_case_text,
@@ -10948,17 +10939,12 @@ class _ScholarTextWindow:
     """
 
     _PAGENUM_COLOR = "#8e44ad"   # muted purple — visible but not loud
-    # Page boundaries inferred by aligning text to a U.S. Reports PDF.
-    _MAPPED_US_PAGE_COLOR = "#087f8c"
     # The page: white, as the scans are, and type a shade off black, which
     # is easier on the eye over a long opinion than black on white.
     _READ_BG = "#ffffff"
     _READ_FG = "#1f2328"
     _READ_SELECT_BG = "#cfe0f9"          # a selection that leaves the type be
     _READ_SELECT_BG_IDLE = "#e3ebf7"     # …while the window is not in front
-    # The source's own reporter pages in the gutter: a dark slate rather than
-    # black, so the margin reads as a margin beside the text.
-    _GUTTER_PAGE_COLOR = "#4f5762"
     #: The longest line the opinion is set to, in average characters of its
     #: body face — about the measure of the printed reporter, and well within
     #: what reads comfortably at length.  A wider window centres the column.
@@ -10988,21 +10974,6 @@ class _ScholarTextWindow:
         "dissent": _DISSENT_COLOR, "concurrence": _CONCUR_COLOR,
         "separate": _SEPARATE_COLOR,
     }
-    # The part map (right strip) also points to the main opinion.
-    _PARTMAP_COLORS = {
-        "dissent": _DISSENT_COLOR, "concurrence": _CONCUR_COLOR,
-        "separate": _SEPARATE_COLOR, "majority": _MAJORITY_COLOR,
-    }
-    _PAGECOL_W = 70     # left gutter: native and inferred reporter pages (px)
-    #: Digits the gutter is cut to hold.  No reporter in ordinary use runs past
-    #: four figures, so four is the width worth reserving — and the size worth
-    #: setting them at, whatever the page number happens to be.
-    _PAGECOL_DIGITS = 4
-    _PAGECOL_PAD = 8            # breathing room either side of the number (px)
-    _PAGECOL_W_MIN = 18         # …however narrow the type gets
-    #: The chromeless gutter before its font exists to be measured.
-    _PAGECOL_W_TIGHT = 32
-    _PARTMAP_W = 104    # right strip: map of the opinion's parts (px)
     # Approx. on-screen width of the right "Case details" panel (a 38-char Text
     # plus its scrollbar and padding).  Used to widen the window for SCOTUS
     # cases, where the panel opens by default, so the opinion text keeps its
@@ -11020,17 +10991,6 @@ class _ScholarTextWindow:
     #: that want the room a window has.
     _SCAN_DETAILS_VIEWS = ("Case details", "Citing cases", "Docket",
                            "Recent SCOTUS")
-    _JUSTIFY_HARD_BREAK_EXTRA_SPACES = 4
-    _JUSTIFY_PAD_TAG = "justify-pad"
-    _JUSTIFY_HIDE_TAG = "justify-hide"
-    # Characters to read past a display line when the next word is all that
-    # is wanted.  The longest word in the U.S. Reports is well under this.
-    _JUSTIFY_LOOKAHEAD = 80
-    _HYPHEN_MIN_WORD = 7
-    _HYPHEN_MIN_PREFIX = 2
-    _HYPHEN_MIN_SUFFIX = 3
-    _HYPHEN_SAFETY_PX = 3
-    _VOWELS = frozenset("aeiouy")
 
     def __init__(
         self,
@@ -11185,6 +11145,8 @@ class _ScholarTextWindow:
         self._location_map_mark_names: list[str] = []
         self._live_location_anchors: list[tuple[str, object]] = []
         self._mapped_us_page_pos: dict[int, str] = {}
+        # The text's own star pages → marks on them (see _reset_page_marks).
+        self._page_pos: dict[int, str] = {}
         self._mapped_us_note_pages: dict[str, int] = {}
         self._fn_region_fids: dict[str, str] = {}
         self._mapped_copy_cite = ""
@@ -11235,7 +11197,6 @@ class _ScholarTextWindow:
         self._const_linked: set[str] = set()
         self._fonts: dict[str, tkfont.Font] = {}
         self._fn_text: dict[str, str] = {}  # footnote id → body text (for hover tips)
-        self._fn_tip: Optional[tk.Toplevel] = None
         self._is_scotus = False  # set by _compute_bluebook_parts
         self._bb = self._compute_bluebook_parts()
         # The copy of the opinion the citation was read from: another put on
@@ -11293,9 +11254,6 @@ class _ScholarTextWindow:
         # clipboard.  Also bound by the menubar, so it is created here too.
         self._copy_preview_var = tk.BooleanVar(
             master=self._win, value=load_copy_preview())
-        self._copy_preview: Optional[tk.Toplevel] = None
-        self._copy_preview_after: Optional[str] = None
-        self._copy_preview_bound = False
         # A chromeless reader has no menu bar to hang menus from — the viewer
         # it is embedded in offers the copy styles on its own Copy button.
         self._history_menubar = None if self._chromeless else (
@@ -11591,32 +11549,32 @@ class _ScholarTextWindow:
         self._apply_leading()
         vsb = ttk.Scrollbar(text_frame, orient="vertical", command=txt.yview)
         txt.configure(yscrollcommand=self._on_yscroll)
-        # Left gutter: reporter page numbers in bold slate, scrolling with the
-        # text — a separate Canvas, so it can't be selected/copied (the page is
-        # already marked inline in purple).  Right strip: a colour-coded map of
-        # where each concurrence/dissent begins (full-opinion view only).
-        self._pagecol_font = tkfont.Font(
-            family="Georgia", size=max(self._base_size - 2, 7), weight="bold")
-        # Its twin, nothing is drawn with, for measuring — see _pagecol_ruler.
-        self._pagecol_ruler_font = tkfont.Font(
-            family="Georgia", size=max(self._base_size - 2, 7), weight="bold")
-        self._partmap_font = tkfont.Font(
-            family="TkDefaultFont", size=max(self._base_size - 3, 7))
-        self._pagecol = tk.Canvas(text_frame, width=self._PAGECOL_W,
-                                  bg=self._READ_BG, highlightthickness=0,
-                                  takefocus=0)
-        self._partmap = tk.Canvas(text_frame, width=0, bg=self._READ_BG,
-                                  highlightthickness=0, takefocus=0)
-        self._partmap_rows: list[tuple[float, float, int]] = []
-        self._pagecol.pack(side="left", fill="y")
+        # A checkbutton under the text turns this on (see below).
+        self._justify_text = tk.BooleanVar(value=False)
+        self._margins = ReaderMargins(
+            text_frame, txt, narrow=self._chromeless, size=self._base_size,
+            background=self._READ_BG,
+            pages=lambda: (self._page_pos, self._mapped_us_page_pos),
+            parts=self._parts_on_screen, on_width=self._fit_reading_column)
+        self._justifier = Justifier(txt, base, self._justify_text,
+                                    on_reflow=self._margins.redraw_soon)
+
+        def face() -> tuple:
+            return self._family, self._base_size
+
+        self._fn_tip = FootnoteTip(txt, face)
+        self._copy_preview = CopyPreview(txt, self._copy_preview_var, face)
+        page_column = self._margins.pages.canvas
+        parts_strip = self._margins.parts.canvas
+        page_column.pack(side="left", fill="y")
         vsb.pack(side="right", fill="y")
         # Just inside the scrollbar: the labelled map of the opinion's parts,
         # or — chromeless — the slim colour rail that replaces it, so the
         # opinion itself keeps everything the map would have taken.
-        self._partmap.pack(side="right", fill="y")
+        parts_strip.pack(side="right", fill="y")
         holder.pack(side="left", fill="both", expand=True)
         txt.pack(fill="both", expand=True)
-        txt.bind("<Configure>", lambda _e: self._on_text_configure())
+        txt.bind("<Configure>", self._on_text_configure)
         # The reading column: blank space either side of the page numbers and
         # the opinion, sized so that on a wide window the text keeps to a
         # comfortable line (see _fit_reading_column).  The parts' rail and
@@ -11625,32 +11583,21 @@ class _ScholarTextWindow:
                                      borderwidth=0, highlightthickness=0)
         self._column_right = tk.Frame(text_frame, width=0, bg=self._READ_BG,
                                       borderwidth=0, highlightthickness=0)
-        self._column_left.pack(side="left", fill="y", before=self._pagecol)
+        self._column_left.pack(side="left", fill="y", before=page_column)
         self._column_right.pack(side="right", fill="y", before=holder)
         text_frame.bind("<Configure>",
                         lambda _e: self._fit_reading_column(), add="+")
         # The margins scroll the opinion as the text itself does.
-        for margin in (self._column_left, self._column_right, self._pagecol):
+        for margin in (self._column_left, self._column_right, page_column):
             forward_wheel(margin, txt)
-        self._partmap.bind("<Button-1>", self._on_partmap_click)
-        self._partmap.bind("<Enter>", lambda _e: self._partmap.config(cursor="hand2"))
-        self._partmap.bind("<Leave>", lambda _e: self._partmap.config(cursor=""))
-        if not self._chromeless:
-            # The labelled strip has room for a surname at most, and its colour
-            # alone does not distinguish a dissent from a concurrence — so
-            # resting on a part there names it in full, with its page.  The
-            # rail that replaces it chromeless needs no such tip: pointing at
-            # the scrollbar names every writing at once (see PartNameFlash).
-            HoverTip(self._partmap, self._partmap_tip_text, delay=320,
-                     follow_motion=True)
         self._text_frame, self._vsb = text_frame, vsb
         # Using the scrollbar — or the rail beside it, which scrolls the
         # opinion too — names every writing the rail maps, against the band it
         # begins at, for as long as the scrolling lasts (see PartNameFlash).
         self._part_flash = PartNameFlash(
-            text_frame, self._flash_part_rows, lambda: self._partmap)
+            text_frame, self._margins.parts.names, lambda: parts_strip)
         self._part_flash.watch(vsb)
-        self._part_flash.watch(self._partmap)
+        self._part_flash.watch(parts_strip)
         self._details_frame: Optional[ttk.Frame] = None
         # Where the side panel is built, and which views are offered there.
         # In a case window it is a column of the window itself, and its "Show"
@@ -11709,8 +11656,6 @@ class _ScholarTextWindow:
         txt.tag_bind("citelink", "<Enter>", self._on_link_enter)
         txt.tag_bind("citelink", "<Leave>", self._on_link_leave)
         txt.tag_configure("jumpflash", background="#fff2a8")
-        txt.tag_configure(self._JUSTIFY_PAD_TAG)
-        txt.tag_configure(self._JUSTIFY_HIDE_TAG, elide=True)
         # This window shows either the text view or a PDF pane, so the find
         # keys are routed by _find_open/_find_step rather than owned by either.
         self._finder = TextFinder(win, txt, text_frame, bind_keys=False)
@@ -11803,10 +11748,9 @@ class _ScholarTextWindow:
         checkbox(
             btn_frame, "Side panel", self._details_var, self._toggle_details,
         ).pack(side="left", padx=(0, 10))
-        self._justify_text = tk.BooleanVar(value=False)
         checkbox(
             btn_frame, "Justify text", self._justify_text,
-            self._on_justify_toggle,
+            self._justifier.toggled,
         ).pack(side="left", padx=(0, 10))
         if not self._chromeless:   # the viewer's −/+ buttons drive these
             for seq in ("<Control-plus>", "<Control-equal>", "<Control-KP_Add>"):
@@ -12085,15 +12029,12 @@ class _ScholarTextWindow:
                 f.configure(
                     size=max(new - (3 if sup else 2 if small else 0), 7)
                 )
-        # Keep the side gutters in step with the body text.
-        if getattr(self, "_pagecol_font", None) is not None:
-            self._pagecol_font.configure(size=max(new - 2, 7))
-            self._partmap_font.configure(size=max(new - 3, 7))
+        self._margins.set_size(new)
         # And the space between lines, and the width of the column.
         self._apply_leading()
         self._fit_reading_column()
-        self._schedule_text_justify()
-        self._schedule_gutter_redraw()
+        self._justifier.schedule()
+        self._margins.redraw_soon()
         self._status_var.set(f"Text size: {new} pt")
 
     # ------------------------------------------------------------------
@@ -12113,7 +12054,7 @@ class _ScholarTextWindow:
         between a paragraph's wrapped lines (spacing2) that way itself, so
         spacing1 and spacing3 at half of it make every line's box the same —
         centred on its type, which is where the page gutter sets its numbers
-        (see _pagecol_rows)."""
+        (see reader_margins.PageColumn)."""
         try:
             font = self._fonts["base"]
             em = abs(float(font.cget("size")))
@@ -12252,225 +12193,20 @@ class _ScholarTextWindow:
             # Hovering an in-text footnote marker previews the note's text.
             fid = action[1]
             self._text.tag_bind(
-                tag, "<Enter>", lambda e, i=fid: self._show_fn_tip(e, i), add="+"
+                tag, "<Enter>", lambda e, i=fid: self._fn_tip.show(
+                    e, self._fn_text.get(i, "")), add="+"
             )
             self._text.tag_bind(
-                tag, "<Leave>", lambda _e: self._hide_fn_tip(), add="+"
+                tag, "<Leave>", lambda _e: self._fn_tip.hide(), add="+"
             )
         return tag
 
-    # ------------------------------------------------------------------
-    # Footnote hover tooltip
-    # ------------------------------------------------------------------
-    def _show_fn_tip(self, event, fid: str) -> None:
-        """Pop up the footnote's text next to the hovered marker."""
-        text = self._fn_text.get(fid)
-        if not text:
-            return
-        self._hide_fn_tip()
-        tip = tk.Toplevel(self._text)
-        tip.wm_overrideredirect(True)
-        try:
-            tip.attributes("-topmost", True)
-        except tk.TclError:
-            pass
-        tk.Label(
-            tip, text=text, justify="left", wraplength=460,
-            background="#fffbe6", foreground="#000000",
-            relief="solid", borderwidth=1,
-            font=(self._family, max(self._base_size - 2, 8)),
-            padx=8, pady=5,
-        ).pack()
-        tip.wm_geometry(f"+{event.x_root + 14}+{event.y_root + 18}")
-        self._fn_tip = tip
-
-    def _hide_fn_tip(self) -> None:
-        if self._fn_tip is not None:
-            self._fn_tip.destroy()
-            self._fn_tip = None
-
-    # ------------------------------------------------------------------
-    # Copy preview
-    # ------------------------------------------------------------------
-    # What a copy actually put on the clipboard, shown for a few seconds in a
-    # corner of the reading area.  A footnote tip interrupts to answer a
-    # question the reader asked by pointing at something; this one reports on
-    # an action already taken, so it keeps out of the text entirely, never
-    # takes focus, and leaves on its own.
-
-    _PREVIEW_MAX_LINES = 9
-    _PREVIEW_WIDTH_CHARS = 46
-    _PREVIEW_DWELL_MS = 5000
-
-    def _copy_preview_enabled(self) -> bool:
-        try:
-            return bool(self._copy_preview_var.get())
-        except (AttributeError, tk.TclError):
-            return False
-
     def on_copy_preview_toggled(self) -> None:
         """The Copy menu's preview checkbutton was used."""
-        show = self._copy_preview_enabled()
+        show = self._copy_preview_var.get()
         save_copy_preview(show)
         if not show:
-            self._hide_copy_preview()
-
-    def _show_copy_preview(self, rtf: str, caption: str) -> None:
-        """Show, for a moment, how the text just copied will arrive.
-
-        *rtf* is the very document handed to the clipboard, so what appears
-        here is the copy itself — quotation marks flipped, footnote markers
-        dropped, citation appended — rather than the passage as it sits on
-        screen.
-        """
-        if not self._copy_preview_enabled():
-            return
-        self._hide_copy_preview()
-        try:
-            runs = rtf_preview_runs(rtf)
-        except Exception as exc:            # a preview is never worth a crash
-            print(f"[copy] preview could not read the RTF: {exc}")
-            return
-        if not runs:
-            return
-        head, tail, elided = elide_preview_runs(runs)
-
-        try:
-            tip = tk.Toplevel(self._text)
-            tip.wm_overrideredirect(True)
-            tip.configure(bg=UI["border"])
-        except tk.TclError:
-            return
-        for attempt in (("-topmost", True), ("-alpha", 0.97)):
-            try:
-                tip.attributes(*attempt)
-            except tk.TclError:
-                pass
-
-        frame = tk.Frame(tip, bg=UI["window"])
-        frame.pack(padx=1, pady=1)          # the 1px border is the Toplevel bg
-        tk.Label(
-            frame, text=caption, anchor="w", justify="left",
-            bg=UI["window"], fg=UI["muted"],
-            font=(self._family, max(self._base_size - 4, 7)),
-            padx=12, pady=0,
-        ).pack(fill="x", pady=(8, 2))
-
-        size = max(self._base_size - 3, 8)
-        body = tk.Text(
-            frame, width=self._PREVIEW_WIDTH_CHARS, height=1, wrap="word",
-            bg=UI["window"], fg=UI["text"], relief="flat",
-            highlightthickness=0, borderwidth=0, padx=12, pady=0,
-            cursor="arrow", spacing1=1, spacing3=2,
-            font=(self._family, size),
-        )
-        body.pack(fill="both", padx=0, pady=(0, 9))
-        self._configure_preview_tags(body, size)
-        self._insert_preview_runs(body, head)
-        if elided:
-            body.insert("end", "\n … \n", ("elision",))
-            self._insert_preview_runs(body, tail)
-        body.config(state="disabled")
-
-        # Height the box to its content, within the cap.
-        body.update_idletasks()
-        try:
-            lines = int(body.count("1.0", "end-1c", "displaylines")[0]) + 1
-        except (tk.TclError, TypeError, IndexError):
-            lines = self._PREVIEW_MAX_LINES
-        body.config(height=max(1, min(lines, self._PREVIEW_MAX_LINES)))
-
-        self._copy_preview = tip
-        self._place_copy_preview(tip)
-        self._bind_copy_preview_dismissal()
-        self._copy_preview_after = self._win.after(
-            self._PREVIEW_DWELL_MS, self._hide_copy_preview)
-
-    def _bind_copy_preview_dismissal(self) -> None:
-        """Let the reader's next action clear the preview.
-
-        Bound once for the window's life rather than per preview: ``add="+"``
-        stacks a fresh handler on every call, and Tk has no dependable way to
-        remove just one of them again, so re-binding each copy would leave the
-        text widget carrying a handler per copy the reader had ever made.
-        """
-        if getattr(self, "_copy_preview_bound", False):
-            return
-        for seq in ("<Button-1>", "<Key>", "<MouseWheel>", "<Button-4>",
-                    "<Button-5>", "<Configure>"):
-            try:
-                self._text.bind(seq, self._dismiss_copy_preview, add="+")
-            except tk.TclError:
-                return
-        self._copy_preview_bound = True
-
-    def _configure_preview_tags(self, body: tk.Text, size: int) -> None:
-        """Give the preview widget one tag per style the RTF reader reports."""
-        fam = self._family
-        body.tag_configure("italic", font=(fam, size, "italic"))
-        body.tag_configure("bold", font=(fam, size, "bold"))
-        body.tag_configure("italic bold", font=(fam, size, "bold italic"))
-        body.tag_configure("underline", underline=True)
-        body.tag_configure("small", font=(fam, max(size - 2, 6)))
-        body.tag_configure(
-            "super", font=(fam, max(size - 3, 6)), offset=max(size // 3, 2))
-        body.tag_configure("center", justify="center")
-        body.tag_configure("indent", lmargin1=18, lmargin2=18, rmargin=18)
-        body.tag_configure("pagenum", foreground="#8e44ad")
-        body.tag_configure(
-            "elision", foreground=UI["muted"], justify="center")
-
-    @staticmethod
-    def _insert_preview_runs(body: tk.Text, runs) -> None:
-        """Write the runs into the preview, mapping styles onto its tags.
-
-        Bold and italic together need their own font, so the pair is applied
-        as one tag rather than two that would each overwrite the other.
-        """
-        for text, styles in runs:
-            names = set(styles)
-            if {"italic", "bold"} <= names:
-                names -= {"italic", "bold"}
-                names.add("italic bold")
-            body.insert("end", text, tuple(sorted(names)))
-
-    def _place_copy_preview(self, tip: tk.Toplevel) -> None:
-        """Sit the card in the bottom-right of the reading area, inside the
-        screen.  Away from the top-left where the prose and the reader's own
-        selection are, and clear of the status line under the text."""
-        tip.update_idletasks()
-        w, h = tip.winfo_reqwidth(), tip.winfo_reqheight()
-        txt = self._text
-        margin = 18
-        x = txt.winfo_rootx() + txt.winfo_width() - w - margin
-        y = txt.winfo_rooty() + txt.winfo_height() - h - margin
-        try:
-            left, top, area_w, area_h = work_area(tip)
-        except Exception:
-            left, top = 0, 0
-            area_w, area_h = tip.winfo_screenwidth(), tip.winfo_screenheight()
-        x = max(left + 4, min(x, left + area_w - w - 4))
-        y = max(top + 4, min(y, top + area_h - h - 4))
-        tip.wm_geometry(f"+{int(x)}+{int(y)}")
-
-    def _dismiss_copy_preview(self, _event=None):
-        """Bound to the reader's next action; never swallows that action."""
-        self._hide_copy_preview()
-        return None
-
-    def _hide_copy_preview(self) -> None:
-        if self._copy_preview_after is not None:
-            try:
-                self._win.after_cancel(self._copy_preview_after)
-            except (tk.TclError, ValueError):
-                pass
-            self._copy_preview_after = None
-        if self._copy_preview is not None:
-            try:
-                self._copy_preview.destroy()
-            except tk.TclError:
-                pass
-            self._copy_preview = None
+            self._copy_preview.hide()
 
     # ------------------------------------------------------------------
     # Text/PDF location-map marks
@@ -12492,10 +12228,7 @@ class _ScholarTextWindow:
 
     def _reset_location_render_marks(self) -> None:
         """Discard marks belonging to the old rendering before replacing it."""
-        # The old rendering's justification goes with it: the text about to be
-        # deleted takes the padding along, so the next pass must not decide
-        # the wrap is unchanged and skip its work.
-        self._justified_key = None
+        self._justifier.text_replaced()
         self._clear_location_map_marks()
         txt = getattr(self, "_text", None)
         for name in getattr(self, "_location_block_mark_names", []) or []:
@@ -12531,7 +12264,7 @@ class _ScholarTextWindow:
                 pass
         self._page_mark_names: list[str] = []
         self._page_mark_seq = getattr(self, "_page_mark_seq", 0) + 1
-        self._page_pos: dict[int, str] = {}
+        self._page_pos = {}
 
     def _new_page_mark(self, index: str) -> str:
         """A mark on a star page's first character.
@@ -12664,13 +12397,13 @@ class _ScholarTextWindow:
         self._clear_location_map_marks()
         location_map = self._location_map_for(self._mode)
         if location_map is None:
-            self._schedule_gutter_redraw()
+            self._margins.redraw_soon()
             self._retry_pending_pin_jump()
             return
         # Justification inserts display-only characters. Remove them while
         # translating source offsets, then let the normal reflow put them back;
         # the named marks installed below move with their text.
-        self._clear_justification()
+        self._justifier.clear()
         for anchor in getattr(location_map, "anchors", ()) or ():
             index = self._location_index_for_address(
                 self._location_address(anchor)
@@ -12745,8 +12478,8 @@ class _ScholarTextWindow:
         # pages on screen, so a quotation is cited in the pagination the reader
         # can see beside it.
         self._active_text_location_map = page_map
-        self._schedule_text_justify()
-        self._schedule_gutter_redraw()
+        self._justifier.schedule()
+        self._margins.redraw_soon()
         # A pin cite followed into this window may have been waiting for these
         # inferred reporter pages to exist.
         self._retry_pending_pin_jump()
@@ -12843,7 +12576,7 @@ class _ScholarTextWindow:
             try:
                 self._text.see(mark)
                 self._text.yview(mark)
-                self._draw_page_column()
+                self._margins.text_scrolled()
             except tk.TclError:
                 if attempt < 1:
                     self._win.after(100, lambda: restore(attempt + 1))
@@ -13596,29 +13329,6 @@ class _ScholarTextWindow:
         except tk.TclError:
             return
 
-    def _justify_padding(self, txt, mark: str, upto: int) -> list:
-        """The justification's padding in the block beginning at *mark*, as
-        far as the block's own *upto*-th character: ``(where it stands,
-        counted in the block's own characters; how long; spaces alone?)``
-        for each run of it — what lies between the block's characters and
-        where they now are on screen (see _justify_display_lines)."""
-        pads: list = []
-        shift = 0
-        cur = mark
-        while True:
-            hit = txt.tag_nextrange(self._JUSTIFY_PAD_TAG, cur)
-            if not hit:
-                break
-            p0, p1 = str(hit[0]), str(hit[1])
-            stands = int(txt.tk.call(txt._w, "count", "-chars", mark, p0)) - shift
-            if stands > upto:
-                break
-            length = int(txt.tk.call(txt._w, "count", "-chars", p0, p1))
-            pads.append((stands, length, not txt.get(p0, p1).strip(" ")))
-            shift += length
-            cur = p1
-        return pads
-
     def _link_block_in_place(self, txt, mark: str, block,
                              ranges: list) -> None:
         """Tag one block's links where its text lies, by the rules of
@@ -13638,7 +13348,7 @@ class _ScholarTextWindow:
                    + [a1 for _a0, a1, _h, _t in anchors]
                    + [sum(len(span.text or "") for span in block.spans)
                       if linked else 0])
-        pads = self._justify_padding(txt, mark, upto)
+        pads = padding_in(txt, mark, upto)
 
         def at(offset: int) -> str:
             return (f"{mark} + "
@@ -13779,14 +13489,23 @@ class _ScholarTextWindow:
                 continue
         return regions
 
+    def _parts_on_screen(self) -> list:
+        """``(where it begins, its kind, its label)`` for each part of the
+        opinion, or nothing while one part is shown by itself."""
+        parts = getattr(self, "_rendered_parts", None)
+        if self._current_part is not None or not parts:
+            return []
+        return [(start, parts[p].kind, parts[p].label)
+                for start, _end, p in self._part_region_indices()]
+
     def _render_scholar(self) -> None:
         txt = self._text
         txt.config(state="normal")
         self._reset_location_render_marks()
         self._clear_part_region_marks()
         txt.delete("1.0", "end")
-        self._hide_fn_tip()
-        self._hide_copy_preview()
+        self._fn_tip.hide()
+        self._copy_preview.hide()
         self._link_actions.clear()
         self._fn_text.clear()
         self._fnref_pages: dict[str, Optional[int]] = {}
@@ -13865,11 +13584,18 @@ class _ScholarTextWindow:
         self._refresh_pdf_button()
         self._locate_pdf()
         self._refresh_outline_panel()
-        self._schedule_text_justify()
-        self._schedule_gutter_redraw()
+        self._justifier.schedule()
+        self._margins.redraw_soon()
         self._start_stored_pagination_load()
         self._install_current_location_map()
         self._restore_pending_text_location()
+
+    def _on_text_configure(self, _event=None) -> None:
+        """Reflow what depends on the text's size.  The justification depends
+        on its width alone and is dear to redo; the margins track its height
+        too, and are cheap."""
+        self._justifier.text_resized()
+        self._margins.redraw_soon()
 
     def _on_yscroll(self, first: str, last: str) -> None:
         vsb = getattr(self, "_vsb", None)
@@ -13887,865 +13613,7 @@ class _ScholarTextWindow:
         if top != getattr(self, "_yscroll_top", None):
             self._yscroll_top = top
             load_watch.ui_busy()
-        self._draw_page_column()
-
-    # ------------------------------------------------------------------
-    # Text justification
-    # ------------------------------------------------------------------
-
-    def _on_text_configure(self) -> None:
-        """Reflow display-line justification and redraw side gutters on resize.
-
-        Tk reports a <Configure> for a re-pack even when nothing about the
-        widget's size changed.  Justification depends only on the width, and
-        rebuilding it repaints the whole opinion, so it is redone only when the
-        width really moved; the gutters track the height too, and are cheap."""
-        try:
-            width = self._text.winfo_width()
-        except tk.TclError:
-            width = None
-        if width is None or width != getattr(self, "_justified_width", None):
-            self._justified_width = width
-            self._schedule_text_justify()
-        self._schedule_gutter_redraw()
-
-    def _justification_enabled(self) -> bool:
-        var = getattr(self, "_justify_text", None)
-        try:
-            return bool(var is not None and var.get())
-        except tk.TclError:
-            return False
-
-    def _on_justify_toggle(self) -> None:
-        if self._justification_enabled():
-            self._schedule_text_justify()
-        else:
-            self._clear_justification()
-            self._schedule_gutter_redraw()
-
-    def _schedule_text_justify(self) -> None:
-        """Justify opinion text after Tk has recalculated display lines.
-
-        Tk's Text widget supports left, right, and centered paragraphs, but not
-        newspaper-style full justification.  The standard workaround is to add
-        small runs of extra spaces to each wrapped display line and then rebuild
-        those padding spaces whenever the widget is resized.  The spaces are
-        tagged so they can be removed before each recalculation.
-        """
-        if getattr(self, "_justify_pending", False):
-            return
-        if getattr(self, "_mode", None) == "pdf":
-            return
-        if not self._justification_enabled():
-            self._clear_justification()
-            return
-        self._justify_pending = True
-
-        def run() -> None:
-            self._justify_pending = False
-            self._justify_display_lines()
-            self._schedule_gutter_redraw()
-
-        try:
-            self._win.after_idle(run)
-        except tk.TclError:
-            self._justify_pending = False
-
-    def _clear_justification(self) -> None:
-        txt = self._text
-        self._justified_key = None   # the padding is going: it must be redone
-        try:
-            old_state = str(txt.cget("state"))
-        except tk.TclError:
-            return
-        try:
-            if old_state != "normal":
-                txt.config(state="normal")
-            ranges = list(txt.tag_ranges(self._JUSTIFY_PAD_TAG))
-            for start, end in zip(ranges[-2::-2], ranges[-1::-2]):
-                txt.delete(start, end)
-            txt.tag_remove(self._JUSTIFY_HIDE_TAG, "1.0", "end")
-        finally:
-            try:
-                if old_state != "normal":
-                    txt.config(state=old_state)
-            except tk.TclError:
-                pass
-
-    def _line_has_any_tag(self, start: str, end: str, names: tuple[str, ...]) -> bool:
-        txt = self._text
-        wanted = set(names)
-        # One tag_names call per index, not one per name: this runs for every
-        # display line of the opinion (twice, counting the hyphenation check).
-        if wanted.intersection(txt.tag_names(start)):
-            return True
-        try:
-            before_end = txt.index(f"{end} -1c")
-            if (txt.compare(before_end, ">=", start)
-                    and wanted.intersection(txt.tag_names(before_end))):
-                return True
-        except tk.TclError:
-            pass
-        return any(txt.tag_nextrange(name, start, end) for name in names)
-
-    def _hyphen_points(self, word: str) -> list[int]:
-        """Conservative English-ish syllable break candidates for layout only."""
-        if (len(word) < self._HYPHEN_MIN_WORD
-                or not word.isascii()
-                or not word.isalpha()
-                or not any(c.islower() for c in word)):
-            return []
-
-        lower = word.lower()
-        vowel_groups: list[tuple[int, int]] = []
-        i, n = 0, len(lower)
-        while i < n:
-            if lower[i] not in self._VOWELS:
-                i += 1
-                continue
-            start = i
-            while i < n and lower[i] in self._VOWELS:
-                i += 1
-            vowel_groups.append((start, i))
-
-        onsets = {
-            "bl", "br", "ch", "cl", "cr", "dr", "fl", "fr", "gh", "gl",
-            "gr", "ph", "pl", "pr", "qu", "sc", "sh", "sk", "sl", "sm",
-            "sn", "sp", "st", "str", "sw", "th", "tr", "tw", "wh", "wr",
-        }
-        points: list[int] = []
-        for (_v_start, v_end), (next_v_start, _next_v_end) in zip(
-                vowel_groups, vowel_groups[1:]):
-            cluster = lower[v_end:next_v_start]
-            if not cluster:
-                continue
-            if len(cluster) == 1:
-                next_piece = lower[v_end:]
-                if next_piece.startswith((
-                        "ci", "gi", "si", "ti", "tu", "cial", "sion",
-                        "tial", "tian", "tion", "tious", "tive", "tory",
-                        "ture")):
-                    candidates = (v_end,)
-                else:
-                    candidates = (next_v_start,)
-            else:
-                point = v_end + 1
-                for off in range(1, len(cluster)):
-                    if cluster[off:] in onsets:
-                        point = v_end + off
-                        break
-                candidates = (point,)
-            for point in candidates:
-                if (self._HYPHEN_MIN_PREFIX <= point
-                        and n - point >= self._HYPHEN_MIN_SUFFIX):
-                    points.append(point)
-        return sorted(set(points))
-
-    def _short_lookahead(self, index: str) -> str:
-        """The end of a window just wide enough to hold the next word.
-
-        The two places that read forward from a display line want one word,
-        but "lineend" is the end of the whole *logical* line — a reporter
-        paragraph, thousands of characters — and both run once per display
-        line, so asking for the paragraph each time pulls it out of Tk over
-        and over."""
-        txt = self._text
-        line_end = txt.index(f"{index} lineend")
-        window = txt.index(f"{index}+{self._JUSTIFY_LOOKAHEAD}c")
-        return line_end if txt.compare(window, ">", line_end) else window
-
-    def _hyphenate_next_word(self, line_end: str, used: float, width: int,
-                             space_px: int) -> bool:
-        """Borrow a syllable-like prefix from the next wrapped word.
-
-        The original prefix is hidden, not deleted; the visible prefix, hyphen,
-        and forced line break are tagged as temporary justification characters
-        and are removed on the next reflow.
-        """
-        txt = self._text
-        try:
-            scan = txt.index("__justify_next")
-            line_limit = self._short_lookahead(scan)
-        except tk.TclError:
-            return False
-        following = txt.get(scan, line_limit)
-        m = re.match(r"\s*([A-Za-z]{%d,})\b" % self._HYPHEN_MIN_WORD,
-                     following)
-        if not m:
-            return False
-
-        word = m.group(1)
-        word_start = txt.index(f"{scan}+{m.start(1)}c")
-        word_end = txt.index(f"{word_start}+{len(word)}c")
-        if self._line_has_any_tag(
-                word_start, word_end,
-                ("center", "heading", "blockquote", "pagenum", "fnhead")):
-            return False
-
-        available = width - used - self._HYPHEN_SAFETY_PX
-        if available <= space_px:
-            return False
-        best: Optional[int] = None
-        gap_px = space_px if m.start(1) else 0
-        for point in self._hyphen_points(word):
-            fragment = word[:point] + "-"
-            if gap_px + self._fonts["base"].measure(fragment) <= available:
-                best = point
-            else:
-                break
-        if best is None:
-            return False
-
-        fragment = word[:best]
-        tags = tuple(
-            t for t in txt.tag_names(word_start)
-            if t not in ("sel", self._JUSTIFY_HIDE_TAG)
-        )
-        txt.insert(word_start, fragment + "-\n",
-                   tags + (self._JUSTIFY_PAD_TAG,))
-        hidden_start = txt.index(f"{word_start}+{len(fragment) + 2}c")
-        hidden_end = txt.index(f"{hidden_start}+{best}c")
-        txt.tag_add(self._JUSTIFY_HIDE_TAG, hidden_start, hidden_end)
-        txt.mark_set("__justify_next", hidden_end)
-        txt.mark_gravity("__justify_next", "right")
-        return True
-
-    def _pad_display_line_to_margin(self, start: str, line_text: str,
-                                    used: float, width: int,
-                                    space_px: int) -> None:
-        """Apply the original extra-space justification to one display line."""
-        txt = self._text
-        space_offsets = [
-            m.start() for m in re.finditer(r"(?<=\S) (?=\S)", line_text)
-        ]
-        if not space_offsets:
-            return
-        need = max(0, width - used)
-        # Leave a small safety margin so approximate font measurements do not
-        # push the line onto the next wrap.
-        extra = max(0, (need // space_px) - 1)
-        if not extra:
-            return
-        per, rem = divmod(extra, len(space_offsets))
-        # Insert from right to left so offsets remain valid.
-        for n, off in enumerate(reversed(space_offsets)):
-            add = per + (1 if n < rem else 0)
-            if add:
-                txt.insert(f"{start}+{off + 1}c", " " * add,
-                           (self._JUSTIFY_PAD_TAG,))
-
-    def _is_filled_hard_break(self, line_end: str, used: float,
-                              width: int, space_px: int) -> bool:
-        """Whether a display line that reaches its logical end — a <br>/source
-        hard break rather than a soft wrap — should still be justified.
-
-        Only a line the source *filled* and that the same paragraph continues
-        past is stretched to the margin.  A paragraph's last line, a line
-        standing on its own, or any line onto which the next line's first word
-        would still have fit is left ragged-right so short and final lines keep
-        their natural left (or centered) alignment instead of being spread out.
-        """
-        txt = self._text
-        next_start = txt.index(f"{line_end} +1c")
-        if txt.compare(next_start, ">=", "end-1c"):
-            return False  # nothing follows: last line of the document
-        next_text = txt.get(next_start, self._short_lookahead(next_start))
-        if not next_text.strip():
-            return False  # a blank line ends the paragraph: this is its last line
-        first_word = next_text.split(None, 1)[0]
-        remaining = width - used
-        threshold = (
-            self._fonts["base"].measure(first_word)
-            + self._JUSTIFY_HARD_BREAK_EXTRA_SPACES * space_px
-        )
-        return remaining < threshold
-
-    def _justify_display_lines(self) -> None:
-        txt = self._text
-        if not self._justification_enabled():
-            self._clear_justification()
-            return
-        try:
-            old_state = str(txt.cget("state"))
-        except tk.TclError:
-            return
-        try:
-            txt.config(state="normal")
-            txt.update_idletasks()
-            width = txt.winfo_width() - int(txt.cget("padx")) * 2 - 4
-            if width <= 100:
-                return
-            # Nothing that leaves the wrap width and the body font alone can
-            # move a line break, so a taller window, the page-number gutter
-            # appearing beside the text, or the side panel opening does not
-            # need the opinion justified again.
-            key = (width, getattr(self, "_base_size", None))
-            if key == getattr(self, "_justified_key", None):
-                return
-            self._clear_justification()
-            space_px = max(self._fonts["base"].measure(" "), 1)
-            # Pass 1 records what each line needs rather than padding it on
-            # the spot.  Every insert invalidates the display metrics of the
-            # whole logical line it lands in, and a reporter paragraph runs
-            # to dozens of display lines, so padding as we go has Tk re-wrap
-            # the paragraph from its start once per line of it — quadratic,
-            # and seconds of it on a long opinion.
-            pending: list[tuple[str, str, float]] = []
-            idx = "1.0"
-            while txt.compare(idx, "<", "end-1c"):
-                try:
-                    line_end = txt.index(f"{idx} display lineend")
-                    txt.mark_set("__justify_next", f"{line_end} +1c")
-                    txt.mark_gravity("__justify_next", "right")
-                except tk.TclError:
-                    break
-                logical_end = txt.index(f"{idx} lineend")
-                line_text = txt.get(idx, line_end)
-                used = self._fonts["base"].measure(line_text)
-                is_wrapped_line = txt.compare(line_end, "<", logical_end)
-                # Full justification stretches every line of a paragraph except
-                # its last one, and never a line standing on its own.  A
-                # soft-wrapped display line is always a mid-paragraph line, so it
-                # is justified.  A line that reaches its logical end is a
-                # paragraph's last line, a lone line, or a <br>/source hard break;
-                # only a filled hard break the same paragraph runs on past is
-                # justified — last and short lines stay ragged-right (their
-                # natural left or centered alignment).
-                if is_wrapped_line:
-                    should_justify = True
-                else:
-                    should_justify = self._is_filled_hard_break(
-                        line_end, used, width, space_px)
-                if (should_justify
-                        and not self._line_has_any_tag(
-                            idx, line_end,
-                            ("center", "heading", "blockquote", "pagenum", "fnhead"))):
-                    # Step 1: if the next word can be split cleanly, pull a
-                    # syllable-like prefix up so this line starts closer to the
-                    # right margin.  Step 2 below still runs the original
-                    # extra-space justification on the resulting display line.
-                    if is_wrapped_line and self._hyphenate_next_word(
-                            line_end, used, width, space_px):
-                        try:
-                            line_end = txt.index(f"{idx} display lineend")
-                            line_text = txt.get(idx, line_end)
-                            used = self._fonts["base"].measure(line_text)
-                        except tk.TclError:
-                            pass
-                    pending.append((idx, line_text, used))
-                idx = txt.index("__justify_next")
-            # Pass 2, from the bottom up: an insert only ever moves text after
-            # it, so working backwards leaves every index recorded above it
-            # still pointing where it did.
-            for start, line_text, used in reversed(pending):
-                self._pad_display_line_to_margin(
-                    start, line_text, used, width, space_px)
-            self._justified_key = key
-        finally:
-            try:
-                txt.config(state=old_state)
-            except tk.TclError:
-                pass
-
-    # ------------------------------------------------------------------
-    # Side gutters: left page-number column and right concurrence/dissent map
-    # ------------------------------------------------------------------
-
-    def _ypixels(self, index: str) -> int:
-        """Vertical offset (px) of `index` from the top of the document.
-        Tolerates Tk's `count` returning either an int or a 1-tuple."""
-        try:
-            r = self._text.count("1.0", index, "ypixels")
-        except tk.TclError:
-            return 0
-        if r is None:
-            return 0
-        return r[0] if isinstance(r, (tuple, list)) else int(r)
-
-    def _schedule_gutter_redraw(self) -> None:
-        """Redraw both gutters once the text has settled (after a resize, font
-        change, or fresh render)."""
-        if getattr(self, "_gutter_redraw_pending", False):
-            return
-        self._gutter_redraw_pending = True
-
-        def run() -> None:
-            self._gutter_redraw_pending = False
-            try:
-                self._draw_page_column()
-                self._draw_part_map()
-            except tk.TclError:
-                pass                # the window closed before it settled
-
-        try:
-            self._win.after_idle(run)
-        except tk.TclError:
-            self._gutter_redraw_pending = False
-
-    def _pagecol_single_column(self) -> bool:
-        """Whether both page tracks share one column of the gutter.
-
-        Chromeless they do: the gutter is as narrow as it can be, and two
-        columns of numbers would cost the opinion more width than showing the
-        two tracks side by side is worth."""
-        return bool(getattr(self, "_chromeless", False))
-
-    def _pagecol_base_size(self) -> int:
-        return max(self._base_size - 2, 7)
-
-    def _pagecol_ruler(self, size: Optional[int] = None):
-        """The gutter font, at *size*, for measuring only.
-
-        A second Font object nothing is drawn with: resizing the one on screen
-        makes Tk re-lay-out every widget using it, which brings the gutter
-        round to be redrawn — and a redraw that resizes the font to measure it
-        would never settle."""
-        ruler = getattr(self, "_pagecol_ruler_font", None)
-        if ruler is None:
-            return None
-        wanted = self._pagecol_base_size() if size is None else size
-        try:
-            if ruler.cget("size") != wanted:
-                ruler.configure(size=wanted)
-        except tk.TclError:
-            return None
-        return ruler
-
-    def _pagecol_width(self) -> int:
-        """How wide the page-number gutter may be.
-
-        A chromeless reader gives the opinion the window, so its gutter is cut
-        to exactly what a four-digit page needs and no more — four figures is
-        as far as any reporter in ordinary use runs."""
-        if not self._pagecol_single_column():
-            return self._PAGECOL_W
-        # Measured once a size: this is asked on every scroll.
-        widths = getattr(self, "_pagecol_widths", None)
-        if widths is None:
-            widths = self._pagecol_widths = {}
-        size = self._pagecol_base_size()
-        if size in widths:
-            return widths[size]
-        ruler = self._pagecol_ruler()
-        if ruler is None:
-            return self._PAGECOL_W_TIGHT
-        try:
-            cut = ruler.measure("0" * self._PAGECOL_DIGITS) + self._PAGECOL_PAD
-        except tk.TclError:
-            return self._PAGECOL_W_TIGHT
-        widths[size] = max(self._PAGECOL_W_MIN, int(cut))
-        return widths[size]
-
-    def _fit_pagecol_font(self, page_pos: dict, us_page_pos: dict,
-                          width: int) -> None:
-        """Size the gutter numbers to the room they have.
-
-        The gutter is cut for a four-digit page, so four digits and fewer are
-        set at the ordinary size.  Only a longer number — a reporter running
-        past 9999 — shrinks, and only until it fits, rather than being clipped
-        or pushing the opinion aside."""
-        font = getattr(self, "_pagecol_font", None)
-        if font is None:
-            return
-        widest = max(
-            (len(str(page)) for page in
-             list(page_pos or {}) + list(us_page_pos or {})),
-            default=0,
-        )
-        if not widest:
-            return
-        base = self._pagecol_base_size()
-        size = base
-        if widest > self._PAGECOL_DIGITS:
-            # Two columns share the gutter when inferred U.S. pages are shown
-            # beside the source's own, so each gets about half of it.
-            columns = 1 if self._pagecol_single_column() else (
-                2 if page_pos and us_page_pos else 1)
-            room = (width - self._PAGECOL_PAD) // columns
-            while size > 6:
-                ruler = self._pagecol_ruler(size)
-                if ruler is None or ruler.measure("0" * widest) <= room:
-                    break
-                size -= 1
-        try:
-            if font.cget("size") != size:
-                font.configure(size=size)
-        except tk.TclError:
-            pass
-
-    def _pagecol_rows(self, series: dict, prefer_later_page: bool = False):
-        """{screen y: (page, line height)} for the pages currently on screen."""
-        rows: dict[int, tuple[int, int]] = {}
-        ordered = sorted((series or {}).items(), key=lambda item: item[0],
-                         reverse=prefer_later_page)
-        try:
-            infos = self._text.dlineinfos(index for _page, index in ordered)
-        except tk.TclError:
-            return rows
-        for (page, _index), info in zip(ordered, infos):
-            if not info:            # that page is not on screen right now
-                continue
-            y = info[1] + info[3] // 2
-            if y not in rows:
-                rows[y] = (page, info[3] or 1)
-        return rows
-
-    def _pagecol_one_column(self, page_pos: dict, us_page_pos: dict) -> dict:
-        """Lay both page tracks out in a single column: {y: (page, colour)}.
-
-        Where a U.S. Reports page recovered from the scan lands on the same
-        line as the source's own star page, the U.S. page keeps the line — it
-        is the pagination a reader is here for — and the other moves to the
-        line above, or to the line below when the line above is taken too."""
-        placed: dict[int, tuple[int, str]] = {}
-        for y, (page, _h) in self._pagecol_rows(
-            us_page_pos, prefer_later_page=True
-        ).items():
-            placed[y] = (page, self._MAPPED_US_PAGE_COLOR)
-        for y, (page, height) in self._pagecol_rows(page_pos).items():
-            slot = y
-            if slot in placed:
-                above, below = y - height, y + height
-                if above not in placed and above > 0:
-                    slot = above
-                elif below not in placed:
-                    slot = below
-                else:
-                    continue    # no line free either side; leave it out
-            placed[slot] = (page, self._GUTTER_PAGE_COLOR)
-        return placed
-
-    def _draw_page_column(self) -> None:
-        """Draw the reporter page numbers (bold slate) in the left gutter, each
-        aligned to the screen line where its star-pagination marker sits.  Only
-        the currently visible pages are drawn (it scrolls with the text)."""
-        canvas = getattr(self, "_pagecol", None)
-        if canvas is None:
-            return
-        page_pos = getattr(self, "_page_pos", None) or {}
-        us_page_pos = getattr(self, "_mapped_us_page_pos", None) or {}
-        if not (page_pos or us_page_pos):
-            self._paint_page_numbers(canvas, 1, [])
-            return
-        width = self._pagecol_width()
-        self._fit_pagecol_font(page_pos, us_page_pos, width)
-        w = width
-        if self._pagecol_single_column():
-            # One narrow column, right-aligned, both tracks in it.
-            self._paint_page_numbers(canvas, width, [
-                (w - 4, y, "e", str(page), color)
-                for y, (page, color) in self._pagecol_one_column(
-                    page_pos, us_page_pos).items()
-            ])
-            return
-
-        # Keep simultaneous boundaries visible: inferred U.S. pages occupy the
-        # left half in teal; the source's own star pages stay slate at right.
-        numbers = [
-            (4, y, "w", str(page), self._MAPPED_US_PAGE_COLOR)
-            for y, (page, _h) in self._pagecol_rows(
-                us_page_pos, prefer_later_page=True).items()
-        ] + [
-            (w - 5, y, "e", str(page), self._GUTTER_PAGE_COLOR)
-            for y, (page, _h) in self._pagecol_rows(page_pos).items()
-        ]
-        self._paint_page_numbers(canvas, width, numbers)
-
-    def _paint_page_numbers(self, canvas, width: int, numbers: list) -> None:
-        """Show *numbers* — (x, y, anchor, text, colour) each — in the page
-        gutter, *width* wide.
-
-        This runs on every scroll, and a scroll mostly moves the same few
-        numbers up or down: so the gutter keeps its text items and moves
-        them, changing a number's text or colour only when it changes, and
-        does nothing at all when nothing on it has moved."""
-        if getattr(self, "_pagecol_shown", None) == (width, numbers):
-            return
-        pool = getattr(self, "_pagecol_items", None)
-        if pool is None:
-            pool = self._pagecol_items = []     # [canvas id, (x, y, …)]
-        try:
-            if int(float(canvas.cget("width"))) != width:
-                canvas.config(width=width)
-                self._win.after_idle(self._fit_reading_column)
-            for i, number in enumerate(numbers):
-                x, y, anchor, text, color = number
-                if i == len(pool):
-                    pool.append([canvas.create_text(
-                        x, y, anchor=anchor, text=text, fill=color,
-                        font=self._pagecol_font), number])
-                    continue
-                item, was = pool[i]
-                if was is None:
-                    canvas.itemconfigure(item, state="normal")
-                if was is None or was[:2] != (x, y):
-                    canvas.coords(item, x, y)
-                if was is None or was[2:] != (anchor, text, color):
-                    canvas.itemconfigure(item, anchor=anchor, text=text,
-                                         fill=color)
-                pool[i][1] = number
-            for spare in pool[len(numbers):]:
-                if spare[1] is not None:
-                    canvas.itemconfigure(spare[0], state="hidden")
-                    spare[1] = None
-        except tk.TclError:
-            self._pagecol_shown = None
-            return
-        self._pagecol_shown = (width, list(numbers))
-
-    def _draw_part_map(self) -> None:
-        """Draw a colour-coded strip on the right marking where each
-        majority or separate writing begins, with its label.  Shown only in the
-        full-opinion text view; clicking a marker jumps to that part.
-
-        A chromeless reader draws the same parts as bands on a slim rail beside
-        the scrollbar instead — the way the PDF viewer marks them — so the
-        opinion itself runs all the way to the window's edge."""
-        canvas = getattr(self, "_partmap", None)
-        if canvas is None:
-            return
-        if getattr(self, "_chromeless", False):
-            self._draw_part_rail(canvas)
-            return
-        self._partmap_rows = []
-        canvas.delete("all")
-        parts = getattr(self, "_rendered_parts", None)
-        regions = self._part_region_indices()
-        if (getattr(self, "_current_part", None) is not None
-                or not parts or not regions):
-            canvas.config(width=0)
-            return
-        marks = [
-            (rs, parts[p].kind, parts[p].label)
-            for rs, _re, p in regions
-            if parts[p].kind in ("majority", "concurrence", "dissent", "separate")
-        ]
-        if not marks:
-            canvas.config(width=0)
-            return
-        txt = self._text
-        total = self._ypixels("end-1c")
-        if not total:
-            canvas.config(width=0)
-            return
-        canvas.config(width=self._PARTMAP_W)
-        try:
-            h = canvas.winfo_height() or txt.winfo_height()
-        except tk.TclError:
-            h = txt.winfo_height()
-        w = self._PARTMAP_W
-        # Ideal vertical position of each marker (proportional to where the part
-        # begins in the document).  A label hangs *below* its marker, so the
-        # last marker has to stop a label's height short of the bottom edge —
-        # a short dissent at the very end of the opinion sits there, and its
-        # name would otherwise be drawn off the map altogether.
-        gap = self._partmap_font.metrics("linespace") + 3
-        top = 6
-        bot = max(top, h - gap - 6)
-        ys = [max(top, min(bot, int(self._ypixels(rs) / total * h)))
-              for rs, _kind, _label in marks]
-        # Several short separate opinions clustered at the end would overlap, so
-        # enforce a minimum gap: push collisions down, and if that runs off the
-        # bottom, pack the run upward from the bottom edge.  The markers then no
-        # longer line up exactly with the text, but every label stays readable.
-        for i in range(1, len(ys)):
-            if ys[i] - ys[i - 1] < gap:
-                ys[i] = ys[i - 1] + gap
-        if ys and ys[-1] > bot:
-            ys[-1] = bot
-            for i in range(len(ys) - 2, -1, -1):
-                if ys[i + 1] - ys[i] < gap:
-                    ys[i] = ys[i + 1] - gap
-            ys[0] = max(ys[0], top)
-        # [y, y_bottom, start index, label, kind, [canvas ids]]
-        drawn: list[list] = []
-        for (rs, kind, label), y in zip(marks, ys):
-            color = self._PARTMAP_COLORS.get(kind, "black")
-            ids = [
-                canvas.create_line(2, y, w - 2, y, fill=color, width=2),
-                canvas.create_rectangle(2, y, 8, y + 10,
-                                        fill=color, outline=color),
-            ]
-            short = self._partmap_short_label(label, kind)
-            tid = canvas.create_text(11, y + 1, anchor="nw", text=short,
-                                     fill=color, font=self._partmap_font,
-                                     width=w - 13)
-            ids.append(tid)
-            bbox = canvas.bbox(tid)
-            y2 = bbox[3] if bbox else y + 14
-            drawn.append([y, y2, rs, label, kind, ids])
-        # A label's real height is only known once it is drawn — a long name
-        # wraps to a second line, taller than the single line reserved above.
-        # Walk up from the bottom lifting any marker whose label runs past the
-        # edge of the map (or into the marker below it), so the writing that
-        # falls off is never the last one — a short dissent at the end of the
-        # opinion is exactly the one that would have.
-        limit = h - 2
-        for row in reversed(drawn):
-            y, y2, ids = row[0], row[1], row[5]
-            shift = min(y2 - limit, y - top)
-            if shift > 0:
-                for item in ids:
-                    canvas.move(item, 0, -shift)
-                row[0], row[1] = y - shift, y2 - shift
-            limit = min(limit, row[0] - 3)
-        self._partmap_rows = [tuple(row[:5]) for row in drawn]
-
-    def _draw_part_rail(self, canvas) -> None:
-        """The parts as washed bands on a slim rail, each covering the stretch
-        of the opinion it occupies — the scrollbar's own companion, and all the
-        width the opinion can spare.  A writing too short to click on at that
-        scale is given a band of ``PdfPane._RAIL_MIN_BAND_H`` instead.
-
-        What comes before the first writing — the caption and the syllabus —
-        is a band too, as the syllabus is on a scan: the top of the rail goes
-        back to the beginning of the case."""
-        self._partmap_rows = []
-        canvas.delete("all")
-        parts = getattr(self, "_rendered_parts", None)
-        regions = self._part_region_indices()
-        if (getattr(self, "_current_part", None) is not None
-                or not parts or not regions):
-            canvas.config(width=0)
-            return
-        kinds = ("majority", "concurrence", "dissent", "separate", "syllabus")
-        marks = [
-            (start, parts[p].kind, parts[p].label)
-            for start, _end, p in regions
-            if parts[p].kind in kinds
-        ]
-        total = self._ypixels("end-1c")
-        if len(marks) < 2 or not total:
-            canvas.config(width=0)
-            return
-        head, _end, p = regions[0]
-        if parts[p].kind not in kinds:
-            # Its band runs down to the first writing, so a headmatter part
-            # after the caption is taken in with it.
-            marks.insert(0, (head, parts[p].kind, parts[p].label))
-        width = PdfPane._RAIL_W
-        canvas.config(width=width)
-        try:
-            height = canvas.winfo_height() or self._text.winfo_height()
-        except tk.TclError:
-            height = self._text.winfo_height()
-        canvas.create_line(0, 0, 0, height, fill=PdfPane._RAIL_EDGE)
-        bands = rail_bands(
-            [self._ypixels(start) / total * height for start, _k, _l in marks],
-            height, PdfPane._RAIL_MIN_BAND_H)
-        rows: list[tuple] = []
-        for (top, bottom), (start, kind, label) in zip(bands, marks):
-            color = self._PARTMAP_COLORS.get(kind, "#666666")
-            canvas.create_rectangle(
-                2, top, width, bottom, width=0,
-                fill=wash_hex(color, PdfPane._RAIL_BAND_WASH))
-            canvas.create_rectangle(
-                1, top, width, min(top + PdfPane._RAIL_TICK_H, bottom),
-                width=0, fill=color)
-            rows.append((top, bottom, start, label, kind))
-        self._partmap_rows = rows
-
-    def _flash_part_rows(self) -> list:
-        """Every writing on the rail, named for the flash beside it: the
-        surname in caps, in the part's own colour, at the top of its band.
-
-        The rail's only.  The labelled strip a case window carries prints the
-        names already, so a second set flashed over the top of them would say
-        it twice; and a syllabus or caption, being nobody's writing, is left
-        unnamed."""
-        if not getattr(self, "_chromeless", False):
-            return []
-        rows = []
-        for row in getattr(self, "_partmap_rows", None) or []:
-            top, _bottom, _start, label, kind = row[:5]
-            if kind not in AUTHORED_PART_KINDS:
-                continue
-            rows.append((
-                top,
-                part_flash_name(label or "", kind),
-                self._PARTMAP_COLORS.get(kind, "#666666"),
-            ))
-        return rows
-
-    @staticmethod
-    def _partmap_short_label(label: str, kind: str) -> str:
-        """A compact label for the narrow part-map strip.  For separate
-        opinions just the author's surname (the colour conveys its known or
-        neutral role); for the main opinion 'Opinion
-        (Author)'."""
-        name = part_author(label)
-        if name == "per curiam":
-            return "Opinion (per curiam)" if kind == "majority" else "per curiam"
-        if kind == "majority":
-            if label == "Order":
-                return "Order"
-            return f"Opinion ({name})" if name else "Opinion"
-        # Dissent / concurrence: surname alone (colour distinguishes the two).
-        name = name or part_author(label, loose=True)
-        fallback = {
-            "dissent": "Dissent", "concurrence": "Concurrence",
-            "separate": "Separate opinion",
-        }
-        return name or fallback.get(kind, "Opinion")
-
-    def _partmap_start_page(self, index: str) -> object:
-        """The reporter page in force where a part begins, if the opinion
-        carries star pagination at all."""
-        best = None
-        for page, mark in (getattr(self, "_page_pos", None) or {}).items():
-            try:
-                if self._text.compare(mark, "<=", index):
-                    if best is None or page > best:
-                        best = page
-            except tk.TclError:
-                continue
-        return best
-
-    def _partmap_row_at(self, y: float):
-        """The part whose band or marker covers strip height *y*.
-
-        A part *y* falls inside wins outright.  The few pixels of slack around
-        each one only settle a click that lands between two of the labelled
-        strip's markers — on the rail, where the bands abut, the slack would
-        let the band above a short writing take clicks aimed at its top."""
-        rows = getattr(self, "_partmap_rows", [])
-        for row in rows:
-            if row[0] <= y < row[1]:
-                return row
-        for row in rows:
-            if row[0] - 4 <= y <= row[1] + 4:
-                return row
-        return None
-
-    def _partmap_tip_text(self) -> str:
-        """The part under the pointer, named for the hover tip."""
-        canvas = getattr(self, "_partmap", None)
-        if canvas is None:
-            return ""
-        try:
-            x = canvas.winfo_pointerx() - canvas.winfo_rootx()
-            y = canvas.winfo_pointery() - canvas.winfo_rooty()
-        except tk.TclError:
-            return ""
-        if not (0 <= x <= canvas.winfo_width()
-                and 0 <= y <= canvas.winfo_height()):
-            return ""   # the pointer left without a <Leave> reaching us
-        row = self._partmap_row_at(y)
-        if row is None or len(row) < 5:
-            return ""
-        return part_tip_text(row[3], row[4],
-                              self._partmap_start_page(row[2]))
-
-    def _on_partmap_click(self, event) -> None:
-        row = self._partmap_row_at(event.y)
-        if row is None:
-            return
-        try:
-            self._text.see(row[2])
-            self._text.yview(row[2])
-        except tk.TclError:
-            pass
-        self._draw_page_column()
+        self._margins.text_scrolled()
 
     def _render_cl_blocks(self) -> None:
         """Render CourtListener opinion parts with full block formatting."""
@@ -14755,8 +13623,8 @@ class _ScholarTextWindow:
         self._reset_location_render_marks()
         self._clear_part_region_marks()
         txt.delete("1.0", "end")
-        self._hide_fn_tip()
-        self._hide_copy_preview()
+        self._fn_tip.hide()
+        self._copy_preview.hide()
         self._link_actions.clear()
         self._fn_text.clear()
         self._fnref_pages: dict[str, Optional[int]] = {}
@@ -14828,8 +13696,8 @@ class _ScholarTextWindow:
         self._show_pdf_button()
         self._finder.refresh()
         self._refresh_outline_panel()
-        self._schedule_text_justify()
-        self._schedule_gutter_redraw()
+        self._justifier.schedule()
+        self._margins.redraw_soon()
         self._install_current_location_map()
         self._restore_pending_text_location()
 
@@ -14875,8 +13743,8 @@ class _ScholarTextWindow:
         self._show_pdf_button()
         self._finder.refresh()
         self._refresh_outline_panel()
-        self._schedule_text_justify()
-        self._schedule_gutter_redraw()
+        self._justifier.schedule()
+        self._margins.redraw_soon()
         self._install_current_location_map()
         self._restore_pending_text_location()
 
@@ -16555,7 +15423,7 @@ class _ScholarTextWindow:
             self._win, rtf, plain
         )
         self._status_var.set(f"Copied the case citation as {how}.")
-        self._show_copy_preview(
+        self._copy_preview.show(
             rtf, self._copy_preview_caption(how, "Case citation"))
 
     def _copy_text_citation_to_clipboard(self) -> None:
@@ -16573,7 +15441,7 @@ class _ScholarTextWindow:
         how = rtf_output.copy_rich_clipboard(self._win, rtf, plain)
         self._status_var.set(f"Copied the case citation for use in text as "
                              f"{how}.")
-        self._show_copy_preview(
+        self._copy_preview.show(
             rtf, self._copy_preview_caption(how, "Case citation for text"))
 
     def _copy_preview_caption(self, how: str, label: str = "") -> str:
@@ -16705,7 +15573,7 @@ class _ScholarTextWindow:
                   "quote": "; quoted with citation.",
                   "parenthetical": "; copied as a parenthetical quote."}[mode]
         self._status_var.set(f"Copied {what} as {how}{styled}")
-        self._show_copy_preview(rtf, self._copy_preview_caption(how))
+        self._copy_preview.show(rtf, self._copy_preview_caption(how))
 
     def _fn_link_map(self) -> dict[str, tuple[str, str]]:
         """Link tags that anchor footnote jumps, for RTF bookmarks."""
@@ -20299,7 +19167,7 @@ class _ScholarTextWindow:
                     txt.mark_unset(mark)
                 else:
                     txt.yview_moveto(fraction)
-                self._draw_page_column()
+                self._margins.text_scrolled()
             except tk.TclError:
                 pass
 
