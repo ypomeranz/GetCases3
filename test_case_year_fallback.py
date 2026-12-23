@@ -249,8 +249,9 @@ class SpotlightCitationTests(unittest.TestCase):
         self.assertNotIn("entry.bind(", gui_source("_show_spotlight_dropdown"))
         self.assertIn("popup._spotlight_keys.update(",
                       gui_source("_show_spotlight_dropdown"))
-        self.assertIn('popup._spotlight_keys = {"<Return>": _submit}',
-                      gui_source("_toggle_quick_search_popup"))
+        self.assertRegex(
+            gui_source("_toggle_quick_search_popup"),
+            r'popup\._spotlight_keys = \{\s*"<Return>": _submit,')
 
 
 if __name__ == "__main__":

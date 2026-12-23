@@ -159,7 +159,7 @@ class CitedScanTests(unittest.TestCase):
         named = {"window": window, "page": ("https://s/1", "<html/>")}
         gui.CourtListenerGUI._offer_cited_scholar_text(None, named)
         self.assertEqual(attached, [("https://s/1", "<html/>",
-                                     "Google Scholar's text has come")])
+                                     "Google Scholar's text has arrived")])
 
     def test_not_to_text_that_is_scholar_s_already(self):
         for kw in ({"mode": "scholar"}, {"scholar_url": "https://s/0"}):

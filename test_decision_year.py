@@ -39,6 +39,11 @@ class IsolatedCache(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.cache = Path(tmp.name) / "decision_years.json"
+        # What is done for a case the Supreme Court index has no date of.
+        record = patch.object(decision_year.scotus_index, "decision_year",
+                              return_value="")
+        record.start()
+        self.addCleanup(record.stop)
         cache = patch.object(decision_year, "CACHE_PATH", self.cache)
         cache.start()
         self.addCleanup(cache.stop)

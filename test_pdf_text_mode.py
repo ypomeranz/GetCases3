@@ -2144,7 +2144,7 @@ class ReloadWithScholarTests(unittest.TestCase):
         # Greyed artwork: a disabled button leaves its image as it is.
         self.assertEqual(viewer._reload_btn.image, "reload_off")
         self.assertEqual(viewer._reload_button_tip(),
-                         "Google Scholar's text has not come")
+                         "Google Scholar's text has not arrived")
 
     def test_lit_once_it_has(self):
         viewer, reader = _with_courtlistener_text()

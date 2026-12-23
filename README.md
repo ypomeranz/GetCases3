@@ -109,6 +109,11 @@ Press **Ctrl+Space** and type one of these, then press Enter:
 | An SEC decision | `8 S.E.C. 893, 915` |
 | The English Reports | `156 Eng. Rep. 145` |
 
+**Supreme Court cases appear as you type**, from a list of the Court's opinions
+that comes with GetCases, so they need no connection to be found. ↓ and Enter (or
+a click) opens one; **Tab** puts its name in the box; Enter with nothing chosen
+searches for what you typed, everywhere, as usual.
+
 A citation opens straight away. A name shows a list of matching cases; choose one
 with ↑/↓ and Enter, or press Esc to close. If no case name matches your words,
 Spotlight shows Google Scholar's results for them as a phrase search instead.
@@ -318,6 +323,7 @@ is **Ctrl+Space** on every platform; you can change it under
 | **s** | Open or close the case-details side panel |
 | **Ctrl/Cmd+C** | Copy (from the text: with its citation, in the chosen style) |
 | **x** | Switch to the next copy style |
+| **↓** / **↑**, **Tab** (Spotlight) | Choose a case from the list; put the chosen case's name in the box |
 | **Esc** | Close the find bar, Spotlight, the side panel (while you are in it) or a status window |
 | **Ctrl/Cmd+L** (main window) | Look up a U.S. Code / C.F.R. section |
 | **Ctrl/Cmd+B** (main window) | Open a brief |
@@ -483,7 +489,7 @@ command, run in the GetCases folder, builds `dist\GetCases.exe`: one file, no
 console window, carrying the saved opinions and every index GetCases reads.
 
 ```bash
-python -m PyInstaller --noconfirm --onefile --noconsole --name GetCases --add-data "firefox_handoff.js;." --add-data "data/opinions.jsonl;data" --add-data "person_names.tsv.gz;." --add-data "eng_rep_index.tsv.gz;." --add-data "eng_rep_nominate.tsv.gz;." --add-data "sec_index.tsv.gz;." --add-data "case_law_reprints.tsv.gz;." --add-data "crecb_index.tsv.gz;." --add-data "debates_index.tsv.gz;." courtlistener_gui.py
+python -m PyInstaller --noconfirm --onefile --noconsole --name GetCases --add-data "firefox_handoff.js;." --add-data "data/opinions.jsonl;data" --add-data "person_names.tsv.gz;." --add-data "eng_rep_index.tsv.gz;." --add-data "eng_rep_nominate.tsv.gz;." --add-data "sec_index.tsv.gz;." --add-data "scotus_index.tsv.gz;." --add-data "case_law_reprints.tsv.gz;." --add-data "crecb_index.tsv.gz;." --add-data "debates_index.tsv.gz;." courtlistener_gui.py
 ```
 
 The .exe runs in the background, with the scales in the taskbar. The first
@@ -503,6 +509,7 @@ finds rather than its own copy. To update a packaged GetCases, build it again.
 | [Caselaw Access Project](https://static.case.law/) (Harvard) | Scans of the printed state and federal reporters, and their text; coverage ends with volumes published in 2018 |
 | [Library of Congress](https://www.loc.gov/) and [GovInfo](https://www.govinfo.gov/) | Official U.S. Reports scans; the Statutes at Large, Federal Register, Congressional Record and congressional reports and documents |
 | [Supreme Court of the United States](https://www.supremecourt.gov/) | Recent opinions, slip opinions, bound volumes and preliminary prints, dockets |
+| The list of Supreme Court opinions (`scotus_index.tsv.gz`) | Names, citations and dates of about 29,000 opinions, built by `tools/build_scotus_index.py` from the Caselaw Access Project, GovInfo and the Court's own tables |
 | [Oyez](https://www.oyez.org/) | Supreme Court case summaries and line-ups |
 | [SCOTUSblog](https://www.scotusblog.com/) | Supreme Court docket briefs |
 | [Office of the Law Revision Counsel](https://uscode.house.gov/) | The U.S. Code |

@@ -1306,6 +1306,8 @@ import citing_cases
 import decision_year
 from decision_year import known_decision_year
 import courtlistener as cl_api
+import scotus_index
+import spotlight_suggest
 from courtlistener import CourtListenerClient, CourtListenerError
 import constitution
 import ecfr
@@ -1998,18 +2000,6 @@ def _id_pin_in_range(base_cite: str, pin) -> bool:
 
 _CLUSTER_ID_RE = re.compile(r"/clusters/(\d+)/?")
 _COURT_ID_RE = re.compile(r"/courts/([^/]+)/?")
-
-
-def _extract_cluster_id(url: str) -> Optional[int]:
-    """Parse a cluster ID out of a CourtListener clusters URL."""
-    m = _CLUSTER_ID_RE.search(str(url))
-    return int(m.group(1)) if m else None
-
-
-def _extract_court_id(url: str) -> str:
-    """Parse a court slug out of a CourtListener courts URL (e.g. 'scotus', 'ca9')."""
-    m = _COURT_ID_RE.search(str(url))
-    return m.group(1) if m else ""
 
 
 def _cluster_citations_to_strings(citations) -> list[str]:
@@ -3612,7 +3602,7 @@ def _official_series_cites(cite: str) -> list[str]:
     or 61 Ky.).  A plain "Wash." in its first volumes may also be one of
     Bushrod Washington's ("2 Wash. 298" → 2 Va. 298, 2 Wash. C.C. 298; see
     citations.washington_series_cites).  [] for any other citation."""
-    us = _us_reports_cite(cite)
+    us = _us_reports_cite(cite) or scotus_index.us_cite(cite)
     return ([us] if us else _state_nominative_cites(cite)
             or _washington_series_cites(cite))
 
@@ -5664,11 +5654,15 @@ def _us_reports_cite_via_courtlistener(
     bears it (via :func:`_cl_item_for_citation`, which only accepts a cluster
     whose own citations include the one asked for), and that cluster's parallel
     citations carry the U.S. cite.  Returning it lets the caller pull the
-    official opinion scan behind the "PDF" button."""
-    if client is None:
-        return None
+    official opinion scan behind the "PDF" button.  The index of the Court's
+    cases on this machine is asked first."""
     # A U.S. Reports cite is already in hand — the PDF paths can use it directly.
     if any(_US_CITE_RE.search(c) for c in cites):
+        return None
+    indexed = next(filter(None, map(scotus_index.us_cite, cites)), "")
+    if indexed:
+        return indexed
+    if client is None:
         return None
     sct = next((c for c in cites if _SCT_CITE_RE.search(c)), None)
     if not sct:
@@ -6670,6 +6664,7 @@ def _same_case(a: dict, b: dict) -> bool:
 # one of its results duplicates a case already shown by another source, the
 # next-best result takes the slot and the source still shows its full quota.
 _BUCKET_CAPS: dict[str, int] = {
+    "index": 3,       # the Supreme Court index on this machine
     "scholar": 6,     # Google Scholar (best of the first results page)
     # Cases on the same page Scholar has only the citation of, opened from
     # static.case.law (see _scholar_citation_case_law_cite).
@@ -10091,6 +10086,12 @@ class _SpotlightList:
         top, bottom = self.row_bounds(idx)
         return idx if top <= cy < bottom else -1
 
+    def clear(self) -> None:
+        """Take every row off, for others to be added in their place."""
+        self.canvas.delete("all")
+        self.rows.clear()
+        self.selected = -1
+
     # -- shapes -----------------------------------------------------------
 
     def _rounded_image(self, w: int, h: int, r: int, color: str):
@@ -10427,6 +10428,7 @@ class CourtListenerGUI:
         # main()'s withdraw() so the dialog can tell whether the root window is
         # actually on screen.
         self.root.after(300, self._prompt_for_token_if_missing)
+        self.root.after(2000, self._warm_name_indexes)
 
     # ------------------------------------------------------------------
     # Case-view history (the "History ▾" dropdown on case windows)
@@ -12835,6 +12837,95 @@ class CourtListenerGUI:
 
         threading.Thread(target=run, daemon=True).start()
 
+    _name_indexes_warmed = False
+
+    def _warm_name_indexes(self) -> None:
+        """Have the indexes of cases on this machine read by the time a case
+        is typed: the Supreme Court's, with those the Court's own table of
+        the Term has added, and the English Reports', whose names took over a
+        second of the first search."""
+        if self._name_indexes_warmed:
+            return
+        self._name_indexes_warmed = True
+
+        def run() -> None:
+            import scotus_recent
+            try:
+                scotus_index.index()
+                eng_rep.search_by_name("warm")
+                term = scotus_recent.current_term()
+                for t in (term - 1, term):
+                    scotus_index.add_recent(
+                        scotus_recent.fetch_term_opinions(t))
+            except Exception as exc:
+                print(f"[scotus-index] recent cases not added: {exc}")
+
+        threading.Thread(target=run, daemon=True).start()
+
+    #: How long typing pauses before Spotlight suggests for what is typed.
+    _SUGGEST_AFTER_MS = 30
+
+    def _open_indexed_case(self, case: "scotus_index.Case") -> None:
+        """Open a case of the Supreme Court index as its citation typed in
+        full would be."""
+        self._close_quick_popup()
+        self._open_lookup_query(f"{case.name}, {case.cite}")
+
+    def _spotlight_suggestions(
+            self, popup: tk.Toplevel, border, entry, entry_var: tk.StringVar,
+            size: "tuple[int, int]") -> "spotlight_suggest.SuggestionPanel":
+        """The Supreme Court cases suggested under Spotlight's field while a
+        query is typed, until it is searched for."""
+        width, height = size
+        left = (popup.winfo_screenwidth() - width) // 2
+        top = popup.winfo_screenheight() // 3
+
+        def suggest(text: str) -> list:
+            # Until the index has been read there is nothing to suggest, and
+            # typing does not wait for it.
+            return scotus_index.suggest(text) if scotus_index.ready() else []
+
+        def row(case: "scotus_index.Case") -> dict:
+            caption = case.caption if case.caption != case.name else ""
+            return {
+                "court": self._spot_court_label(_SCOTUS_COURT_ID),
+                "color": self._spot_tier_color(_SCOTUS_COURT_ID),
+                "name": case.name, "detail": case.full_cite,
+                "snippet": normal_case_caption(caption[:110]),
+                "year": case.year,
+            }
+
+        def fill(case: "scotus_index.Case") -> None:
+            entry_var.set(case.name)
+            entry.icursor(tk.END)
+
+        def resize(rows_height: int) -> None:
+            below = rows_height + 10 if rows_height else 0
+            popup.geometry(f"{width}x{height + below}+{left}+{top}")
+
+        panel = spotlight_suggest.SuggestionPanel(
+            border, suggest=suggest, open_case=self._open_indexed_case,
+            fill=fill, row=row, resize=resize,
+            make_list=lambda frame: _SpotlightList(frame, width=width - 4),
+            background=_UI["window"] if _CTK_AVAILABLE else "#f0f0f0",
+            pack={"fill": "both", "expand": True, "padx": 2, "pady": (0, 8)})
+
+        pending = [None]
+
+        def refresh() -> None:
+            pending[0] = None
+            if self._spotlight_results_frame is None:
+                panel.show_for(entry_var.get())
+
+        def typed(*_args) -> None:
+            # Once for a burst of keystrokes, when they pause.
+            if pending[0] is not None:
+                popup.after_cancel(pending[0])
+            pending[0] = popup.after(self._SUGGEST_AFTER_MS, refresh)
+
+        entry_var.trace_add("write", typed)
+        return panel
+
     def _toggle_quick_search_popup(
             self, pressed_at: "Optional[float]" = None,
             query: str = "") -> None:
@@ -12856,6 +12947,7 @@ class CourtListenerGUI:
         popup = tk.Toplevel(self.root)
         self._quick_popup = popup
         self._warm_for_lookup()
+        self._warm_name_indexes()
         # Reset the consecutive-empty-Return counter and dropdown generation
         # each time a fresh popup opens.
         self._spotlight_empty_returns = 0
@@ -12937,6 +13029,9 @@ class CourtListenerGUI:
                     self._open_main_from_spotlight(popup)
                 return
             self._spotlight_empty_returns = 0
+            if suggestions.open_picked():
+                return
+            suggestions.hide()
 
             # 1-2. A citation, of any kind Spotlight reads, opens at once.
             if self._open_lookup_query(query,
@@ -12958,7 +13053,14 @@ class CourtListenerGUI:
         # own on every search piled one more handler onto the entry each
         # time: each Return then ran the search again from every dropdown
         # shown before it — one Scholar search, then two, then four.
-        popup._spotlight_keys = {"<Return>": _submit}
+        popup._spotlight_keys = {
+            "<Return>": _submit,
+            "<Down>": lambda _e: suggestions.move(1) and "break",
+            "<Up>": lambda _e: suggestions.move(-1) and "break",
+        }
+        suggestions = self._spotlight_suggestions(popup, border, entry,
+                                                  entry_var, (pw, ph))
+        entry.bind("<Tab>", lambda _e: suggestions.fill_in() and "break")
 
         def _key(sequence: str):
             def handle(e):
@@ -14051,6 +14153,13 @@ class CourtListenerGUI:
                         status_lbl.configure(
                             text=f"{n} results" if n else "No results found"
                         )
+                    # Few results, or none, may only mean that CourtListener
+                    # would not be asked.
+                    limited = (self._client.limit_notice()
+                               if self._client is not None else "")
+                    if limited:
+                        status_lbl.configure(
+                            text=f"{status_lbl.cget('text')} — {limited}")
                 else:
                     # Words that may not be a name: Scholar's page is in,
                     # and if its name pass found no case called that, the
@@ -14111,6 +14220,16 @@ class CourtListenerGUI:
             return
 
         # Launch Scholar and CL searches in parallel
+        def add_indexed_cases() -> None:
+            """The Supreme Court's cases of this name, from the index on this
+            machine: up at once, ahead of any source that must be asked."""
+            for case in scotus_index.named(query, limit=3):
+                _add_result(
+                    "index", _SCOTUS_COURT_ID, case.name, case.full_cite,
+                    case.year, "Supreme Court",
+                    lambda c=case: self._open_indexed_case(c),
+                    also_cites=", ".join((case.cite, *case.cites)))
+
         def scholar_search() -> None:
             try:
                 search_scholar()
@@ -14591,6 +14710,9 @@ class CourtListenerGUI:
             search_done[0] += 1
             self.root.after(0, _update_status)
 
+        if (query_kind != "phrase" and not is_reporter_cite
+                and scotus_index.ready()):
+            add_indexed_cases()
         threading.Thread(target=scholar_search, daemon=True).start()
         threading.Thread(target=cl_search, daemon=True).start()
         # The saved opinions and the English Reports are searched by name:
@@ -18331,7 +18453,8 @@ class CourtListenerGUI:
             try:
                 print(f"[resolve] fetching opinion {opinion_id} for local_path")
                 _load_step("Asking CourtListener for its stored copy…")
-                fetched_op = client.get_opinion(int(opinion_id))
+                fetched_op = client.get_opinion(
+                    int(opinion_id), fields="local_path,download_url")
                 print(f"[resolve] opinion local_path = {fetched_op.get('local_path')!r}")
                 print(f"[resolve] opinion download_url = {fetched_op.get('download_url')!r}")
                 local = fetched_op.get("local_path") or ""
@@ -20306,12 +20429,6 @@ class _DbMatchDialog:
 
 
 _OP_ID_RE = re.compile(r"/opinions/(\d+)/?")
-
-
-def _extract_opinion_id(url: str) -> Optional[int]:
-    """Parse an opinion ID out of a CourtListener opinions URL."""
-    m = _OP_ID_RE.search(str(url))
-    return int(m.group(1)) if m else None
 
 
 # ---------------------------------------------------------------------------
@@ -24186,17 +24303,6 @@ def _frac_box_to_points(frac: tuple, mb: tuple) -> Optional[tuple]:
         return None
     w, h = mb[2] - mb[0], mb[3] - mb[1]
     return (mb[0] + fl * w, mb[3] - fb * h, mb[0] + fr * w, mb[3] - ft * h)
-
-
-def _pdf_fill_rect(page, x0: float, y0: float, x1: float, y1: float,
-                   rgb: tuple = (255, 255, 255)) -> None:
-    """Paint a filled rectangle on to *page*, in the page's own points."""
-    import pypdfium2.raw as pdfium_c
-
-    obj = pdfium_c.FPDFPageObj_CreateNewRect(x0, y0, x1 - x0, y1 - y0)
-    pdfium_c.FPDFPageObj_SetFillColor(obj, rgb[0], rgb[1], rgb[2], 255)
-    pdfium_c.FPDFPath_SetDrawMode(obj, pdfium_c.FPDF_FILLMODE_WINDING, False)
-    pdfium_c.FPDFPage_InsertObject(page.raw, obj)
 
 
 def _pdf_new_text(doc, text: str, size: float = 10.0):
@@ -47860,644 +47966,6 @@ class _StatuteWindow:
         self._fonts["small"].configure(size=max(new - 2, 8))
         self._fonts["smallbold"].configure(size=max(new - 2, 8))
         self._fit_tables()
-
-
-class _CitingOpinionsWindow:
-    """
-    Popup window listing all opinions that cite the selected case,
-    sorted by depth of treatment (number of times cited within the
-    citing document, descending).
-
-    Data strategy (single stage)
-    -----------------------------
-    1. Resolve the cited opinion's numeric ID from its cluster
-       (``/api/rest/v4/opinions/?cluster=<id>``).
-    2. Fetch citing opinions sorted by depth from the citations endpoint
-       (``/api/rest/v4/citations/?cited_opinion=<id>&ordering=-depth``).
-    3. In parallel (thread pool), resolve each citing opinion URL →
-       opinion record → cluster ID.
-    4. In parallel, fetch each cluster's case name, date, and citation.
-    5. Display the merged results immediately with depth populated.
-
-    Falls back to a plain ``cites:(cluster_id)`` search (depth shown as
-    "–") when step 1 fails (opinion not in citations database).
-    """
-
-    _COLS = ("case_name", "court", "date_filed", "citation", "depth")
-    _COL_LABELS = {
-        "case_name": "Case Name",
-        "court":     "Court",
-        "date_filed": "Date Filed",
-        "citation":  "Citation",
-        "depth":     "Depth",
-    }
-
-    def __init__(
-        self,
-        parent: tk.Tk | tk.Toplevel,
-        app: "CourtListenerGUI",
-        cited_item: dict,
-    ) -> None:
-        self._app = app
-        self._cited_item = cited_item
-        self._cluster_id = cited_item.get("cluster_id") or cited_item.get("id")
-        # Cached after first load so pagination doesn't re-fetch it
-        self._cited_op_id: Optional[int] = None
-
-        # Pagination: history[i] is the citations-endpoint next-URL that
-        # leads TO page i+1 (None = page 1, string URL = page 2+).
-        self._cursor_history: list[Optional[str]] = [None]
-        self._history_idx: int = 0
-        self._next_cursor: Optional[str] = None
-        self._total_count: int = 0
-        self._page_results: list[dict] = []
-
-        # Background fetch cancellation: replaced each time _load_page() is
-        # called so any in-flight background thread knows to stop.
-        self._bg_stop = threading.Event()
-
-        case_name = re.sub(
-            r"<[^>]+>",
-            "",
-            cited_item.get("caseName") or cited_item.get("case_name") or "?",
-        ).strip()
-
-        self._win = _secondary_view_host(parent, app)
-        _ensure_modern_ttk_styles(self._win)
-        self._win.title(f"Citing: {case_name}")
-        self._win.geometry("950x480")
-        self._win.minsize(700, 300)
-        self._win.protocol("WM_DELETE_WINDOW", self._on_close)
-        self._win.bind("<Destroy>", self._on_destroy, add="+")
-        self._window_menubar = _install_window_menubar(app, self._win)
-
-        self._build_ui(case_name)
-        if hasattr(app, "register_secondary_window"):
-            def reopen(parent=None, app=app, item=dict(cited_item)) -> None:
-                _CitingOpinionsWindow(
-                    app.root if parent is None else parent, app, item,
-                )
-            app.register_secondary_window(
-                self, self._win, f"citing:{id(self)}",
-                f"Citing: {case_name}", reopen,
-            )
-        self._load_page()
-
-    # ------------------------------------------------------------------
-    # UI construction
-    # ------------------------------------------------------------------
-
-    def _build_ui(self, case_name: str) -> None:
-        muted_style = "ModernMuted.TLabel" if _CTK_AVAILABLE else "TLabel"
-        tree_style = "Modern.Treeview" if _CTK_AVAILABLE else "Treeview"
-        sb_style = "Modern.Vertical.TScrollbar" if _CTK_AVAILABLE else "Vertical.TScrollbar"
-        pad = 8 if _CTK_AVAILABLE else 0
-
-        # ── status bar (top) ──────────────────────────────────────────
-        top = _ui_frame(self._win)
-        top.pack(fill="x", padx=12, pady=(12, 0))
-        _ui_label(top, f"Opinions citing:  {case_name}", size=13,
-                  weight="bold", anchor="w").pack(side="left")
-        self._status_var = tk.StringVar(value="Loading…")
-        _ui_label(top, muted=True, textvariable=self._status_var).pack(side="right")
-
-        # ── treeview ─────────────────────────────────────────────────
-        tree_frame = _ui_frame(self._win, card=True)
-        tree_frame.pack(fill="both", expand=True, padx=12, pady=8)
-
-        self._tree = ttk.Treeview(
-            tree_frame,
-            columns=self._COLS,
-            show="headings",
-            selectmode="browse",
-            style=tree_style,
-        )
-        for col, label in self._COL_LABELS.items():
-            self._tree.heading(col, text=label)
-        self._tree.column("case_name",  width=320, minwidth=160)
-        self._tree.column("court",      width=80,  minwidth=50,  anchor="center")
-        self._tree.column("date_filed", width=85,  minwidth=70,  anchor="center")
-        self._tree.column("citation",   width=150, minwidth=90)
-        self._tree.column("depth",      width=55,  minwidth=40,  anchor="center")
-
-        vsb = ttk.Scrollbar(tree_frame, orient="vertical",
-                            command=self._tree.yview, style=sb_style)
-        self._tree.configure(yscrollcommand=vsb.set)
-        vsb.pack(side="right", fill="y", pady=pad, padx=(0, pad))
-        self._tree.pack(side="left", fill="both", expand=True, padx=(pad, 0),
-                        pady=pad)
-
-        self._tree.bind("<Double-1>", lambda _e: self._download_selected())
-
-        # ── bottom button bar ────────────────────────────────────────
-        bot = _ui_frame(self._win)
-        bot.pack(fill="x", padx=12, pady=(0, 12))
-
-        self._prev_btn = _ui_button(bot, "◀  Prev", command=self._go_prev,
-                                    width=84)
-        self._prev_btn.pack(side="left", padx=(0, 6))
-
-        self._page_var = tk.StringVar(value="Page 1")
-        _ui_label(bot, muted=True, textvariable=self._page_var).pack(side="left")
-
-        self._next_btn = _ui_button(bot, "Next  ▶", command=self._go_next,
-                                    width=84)
-        self._next_btn.pack(side="left", padx=(6, 20))
-
-        self._dl_btn = _ui_button(bot, "Download PDF", command=self._download_selected,
-                                  primary=True, width=124)
-        self._dl_btn.pack(side="right", padx=(6, 0))
-
-        self._scholar_btn = _ui_button(bot, "Google Scholar", command=self._open_scholar,
-                                       width=124)
-        self._scholar_btn.pack(side="right")
-        for b in (self._prev_btn, self._next_btn, self._dl_btn, self._scholar_btn):
-            try:
-                b.configure(state="disabled")
-            except tk.TclError:
-                pass
-
-    # ------------------------------------------------------------------
-    # Navigation
-    # ------------------------------------------------------------------
-
-    def _page_num(self) -> int:
-        return self._history_idx + 1
-
-    def _go_next(self) -> None:
-        next_cur = self._next_cursor
-        if not next_cur:
-            return
-        # If we're at the end of history, append new cursor
-        if self._history_idx + 1 >= len(self._cursor_history):
-            self._cursor_history.append(next_cur)
-        self._history_idx += 1
-        self._load_page()
-
-    def _go_prev(self) -> None:
-        if self._history_idx <= 0:
-            return
-        self._history_idx -= 1
-        self._load_page()
-
-    # ------------------------------------------------------------------
-    # Data loading  (Phase 1 – search results)
-    # ------------------------------------------------------------------
-
-    def _on_close(self) -> None:
-        self._bg_stop.set()
-        self._win.destroy()
-
-    def _on_destroy(self, event) -> None:
-        if event.widget is self._win:
-            self._bg_stop.set()
-
-    def _cancel_bg_fetch(self) -> None:
-        """Signal any running background fetch to stop and arm a fresh event."""
-        self._bg_stop.set()
-        self._bg_stop = threading.Event()
-
-    def _set_buttons_loading(self) -> None:
-        self._prev_btn.configure(state="disabled")
-        self._next_btn.configure(state="disabled")
-        self._dl_btn.configure(state="disabled")
-        self._scholar_btn.configure(state="disabled")
-
-    # ------------------------------------------------------------------
-    # Data loading – single stage (citations endpoint → parallel cluster
-    # fetches), falls back to plain search when depth data unavailable
-    # ------------------------------------------------------------------
-
-    def _load_page(self) -> None:
-        self._set_buttons_loading()
-        self._status_var.set("Loading…")
-        self._cancel_bg_fetch()
-        bg_stop = self._bg_stop   # capture this run's stop-event for closures
-        cluster_id = self._cluster_id
-        # Re-use the cited opinion ID resolved on page 1
-        known_op_id = self._cited_op_id
-        client = self._app._get_client()
-        if client is None:
-            return
-
-        def fetch_case(entry: dict) -> Optional[dict]:
-            if bg_stop.is_set():
-                return None
-            op_url = str(entry.get("citing_opinion", ""))
-            citing_op_id = _extract_opinion_id(op_url)
-            if citing_op_id is None:
-                return None
-            try:
-                opinion = client.get_opinion(citing_op_id, fields="cluster")
-                cid = _extract_cluster_id(str(opinion.get("cluster", "")))
-                if cid is None:
-                    return None
-                cluster_rec = client.get_cluster(
-                    int(cid), fields="case_name,citations,date_filed,docket"
-                )
-                cite_strs = _cluster_citations_to_strings(
-                    cluster_rec.get("citations", [])
-                )
-                court_id = ""
-                docket_url = str(cluster_rec.get("docket", ""))
-                if docket_url:
-                    docket_rec = client._get_url(docket_url, {"fields": "court"})
-                    court_id = _extract_court_id(str(docket_rec.get("court", "")))
-                return {
-                    "caseName":   cluster_rec.get("case_name", ""),
-                    "case_name":  cluster_rec.get("case_name", ""),
-                    "citation":   cite_strs,
-                    "dateFiled":  cluster_rec.get("date_filed", ""),
-                    "date_filed": cluster_rec.get("date_filed", ""),
-                    "cluster_id": cid,
-                    "court":    court_id,
-                    "court_id": court_id,
-                    "_depth": entry.get("depth", 0),
-                }
-            except Exception:
-                return None
-
-        _FIRST_PAGE = 20  # number of cases to detail-fetch before showing results
-
-        def start_bg_details(remaining: list[dict], loaded_so_far: int, total: int) -> None:
-            """Resolve case details for entries beyond the first page in the background."""
-            def run_bg() -> None:
-                loaded = loaded_so_far
-                # Process in batches matching the API page size so UI updates
-                # progressively rather than all at once at the very end.
-                batch_size = _FIRST_PAGE
-                for start in range(0, len(remaining), batch_size):
-                    if bg_stop.is_set():
-                        return
-                    chunk = remaining[start:start + batch_size]
-                    with ThreadPoolExecutor(max_workers=8) as pool:
-                        raw = list(pool.map(fetch_case, chunk))
-                    if bg_stop.is_set():
-                        return
-                    batch = [r for r in raw if r is not None]
-                    loaded += len(batch)
-                    is_final = (start + batch_size) >= len(remaining)
-                    self._win.after(
-                        0, self._append_bg_results, batch, loaded, total, is_final
-                    )
-            threading.Thread(target=run_bg, daemon=True).start()
-
-        def run() -> None:
-            try:
-                # ── Step 1: resolve cited opinion ID (once only) ──────
-                op_id = known_op_id
-                if op_id is None:
-                    self._win.after(0, self._status_var.set, "Resolving opinion ID…")
-                    cluster_rec = client.get_cluster(
-                        int(cluster_id), fields="sub_opinions"
-                    )
-                    sub_ops = cluster_rec.get("sub_opinions") or []
-                    ids = [_extract_opinion_id(u) for u in sub_ops]
-                    ids = [i for i in ids if i is not None]
-                    op_id = ids[0] if ids else None
-                    self._cited_op_id = op_id
-
-                if op_id is None:
-                    # No opinion ID found; fall back to plain search
-                    self._win.after(0, self._status_var.set, "Fetching (search fallback)…")
-                    data = client.search(
-                        f"cites:({cluster_id})", type="o", page_size=20
-                    )
-                    self._win.after(0, self._on_fallback_results, data)
-                    return
-
-                if bg_stop.is_set():
-                    return
-
-                # ── Step 2: fetch ALL pages to get the full depth-sorted list ──
-                self._win.after(0, self._status_var.set, "Fetching citing opinions…")
-                all_entries: list[dict] = []
-                next_api_url: Optional[str] = None
-                while True:
-                    if next_api_url:
-                        page_data = client._get_url(next_api_url)
-                    else:
-                        page_data = client.list_citing_opinions(cited_opinion_id=op_id)
-                    all_entries.extend(page_data.get("results", []))
-                    next_api_url = page_data.get("next")
-                    self._win.after(
-                        0, self._status_var.set,
-                        f"Fetched {len(all_entries)} citing opinions…",
-                    )
-                    if not next_api_url:
-                        break
-
-                all_entries.sort(key=lambda e: e.get("depth", 0), reverse=True)
-                total_count = len(all_entries)
-
-                if bg_stop.is_set():
-                    return
-
-                if not all_entries:
-                    self._win.after(0, self._on_page_ready, [], 0, None)
-                    return
-
-                # ── Step 3: resolve case details for the top N entries ────────
-                first_page = all_entries[:_FIRST_PAGE]
-                rest = all_entries[_FIRST_PAGE:]
-
-                self._win.after(
-                    0, self._status_var.set,
-                    f"Fetching details for top {len(first_page)} cases…",
-                )
-                with ThreadPoolExecutor(max_workers=8) as pool:
-                    raw = list(pool.map(fetch_case, first_page))
-
-                if bg_stop.is_set():
-                    return
-
-                results = [r for r in raw if r is not None]
-                results.sort(key=lambda r: r.get("_depth", 0), reverse=True)
-
-                if rest:
-                    # Show first batch immediately; resolve the rest in background
-                    self._win.after(
-                        0, self._on_first_batch_ready, results, total_count
-                    )
-                    start_bg_details(rest, len(results), total_count)
-                else:
-                    # Everything fit in the first batch
-                    self._win.after(0, self._on_page_ready, results, total_count, None)
-
-            except Exception as exc:
-                import traceback; traceback.print_exc()
-                self._win.after(0, self._status_var.set, f"Error: {exc}")
-                self._win.after(0, self._restore_buttons)
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _on_page_ready(
-        self,
-        results: list[dict],
-        total: int,
-        next_url: Optional[str],
-    ) -> None:
-        """Populate treeview from citations-endpoint results (depth filled)."""
-        self._page_results = results
-        self._total_count = total
-        self._next_cursor = next_url
-
-        self._tree.delete(*self._tree.get_children())
-        for i, item in enumerate(results):
-            depth = item.get("_depth", 0)
-            row = self._format_row(item, depth=str(depth))
-            self._tree.insert("", "end", iid=str(i), values=row)
-
-        self._update_status_and_nav()
-
-    def _on_first_batch_ready(self, results: list[dict], total: int) -> None:
-        """Display the first page of results while more are loading in the background."""
-        self._page_results = list(results)
-        self._total_count = total
-        self._next_cursor = None
-
-        self._tree.delete(*self._tree.get_children())
-        for i, item in enumerate(results):
-            depth = item.get("_depth", 0)
-            row = self._format_row(item, depth=str(depth))
-            self._tree.insert("", "end", iid=str(i), values=row)
-
-        shown = len(results)
-        self._page_var.set(f"Page {self._page_num()}")
-        self._status_var.set(
-            f"Showing {shown:,} of {total:,} citing opinions · Loading more…"
-        )
-        self._prev_btn.configure(state="normal" if self._history_idx > 0 else "disabled")
-        self._next_btn.configure(state="disabled")
-        has = bool(results)
-        self._dl_btn.configure(state="normal" if has else "disabled")
-        self._scholar_btn.configure(state="normal" if has else "disabled")
-
-    def _append_bg_results(
-        self, batch: list[dict], loaded: int, total: int, final: bool
-    ) -> None:
-        """Append a background-fetched batch of results to the treeview."""
-        offset = len(self._page_results)
-        self._page_results.extend(batch)
-        for i, item in enumerate(batch):
-            depth = item.get("_depth", 0)
-            row = self._format_row(item, depth=str(depth))
-            self._tree.insert("", "end", iid=str(offset + i), values=row)
-
-        if final:
-            self._status_var.set(
-                f"Page {self._page_num()} · {loaded:,} of {total:,} citing opinions"
-                if total else f"Page {self._page_num()} · {loaded:,} results"
-            )
-            has = bool(self._page_results)
-            self._dl_btn.configure(state="normal" if has else "disabled")
-            self._scholar_btn.configure(state="normal" if has else "disabled")
-        else:
-            self._status_var.set(
-                f"Showing {loaded:,} of {total:,} citing opinions · Loading more…"
-            )
-
-    def _on_fallback_results(self, data: dict) -> None:
-        """Populate treeview from plain search API results (no depth)."""
-        results = data.get("results", [])
-        self._total_count = data.get("count", len(results))
-        self._next_cursor = data.get("next")
-
-        for item in results:
-            raw = item.get("citation")
-            if isinstance(raw, list):
-                item["citation"] = [re.sub(r"<[^>]+>", "", c).strip() for c in raw]
-            elif raw:
-                item["citation"] = re.sub(r"<[^>]+>", "", str(raw)).strip()
-
-        self._page_results = results
-        self._tree.delete(*self._tree.get_children())
-        for i, item in enumerate(results):
-            row = self._format_row(item, depth="–")
-            self._tree.insert("", "end", iid=str(i), values=row)
-
-        self._update_status_and_nav()
-
-    def _update_status_and_nav(self) -> None:
-        page = self._page_num()
-        self._page_var.set(f"Page {page}")
-        shown = len(self._page_results)
-        total = self._total_count
-        self._status_var.set(
-            f"Page {page} · {shown} of {total:,} citing opinions"
-            if total else f"Page {page} · {shown} results"
-        )
-        self._prev_btn.configure(state="normal" if self._history_idx > 0 else "disabled")
-        self._next_btn.configure(state="normal" if self._next_cursor else "disabled")
-        has = bool(self._page_results)
-        self._dl_btn.configure(state="normal" if has else "disabled")
-        self._scholar_btn.configure(state="normal" if has else "disabled")
-
-    def _format_row(self, item: dict, depth: str = "") -> tuple:
-        case_name = re.sub(
-            r"<[^>]+>",
-            "",
-            item.get("caseName") or item.get("case_name") or "(unknown)",
-        ).strip()
-        court = item.get("court") or item.get("court_id") or ""
-        date_filed = item.get("dateFiled") or item.get("date_filed") or ""
-        cite_str = _pick_citation(item.get("citation", []))
-        return (case_name, court, date_filed, cite_str, depth)
-
-    # ------------------------------------------------------------------
-    # Download
-    # ------------------------------------------------------------------
-
-    def _get_selected(self) -> Optional[dict]:
-        sel = self._tree.selection()
-        if not sel:
-            return None
-        idx = int(sel[0])
-        if 0 <= idx < len(self._page_results):
-            return self._page_results[idx]
-        return None
-
-    def _download_selected(self) -> None:
-        item = self._get_selected()
-        if not item:
-            messagebox.showinfo("No Selection", "Please select a case first.", parent=self._win)
-            return
-
-        client = self._app._get_client()
-        if client is None:
-            return
-
-        safe_name = _build_default_filename(item)
-        save_path = filedialog.asksaveasfilename(
-            defaultextension=".pdf",
-            filetypes=[("PDF files", "*.pdf"), ("All files", "*.*")],
-            initialfile=f"{safe_name}.pdf",
-            title="Save Opinion PDF",
-            parent=self._win,
-        )
-        if not save_path:
-            return
-
-        self._set_buttons_loading()
-        self._status_var.set("Resolving PDF URL…")
-
-        def run() -> None:
-            try:
-                pdf_url = self._app._resolve_pdf_url(client, item)
-                if not pdf_url:
-                    cluster_id = item.get("cluster_id") or item.get("id")
-                    if cluster_id:
-                        self._win.after(0, self._status_var.set, "No PDF – fetching text…")
-                        text = _assemble_case_text(client, item)
-                        if text.strip():
-                            txt_path = os.path.splitext(save_path)[0] + ".txt"
-                            with open(txt_path, "w", encoding="utf-8") as f:
-                                f.write(text)
-                            self._win.after(0, self._on_dl_done, txt_path, True)
-                            return
-                    self._win.after(0, self._status_var.set,
-                                    "No downloadable PDF or text found.")
-                    self._win.after(0, self._restore_buttons)
-                    return
-
-                self._win.after(0, self._status_var.set, f"Downloading… {pdf_url}")
-                fetched = _fetch_pdf_bytes(pdf_url, client=client, timeout=60)
-                if fetched is None:
-                    raise RuntimeError("The source returned something that isn't a PDF.")
-                data, pdf_url = fetched
-                with open(save_path, "wb") as f:
-                    f.write(data)
-                self._win.after(0, self._on_dl_done, save_path, False)
-            except Exception as exc:
-                self._win.after(0, self._status_var.set, f"Download failed: {exc}")
-                self._win.after(0, self._restore_buttons)
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _on_dl_done(self, path: str, is_text: bool) -> None:
-        self._restore_buttons()
-        self._status_var.set(f"Saved: {path}")
-        label = "Text Saved" if is_text else "Download Complete"
-        msg = (
-            f"Opinion text saved to:\n{path}\n\nOpen it now?"
-            if is_text else
-            f"PDF saved to:\n{path}\n\nOpen it now?"
-        )
-        if messagebox.askyesno(label, msg, parent=self._win):
-            CourtListenerGUI._open_file(path)
-
-    def _restore_buttons(self) -> None:
-        has = bool(self._page_results)
-        self._dl_btn.configure(state="normal" if has else "disabled")
-        self._scholar_btn.configure(state="normal" if has else "disabled")
-        self._prev_btn.configure(state="normal" if self._history_idx > 0 else "disabled")
-        self._next_btn.configure(state="normal" if self._next_cursor else "disabled")
-
-    # ------------------------------------------------------------------
-    # Google Scholar  (reuses the main app's fetcher + text window)
-    # ------------------------------------------------------------------
-
-    def _open_scholar(self) -> None:
-        item = self._get_selected()
-        if not item:
-            messagebox.showinfo("No Selection", "Please select a case first.",
-                                parent=self._win)
-            return
-
-        fetcher = self._app._get_scholar()
-        if fetcher is None:
-            return
-        client = self._app._get_client()
-
-        self._scholar_btn.configure(state="disabled")
-        self._status_var.set("Searching Google Scholar…")
-
-        def status_cb(msg: str) -> None:
-            try:
-                self._win.after(0, self._status_var.set, msg)
-            except tk.TclError:
-                pass
-
-        def run() -> None:
-            try:
-                result, cl_text, note = _find_scholar_for_item(
-                    client, fetcher, item, status_cb
-                )
-            except Exception as exc:
-                import traceback
-                traceback.print_exc()
-                result, cl_text, note = None, None, str(exc)
-            try:
-                self._win.after(0, self._on_scholar_done, result, item, cl_text, note)
-            except tk.TclError:
-                pass
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _on_scholar_done(
-        self,
-        result: Optional[tuple[str, str]],
-        item: Optional[dict] = None,
-        cl_text: Optional[str] = None,
-        note: str = "",
-    ) -> None:
-        self._restore_buttons()
-        if result is None:
-            self._status_var.set("Google Scholar text unavailable.")
-            messagebox.showwarning(
-                "Scholar Text Unavailable",
-                "Could not find a Google Scholar opinion matching this case.\n\n"
-                + (f"({note})" if note else ""),
-                parent=self._win,
-            )
-            return
-        url, html = result
-        self._status_var.set(
-            f"Scholar text loaded — {note}" if note else f"Scholar text loaded from {url}"
-        )
-        _ScholarTextWindow(
-            self._win, self._app, url, html, item=item, cl_text=cl_text, note=note
-        )
 
 
 # Every collection the cyclic garbage collector makes stops the whole app

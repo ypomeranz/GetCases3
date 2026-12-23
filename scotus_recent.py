@@ -264,6 +264,11 @@ def _term_slug(value: str | int) -> str:
     return digits.zfill(2) if digits else ""
 
 
+def current_term() -> int:
+    """The sitting October Term, in two digits: 26 for October Term 2026."""
+    return _current_term_year() % 100
+
+
 def _current_term_year() -> int:
     today = date.today()
     return today.year if today.month >= 10 else today.year - 1

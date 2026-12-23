@@ -1,0 +1,426 @@
+"""Every Supreme Court opinion's name, citations and date, at hand offline.
+
+``scotus_index.tsv.gz`` (built by ``tools/build_scotus_index.py``) lists each
+opinion of the Court from 1791 on, and the separate writings on its orders:
+its name as the Bluebook cites it, its U.S., S. Ct. and L. Ed. citations, the
+date it was decided, its docket number and how much it is cited.  The text of
+the opinions is not here.  With it the app can, without asking anyone:
+
+* suggest cases while a name or citation is still being typed
+  (:func:`suggest`);
+* turn any of a case's citations into the U.S. Reports one its scan is filed
+  under (:func:`us_cite`);
+* give a case the year it was decided, where the early reports give only its
+  term (:func:`decision_year`).
+
+A case newer than the index is in it once the Court's own table of the Term
+has been read (:func:`add_recent`).
+"""
+
+from __future__ import annotations
+
+import bisect
+import functools
+import gzip
+import os
+import re
+import sys
+import threading
+import unicodedata
+from typing import Iterable, NamedTuple, Optional
+
+INDEX_FILENAME = "scotus_index.tsv.gz"
+
+#: What an entry is: an opinion of the Court (or announcing its judgment), a
+#: separate writing on an order, an opinion in chambers.
+OPINION, SEPARATE, CHAMBERS = "o", "s", "c"
+
+#: The early reporters: abbreviation, first U.S. volume, volumes.
+_NOMINATIVE = (
+    ("Dall.", 1, 4), ("Cranch", 5, 9), ("Wheat.", 14, 12), ("Pet.", 26, 16),
+    ("How.", 42, 24), ("Black", 66, 2), ("Wall.", 68, 23),
+)
+
+#: Names a case is known by that are not in its caption, by its citation.
+POPULAR_NAMES = {
+    "3 U.S. 171": "Carriage Tax Case",
+    "17 U.S. 518": "Dartmouth College Case",
+    "40 U.S. 518": "Amistad",
+    "60 U.S. 393": "Dred Scott",
+    "157 U.S. 429": "Income Tax Case",
+    "158 U.S. 601": "Income Tax Case",
+    "198 U.S. 45": "Bakeshop Case",
+    "221 U.S. 1": "Standard Oil Case",
+    "295 U.S. 495": "Sick Chicken Case",
+    "323 U.S. 214": "Japanese Internment Case",
+    "343 U.S. 579": "Steel Seizure Case",
+    "347 U.S. 483": "School Desegregation Cases",
+    "369 U.S. 186": "Reapportionment Case",
+    "403 U.S. 713": "Pentagon Papers Case",
+    "418 U.S. 683": "Watergate Tapes Case",
+    "462 U.S. 919": "Legislative Veto Case",
+    "514 U.S. 549": "Gun-Free School Zones Case",
+    "567 U.S. 519": "Obamacare Case Affordable Care Act",
+}
+
+
+class Case(NamedTuple):
+    vol: int
+    page: int
+    date: str            # "1973-01-22", or as much of it as is known
+    kind: str            # OPINION, SEPARATE or CHAMBERS
+    rank: int            # how much it is cited, 0 to 999
+    name: str            # "Roe v. Wade"
+    cites: tuple         # parallels: ("93 S. Ct. 705", "35 L. Ed. 2d 147")
+    docket: str          # "70-18"
+    caption: str         # as the report prints it, where that is more
+
+    @property
+    def cite(self) -> str:
+        return f"{self.vol} U.S. {self.page}"
+
+    @property
+    def nominative(self) -> str:
+        """An early case by its reporter: "1 Cranch 137", or ""."""
+        for abbr, first, volumes in _NOMINATIVE:
+            if first <= self.vol < first + volumes:
+                return f"{self.vol - first + 1} {abbr} {self.page}"
+        return ""
+
+    @property
+    def full_cite(self) -> str:
+        """As the Bluebook cites it: "5 U.S. (1 Cranch) 137"."""
+        early = self.nominative
+        if not early:
+            return self.cite
+        return f"{self.vol} U.S. ({early.rsplit(' ', 1)[0]}) {self.page}"
+
+    @property
+    def year(self) -> str:
+        return self.date[:4]
+
+    @property
+    def dated_to_the_day(self) -> bool:
+        return len(self.date) == 10
+
+
+# ---------------------------------------------------------------------------
+# Words
+# ---------------------------------------------------------------------------
+
+_INITIALS_RE = re.compile(r"\b(?:[a-z]\.){2,}")
+_WORD_RE = re.compile(r"[a-z0-9]+")
+
+
+def _fold(text: str) -> str:
+    """*text* in lower-case words, one space apart: "McCulloch v. Md." and
+    "N.L.R.B." are "mcculloch v md" and "nlrb"."""
+    text = text.replace("’", "'")
+    if not text.isascii():
+        text = unicodedata.normalize("NFKD", text).encode(
+            "ascii", "ignore").decode("ascii")
+    text = text.lower().replace("&", " and ").replace("'", "")
+    if "." in text:
+        text = _INITIALS_RE.sub(
+            lambda m: m.group().replace(".", "") + " ", text)
+    return " ".join(_WORD_RE.findall(text))
+
+
+_VERSUS = {"v", "vs", "versus", "against"}
+#: Words that may be left out of a query, or put in, without changing whose
+#: case it is.
+_SMALL = {"the", "of", "and", "et", "al", "a"}
+
+_CITE_RE = re.compile(
+    r"(?<![\w.])(\d{1,3})\s*"
+    r"(U\.?\s*S\.?|S\.?\s*Ct\.?|L\.?\s*Ed\.?(?:\s*2d)?|Dall\.?|Cranch|"
+    r"Wheat\.?|Pet\.?|How\.?|Black|Wall\.?)"
+    r"\s*(?:\(\s*\d+\s+[A-Za-z.]+\s*\)\s*)?(\d{1,4})?(?!\w)",
+    re.IGNORECASE)
+
+
+def _cite_key(vol, reporter: str, page) -> tuple:
+    return (int(vol), re.sub(r"[^a-z0-9]", "", reporter.lower()), int(page))
+
+
+def _us_volume(vol: int, reporter: str) -> int:
+    """The U.S. Reports volume of a volume of *reporter*, 0 if it is none of
+    the Reports'."""
+    reporter = re.sub(r"[^a-z]", "", reporter.lower())
+    if reporter == "us":
+        return vol
+    for abbr, first, volumes in _NOMINATIVE:
+        if reporter == abbr.lower().rstrip("."):
+            return first + vol - 1 if 1 <= vol <= volumes else 0
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# The index
+# ---------------------------------------------------------------------------
+
+def _path() -> str:
+    base = getattr(sys, "_MEIPASS", "") or os.path.dirname(
+        os.path.abspath(__file__))
+    return os.path.join(base, INDEX_FILENAME)
+
+
+def _read(path: str) -> "list[Case]":
+    cases = []
+    try:
+        with gzip.open(path, "rt", encoding="utf-8") as f:
+            for line in f:
+                cols = line.rstrip("\n").split("\t")
+                if len(cols) != 9:
+                    continue
+                vol, page, date, kind, rank, name, cites, docket, cap = cols
+                cases.append(Case(
+                    int(vol), int(page), date, kind, int(rank), name,
+                    tuple(cites.split(";")) if cites else (), docket, cap))
+    except (OSError, ValueError) as exc:
+        print(f"[scotus-index] could not read {path}: {exc}")
+    return cases
+
+
+class Index:
+    """The cases, and the ways into them.  Built once, and not changed: a
+    newer case makes a new one (see :func:`add_recent`)."""
+
+    def __init__(self, cases: "Iterable[Case]") -> None:
+        self.cases = sorted(cases, key=lambda c: (c.vol, c.page, -c.rank))
+        self._places = [(c.vol, c.page) for c in self.cases]
+        self._parallels: dict = {}
+        # One string a case, its words between spaces, so that a case with a
+        # word beginning "wad" is one with " wad" in it: a scan of them all
+        # takes a few milliseconds, with no index of words to keep.
+        self._names: list = []
+        self._words: list = []
+        for i, case in enumerate(self.cases):
+            name = f" {_fold(case.name)} "
+            # A page's leading case has the popular name, not one that ends
+            # on it: they are in order of rank.
+            popular = (POPULAR_NAMES.get(case.cite, "")
+                       if i == 0 or self._places[i - 1] != self._places[i]
+                       else "")
+            self._names.append(name)
+            self._words.append(
+                f"{name}| {_fold(case.caption)} | {_fold(popular)} ")
+            for cite in case.cites:
+                m = _CITE_RE.fullmatch(cite)
+                if m and m.group(3):
+                    self._parallels.setdefault(
+                        _cite_key(*m.groups()), []).append(i)
+
+    # --- by citation -------------------------------------------------------
+
+    def at(self, vol: int, page: int) -> "list[Case]":
+        """The cases that begin on a page of the U.S. Reports."""
+        lo = bisect.bisect_left(self._places, (vol, page))
+        hi = bisect.bisect_right(self._places, (vol, page))
+        return self.cases[lo:hi]
+
+    def by_cite(self, cite: str) -> "list[Case]":
+        """The cases at a citation in any of the Court's reporters."""
+        m = _CITE_RE.search(cite or "")
+        if not m or not m.group(3):
+            return []
+        us = _us_volume(int(m.group(1)), m.group(2))
+        if us:
+            return self.at(us, int(m.group(3)))
+        return [self.cases[i]
+                for i in self._parallels.get(_cite_key(*m.groups()), ())]
+
+    def _by_partial_cite(self, m: "re.Match", limit: int) -> "list[Case]":
+        """The cases a citation still being typed may come to: "410 us 11"
+        is 410 U.S. 11, 110, 113 …."""
+        us, page = _us_volume(int(m.group(1)), m.group(2)), m.group(3) or ""
+        if not us:
+            return self.by_cite(m.group(0))[:limit]
+        lo = bisect.bisect_left(self._places, (us, 0))
+        hi = bisect.bisect_left(self._places, (us + 1, 0))
+        found = [c for c in self.cases[lo:hi]
+                 if str(c.page).startswith(page)]
+        found.sort(key=lambda c: (str(c.page) != page, c.kind != OPINION,
+                                  -c.rank))
+        return found[:limit]
+
+    # --- by name -----------------------------------------------------------
+
+    def suggest(self, text: str, limit: int = 6) -> "list[Case]":
+        """The cases *text* — a name or a citation, whole or still being
+        typed — most likely means, best first."""
+        m = _CITE_RE.search(text or "")
+        if m:
+            return self._by_partial_cite(m, limit)
+        # "roe v wade 1973": the year is the case's, not its name's.
+        year = re.search(r"\W\(?(1[789]\d\d|20\d\d)\)?\s*$", text or "")
+        if year:
+            text = text[:year.start()]
+        words = _fold(text or "").split()
+        if not words or len("".join(words)) < 2:
+            return []
+        hits = self._matches(words)
+        if year:
+            dated = [h for h in hits
+                     if self.cases[h[2]].year == year.group(1)]
+            hits = dated or hits
+        hits.sort()
+        return [self.cases[i] for _tier, _rank, i in hits[:limit]]
+
+    def named(self, text: str, limit: int = 3) -> "list[Case]":
+        """The opinions of the Court called *text*, a whole name rather than
+        one being typed: every word of it in the case's name or, party for
+        party, its caption.  [] for the name of some other court's case."""
+        words = _fold(text or "").split()
+        hits = [h for h in self._matches(words, whole=True) if h[0] < 3]
+        return [self.cases[i] for _tier, _rank, i in sorted(hits)[:limit]]
+
+    def _matches(self, words: "list[str]",
+                 whole: bool = False) -> "list[tuple[int, int, int]]":
+        """(tier, -rank, place) of each case all of *words* are in; the lower
+        the tier, the closer the match: 0 and 1 the name itself, 2 and 3 its
+        words, 4 those of its caption or popular name, 5 and up a writing on
+        an order.  A word may be only the start of the case's, as when it is
+        still being typed, unless they are *whole*."""
+        end = " " if whole else ""
+        typed = " " + " ".join(words) + end
+        wanted = [f" {w}{end}" for w in words
+                  if w not in _VERSUS and w not in _SMALL]
+        if not wanted:
+            wanted = [f" {w}{end}" for w in words if w not in _VERSUS]
+        # The longest is in the fewest cases, so it is looked for first.
+        wanted.sort(key=len, reverse=True)
+        split = next((i for i, w in enumerate(words) if w in _VERSUS), None)
+        left = right = None
+        if split:
+            keep = _VERSUS | _SMALL
+            left = [f" {w}{end}" for w in words[:split] if w not in keep]
+            right = [f" {w}{end}" for w in words[split + 1:]
+                     if w not in keep]
+        if not wanted:
+            return []
+        first, rest = wanted[0], wanted[1:]
+        # One surname, whole, is as good on either side of the "v.": "heller"
+        # is District of Columbia v. Heller before it is Heller v. Doe.
+        surname = f"{first.rstrip()} " if len(words) == 1 else None
+        hits = []
+        for i, text in enumerate(self._words):
+            if first not in text or any(w not in text for w in rest):
+                continue
+            name = self._names[i]
+            if surname and surname in name:
+                tier = 0
+            elif name.startswith(typed):
+                tier = 1 if surname else 0
+            elif left is not None and self._sides(text, left, right):
+                tier = 1
+            elif all(w in name for w in wanted):
+                tier = 2 if left is None else 3
+            else:
+                tier = 4
+            case = self.cases[i]
+            if case.kind != OPINION:
+                tier += 5
+            hits.append((tier, -case.rank, i))
+        return hits
+
+    @staticmethod
+    def _sides(text: str, left: "list[str]", right: "list[str]") -> bool:
+        """Whether *left* is in the first party and *right* in the second, in
+        the case's name or its caption."""
+        for form in text.split("|")[:2]:
+            a, v, b = form.partition(" v ")
+            if v and all(w in f"{a} " for w in left) and all(
+                    w in f" {b}" for w in right):
+                return True
+        return False
+
+
+_lock = threading.Lock()
+_index: "Optional[Index]" = None
+
+
+def index() -> Index:
+    """The index, read on first use (under a second)."""
+    global _index
+    with _lock:
+        if _index is None:
+            _index = Index(_read(_path()))
+        return _index
+
+
+def warm() -> None:
+    """Read the index in the background, for the first keystroke."""
+    if _index is None:
+        threading.Thread(target=index, daemon=True,
+                         name="scotus-index").start()
+
+
+def ready() -> bool:
+    return _index is not None
+
+
+def add_recent(rows: "Iterable") -> int:
+    """Put in the cases of the Court's own table of a Term
+    (scotus_recent.TermOpinion) that the index does not have; how many."""
+    global _index
+    import bluebook_names
+
+    current = index()
+    new = []
+    for row in rows:
+        m = re.fullmatch(r"(\d+) U\. ?S\. (\d+)", row.citation or "")
+        if not m or current.at(int(m.group(1)), int(m.group(2))):
+            continue
+        new.append(Case(int(m.group(1)), int(m.group(2)), row.date, OPINION,
+                        500, bluebook_names.abbreviate_case_name(row.name),
+                        (), row.docket, row.name))
+    if new:
+        with _lock:
+            _index = Index([*current.cases, *new])
+    return len(new)
+
+
+# ---------------------------------------------------------------------------
+# What the app asks
+# ---------------------------------------------------------------------------
+
+def suggest(text: str, limit: int = 6) -> "list[Case]":
+    return index().suggest(text, limit)
+
+
+def named(text: str, limit: int = 3) -> "list[Case]":
+    return index().named(text, limit)
+
+
+def by_cite(cite: str) -> "list[Case]":
+    return index().by_cite(cite)
+
+
+@functools.lru_cache(maxsize=512)
+def us_cite(cite: str) -> str:
+    """The U.S. Reports citation of the opinion at an S. Ct. or L. Ed. one —
+    "93 S. Ct. 705" is 410 U.S. 113 — or "" when it is no such citation, or
+    does not say which case it means: two opinions begin on the page, or it
+    is one of orders, most of which the index does not have."""
+    m = _CITE_RE.fullmatch((cite or "").strip())
+    if not m or not m.group(3) or _us_volume(int(m.group(1)), m.group(2)):
+        return ""
+    found = index().by_cite(cite)
+    if len(found) != 1 or found[0].kind != OPINION:
+        return ""
+    return found[0].cite
+
+
+def decision_year(*cites: str) -> str:
+    """The year the case at any of *cites* was decided, where the day is
+    known and every opinion there was decided that year, or ""."""
+    for cite in cites:
+        m = _CITE_RE.fullmatch(str(cite or "").strip())
+        if not m:
+            continue
+        found = index().by_cite(m.group(0))
+        years = {c.year for c in found}
+        if len(years) == 1 and all(c.dated_to_the_day for c in found):
+            return years.pop()
+    return ""

@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Optional
 
 import citations
+import scotus_index
 from bluebook_names import settled_year
 from browser_links import NOMINATIVE_US_REPORTS, us_reports_volume
 
@@ -273,8 +274,12 @@ def _loaded(path: Optional[Path]) -> dict:
 
 
 def remembered_year(*cites: str, path: Optional[Path] = None) -> str:
-    """The decision year found before for the case at any of *cites*, or
-    "" when it has not been asked about."""
+    """The decision year known for the case at any of *cites* — the Supreme
+    Court's own record of it, or one found before — or "" when there is no
+    record and it has not been asked about."""
+    recorded = scotus_index.decision_year(*cites)
+    if recorded:
+        return recorded
     with _lock:
         data = _loaded(path)
         for cite in cites:

@@ -11,6 +11,7 @@ hold.  case_law_reprints.tsv.gz says where each case begins in the
 original, read from the numbers the reprint prints in brackets ("[80]").
 """
 
+import json
 import os
 import unittest
 from types import SimpleNamespace
@@ -216,6 +217,7 @@ class _Response:
         self._data = data
         self.ok = True
         self.status_code = 200
+        self.text = json.dumps(data)
 
     def json(self):
         return self._data
