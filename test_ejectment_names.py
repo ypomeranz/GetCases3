@@ -282,7 +282,8 @@ class TextViewTests(unittest.TestCase):
         remember = self._enrich(win, client)
 
         win._post.assert_called_once_with(
-            win._apply_enriched_citation, "", "1855",
+            # Decided February 19, 1856, as the Court's list has it.
+            win._apply_enriched_citation, "", "1856",
             "Murray's Lessee v. Hoboken Land & Improvement Co.")
         remember.assert_called_once()
         self.assertEqual(remember.call_args.args[1], "lessee")

@@ -1563,6 +1563,18 @@ class OpinionDB:
             is not None
         )
 
+    def saved_cases(self) -> list[dict]:
+        """Every opinion's name, citations, court and year, the latest saved
+        first."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT scholar_id, name, cites_json, court, year "
+                "FROM opinions ORDER BY added_at DESC").fetchall()
+        return [{"scholar_id": r["scholar_id"], "name": r["name"] or "",
+                 "cites": json.loads(r["cites_json"] or "[]"),
+                 "court": r["court"] or "", "year": r["year"] or ""}
+                for r in rows]
+
     def count(self) -> int:
         with self._lock:
             return self._db.execute("SELECT COUNT(*) FROM opinions").fetchone()[0]

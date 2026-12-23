@@ -112,7 +112,7 @@ _INITIALS_RE = re.compile(r"\b(?:[a-z]\.){2,}")
 _WORD_RE = re.compile(r"[a-z0-9]+")
 
 
-def _fold(text: str) -> str:
+def fold(text: str) -> str:
     """*text* in lower-case words, one space apart: "McCulloch v. Md." and
     "N.L.R.B." are "mcculloch v md" and "nlrb"."""
     text = text.replace("’", "'")
@@ -130,6 +130,68 @@ _VERSUS = {"v", "vs", "versus", "against"}
 #: Words that may be left out of a query, or put in, without changing whose
 #: case it is.
 _SMALL = {"the", "of", "and", "et", "al", "a"}
+
+class NameQuery:
+    """The words of a case's name, whole or still being typed, to hold cases
+    against.  A word may be only the start of the case's, unless they are
+    *whole*."""
+
+    def __init__(self, words: "list[str]", whole: bool = False) -> None:
+        end = " " if whole else ""
+        self._typed = " " + " ".join(words) + end
+        wanted = [f" {w}{end}" for w in words
+                  if w not in _VERSUS and w not in _SMALL]
+        if not wanted:
+            wanted = [f" {w}{end}" for w in words if w not in _VERSUS]
+        # The longest is in the fewest cases, so it is looked for first.
+        wanted.sort(key=len, reverse=True)
+        self._wanted = wanted
+        self.first = wanted[0] if wanted else "\0"
+        self._left = self._right = None
+        split = next((i for i, w in enumerate(words) if w in _VERSUS), None)
+        if split:
+            keep = _VERSUS | _SMALL
+            self._left = [f" {w}{end}" for w in words[:split]
+                          if w not in keep]
+            self._right = [f" {w}{end}" for w in words[split + 1:]
+                           if w not in keep]
+        # One surname, whole, is as good on either side of the "v.": "heller"
+        # is District of Columbia v. Heller before it is Heller v. Doe.
+        self._surname = (f"{self.first.rstrip()} " if len(words) == 1
+                         else None)
+
+    def tier(self, name: str, text: str) -> "int | None":
+        """How closely a case matches, the lower the closer, or None: 0 what
+        it is popularly called; 1 and 2 its name; 3 and 4 the words of its
+        name; 5 those of its caption or popular name.  *name* is the case's
+        name, folded, between spaces; *text* that and, each after a "|", its
+        caption and popular name."""
+        if self.first not in text or any(
+                w not in text for w in self._wanted[1:]):
+            return None
+        popular = text.rfind("|")
+        if popular >= 0 and text[popular + 1:].strip() == self._typed.strip():
+            return 0
+        if self._surname and self._surname in name:
+            return 1
+        if name.startswith(self._typed):
+            return 2 if self._surname else 1
+        if self._left is not None and self._sides(text):
+            return 2
+        if all(w in name for w in self._wanted):
+            return 3 if self._left is None else 4
+        return 5
+
+    def _sides(self, text: str) -> bool:
+        """Whether the words before "v." are in the first party and those
+        after it in the second, in the case's name or its caption."""
+        for form in text.split("|")[:2]:
+            a, v, b = form.partition(" v ")
+            if v and all(w in f"{a} " for w in self._left) and all(
+                    w in f" {b}" for w in self._right):
+                return True
+        return False
+
 
 _CITE_RE = re.compile(
     r"(?<![\w.])(\d{1,3})\s*"
@@ -196,7 +258,7 @@ class Index:
         self._names: list = []
         self._words: list = []
         for i, case in enumerate(self.cases):
-            name = f" {_fold(case.name)} "
+            name = f" {fold(case.name)} "
             # A page's leading case has the popular name, not one that ends
             # on it: they are in order of rank.
             popular = (POPULAR_NAMES.get(case.cite, "")
@@ -204,7 +266,7 @@ class Index:
                        else "")
             self._names.append(name)
             self._words.append(
-                f"{name}| {_fold(case.caption)} | {_fold(popular)} ")
+                f"{name}| {fold(case.caption)} | {fold(popular)} ")
             for cite in case.cites:
                 m = _CITE_RE.fullmatch(cite)
                 if m and m.group(3):
@@ -249,15 +311,26 @@ class Index:
     def suggest(self, text: str, limit: int = 6) -> "list[Case]":
         """The cases *text* — a name or a citation, whole or still being
         typed — most likely means, best first."""
-        m = _CITE_RE.search(text or "")
+        if not re.search(r"[A-Za-z]", text or ""):
+            return []           # a volume number, so far
+        m = _CITE_RE.search(text)
         if m:
-            return self._by_partial_cite(m, limit)
+            found = self._by_partial_cite(m, limit)
+            # "Roe v. Wade, 411 U.S. 113": the case of that name too, when
+            # it is not the one at the citation.
+            words = fold(text[:m.start()]).split()
+            if m.group(3) and _VERSUS & set(words[1:]):
+                named = [self.cases[i]
+                         for _tier, _rank, i in sorted(self._matches(words))]
+                if not any(case in named for case in found):
+                    found = [*found[:limit - 2], *named[:2]]
+            return found
         # "roe v wade 1973": the year is the case's, not its name's.
-        year = re.search(r"\W\(?(1[789]\d\d|20\d\d)\)?\s*$", text or "")
+        year = re.search(r"\W\(?(1[789]\d\d|20\d\d)\)?\s*$", text)
         if year:
             text = text[:year.start()]
-        words = _fold(text or "").split()
-        if not words or len("".join(words)) < 2:
+        words = fold(text).split()
+        if len("".join(words)) < 2:
             return []
         hits = self._matches(words)
         if year:
@@ -271,69 +344,27 @@ class Index:
         """The opinions of the Court called *text*, a whole name rather than
         one being typed: every word of it in the case's name or, party for
         party, its caption.  [] for the name of some other court's case."""
-        words = _fold(text or "").split()
-        hits = [h for h in self._matches(words, whole=True) if h[0] < 3]
+        words = fold(text or "").split()
+        hits = [h for h in self._matches(words, whole=True) if h[0] < 4]
         return [self.cases[i] for _tier, _rank, i in sorted(hits)[:limit]]
 
     def _matches(self, words: "list[str]",
                  whole: bool = False) -> "list[tuple[int, int, int]]":
-        """(tier, -rank, place) of each case all of *words* are in; the lower
-        the tier, the closer the match: 0 and 1 the name itself, 2 and 3 its
-        words, 4 those of its caption or popular name, 5 and up a writing on
-        an order.  A word may be only the start of the case's, as when it is
-        still being typed, unless they are *whole*."""
-        end = " " if whole else ""
-        typed = " " + " ".join(words) + end
-        wanted = [f" {w}{end}" for w in words
-                  if w not in _VERSUS and w not in _SMALL]
-        if not wanted:
-            wanted = [f" {w}{end}" for w in words if w not in _VERSUS]
-        # The longest is in the fewest cases, so it is looked for first.
-        wanted.sort(key=len, reverse=True)
-        split = next((i for i, w in enumerate(words) if w in _VERSUS), None)
-        left = right = None
-        if split:
-            keep = _VERSUS | _SMALL
-            left = [f" {w}{end}" for w in words[:split] if w not in keep]
-            right = [f" {w}{end}" for w in words[split + 1:]
-                     if w not in keep]
-        if not wanted:
-            return []
-        first, rest = wanted[0], wanted[1:]
-        # One surname, whole, is as good on either side of the "v.": "heller"
-        # is District of Columbia v. Heller before it is Heller v. Doe.
-        surname = f"{first.rstrip()} " if len(words) == 1 else None
+        """(tier, -rank, place) of each case all of *words* are in, by how
+        close a match it is (see :meth:`NameQuery.tier`): 6 and up is a
+        writing on an order."""
+        query = NameQuery(words, whole)
         hits = []
+        first = query.first
         for i, text in enumerate(self._words):
-            if first not in text or any(w not in text for w in rest):
+            if first not in text:       # most of them, and cheaply
                 continue
-            name = self._names[i]
-            if surname and surname in name:
-                tier = 0
-            elif name.startswith(typed):
-                tier = 1 if surname else 0
-            elif left is not None and self._sides(text, left, right):
-                tier = 1
-            elif all(w in name for w in wanted):
-                tier = 2 if left is None else 3
-            else:
-                tier = 4
-            case = self.cases[i]
-            if case.kind != OPINION:
-                tier += 5
-            hits.append((tier, -case.rank, i))
+            tier = query.tier(self._names[i], text)
+            if tier is not None:
+                case = self.cases[i]
+                hits.append((tier if case.kind == OPINION else tier + 6,
+                             -case.rank, i))
         return hits
-
-    @staticmethod
-    def _sides(text: str, left: "list[str]", right: "list[str]") -> bool:
-        """Whether *left* is in the first party and *right* in the second, in
-        the case's name or its caption."""
-        for form in text.split("|")[:2]:
-            a, v, b = form.partition(" v ")
-            if v and all(w in f"{a} " for w in left) and all(
-                    w in f" {b}" for w in right):
-                return True
-        return False
 
 
 _lock = threading.Lock()
@@ -410,6 +441,17 @@ def us_cite(cite: str) -> str:
     if len(found) != 1 or found[0].kind != OPINION:
         return ""
     return found[0].cite
+
+
+def opinion_at(*cites: str) -> "Optional[Case]":
+    """The one opinion of the Court at the first of *cites* the index has,
+    or None when several begin on the page."""
+    for cite in cites:
+        found = by_cite(str(cite or ""))
+        if found:
+            return (found[0] if len(found) == 1 and found[0].kind == OPINION
+                    else None)
+    return None
 
 
 def decision_year(*cites: str) -> str:

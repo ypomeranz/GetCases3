@@ -20,20 +20,28 @@ Measured on this machine, with Google Scholar switched off:
 | --- | --- | --- |
 | S. Ct. citation to its U.S. citation | 200–800 ms, online | under 1 ms |
 | A Supreme Court case by name | after Enter | while typing |
-| Slowest keystroke in Spotlight | about 10 ms | about 50 ms |
+| Slowest keystroke in Spotlight | about 10 ms | about 65 ms |
 
-## Stage 2: use the index in more places
+## Stage 2: use the index in more places (done)
 
-- Name and date a Supreme Court case from the index wherever the app now
-  builds the name from CourtListener's caption (reader title, copied
-  citations, history, bookmarks). First compare the two over
-  `data/opinions.jsonl` and read the differences.
-- Check a typed or detected U.S. citation against its name, and say so when
-  they disagree ("410 U.S. 113 is Roe v. Wade").
-- Suggest cases from the opinion database and History beside the Supreme
-  Court's, so any case opened before is also offered while typing.
-- Make a keystroke cheaper by reusing the suggestion rows instead of
-  rebuilding them.
+The reader's citations were first compared with the index over the 1,201
+Supreme Court cases saved in `data/opinions.jsonl` that it lists singly:
+
+- **Years: the index was better.** The reader takes them from it, so the 100
+  or so early cases whose page gives no year have one at once (1,088 agreed
+  before, 1,200 now).
+- **Names: the reader was usually better**, so it keeps its own, and the
+  index is now built from full captions the same way (1,077 agreed before,
+  1,138 of 1,200 now; most of the rest are matters of style). A case whose
+  page has no name takes the index's.
+- Found on the way and fixed for every court: "Comm'r of Internal Revenue" is
+  "Comm'r", "Assn." is "Ass'n", and "United States, by and through …" no
+  longer becomes "States".
+- Cases of other courts opened before are suggested too (`saved_cases.py`).
+- "Roe v. Wade, 410 U.S. 179" suggests both the case at the page and the one
+  named. Still to do: the same check on citations in a document being read.
+- A keystroke takes 16 ms in the median and under 40 ms nine times in ten.
+  Drawing the rows is a small part of it, so they are not reused.
 
 ## Stage 3: break up `courtlistener_gui.py` (48,000 lines)
 

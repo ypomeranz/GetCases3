@@ -1306,6 +1306,7 @@ import citing_cases
 import decision_year
 from decision_year import known_decision_year
 import courtlistener as cl_api
+import saved_cases
 import scotus_index
 import spotlight_suggest
 from courtlistener import CourtListenerClient, CourtListenerError
@@ -12865,27 +12866,101 @@ class CourtListenerGUI:
     #: How long typing pauses before Spotlight suggests for what is typed.
     _SUGGEST_AFTER_MS = 30
 
-    def _open_indexed_case(self, case: "scotus_index.Case") -> None:
-        """Open a case of the Supreme Court index as its citation typed in
-        full would be."""
+    #: The cases saved in the opinion database, once read.
+    _saved_cases: "Optional[saved_cases.SavedCases]" = None
+
+    def _read_saved_cases(self) -> None:
+        """Read the names of the cases in the opinion database, off the Tk
+        thread: the database can be busy saving one."""
+        def run() -> None:
+            try:
+                db = self._get_opinion_db()
+                if db is not None:
+                    self._saved_cases = saved_cases.SavedCases(
+                        db.saved_cases())
+            except Exception as exc:
+                print(f"[spotlight-db] saved cases not read: {exc}")
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _suggested_cases(self, text: str) -> list:
+        """The cases Spotlight suggests for *text*: the Supreme Court's, and
+        after them those of other courts read before."""
+        limit = 6
+        # Until the index has been read there is nothing to suggest, and
+        # typing does not wait for it.
+        court = scotus_index.suggest(text, limit) if scotus_index.ready() else []
+        read = self._saved_cases.suggest(text) if self._saved_cases else []
+        return court[:limit - len(read)] + read
+
+    def _open_suggested_case(self, case) -> None:
+        """Open a case suggested: one of the Supreme Court index as its
+        citation typed in full would be, a saved one from the database."""
         self._close_quick_popup()
-        self._open_lookup_query(f"{case.name}, {case.cite}")
+        if isinstance(case, saved_cases.SavedCase):
+            self._open_saved_opinion(
+                self._get_opinion_db(), case.scholar_id, case.cite,
+                {"caseName": case.name, "citation": list(case.cites),
+                 "dateFiled": f"{case.year}-01-01" if case.year else "",
+                 "court_id": case.court})
+        else:
+            self._open_lookup_query(f"{case.name}, {case.cite}")
+
+    def _open_saved_opinion(self, db, scholar_id: str, cite: str,
+                            item: dict) -> None:
+        """Open an opinion the database holds, raced like any other case (see
+        _CaseOpenRace): the saved text is at hand at once, by its own Scholar
+        page.  *item* is the case as a search result describes it."""
+        url = (f"https://scholar.google.com/scholar_case?case={scholar_id}"
+               if scholar_id else "")
+
+        def run() -> None:
+            try:
+                rec = db.get_by_scholar_id(scholar_id) or {}
+            except Exception as exc:
+                print(f"[spotlight-db] open failed: {exc}")
+                rec = {}
+            html = rec.get("html") or ""
+            if not html:
+                self._post_root(self._spotlight_notify,
+                                "That saved opinion could not be read.")
+                return
+
+            def show() -> None:
+                try:
+                    _ScholarTextWindow(self.root, self, rec.get("url") or url,
+                                       html, item=item)
+                except tk.TclError:
+                    pass
+
+            self._post_root(show)
+
+        def ordinary() -> None:
+            threading.Thread(target=run, daemon=True).start()
+
+        if not self.reporter_open_case(
+                self.root, cite=cite, name=item["caseName"],
+                fallback=ordinary, scholar_url=url):
+            ordinary()
 
     def _spotlight_suggestions(
             self, popup: tk.Toplevel, border, entry, entry_var: tk.StringVar,
             size: "tuple[int, int]") -> "spotlight_suggest.SuggestionPanel":
-        """The Supreme Court cases suggested under Spotlight's field while a
-        query is typed, until it is searched for."""
+        """The cases suggested under Spotlight's field while a query is
+        typed, until it is searched for."""
         width, height = size
         left = (popup.winfo_screenwidth() - width) // 2
         top = popup.winfo_screenheight() // 3
 
-        def suggest(text: str) -> list:
-            # Until the index has been read there is nothing to suggest, and
-            # typing does not wait for it.
-            return scotus_index.suggest(text) if scotus_index.ready() else []
-
-        def row(case: "scotus_index.Case") -> dict:
+        def row(case) -> dict:
+            if isinstance(case, saved_cases.SavedCase):
+                return {
+                    "court": self._spot_court_label(case.court),
+                    "color": self._spot_tier_color(case.court),
+                    "name": case.name,
+                    "detail": _respace_reporter_in_cite(case.cite),
+                    "snippet": "Opened before", "year": case.year,
+                }
             caption = case.caption if case.caption != case.name else ""
             return {
                 "court": self._spot_court_label(_SCOTUS_COURT_ID),
@@ -12895,7 +12970,7 @@ class CourtListenerGUI:
                 "year": case.year,
             }
 
-        def fill(case: "scotus_index.Case") -> None:
+        def fill(case) -> None:
             entry_var.set(case.name)
             entry.icursor(tk.END)
 
@@ -12904,7 +12979,8 @@ class CourtListenerGUI:
             popup.geometry(f"{width}x{height + below}+{left}+{top}")
 
         panel = spotlight_suggest.SuggestionPanel(
-            border, suggest=suggest, open_case=self._open_indexed_case,
+            border, suggest=self._suggested_cases,
+            open_case=self._open_suggested_case,
             fill=fill, row=row, resize=resize,
             make_list=lambda frame: _SpotlightList(frame, width=width - 4),
             background=_UI["window"] if _CTK_AVAILABLE else "#f0f0f0",
@@ -12948,6 +13024,7 @@ class CourtListenerGUI:
         self._quick_popup = popup
         self._warm_for_lookup()
         self._warm_name_indexes()
+        self._read_saved_cases()
         # Reset the consecutive-empty-Return counter and dropdown generation
         # each time a fresh popup opens.
         self._spotlight_empty_returns = 0
@@ -14227,7 +14304,7 @@ class CourtListenerGUI:
                 _add_result(
                     "index", _SCOTUS_COURT_ID, case.name, case.full_cite,
                     case.year, "Supreme Court",
-                    lambda c=case: self._open_indexed_case(c),
+                    lambda c=case: self._open_suggested_case(c),
                     also_cites=", ".join((case.cite, *case.cites)))
 
         def scholar_search() -> None:
@@ -14588,60 +14665,10 @@ class CourtListenerGUI:
                         "court_id": court_id,
                     }
 
-                    def make_opener(scholar_id=sid, db_item=item,
-                                    cite_str=cite):
-                        def open_it():
-                            # The name as it stands now (see below).
-                            nm = db_item["caseName"]
-
-                            def run() -> None:
-                                try:
-                                    rec = db.get_by_scholar_id(scholar_id) or {}
-                                except Exception as exc:
-                                    print(f"[spotlight-db] open failed: {exc}")
-                                    rec = {}
-                                html = rec.get("html") or ""
-                                url = rec.get("url") or (
-                                    f"https://scholar.google.com/"
-                                    f"scholar_case?case={scholar_id}"
-                                    if scholar_id else ""
-                                )
-                                if not html:
-                                    self._post_root(
-                                        self._spotlight_notify,
-                                        "That saved opinion could not be read.",
-                                    )
-                                    return
-
-                                def show() -> None:
-                                    try:
-                                        _ScholarTextWindow(
-                                            self.root, self, url, html,
-                                            item=db_item,
-                                        )
-                                    except tk.TclError:
-                                        pass
-
-                                self._post_root(show)
-
-                            def ordinary() -> None:
-                                threading.Thread(
-                                    target=run, daemon=True,
-                                ).start()
-
-                            # Raced like any other result (see
-                            # _CaseOpenRace): the saved text is at hand at
-                            # once, by its own Scholar page.
-                            if not self.reporter_open_case(
-                                self.root, cite=cite_str, name=nm,
-                                fallback=ordinary,
-                                scholar_url=(
-                                    f"https://scholar.google.com/"
-                                    f"scholar_case?case={scholar_id}"
-                                    if scholar_id else ""),
-                            ):
-                                ordinary()
-                        return open_it
+                    def open_it(scholar_id=sid, cite_str=cite,
+                                db_item=item) -> None:
+                        self._open_saved_opinion(db, scholar_id, cite_str,
+                                                 db_item)
 
                     # A saved merits opinion is up at once; a saved order
                     # waits for Scholar like CourtListener's rows.
@@ -14653,7 +14680,7 @@ class CourtListenerGUI:
                     )
                     self.root.after(
                         0, add, "opiniondb", court_id, name, cite,
-                        year, "Opinion database", make_opener(),
+                        year, "Opinion database", open_it,
                         f"scholar:{sid}" if sid else "",
                         str(hit.get("snippet") or ""),
                     )
@@ -35394,8 +35421,14 @@ class _ScholarTextWindow:
         # next year — is asked about by _enrich_citation (decision_year).
         all_cites = (cite, *header_cites, *(item.get("citation") or []))
         term_year = ""
+        # The Supreme Court's own list of its decisions gives the year where
+        # the reports give none ("5 U.S. 137 (____)") or the term's.
+        listed_year = (scotus_index.decision_year(*all_cites)
+                       if is_scotus else "")
         if settled_year(*all_cites):
             year = settled_year(*all_cites)
+        elif listed_year:
+            year = listed_year
         elif (year and year == header_year
               and decision_year.term_year_uncertain(
                   blocks, year, is_scotus=is_scotus)):
@@ -35403,6 +35436,13 @@ class _ScholarTextWindow:
             found = decision_year.remembered_decision_year(year, *all_cites)
             if found:
                 year, term_year = found, ""
+        # …and names a case whose caption names none: 67 U.S. 635, headed by
+        # its citation alone, is the Prize Cases.
+        if is_scotus and not re.search(
+                r"[A-Za-z]{2}", re.sub(r"^(?:Ex parte|In re)\b", "", name)):
+            listed = scotus_index.opinion_at(*all_cites)
+            if listed is not None:
+                name = caption_name = listed.name
         cite = _respace_reporter_in_cite(cite)
         display_cite = cite
         omit_parenthetical = ""

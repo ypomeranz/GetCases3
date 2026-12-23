@@ -3114,6 +3114,14 @@ def _office_holder_surname(p: str, *,
     head, sep, rest = p.partition(",")
     if not sep:
         return None
+    # A government described after a comma is itself, and no Mr. States:
+    # "United States, by and through Administrator", "New Hampshire, by
+    # Wyman, Attorney General".  (A railroad's cities are not: "New York,
+    # Chicago & St. Louis R.R.")
+    if head.strip().lower() in _GEO_PARTIES:
+        return (head.strip() if _describes_party(rest) or re.match(
+            r"\s*(?:by|as|acting|on|in|through)\b", rest, re.IGNORECASE)
+            else None)
     lead = re.search(r"[A-Za-z][\w'’.&-]*", rest)
     if lead and re.sub(r"[^a-z]", "", lead.group(0).lower()) in _APPOSITIVE_ENTITY_TERMS:
         return None
@@ -4613,6 +4621,15 @@ def _clean_caption(name: str) -> str:
     # ("M‘Intosh"); normalize so name patterns and casing rules see it.
     name = re.sub(r"\s+", " ", (name or "").replace("‘", "'")).strip()
     name = normalize_et_al(name)
+    # The Court's own short form of "Association", which the tables would
+    # leave as it is: "National Collegiate Athletic Assn." is the NCAA.
+    name = re.sub(r"\bAssn(s?)\b\.?", r"Association\1", name)
+    # Rule 10.2.1(j): the Commissioner of Internal Revenue is cited simply as
+    # the Commissioner.
+    name = re.sub(
+        r"((?:^|\sv\.\s+)Comm(?:issione|['’])r)\s+of\s+Int(?:ernal|'l|\.)\s+"
+        r"Rev(?:enue|\.)(?=\s*(?:,|$|\sv\.))", r"\1", name,
+        flags=re.IGNORECASE)
     # Acronyms a title-casing pass lowered go back to capitals first, so
     # the party rules below see "USA", not a surname "Usa" — and spaced
     # initials close up, so they see "U.S.", not "U. S.".

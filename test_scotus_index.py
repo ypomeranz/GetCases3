@@ -37,6 +37,18 @@ class ShippedIndexTests(unittest.TestCase):
             "83 U.S. 36": "Slaughter-House Cases",
             "134 U.S. 176": "In re Savage",
             "573 U.S. 513": "NLRB v. Noel Canning",
+            # … and "Coppage v. State", "Weedin v. Bow", "Riley v. Cal. U.S.",
+            # "Stevens", and Husky's record under another case's name.
+            "236 U.S. 1": "Coppage v. Kansas",
+            "274 U.S. 657": "Weedin v. Chin Bow",
+            "573 U.S. 373": "Riley v. California",
+            "170 U.S. 113": "The John G. Stevens",
+            "578 U.S. 355": "Husky Int'l Elecs. Inc. v. Ritz",
+            "594 U.S. 69": "NCAA v. Alston",
+            "489 U.S. 189":
+                "DeShaney v. Winnebago Cnty. Dep't of Soc. Servs.",
+            "36 U.S. 420": "Proprietors of Charles River Bridge v. "
+                           "Proprietors of Warren Bridge",
             "59 U.S. 272":
                 "Murray's Lessee v. Hoboken Land & Improvement Co.",
         }.items():
@@ -78,9 +90,23 @@ class ShippedIndexTests(unittest.TestCase):
             "dred sc": "Scott v. Sandford",
             "410 us 113": "Roe v. Wade",
             "in re gau": "In re Gault",
+            # What a case is popularly called comes before a like name.
+            "amistad": "United States v. Libellants of Schooner Amistad",
         }.items():
             with self.subTest(typed=typed):
                 self.assertEqual(scotus_index.suggest(typed)[0].name, name)
+
+    def test_a_citation_that_is_not_the_case_named(self):
+        """Both are suggested, so the slip shows."""
+        found = _names(scotus_index.suggest("Roe v. Wade, 410 U.S. 179"))
+        self.assertEqual(found[0], "Doe v. Bolton")
+        self.assertIn("Roe v. Wade", found)
+        self.assertEqual(
+            _names(scotus_index.suggest("Roe v. Wade, 410 U.S. 113")),
+            ["Roe v. Wade"])
+
+    def test_a_volume_number_suggests_nothing_yet(self):
+        self.assertEqual(scotus_index.suggest("70"), [])
 
     def test_a_whole_name_of_another_court_s_case_finds_none(self):
         for name in ("Pierson v. Post", "Palsgraf v. Long Island R.R.",
@@ -134,6 +160,29 @@ class IndexTests(unittest.TestCase):
         self.assertEqual(scotus_index.add_recent([row, slip]), 0)
         self.assertEqual(_names(scotus_index.by_cite("610 U.S. 12")),
                          ["Doe v. Dep't of Educ."])
+
+
+class ReaderCitationTests(unittest.TestCase):
+    """The reader's citation of a case whose page leaves something out."""
+
+    def _parts(self, name, cite):
+        import courtlistener_gui as gui
+        window = SimpleNamespace(_blocks=[], _item={
+            "caseName": name, "citation": [cite], "court_id": "scotus"})
+        return gui._ScholarTextWindow._compute_bluebook_parts(window)
+
+    def test_the_year_an_early_report_does_not_give(self):
+        parts = self._parts("Marbury v. Madison", "5 U.S. 137")
+        self.assertEqual((parts["year"], parts["_term_year"]), ("1803", ""))
+
+    def test_a_name_for_a_page_headed_by_its_citation_alone(self):
+        for name in ("67 U.S. 635 (____)", "Ex parte"):
+            self.assertEqual(self._parts(name, "67 U.S. 635")["name"],
+                             "Prize Cases")
+
+    def test_the_captions_name_is_otherwise_kept(self):
+        self.assertEqual(self._parts("Marbury v. Madison", "410 U.S. 113")
+                         ["name"], "Marbury v. Madison")
 
 
 class DecisionYearTests(unittest.TestCase):

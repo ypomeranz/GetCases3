@@ -24,6 +24,7 @@ import json
 import re
 import sys
 import time
+import unicodedata
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
@@ -143,54 +144,116 @@ def crawl() -> int:
 # Names
 # ---------------------------------------------------------------------------
 
-#: What static.case.law's short name leaves off the end of a party that is
-#: part of its name: "Central Railroad [Co.]", "Marine Ins. [Co. of
-#: Alexandria]", "United Mine Workers [of Am.]".
-_NAME_GOES_ON_RE = re.compile(
-    r"^(?: (?:Co|Corp|Inc|Ltd)\.(?: of [^,]+)?| of Am\.)$")
-#: … and off its front: "[North] Dakota", "[Le] Breton".
+#: What tells a party printed at length from its name: an office or a
+#: description after a comma that is not part of a firm's, "et al." left in
+#: the middle, a given name or a claimant of an early report.
+_AT_LENGTH_RE = re.compile(
+    r"\bet\.? al\b|;| of$| of the \w+\.$|\b(?:Plaintiffs?|Defendants?|Appell(?:ant|ee)s?|"
+    r"Petitioners?|Respondents?|Claimants?|Libellants?|Lessee|Error|deceased|"
+    r"whose|his|her|their|himself|as|by|under|constituting|otherwise|same|"
+    r"alias|mother|father|friend|guardian|person|(?:to|for) the use)\b"
+    r"|, [^,]*\b(?:Adm'r|Sec'y|Att'y|Dir|Tr|Ex'r|Warden|Collector)\b"
+    r"|, (?!(?:Inc|Ltd|LLC|LLP|L\.L\.C|L\.P|L\.L\.P|P\.A|P\.C|S\.A|N\.A|Co|"
+    r"PLC|U\.S\.A)\b)[^,&]*$", re.IGNORECASE)
+
+
+#: Parties that are themselves whatever is said of them after.
+GOVERNMENTS = bluebook_names._GEO_PARTIES - {"washington", "houston"}
+#: The front of a surname, which either source may have dropped: "[Von]
+#: Raab", "[Le] Breton", "[North] Dakota".
 _NAME_STARTS_RE = re.compile(
-    r"^(?:(?:North|South|East|West|New|N\.|S\.|E\.|W\.|Le|La|Los|Las|De|Du|"
+    r"^(?:(?:United|North|South|East|West|New|N\.|S\.|E\.|W\.|Le|La|Los|Las|De|Du|"
     r"Del|Van|Von|Der|Den|San|Santa|Saint|St\.|El) ?)+$", re.IGNORECASE)
+#: Partners a firm's name ends with, as another party's does not.
+_FIRM_ENDS_RE = re.compile(r"(?:\b(?:Sons?|Bros|Co|Corp|Inc|Ltd|R\.R|Ry|Ass'n)\b"
+                           r"\.?)$")
+
+
+def _letters(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+def _cased(full: str, short: str) -> str:
+    """*full* with the capitals of *short*: a caption printed in capitals
+    does not show those of DeShaney, La Follette or CATV."""
+    if short.isupper():
+        return full
+    known = {w.lower(): w for w in short.split()}
+    return " ".join(known.get(w.lower(), w) for w in full.split())
 
 
 def _party(short: str, full: str) -> str:
-    """The party *short*, with what *full* shows to belong to its name."""
-    if re.fullmatch(r"[A-Z]{2,6}", full):
-        return full     # "Nat'l Lab. Rels. Bd.", abbreviated before: NLRB
-    if full.startswith(short) and _NAME_GOES_ON_RE.match(full[len(short):]):
-        return full
-    if full.endswith(short) and _NAME_STARTS_RE.match(
-            full[:-len(short)].rstrip()):
-        return full
-    return short
+    """The party as the caption has it, *full*, unless that is more than its
+    name; then *short*."""
+    full = re.sub(r"\s*\([^)]*\)?$", "", full)
+    if not short or not full:
+        return full or short
+    if _letters(short) == _letters(full):
+        return full if short.isupper() and len(short) > 5 else short
+    if short.startswith(full + " ex rel."):
+        return full     # an office read as a relator: Connick v. Myers
+    if short.lower() in GOVERNMENTS:
+        return short    # and not its officers and agencies too
+    if short.endswith(" " + full):
+        return short if _NAME_STARTS_RE.match(short[:-len(full)]) else full
+    if (full.endswith(" " + short) and " " not in short
+            and not short.isupper()):
+        # "Gwenden Shaffer" by the surname, but "Le Breton" whole.
+        return (_cased(full, short)
+                if _NAME_STARTS_RE.match(full[:-len(short)]) else short)
+    companion = (full.startswith(short + " & ") and "." not in short
+                 and len(short.split()) < 3 and not _FIRM_ENDS_RE.search(full))
+    at_length = (companion or _AT_LENGTH_RE.search(full)
+                 or len(full.split()) > len(short.split()) + 9)
+    return short if at_length else _cased(full, short)
 
 
 #: Names no source has right, by volume and page.
 CORRECTIONS = {
+    (21, 543): "Johnson v. McIntosh",
+    (75, 533): "Veazie Bank v. Fenno",
+    (83, 130): "Bradwell v. Illinois",
+    (118, 507): "The Scotland",
+    (274, 657): "Weedin v. Chin Bow",
+    (447, 74): "PruneYard Shopping Ctr. v. Robins",
+    (490, 93): "California v. ARC Am. Corp.",
+    (497, 199): "Kansas v. UtiliCorp United Inc.",
+    (547, 388): "eBay Inc. v. MercExchange, L.L.C.",
+    (548, 81): "Woodford v. Ngo",
     (573, 513): "NLRB v. Noel Canning",
+    (576, 1): "Zivotofsky ex rel. Zivotofsky v. Kerry",
 }
 
 
 def bluebook_name(short: str, caption: str, *cites: str) -> str:
-    """The case's name as the Bluebook cites it.
-
-    static.case.law's *short* name has the parties' offices, given names and
-    companions off, and so reads better than its *caption* — but it takes
-    too much of some: "Dakota v. United States", "Keels v. Central
-    Railroad".  Each is abbreviated by the app's own rules, and the caption
-    gives a party back what the short name lost of it."""
+    """The case's name as the Bluebook cites it: its *caption*, by the rules
+    the app cites every case by.  static.case.law's *short* name, which leaves
+    out too much ("Coppage v. State", "Weedin v. Bow"), stands in for a party
+    the caption gives at length."""
     group = bluebook_names.group_case_name(*cites)
     if group:
         return group
-    short, caption = short.replace("’", "'"), caption.replace("’", "'")
-    full = bluebook_names.abbreviate_case_name(
-        bluebook_names.normal_case_caption(caption or short))
-    name = bluebook_names.abbreviate_case_name(short) if short else full
+
+    def abbreviated(text: str, printed: bool = False) -> str:
+        # "(No. 1)", "(City of Jeannette)", "(UAW-CIO)"
+        text = re.sub(r"\s*\([^)]*\)(?=\s*(?:$|,|vs?\.|et al))", "", text)
+        text = re.sub(r"\b(Co|Cos|Corp|Inc|Bros)$", r"\1.",
+                      text.replace("’", "'").replace(", ltd.", ", Ltd.")
+                      .replace("et. al.", "et al."))
+        # A second vessel's case: "THE PAQUETE HABANA. THE LOLA."
+        if not re.search(r"\sv\.?\s", text):
+            text = re.sub(r"^(The .*?\w{3,})\.\s.+$", r"\1", text,
+                          flags=re.IGNORECASE)
+        if printed or text.isupper():
+            text = bluebook_names.normal_case_caption(text)
+        return bluebook_names.abbreviate_case_name(text)
+
+    name, full = abbreviated(short), abbreviated(caption or short, True)
     ours, theirs = name.split(" v. "), full.split(" v. ")
     if len(ours) == len(theirs) == 2:
         name = " v. ".join(_party(a, b) for a, b in zip(ours, theirs))
-    elif len(theirs) == 2 or full.startswith("In re "):
+    elif len(ours) == 1 and (len(theirs) == 2 or not name
+                             or not _AT_LENGTH_RE.search(full)):
         name = full     # "Savage, Petitioner" is In re Savage, not Savage
     return bluebook_names.settled_case_name(name, *cites) or name
 
@@ -232,7 +295,13 @@ _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "June", "July", "Aug", "Sept",
 
 def _short_title(title: str) -> str:
     """A title of the Court's list, in full: the row of dots after it took
-    the period of a last "Co.", and it cuts "Railroad" to "R."."""
+    the period of a last "Co.", it cuts "Railroad" to "R.", and it can have
+    run into the days the case was argued."""
+    title = re.sub(r"\s*\[.*$", "", title)
+    title = re.sub(r"[.\s]*\b(?:Jan|Feb|Mar|Apr|May|June|July|Aug|Sept|Oct|Nov|"
+                   r"Dec)\. \d.*$", "", title)
+    title = re.sub(r"\.(?=(?:of|[A-Z][a-z]+)\b)", ". ", title)
+    title = re.sub(r"\bProp\. of\b", "Proprietors of", title)
     title = re.sub(r"\bR\. (?=Co\b)", "Railroad ", title)
     return re.sub(r"\b(Co|Bros|Corp|Ins|Bank of U\.S)$", r"\1.", title)
 
@@ -345,17 +414,31 @@ def _tag(name: str, block: str) -> str:
     return html.unescape(re.sub(r"\s+", " ", m.group(1))).strip() if m else ""
 
 
+#: Words that alone do not show two names to be one case's.
+_COMMON_WORDS = frozenset("""
+    american association bank board city commission commissioner company
+    corp corporation county department dept district education federal general
+    health human insurance international national new north security services
+    south state union university west""".split())
+
+
 def _name_words(name: str) -> "set[str]":
+    name = unicodedata.normalize("NFKD", name).encode(
+        "ascii", "ignore").decode("ascii")
     return {w for w in re.findall(r"[a-z]{3,}", name.lower())
             if w not in {"the", "united", "states", "inc", "petitioner",
                          "petitioners"}}
 
 
 def _best_match(name: str, candidates: "list[dict]") -> "dict | None":
-    """The candidate (of the same day) that is the case *name*."""
+    """The candidate (of the same day) that is the case *name*: it has a word
+    of it that is not in any number of names."""
     want = _name_words(name)
-    scored = [(len(want & _name_words(c["name"])), c["words"], i)
-              for i, c in enumerate(candidates)]
+    scored = []
+    for i, case in enumerate(candidates):
+        shared = want & _name_words(case["name"])
+        scored.append((len(shared) if shared - _COMMON_WORDS else 0,
+                       case["words"], i))
     best = max(scored, default=(0, 0, -1))
     return candidates[best[2]] if best[0] else None
 
