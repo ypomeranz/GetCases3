@@ -26,6 +26,7 @@ from unittest.mock import Mock, patch
 os.environ["GETCASES_SKIP_DEPENDENCY_PROMPT"] = "1"
 
 import courtlistener_gui as g
+import cite_forms
 from google_scholar import Block, Span
 from opinion_db import decision_date_from_blocks
 
@@ -137,7 +138,7 @@ class CitationFactsTests(unittest.TestCase):
                       "cite": "524 F.2d 693", "court": "Ct. Cl.",
                       "court_id": "cc", "year": "1975"})
         item = win._with_citation_facts(self.RECORD)
-        self.assertEqual(g._bluebook_display_name(item),
+        self.assertEqual(cite_forms.bluebook_display_name(item),
                          "Brown v. United States, 524 F.2d 693 "
                          "(Ct. Cl. 1975)")
         self.assertEqual(self.RECORD["dateFiled"], "1976-01-09")  # a copy
@@ -157,16 +158,16 @@ class CitationFactsTests(unittest.TestCase):
             {"caseName": "Mercy Hosp. v. Jackson",
              "citation": ["510 A.2d 562"]})
         official = dict(regional, citation=["306 Md. 556"])
-        self.assertEqual(g._bluebook_display_name(regional),
+        self.assertEqual(cite_forms.bluebook_display_name(regional),
                          "Mercy Hosp. v. Jackson, 510 A.2d 562 (Md. 1986)")
-        self.assertEqual(g._bluebook_display_name(official),
+        self.assertEqual(cite_forms.bluebook_display_name(official),
                          "Mercy Hosp. v. Jackson, 306 Md. 556 (1986)")
 
     def test_a_court_read_without_an_id(self):
         win = reader({"court": "S.D.N.Y.", "court_id": "", "year": "2001"})
         item = win._with_citation_facts({"caseName": "A v. B",
                                          "citation": ["150 F. Supp. 2d 1"]})
-        self.assertEqual(g._bluebook_display_name(item),
+        self.assertEqual(cite_forms.bluebook_display_name(item),
                          "A v. B, 150 F. Supp. 2d 1 (S.D.N.Y. 2001)")
 
     def test_the_window_title_and_file_name_take_them(self):
@@ -177,7 +178,7 @@ class CitationFactsTests(unittest.TestCase):
                            "citation": ["524 F.2d 693"],
                            "dateFiled": "1976-01-09"})
         self.assertEqual(
-            g._bluebook_display_name(win._filename_item()),
+            cite_forms.bluebook_display_name(win._filename_item()),
             "Brown v. United States, 524 F.2d 693 (Ct. Cl. 1975)")
 
 
@@ -233,14 +234,14 @@ class TellingTheWindowTests(unittest.TestCase):
                  "record": {"name": "Brown v. United States",
                             "cites": ["524 F.2d 693"], "year": "1976",
                             "date_filed": "1976-01-09", "court": ""}}
-        plain = g._bluebook_display_name(app._cited_filename_item(named))
+        plain = cite_forms.bluebook_display_name(app._cited_filename_item(named))
         self.assertEqual(plain, "Brown v. United States, 524 F.2d 693 (1976)")
         window = Mock()
         window._reader = reader({"court": "Ct. Cl.", "court_id": "cc",
                                  "year": "1975"})
         named["window"] = window
         self.assertEqual(
-            g._bluebook_display_name(app._cited_filename_item(named)),
+            cite_forms.bluebook_display_name(app._cited_filename_item(named)),
             "Brown v. United States, 524 F.2d 693 (Ct. Cl. 1975)")
 
 

@@ -18,7 +18,10 @@ from bluebook_parentheticals import join_parentheticals
 
 
 def _load(*names):
-    src = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
+    src = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text(
+        encoding="utf-8")
+    src += "\n" + pathlib.Path(__file__).with_name("app_settings.py").read_text(
+        encoding="utf-8")
     tree = ast.parse(src)
     wanted = set(names)
     found = {}
@@ -28,7 +31,7 @@ def _load(*names):
     need_consts = {
         "_QUOTE_OPEN", "_QUOTE_CLOSE", "_SQUOTE_OPEN", "_SQUOTE_CLOSE",
         "_RTF_QUOTE_TOKEN_RE", "COPY_MODES", "COPY_MODE_LABELS",
-        "_DEFAULT_COPY_MODE", "_CONFIG_PATH",
+        "DEFAULT_COPY_MODE", "CONFIG_PATH",
         "_RTF_HEADER", "_RTF_CONTROL_RE", "_RTF_SKIPPED_DESTINATIONS",
         "_PREVIEW_HEAD_CHARS", "_PREVIEW_TAIL_CHARS",
     }
@@ -67,8 +70,8 @@ def _load(*names):
 NS = _load(
     "_QuoteFlipper", "_flip_quotes", "_rtf_escape", "_flip_rtf_quotes",
     "_parenthetical_plain", "_parenthetical_rtf",
-    "_load_config", "_save_config", "_load_copy_mode", "_save_copy_mode",
-    "_next_copy_mode", "_load_copy_preview", "_save_copy_preview",
+    "load_config", "save_config", "load_copy_mode", "save_copy_mode",
+    "next_copy_mode", "load_copy_preview", "save_copy_preview",
     "_rtf_document", "_rtf_preview_runs", "_elide_preview_runs",
 )
 flip = NS["_flip_quotes"]
@@ -185,31 +188,31 @@ class ParentheticalCopyTests(unittest.TestCase):
 
 class CopyModePersistenceTests(unittest.TestCase):
     def setUp(self):
-        NS["_CONFIG_PATH"] = pathlib.Path(tempfile.mkdtemp()) / "config.json"
+        NS["CONFIG_PATH"] = pathlib.Path(tempfile.mkdtemp()) / "config.json"
 
     def test_default_is_the_long_standing_behaviour(self):
-        self.assertEqual(NS["_load_copy_mode"](), "cite")
+        self.assertEqual(NS["load_copy_mode"](), "cite")
 
     def test_each_mode_round_trips(self):
         for mode in NS["COPY_MODES"]:
             with self.subTest(mode=mode):
-                NS["_save_copy_mode"](mode)
-                self.assertEqual(NS["_load_copy_mode"](), mode)
+                NS["save_copy_mode"](mode)
+                self.assertEqual(NS["load_copy_mode"](), mode)
 
     def test_an_unknown_mode_is_ignored(self):
-        NS["_save_copy_mode"]("quote")
-        NS["_save_copy_mode"]("nonsense")
-        self.assertEqual(NS["_load_copy_mode"](), "quote")
+        NS["save_copy_mode"]("quote")
+        NS["save_copy_mode"]("nonsense")
+        self.assertEqual(NS["load_copy_mode"](), "quote")
 
     def test_a_corrupt_config_falls_back_to_the_default(self):
-        NS["_CONFIG_PATH"].parent.mkdir(parents=True, exist_ok=True)
-        NS["_CONFIG_PATH"].write_text("{not json")
-        self.assertEqual(NS["_load_copy_mode"](), "cite")
+        NS["CONFIG_PATH"].parent.mkdir(parents=True, exist_ok=True)
+        NS["CONFIG_PATH"].write_text("{not json")
+        self.assertEqual(NS["load_copy_mode"](), "cite")
 
     def test_saving_the_mode_keeps_other_settings(self):
-        NS["_save_config"]({"api_token": "abc123"})
-        NS["_save_copy_mode"]("quote")
-        self.assertEqual(NS["_load_config"]()["api_token"], "abc123")
+        NS["save_config"]({"api_token": "abc123"})
+        NS["save_copy_mode"]("quote")
+        self.assertEqual(NS["load_config"]()["api_token"], "abc123")
 
     def test_the_labels_cover_every_mode(self):
         self.assertEqual(tuple(v for v, _l in NS["COPY_MODE_LABELS"]),
@@ -224,29 +227,29 @@ class CopyModePersistenceTests(unittest.TestCase):
         visited = []
         for _ in NS["COPY_MODES"]:
             visited.append(mode)
-            mode = NS["_next_copy_mode"](mode)
+            mode = NS["next_copy_mode"](mode)
         self.assertEqual(tuple(visited), NS["COPY_MODES"])
         self.assertEqual(mode, NS["COPY_MODES"][0])
 
 
 class CopyPreviewPersistenceTests(unittest.TestCase):
     def setUp(self):
-        NS["_CONFIG_PATH"] = pathlib.Path(tempfile.mkdtemp()) / "config.json"
+        NS["CONFIG_PATH"] = pathlib.Path(tempfile.mkdtemp()) / "config.json"
 
     def test_the_preview_is_on_until_turned_off(self):
-        self.assertTrue(NS["_load_copy_preview"]())
+        self.assertTrue(NS["load_copy_preview"]())
 
     def test_the_choice_round_trips(self):
         for want in (False, True):
             with self.subTest(want=want):
-                NS["_save_copy_preview"](want)
-                self.assertIs(NS["_load_copy_preview"](), want)
+                NS["save_copy_preview"](want)
+                self.assertIs(NS["load_copy_preview"](), want)
 
     def test_saving_it_keeps_other_settings(self):
-        NS["_save_config"]({"api_token": "abc123", "copy_mode": "quote"})
-        NS["_save_copy_preview"](False)
-        self.assertEqual(NS["_load_config"]()["api_token"], "abc123")
-        self.assertEqual(NS["_load_copy_mode"](), "quote")
+        NS["save_config"]({"api_token": "abc123", "copy_mode": "quote"})
+        NS["save_copy_preview"](False)
+        self.assertEqual(NS["load_config"]()["api_token"], "abc123")
+        self.assertEqual(NS["load_copy_mode"](), "quote")
 
 
 class RtfPreviewReadbackTests(unittest.TestCase):

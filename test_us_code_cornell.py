@@ -22,6 +22,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import courtlistener_gui
+import reading_cache
 import us_code
 from us_code import (
     SectionNotFound,
@@ -686,7 +687,7 @@ class ViewerTests(unittest.TestCase):
         self.assertEqual(local["source_name"], "U.S. Code (Cornell LII)")
 
         # reopened from the bookmark, it is still filed there
-        saved = courtlistener_gui._SavedStatuteDoc(local)
+        saved = reading_cache.SavedStatuteDoc(local)
         touched = []
         app = SimpleNamespace(touch_bookmark=touched.append)
         courtlistener_gui._StatuteWindow._touch_bookmark(
@@ -700,7 +701,7 @@ class ViewerTests(unittest.TestCase):
         for data in ({"url": VIEWER_2254, "key_url": VIEWER_2254},
                      {"url": VIEWER_2254}):
             with self.subTest(data=data):
-                saved = courtlistener_gui._SavedStatuteDoc(
+                saved = reading_cache.SavedStatuteDoc(
                     {**data, "kind": "usc", "label": "28 U.S.C. § 2254"})
                 self.assertEqual(
                     courtlistener_gui._StatuteWindow._bookmark_descriptor(
@@ -711,7 +712,7 @@ class ViewerTests(unittest.TestCase):
                                  "https://uscode.house.gov/us/usc/t28/s2254/")
 
     def test_other_statutes_keep_their_own_address(self):
-        saved = courtlistener_gui._SavedStatuteDoc({
+        saved = reading_cache.SavedStatuteDoc({
             "url": "https://www.ecfr.gov/x", "kind": "cfr",
             "paras": [["sechead", 0, "§ 1614.105"]]})
         touched = []

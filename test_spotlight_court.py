@@ -11,6 +11,8 @@ import pathlib
 import re
 import unittest
 
+from cite_forms import CAP_SCOTUS_RE
+
 
 def _load(*names):
     src = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
@@ -21,15 +23,8 @@ def _load(*names):
     missing = [n for n in names if n not in found]
     if missing:
         raise AssertionError(f"not found at module level: {missing}")
-    consts = {}
-    for node in tree.body:
-        if (isinstance(node, ast.Assign) and len(node.targets) == 1
-                and isinstance(node.targets[0], ast.Name)
-                and node.targets[0].id == "_CAP_SCOTUS_RE"):
-            consts["_CAP_SCOTUS_RE"] = ast.get_source_segment(src, node)
-    ns = {"re": re, "_cl_item_for_citation": None, "_case_law_metadata": None}
-    for body in consts.values():
-        exec(body, ns)
+    ns = {"re": re, "CAP_SCOTUS_RE": CAP_SCOTUS_RE,
+          "_cl_item_for_citation": None, "_case_law_metadata": None}
     for name in names:
         exec(found[name], ns)
     return ns

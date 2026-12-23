@@ -1477,11 +1477,14 @@ class IdChainTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 def _load_filename_builder():
-    src = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
+    src = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text(
+        encoding="utf-8")
+    src += "\n" + pathlib.Path(__file__).with_name("cite_forms.py").read_text(
+        encoding="utf-8")
     tree = ast.parse(src)
-    wanted = ("_pick_citation", "_bluebook_display_name",
-              "_build_default_filename", "_normalized_us_cite",
-              "_bluebook_reporter_spelling")
+    wanted = ("pick_citation", "bluebook_display_name",
+              "_build_default_filename", "normalized_us_cite",
+              "bluebook_reporter_spelling")
     found = {n.name: ast.get_source_segment(src, n)
              for n in tree.body
              if isinstance(n, ast.FunctionDef) and n.name in wanted}
@@ -1494,8 +1497,8 @@ def _load_filename_builder():
         if (isinstance(node, ast.Assign) and len(node.targets) == 1
                 and isinstance(node.targets[0], ast.Name)
                 and node.targets[0].id in
-                ("_NOISE_CITE_RE", "_CITE_PRIORITY", "_US_CITE_RE",
-                 "_BLUEBOOK_REPORTER_SPELLING", "_CAINES_REPORTS_COURTS")):
+                ("NOISE_CITE_RE", "CITE_PRIORITY", "US_CITE_RE",
+                 "BLUEBOOK_REPORTER_SPELLING", "CAINES_REPORTS_COURTS")):
             names[node.targets[0].id] = ast.get_source_segment(src, node)
     ns = {"re": re,
           # Stubs: name abbreviation (with the deciding court rule 10.2.1(f)
@@ -1505,16 +1508,16 @@ def _load_filename_builder():
           "group_case_name": lambda *_cites: None,
           "settled_case_name": lambda _name, *_cites: None,
           "known_decision_year": lambda *_cites: "",
-          "_state_of_court": lambda *_a, **_kw: "",
-          "_court_for_paren": lambda cite, court_id, court: "",
+          "state_of_court": lambda *_a, **_kw: "",
+          "court_for_paren": lambda cite, court_id, court: "",
           # Reporter spacing is the respacer's own (tested) business.
-          "_respace_reporter_in_cite": lambda cite: cite,
+          "respace_reporter_in_cite": lambda cite: cite,
           # …and so is the early U.S. Reports' "5 U.S. (1 Cranch) 137".
-          "_nominative_display_cite": lambda cite, citations: "",
-          "_reporter_family": citations.reporter_family,
+          "nominative_display_cite": lambda cite, citations: "",
+          "reporter_family": citations.reporter_family,
           "Optional": None}
-    for key in ("_NOISE_CITE_RE", "_CITE_PRIORITY", "_US_CITE_RE",
-                "_BLUEBOOK_REPORTER_SPELLING", "_CAINES_REPORTS_COURTS"):
+    for key in ("NOISE_CITE_RE", "CITE_PRIORITY", "US_CITE_RE",
+                "BLUEBOOK_REPORTER_SPELLING", "CAINES_REPORTS_COURTS"):
         exec(names[key], ns)
     for name in wanted:
         exec(found[name], ns)
@@ -1557,7 +1560,7 @@ class UsReportsFilenameTests(unittest.TestCase):
         # Caines' Cases ("3 Cai. Cas. 175"); the Bluebook cites Caines'
         # Reports "Cai. R." (table T1).  Caines' Cases, two volumes of the
         # Court of Errors, keep their name.
-        spell = self.ns["_bluebook_reporter_spelling"]
+        spell = self.ns["bluebook_reporter_spelling"]
         for cite, court, cited in (
                 ("3 Cai. Cas. 175", "nysupct", "3 Cai. R. 175"),
                 ("3 Cai. Cas. 175", "", "3 Cai. R. 175"),
@@ -1572,7 +1575,7 @@ class UsReportsFilenameTests(unittest.TestCase):
         self.assertEqual(self._name(item), "Pierson v. Post, 3 Cai. R. 175 (1805)")
 
     def test_normalizer_strips_pincites_and_parallel_cites(self):
-        norm = self.ns["_normalized_us_cite"]
+        norm = self.ns["normalized_us_cite"]
         self.assertEqual(norm("583 U.S. 48, 57"), "583 U.S. 48")
         self.assertEqual(norm("Wesby, 583 U.S. 48 (2018)"), "583 U.S. 48")
         self.assertEqual(norm("138 S. Ct. 577"), "")

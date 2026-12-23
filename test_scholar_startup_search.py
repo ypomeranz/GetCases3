@@ -456,7 +456,7 @@ class StartupSettingTests(unittest.TestCase):
 
     def test_on_by_default_the_app_searches_scholar_as_it_starts(self):
         gui, scholar, searched = self._gui()
-        with mock.patch.object(courtlistener_gui, "_load_config",
+        with mock.patch.object(courtlistener_gui, "load_config",
                                return_value={}):
             courtlistener_gui.CourtListenerGUI._scholar_at_startup(gui)
         self.assertTrue(searched.wait(5))
@@ -466,7 +466,7 @@ class StartupSettingTests(unittest.TestCase):
 
     def test_turned_off_only_the_first_browser_is_prepared(self):
         gui, scholar, searched = self._gui()
-        with mock.patch.object(courtlistener_gui, "_load_config",
+        with mock.patch.object(courtlistener_gui, "load_config",
                                return_value={"scholar_startup_search": False}):
             courtlistener_gui.CourtListenerGUI._scholar_at_startup(gui)
         gui._warm_scholar.assert_called_once_with()
@@ -476,9 +476,9 @@ class StartupSettingTests(unittest.TestCase):
         saved = {}
         gui = SimpleNamespace(_scholar_startup_var=mock.Mock(
             get=mock.Mock(return_value=False)))
-        with mock.patch.object(courtlistener_gui, "_load_config",
+        with mock.patch.object(courtlistener_gui, "load_config",
                                return_value={"api_token": "t"}), \
-                mock.patch.object(courtlistener_gui, "_save_config",
+                mock.patch.object(courtlistener_gui, "save_config",
                                   side_effect=saved.update):
             courtlistener_gui.CourtListenerGUI._toggle_scholar_startup_search(
                 gui)
@@ -488,7 +488,7 @@ class StartupSettingTests(unittest.TestCase):
     def test_the_menu_item_shows_the_setting_on_unless_turned_off(self):
         src = _source("_build_ui", "CourtListenerGUI")
         self.assertIn('label="Warm Up Google Scholar at Startup"', src)
-        self.assertIn('_load_config().get("scholar_startup_search") '
+        self.assertIn('load_config().get("scholar_startup_search") '
                       'is not False', src)
 
     def test_main_starts_it(self):

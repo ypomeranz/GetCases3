@@ -328,8 +328,8 @@ class SettledPartyTests(unittest.TestCase):
             "Den v. Hoboken Land & Improvement Co.", "59 U.S. 273"))
 
     def test_a_search_results_citation(self):
-        from courtlistener_gui import _bluebook_display_name
-        line = _bluebook_display_name({
+        from courtlistener_gui import bluebook_display_name
+        line = bluebook_display_name({
             "caseName": "Den v. Hoboken Land & Improvement Co.",
             "citation": ["59 U.S. 272"], "dateFiled": "1855-12-01",
             "court_id": "scotus"})

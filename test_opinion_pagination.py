@@ -314,7 +314,7 @@ class InstalledPageTrackTests(unittest.TestCase):
             "_ScholarTextWindow",
             ("_install_current_location_map", "_mapped_pages_are_us",
              "_location_address"),
-            _US_CITE_RE=re.compile(r"\b\d+\s+U\.\s*S\.\s+\d+\b", re.I),
+            US_CITE_RE=re.compile(r"\b\d+\s+U\.\s*S\.\s+\d+\b", re.I),
         )
 
     def _reader(self, live, stored=None):

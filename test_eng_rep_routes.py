@@ -312,7 +312,7 @@ class BrowserProcessTests(unittest.TestCase):
 class SettingsTests(unittest.TestCase):
 
     def _settings(self, cfg):
-        with mock.patch.object(gui, "_load_config", return_value=cfg):
+        with mock.patch.object(gui, "load_config", return_value=cfg):
             return gui._eng_rep_route_settings(), gui._eng_rep_routes()
 
     def test_by_default_every_browser_in_the_default_order(self):
@@ -341,8 +341,8 @@ class SettingsTests(unittest.TestCase):
         app._status_var = mock.Mock()
         app._show_route_order_dialog = mock.Mock()
         cfg = {"theme": "kept"}
-        with mock.patch.object(gui, "_load_config", side_effect=lambda: cfg), \
-                mock.patch.object(gui, "_save_config") as save, \
+        with mock.patch.object(gui, "load_config", side_effect=lambda: cfg), \
+                mock.patch.object(gui, "save_config") as save, \
                 mock.patch.object(eng_rep_pdf, "builtin_available",
                                   return_value=True):
             app._show_eng_rep_routes_dialog()

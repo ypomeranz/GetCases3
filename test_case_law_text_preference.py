@@ -76,7 +76,7 @@ def _load_function(name: str, extra=None):
 #: things a static.case.law lookup is made from.
 ITEM_CASE_LAW_KEY = _load_function(
     "_item_case_law_key",
-    {"_cluster_citations_to_strings": lambda cites: [str(c) for c in cites]})
+    {"cluster_citations_to_strings": lambda cites: [str(c) for c in cites]})
 
 #: And the real rule for which reporter leads a window's citation list, so a
 #: test exercises it rather than a restatement of it.
@@ -179,13 +179,13 @@ APP_NS = _load(
      "_case_law_text_source": _case_law_text_source,
      "_item_case_law_key": ITEM_CASE_LAW_KEY,
      "_assemble_case_parts": _assemble_case_parts,
-     "_pick_citation": lambda cites: (cites or [""])[0],
+     "pick_citation": lambda cites: (cites or [""])[0],
      "blocks_to_text": lambda blocks: "scholar text",
      "parse_opinion_blocks": lambda html: [html],
      "text_similarity": lambda a, b: 0.0,
      "_SCHOLAR_MATCH_THRESHOLD": 0.72,
      "_find_scholar_for_item": lambda *a, **kw: (None, None, ""),
-     "_cluster_citations_to_strings": lambda cites: [str(c) for c in cites],
+     "cluster_citations_to_strings": lambda cites: [str(c) for c in cites],
      "_cites_led_by": CITES_LED_BY,
      "_case_law_pdf_for_json_url": CASE_LAW_PDF_FOR_JSON_URL,
      "_case_law_reporter_cite": CASE_LAW_REPORTER_CITE,

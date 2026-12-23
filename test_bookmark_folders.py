@@ -96,7 +96,7 @@ class _Base(unittest.TestCase):
     def setUp(self):
         scratch = Path(tempfile.mkdtemp())
         self.config = scratch / "config.json"
-        patcher = patch("courtlistener_gui._CONFIG_PATH", self.config)
+        patcher = patch("app_settings.CONFIG_PATH", self.config)
         patcher.start()
         self.addCleanup(patcher.stop)
         # A submenu is a real Tk menu in the app; here, one more stub.
@@ -226,7 +226,7 @@ class PlacementTests(_Base):
                    payload={"type": "pdf", "url": "https://x/y.pdf"})
         self.app.add_bookmark(pdf, self.takings)
         self.app.add_bookmark_place("pdf:x", self.standing)
-        with patch("courtlistener_gui._bookmark_pdf_delete") as delete:
+        with patch("courtlistener_gui.bookmark_pdf_delete") as delete:
             self.app.discard_bookmark_place("pdf:x", self.takings)
             delete.assert_not_called()
             self.app.discard_bookmark_place("pdf:x", self.standing)
@@ -400,7 +400,7 @@ class BookmarksMenuTests(_Base):
 
 class ForgetCopyTests(unittest.TestCase):
     def test_only_a_scan_kept_beside_the_bookmark_is_deleted(self):
-        with patch("courtlistener_gui._bookmark_pdf_delete") as delete:
+        with patch("courtlistener_gui.bookmark_pdf_delete") as delete:
             for kind in ("scholar", "cl", "statute", "engrep"):
                 courtlistener_gui._forget_bookmark_copy(
                     {"payload": {"type": kind, "url": "u"}})
@@ -410,7 +410,7 @@ class ForgetCopyTests(unittest.TestCase):
             delete.assert_called_once_with("https://s/1.pdf")
 
     def test_so_is_a_cited_case_s_scan(self):
-        with patch("courtlistener_gui._bookmark_pdf_delete") as delete:
+        with patch("courtlistener_gui.bookmark_pdf_delete") as delete:
             courtlistener_gui._forget_bookmark_copy(
                 {"payload": {"type": "cited", "url": "https://c/2.pdf"}})
             delete.assert_called_once_with("https://c/2.pdf")

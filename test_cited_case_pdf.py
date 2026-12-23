@@ -35,6 +35,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import citations
+import cite_forms
 import threading
 import time
 
@@ -201,7 +202,7 @@ SCAN_PAGE_FOR_PIN = _load_function(
 #: actually on screen.
 SCAN_CITATION_ITEM = _load_function(
     "_scan_citation_item",
-    {"_normalized_us_cite": _NORMALIZED_US_CITE,
+    {"normalized_us_cite": _NORMALIZED_US_CITE,
      "_is_us_reports_pdf": lambda url: "usrep" in (url or "").lower(),
      "_case_law_reporter_cite": _fake_case_law_reporter_cite},
 )
@@ -277,7 +278,7 @@ def _case_law_source(text="The static.case.law text", parts=("cap part",),
 CL_TEXT_RECORD = _load_function(
     "_cl_text_record",
     {"_scholar_caption_name": lambda blocks: CL_CAPTIONS.get(tuple(blocks), ""),
-     "_cluster_citations_to_strings": lambda cites: [str(c) for c in cites]})
+     "cluster_citations_to_strings": lambda cites: [str(c) for c in cites]})
 
 
 class _FakeReader:
@@ -291,7 +292,7 @@ class _FakeReader:
         _FakeReader.built.append(self)
 
 
-def _bluebook_display_name(item):
+def bluebook_display_name(item):
     TITLED.append(item)
     name = item.get("caseName") or ""
     cites = item.get("citation") or []
@@ -301,7 +302,7 @@ def _bluebook_display_name(item):
 TITLED: list = []            # every item a window title was built from
 
 
-SAVED_CONFIG: dict = {}    # what _load_config returns
+SAVED_CONFIG: dict = {}    # what load_config returns
 #: cite -> (the case's own citation, its name) for a page inside a case.
 INSIDE: dict = {}
 #: cite -> the cases of the books a shared reporter name may mean, a case
@@ -324,9 +325,9 @@ BOOKMARKED_SCANS: dict = {}
 #: What bookmarks a cited scan's window — the real class, over that cache.
 CITED_SCAN_BOOKMARK = _load_dataclass("_CitedScanBookmark", {
     "tk": _Tk, "re": re,
-    "_bookmark_pdf_save": lambda url, data: BOOKMARKED_SCANS.__setitem__(
+    "bookmark_pdf_save": lambda url, data: BOOKMARKED_SCANS.__setitem__(
         url, data) or True,
-    "_bookmark_pdf_delete": lambda url: BOOKMARKED_SCANS.pop(url, None),
+    "bookmark_pdf_delete": lambda url: BOOKMARKED_SCANS.pop(url, None),
 })
 
 class _ScanOnlyRace:
@@ -388,12 +389,12 @@ APP_NS = _load(
      "_describe_warmed_case", "_save_cited_pdf", "_print_cited_pdf",
      "_reopen_cited_scan"],
     {"_CitedScanBookmark": CITED_SCAN_BOOKMARK,
-     "_bookmark_pdf_read": lambda url: BOOKMARKED_SCANS.get(url),
+     "bookmark_pdf_read": lambda url: BOOKMARKED_SCANS.get(url),
      "_citation_link_name": lambda snippet, cite="": snippet.strip(),
      # The court a fetched page's header names, keyed like CAPTIONS.
      "_scholar_header_court": lambda blocks: _header_court(blocks),
      # The citations the reader has saved: none, unless a test saves one.
-     "_load_config": lambda: dict(SAVED_CONFIG),
+     "load_config": lambda: dict(SAVED_CONFIG),
      "citation_identity_keys": citation_identity_keys,
      "find_override": find_override,
      "_cl_item_for_citation": _cl_item_for_citation,
@@ -405,7 +406,7 @@ APP_NS = _load(
          "5 U.S. 137" if "Cranch" in cite else ""),
      # The official-series form: the same stand-in for the early Supreme
      # Court reporters, and the real Massachusetts mapping.
-     "_official_series_cites": lambda cite: (
+     "official_series_cites": lambda cite: (
          ["5 U.S. 137"] if "Cranch" in cite
          else citations.state_nominative_cites(cite)),
      "_pin_display": lambda pin: pin,
@@ -421,18 +422,13 @@ APP_NS = _load(
      "_open_citation_in_browser": lambda *a: None,
      "_SCHOLAR_AVAILABLE": True,
      # The Federal Cases pattern, as the module defines it.
-     "_FED_CAS_CITE_RE": _module_value("_FED_CAS_CITE_RE"),
+     "FED_CAS_CITE_RE": cite_forms.FED_CAS_CITE_RE,
      # …and the older federal decisions Scholar has no copy of.
-     "_scholar_lacks": _load_function("_scholar_lacks", {
-         "_FED_CAS_CITE_RE": _module_value("_FED_CAS_CITE_RE"),
-         "_FED_FIRST_SERIES_RE": _module_value("_FED_FIRST_SERIES_RE"),
-         "_SCHOLAR_FEDERAL_FROM": _module_value("_SCHOLAR_FEDERAL_FROM"),
-         "_CITE_PARSE_RE": _module_value("_CITE_PARSE_RE"),
-         "_is_federal_nominative": citations.is_federal_nominative}),
+     "scholar_lacks": cite_forms.scholar_lacks,
      # How a citation's volume and reporter are read, as the module does.
-     "_CITE_PARSE_RE": _module_value("_CITE_PARSE_RE"),
+     "CITE_PARSE_RE": cite_forms.CITE_PARSE_RE,
      "_canonical_reporter_key": citations.reporter_key,
-     "_citation_search_variants": lambda cite: (cite,),
+     "citation_search_variants": lambda cite: (cite,),
      "_case_law_text_for_scan": _case_law_text_for_scan,
      # The case static.case.law's volume says a page lies inside (see
      # INSIDE), and the age of opinion that cites so.
@@ -447,14 +443,14 @@ APP_NS = _load(
      "_slip_text_source": lambda data, url, item=None: None,
      "_cl_text_record": CL_TEXT_RECORD,
      "_ScholarTextWindow": _FakeReader,
-     "_bluebook_display_name": _bluebook_display_name,
+     "bluebook_display_name": bluebook_display_name,
      "extract_pdf_text_and_style": lambda data, **_kw: (
          [[("c", (0, 0, 1, 1))]], []),
      "_yield_to_ui": lambda: None,
      "citation_links_from_visible_pdf_text": lambda d, p, i, **_kw: (
          {0: ["x"]}, set()),
      "slip_opinion": mock.Mock(detect_sections=lambda pages, **_kw: []),
-     "_normalized_us_cite": _NORMALIZED_US_CITE,
+     "normalized_us_cite": _NORMALIZED_US_CITE,
      "_scan_citation_item": SCAN_CITATION_ITEM,
      "_scan_page_for_pin": SCAN_PAGE_FOR_PIN,
      # The reader's caption reader, which names a case the way the reports do.
@@ -467,7 +463,7 @@ APP_NS = _load(
      "_scholar_body_text": lambda blocks: "",
      "_case_law_reporter_cite": _fake_case_law_reporter_cite,
      "_static_case_law_url": _fake_static_case_law_url,
-     "_cluster_citations_to_strings": lambda cites: [str(c) for c in cites],
+     "cluster_citations_to_strings": lambda cites: [str(c) for c in cites],
      "_is_redacted_case_pdf": lambda url: "case.law" in (url or ""),
      "_build_default_filename": lambda item: FILENAMES.append(item) or "NAME",
      "_named_temp_pdf_path": lambda stem: str(
@@ -1842,7 +1838,7 @@ BROWSER: list = []
 ITEM_NS = _load(
     "_ScholarTextWindow",
     ["_pdf_item", "_adopt_stored_us_reports_cite"],
-    {"_normalized_us_cite": lambda c: (
+    {"normalized_us_cite": lambda c: (
         c.strip() if re.search(r"\d+\s+U\.\s?S\.\s+\d+", str(c)) else ""),
      "_scotus_docket_tokens": lambda text: set(),
      "_item_docket_text": lambda item: "",
@@ -1930,7 +1926,7 @@ NAME_NS = _load("_ScholarTextWindow", ["_filename_item", "_scan_window_title",
                                        "_pdf_filename_item",
                                        "_with_citation_facts"],
                 {"_scan_citation_item": SCAN_CITATION_ITEM,
-                 "_bluebook_display_name": lambda item: (
+                 "bluebook_display_name": lambda item: (
                      f"{item.get('caseName')} | "
                      f"{(item.get('_us_reports_cite') or item.get('_scan_cite') or (item.get('citation') or [''])[0])}")})
 

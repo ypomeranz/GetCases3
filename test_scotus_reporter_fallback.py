@@ -11,6 +11,7 @@ from unittest import mock
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 
 import courtlistener_gui as gui
+import cite_forms
 from google_scholar import GoogleScholarFetcher
 from opinion_db import OpinionDB
 
@@ -452,7 +453,7 @@ class ResolverIntegrationTests(unittest.TestCase):
             mock.patch.object(
                 gui, "_us_reports_loc_url",
                 side_effect=lambda cite: (
-                    expected if gui._normalized_us_cite(cite) == "590 U.S. 83"
+                    expected if cite_forms.normalized_us_cite(cite) == "590 U.S. 83"
                     else None
                 ),
             ),
@@ -505,7 +506,7 @@ class ResolverIntegrationTests(unittest.TestCase):
             mock.patch.object(
                 gui, "_us_reports_loc_url",
                 side_effect=lambda cite: (
-                    expected if gui._normalized_us_cite(cite) == "590 U.S. 83"
+                    expected if cite_forms.normalized_us_cite(cite) == "590 U.S. 83"
                     else None
                 ),
             ),

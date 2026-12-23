@@ -391,7 +391,7 @@ class RaceLaneTests(unittest.TestCase):
         fetcher = self._fetcher(missed="1842")
         race = self._race("45 Mass. 111", "Commonwealth v. Hunt",
                           fetcher=fetcher)
-        with mock.patch.object(gui, "_citation_search_variants",
+        with mock.patch.object(gui, "citation_search_variants",
                                return_value=("45 Mass. 111",
                                              "45 Mass 111")):
             race._run_scholar()
@@ -403,7 +403,7 @@ class RaceLaneTests(unittest.TestCase):
         fetcher = self._fetcher(missed="1986")
         race = self._race("253 F.3d 34", "United States v. Microsoft Corp.",
                           fetcher=fetcher)
-        with mock.patch.object(gui, "_citation_search_variants",
+        with mock.patch.object(gui, "citation_search_variants",
                                return_value=("253 F.3d 34", "253 F. 3d 34")):
             race._settled["scan"].set()          # a scan was found
             race._state["scan"] = "ok"

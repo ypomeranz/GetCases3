@@ -18,6 +18,7 @@ import fed_rules
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 try:  # the app itself needs tkinter, which a headless run may not have
     import courtlistener_gui
+    import reading_cache
 except Exception:  # pragma: no cover - depends on the machine
     courtlistener_gui = None
 
@@ -191,7 +192,7 @@ class ViewerTests(unittest.TestCase):
             courtlistener_gui.us_code)
 
     def test_a_bookmarked_rule_keeps_its_place(self):
-        doc = courtlistener_gui._SavedStatuteDoc({
+        doc = reading_cache.SavedStatuteDoc({
             "paras": [["sechead", 0, "Rule 12. Defenses and Objections"]],
             "kind": "rule", "label": "Fed. R. Civ. P. 12",
             "crumbs": [["frcp", "Fed. R. Civ. P."], ["frcp/3", "Title III"]],

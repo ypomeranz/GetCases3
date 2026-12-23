@@ -20,9 +20,11 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import courtlistener_gui
+from cite_forms import (
+    bluebook_display_name,
+)
 from courtlistener_gui import (
     CourtListenerGUI,
-    _bluebook_display_name,
     _fallback_decision_year,
     _ScholarTextWindow,
 )
@@ -163,7 +165,7 @@ class ReporterViewRecordTests(unittest.TestCase):
 
     def test_the_title_the_viewer_gets(self):
         self.assertEqual(
-            _bluebook_display_name({
+            bluebook_display_name({
                 "caseName": "Ex parte Milligan",
                 "citation": ["71 U.S. 2", "4 Wall. 2"],
                 "dateFiled": "1866-01-01", "court_id": "scotus"}),

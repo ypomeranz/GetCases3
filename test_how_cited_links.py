@@ -565,7 +565,7 @@ class FollowingHowCitedLinksTests(unittest.TestCase):
         win._item = {}
         with mock.patch.object(gui.threading, "Thread", _Inline), \
                 mock.patch.object(gui.time, "sleep"), \
-                mock.patch.object(gui, "_scholar_parallel_cites",
+                mock.patch.object(gui, "scholar_parallel_cites",
                                   return_value=["16 Mass. 1"]):
             win._retry_scholar_link("138 Mass. 165", "", "", "Pierce",
                                     attempts=2)
@@ -581,7 +581,7 @@ class FollowingHowCitedLinksTests(unittest.TestCase):
         win._end_text_load = mock.Mock()
         with mock.patch.object(gui.threading, "Thread", _Inline), \
                 mock.patch.object(gui.time, "sleep") as sleep, \
-                mock.patch.object(gui, "_scholar_parallel_cites",
+                mock.patch.object(gui, "scholar_parallel_cites",
                                   return_value=["16 Mass. 1"]):
             win._retry_scholar_link("138 Mass. 165", "", "", "Pierce")
             win._retry_scholar_only("138 Mass. 165", "", "", "Pierce")

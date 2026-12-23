@@ -43,19 +43,35 @@ Supreme Court cases saved in `data/opinions.jsonl` that it lists singly:
 - A keystroke takes 16 ms in the median and under 40 ms nine times in ten.
   Drawing the rows is a small part of it, so they are not reused.
 
-## Stage 3: break up `courtlistener_gui.py` (48,000 lines)
+## Stage 3: break up `courtlistener_gui.py` (begun: 48,200 lines, now 45,000)
 
 34 of the 113 test files read this file's source, so each move changes tests
 as well. Move code without changing it, one commit each, in this order:
 
-1. the citation and Bluebook functions that use no window (525 module-level
-   functions, 13,800 lines);
+1. what uses no window. Done: `pdf_pages.py` and `pdf_text.py` (a PDF's pages
+   and text layer), `app_settings.py` (the config file), `reading_cache.py`
+   (briefs and bookmarks kept on disk), `cite_forms.py` (choosing and spelling
+   citations). To do, about 8,000 lines: the static.case.law lookups, matching
+   a case to its name, the CourtListener searches, Spotlight's ordering, and
+   the RTF and LaTeX output;
 2. the PDF panes and windows (`_PdfPane`, `_FloatingPdfWindow`, `_PdfWindow`);
 3. Spotlight, splitting the 1,255-line `_show_spotlight_dropdown` into the
    searches, the ordering of results, and the display;
 4. the reader, `_ScholarTextWindow` (11,000 lines), by feature: side panel,
    copying, find, footnotes;
 5. the source fetching in `_CaseOpenRace` and `_resolve_pdf_url`.
+
+What the first moves taught:
+
+- Before dropping a leading underscore, look for a local variable, a class
+  attribute or a saved dictionary key of the same name (`docket_cite`,
+  `_FED_APPX_RE` and `_us_reports_cite` were each one).
+- An imported name can hide a wrapper: the citation scan must go through
+  `scan_process`, not straight to `citations`, or scrolling stalls.
+- A test that replaces the config file must patch `app_settings.CONFIG_PATH`,
+  or it writes to the real one.
+- Compare the old and new code on real data: every saved opinion's citation,
+  and one scan's links and saved PDF.
 
 While moving, look at each of the 340 `except …: pass` handlers: keep those
 that guard a closed window, and log the rest.

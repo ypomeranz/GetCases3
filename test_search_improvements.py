@@ -7,13 +7,15 @@ from urllib.parse import parse_qs, urlparse
 
 from citations import detect_links
 from courtlistener import CourtListenerClient
+from cite_forms import (
+    court_result_label,
+)
 from courtlistener_gui import (
     _courtlistener_full_opinion_preview,
     _courtlistener_opinion_id,
     _courtlistener_opinion_preview,
     _courtlistener_result_snippet,
     _courtlistener_search_pages,
-    _court_result_label,
     _main_view_scotus_order,
     _parse_statute_query,
 )
@@ -47,14 +49,14 @@ class CourtListenerSearchTests(unittest.TestCase):
 
     def test_main_result_uses_bluebook_court_id_abbreviation(self):
         self.assertEqual(
-            _court_result_label({
+            court_result_label({
                 "court_id": "ca9",
                 "court": "United States Court of Appeals for the Ninth Circuit",
             }),
             "9th Cir.",
         )
         self.assertEqual(
-            _court_result_label({
+            court_result_label({
                 "court_id": "nysd",
                 "court": "United States District Court, S.D. New York",
             }),
@@ -63,14 +65,14 @@ class CourtListenerSearchTests(unittest.TestCase):
 
     def test_main_result_shortens_scotus_and_unmapped_state_court(self):
         self.assertEqual(
-            _court_result_label({
+            court_result_label({
                 "court_id": "scotus",
                 "court": "Supreme Court of the United States",
             }),
             "SCOTUS",
         )
         self.assertEqual(
-            _court_result_label({
+            court_result_label({
                 "court": (
                     "Court of Appeals of Ohio, "
                     "Twelfth Appellate District"

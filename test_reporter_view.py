@@ -21,6 +21,8 @@ import sys
 import typing
 import unittest
 
+from cite_forms import bluebook_display_name
+
 
 SRC = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
 TREE = ast.parse(SRC)
@@ -179,7 +181,7 @@ APP_NAMES = ["reporter_open_case", "_safe_root_status"]
 
 APP_NS = _load(
     "CourtListenerGUI", APP_NAMES,
-    {"_pick_citation": lambda cites: (cites[0] if cites else ""),
+    {"pick_citation": lambda cites: (cites[0] if cites else ""),
      "_case_name_and_year": lambda item, name="": (
          name or (item or {}).get("caseName", ""),
          str((item or {}).get("dateFiled") or "")[:4])},
@@ -293,7 +295,7 @@ class WhereItIsAskedTests(unittest.TestCase):
 
     def test_but_federal_appendix_keeps_its_own_scan_route(self):
         src = _source_of("_ScholarTextWindow", "_follow_link")
-        self.assertIn("not _FED_APPX_RE.search(cite)", src)
+        self.assertIn("not FED_APPX_RE.search(cite)", src)
 
     def test_and_a_citation_re_followed_as_text_is_not_asked_twice(self):
         src = _source_of("_ScholarTextWindow", "_follow_link")
@@ -743,10 +745,9 @@ class ScanTitleTests(unittest.TestCase):
     def test_the_reporter_the_scan_names_beats_the_usual_order(self):
         src = _source_of("CourtListenerGUI", "_show_cited_case_pdf")
         self.assertIn("self._jump_to_pin(named)", src)
-        name = next(ast.get_source_segment(SRC, n) for n in TREE.body
-                    if isinstance(n, ast.FunctionDef)
-                    and n.name == "_bluebook_display_name")
-        self.assertIn('item.get("_scan_cite")', name)
+        self.assertIn("143 S. Ct. 1", bluebook_display_name({
+            "caseName": "Roe v. Wade", "citation": ["598 U.S. 1"],
+            "_scan_cite": "143 S. Ct. 1", "court_id": "scotus"}))
 
 
 # ---------------------------------------------------------------------------

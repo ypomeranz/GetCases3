@@ -21,6 +21,7 @@ try:
     import tkinter as tk
 
     import courtlistener_gui as gui
+    import reading_cache
 except ImportError:  # pragma: no cover - exercised on a bare checkout
     gui = None
 
@@ -92,7 +93,7 @@ class ExportAndFindTests(unittest.TestCase):
                          "\\S{}~1983")
 
     def test_a_saved_copy_is_bound_when_reopened(self):
-        block = gui._block_from_json(
+        block = reading_cache.block_from_json(
             {"kind": "para", "spans": [{"text": "See § 1983."}]})
         self.assertEqual(block.text(), "See §" + NBSP + "1983.")
 

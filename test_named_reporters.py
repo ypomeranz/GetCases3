@@ -37,6 +37,7 @@ from citations import (
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 try:  # the app itself needs tkinter, which a headless run may not have
     import courtlistener_gui as gui
+    import cite_forms
 except Exception:  # pragma: no cover - depends on the machine
     gui = None
 
@@ -50,9 +51,9 @@ class LookupFormTests(unittest.TestCase):
     """The form each citation is looked up by, and where."""
 
     def assertLookedUpAs(self, text, cite, lookup):
-        got, _pin = gui._link_cite(text, {})
+        got, _pin = cite_forms.link_cite(text, {})
         self.assertEqual(got, cite)
-        self.assertIn(lookup, gui._citation_search_variants(got))
+        self.assertIn(lookup, cite_forms.citation_search_variants(got))
 
     def test_the_circuit_reporters_by_their_abbreviations(self):
         for text, cite, lookup in (
@@ -87,7 +88,7 @@ class LookupFormTests(unittest.TestCase):
                      "Taber v. United States, 1 Story, 1",
                      "The Mercer, 1 Sprague, 284"):
             with self.subTest(text=text):
-                self.assertTrue(gui._link_cite(text, {})[0])
+                self.assertTrue(cite_forms.link_cite(text, {})[0])
 
     def test_state_reports_under_their_reporters_names(self):
         for text, cite, lookup in (
@@ -154,8 +155,8 @@ class LookupFormTests(unittest.TestCase):
             ("Kemper v. Hawkins, 1 Virg. Cas., 74", "3 Va. 74"),
         ):
             with self.subTest(text=text):
-                cite, _pin = gui._link_cite(text, {})
-                self.assertEqual(gui._official_series_cites(cite), [official])
+                cite, _pin = cite_forms.link_cite(text, {})
+                self.assertEqual(cite_forms.official_series_cites(cite), [official])
 
     def test_only_in_the_volumes_each_ran_to(self):
         # Iredell's Law has 13 volumes, Greenleaf 9, Dutcher 5.
@@ -243,9 +244,9 @@ class GeorgiaReporterLookupTests(unittest.TestCase):
              "1 Georgia Decisions 1"),
         ):
             with self.subTest(text=text):
-                got, _pin = gui._link_cite(text, {})
+                got, _pin = cite_forms.link_cite(text, {})
                 self.assertEqual(got, cite)
-                self.assertIn(lookup, gui._citation_search_variants(got))
+                self.assertIn(lookup, cite_forms.citation_search_variants(got))
 
     def test_and_their_scans_in_static_case_law_s_folders(self):
         for cite, url in (

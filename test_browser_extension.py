@@ -37,6 +37,7 @@ from unittest.mock import Mock, patch
 
 import browser_bridge
 import browser_links
+import cite_forms
 import citations
 import eng_rep
 
@@ -641,7 +642,7 @@ class CaseScanTests(unittest.TestCase):
                 m = re.fullmatch(r"(\d+) (.+) (\d+)", cite)
                 vol = browser_links.us_reports_volume(int(m[1]), m[2])
                 self.assertEqual(f"{vol} U.S. {m[3]}",
-                                 gui._us_reports_cite(cite))
+                                 cite_forms.us_reports_cite(cite))
         for vol, page in ((5, 137), (410, 113), (542, 692), (550, 544)):
             cite = f"{vol} U.S. {page}"
             app = [gui._us_reports_loc_url(cite),
@@ -1222,7 +1223,7 @@ class BridgeLifetimeTests(unittest.TestCase):
 
     def test_turned_off_in_settings(self):
         win = self.app()
-        with patch.object(self.gui, "_load_config",
+        with patch.object(self.gui, "load_config",
                           return_value={"browser_extension": False}), \
                 patch.object(browser_bridge, "BrowserBridge") as bridge:
             self.assertIsNone(win._start_browser_bridge())
@@ -1231,7 +1232,7 @@ class BridgeLifetimeTests(unittest.TestCase):
     def test_on_by_default_on_the_configured_port(self):
         win = self.app()
         extension = self.gui.scholar_extension
-        with patch.object(self.gui, "_load_config",
+        with patch.object(self.gui, "load_config",
                           return_value={"browser_bridge_port": 31999}), \
                 patch.object(browser_bridge, "BrowserBridge") as bridge, \
                 patch.object(extension, "bridge", None), \

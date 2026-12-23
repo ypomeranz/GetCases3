@@ -87,7 +87,7 @@ def reader(opened_on=COURTLISTENER, item=ITEM):
 def show(win, mode, saved=None):
     """Put *mode*'s copy on screen, as its render does."""
     win._mode = mode
-    with patch.object(g, "_load_config",
+    with patch.object(g, "load_config",
                       return_value={"citation_overrides": saved or {}}):
         win._cite_to_text_on_screen()
 

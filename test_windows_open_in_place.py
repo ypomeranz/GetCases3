@@ -98,7 +98,7 @@ class WindowsOpenInPlaceTests(unittest.TestCase):
 
     def test_the_bookmarks_organizer_opens_in_its_place(self):
         config = Path(tempfile.mkdtemp()) / "config.json"
-        patcher = mock.patch("courtlistener_gui._CONFIG_PATH", config)
+        patcher = mock.patch("app_settings.CONFIG_PATH", config)
         patcher.start()
         self.addCleanup(patcher.stop)
         app = object.__new__(CourtListenerGUI)

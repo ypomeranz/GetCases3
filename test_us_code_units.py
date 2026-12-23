@@ -18,6 +18,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import courtlistener_gui
+import reading_cache
 import us_code
 from us_code import (
     UnitEntry,
@@ -442,7 +443,7 @@ class ViewerTests(unittest.TestCase):
         self.assertEqual(calls, [("section", "42", "1985"), ("unit", 3)])
 
     def test_a_bookmarked_section_keeps_its_place_in_the_code(self):
-        doc = courtlistener_gui._SavedStatuteDoc({
+        doc = reading_cache.SavedStatuteDoc({
             "paras": [["sechead", 0, "§1983. Civil action"]],
             "kind": "usc", "label": "42 U.S.C. § 1983",
             "crumbs": [["title42", "TITLE 42"],

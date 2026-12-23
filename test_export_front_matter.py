@@ -24,7 +24,10 @@ import unittest
 
 
 def _load(fns, methods_of=None, consts=()):
-    src = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
+    src = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text(
+        encoding="utf-8")
+    src += "\n" + pathlib.Path(__file__).with_name("cite_forms.py").read_text(
+        encoding="utf-8")
     tree = ast.parse(src)
     ns = {"re": re, "Optional": typing.Optional}
     wanted = set(fns)
@@ -60,7 +63,7 @@ NS = _load(
      "_build_export_latex"],
     methods_of=("_ScholarTextWindow",
                 ["_export_section_list", "_build_export_latex"]),
-    consts=("_CITE_PARSE_RE", "_LATEX_PREAMBLE", "_LATEX_CHAR_MAP"),
+    consts=("CITE_PARSE_RE", "_LATEX_PREAMBLE", "_LATEX_CHAR_MAP"),
 )
 label_of = NS["_front_matter_section_label"]
 

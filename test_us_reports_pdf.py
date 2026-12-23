@@ -21,6 +21,7 @@ import unittest
 from types import SimpleNamespace
 
 import brief_reader
+import cite_forms
 import pdf_pages
 import pdf_text
 from court_catalog import STATE_COURTS
@@ -56,8 +57,8 @@ def _load(*names, consts=(), extra=None):
     tree = ast.parse(src)
     ns = {"re": re, "PDFIUM_LOCK": threading.RLock()}
     ns.update(extra or {})
-    # What works on a PDF's pages and text is imported, not lifted.
-    for module in (pdf_pages, pdf_text):
+    # What works on citations and on a PDF is imported, not lifted.
+    for module in (cite_forms, pdf_pages, pdf_text):
         ns.update({n: getattr(module, n) for n in (*names, *consts)
                    if hasattr(module, n)})
     names = [n for n in names if n not in ns]
@@ -84,9 +85,9 @@ def _load(*names, consts=(), extra=None):
 
 
 NS = _load(
-    "_normalized_us_cite", "text_obj_string", "is_page_proof_object",
+    "normalized_us_cite", "text_obj_string", "is_page_proof_object",
     "strip_page_proof_watermark",
-    consts=("_US_CITE_RE", "PAGE_PROOF_RE"),
+    consts=("US_CITE_RE", "PAGE_PROOF_RE"),
 )
 
 
@@ -103,27 +104,27 @@ class CitationSpellingTests(unittest.TestCase):
     def test_both_spellings_normalize_the_same(self):
         for text in ("601 U.S. 124", "601 U. S. 124"):
             with self.subTest(text=text):
-                self.assertEqual(NS["_normalized_us_cite"](text),
+                self.assertEqual(NS["normalized_us_cite"](text),
                                  "601 U.S. 124")
 
     def test_a_full_citation_is_reduced_to_the_reporter_cite(self):
         self.assertEqual(
-            NS["_normalized_us_cite"](
+            NS["normalized_us_cite"](
                 "Pulsifer v. United States, 601 U. S. 124, 130 (2024)"),
             "601 U.S. 124")
 
     def test_a_supreme_court_reporter_cite_is_not_a_us_cite(self):
-        self.assertEqual(NS["_normalized_us_cite"]("144 S. Ct. 718"), "")
+        self.assertEqual(NS["normalized_us_cite"]("144 S. Ct. 718"), "")
 
     def test_no_citation_at_all(self):
         for text in ("", "no citation here", "39 F. 4th 1018"):
             with self.subTest(text=text):
-                self.assertEqual(NS["_normalized_us_cite"](text), "")
+                self.assertEqual(NS["normalized_us_cite"](text), "")
 
     def test_the_pattern_matches_both_spellings(self):
         for text in ("601 U.S. 124", "601 U. S. 124"):
             with self.subTest(text=text):
-                self.assertTrue(NS["_US_CITE_RE"].search(text))
+                self.assertTrue(NS["US_CITE_RE"].search(text))
 
 
 class PageProofPhraseTests(unittest.TestCase):
@@ -547,14 +548,14 @@ PAGE_NS = _load(
     "_us_reports_loc_url", "_us_reports_govinfo_url", "_us_reports_sibling_url",
     "_pdf_title", "_us_reports_title_name", "_us_reports_pdf_case_name",
     "_us_reports_page_opinions", "_us_reports_page_choice",
-    "_normalized_us_cite", "_UsReportsPageOpinion", "_CaseLawPdfChoice",
+    "normalized_us_cite", "_UsReportsPageOpinion", "_CaseLawPdfChoice",
     # The real name matcher and everything under it, so two captions are told
     # apart here exactly as they are everywhere else in the app.
     "_match_page_opinion", "_match_tier", "_name_match_score", "_name_parties",
     "_name_tokens", "_party_overlap", "_is_acronym_of", "_is_common_party",
     "_token_close", "_spell_abbreviations", "_abbreviation_words",
     "_abbreviated_places",
-    consts=("_US_CITE_RE", "_LOC_CUTOFF", "_GOVINFO_MAX", "_PDF_TITLE_RE",
+    consts=("US_CITE_RE", "_LOC_CUTOFF", "_GOVINFO_MAX", "_PDF_TITLE_RE",
             "_ABBREVIATION_RUN_RE",
             "_PDF_STRING_ESCAPES", "_LOC_PAGE_SUFFIXES", "_MAX_PAGE_OPINIONS",
             "_LOC_SIBLING_URL_RE", "_LOC_USREP_URL_RE", "_GOVINFO_USREP_URL_RE",

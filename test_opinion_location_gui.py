@@ -32,7 +32,7 @@ def _load_methods(class_name, names):
         "Optional": typing.Optional,
         "tk": types.SimpleNamespace(TclError=Exception),
         "opinion_location": opinion_location,
-        "_US_CITE_RE": re.compile(r"\b\d+\s+U\.\s*S\.\s+\d+\b", re.I),
+        "US_CITE_RE": re.compile(r"\b\d+\s+U\.\s*S\.\s+\d+\b", re.I),
     }
     for name in names:
         exec(textwrap.dedent(found[name]), namespace)

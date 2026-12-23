@@ -974,7 +974,7 @@ def lay_out_scan_pages(pdf_bytes: bytes, blocks: list, heads: list = (),
     The margin is *margin_pt*, or the viewer's own share of the block's
     width (*margin_ratio*) when wider — *side_scale* times that at the
     sides and *end_scale* times it at the top and foot (see
-    :func:`_output_margins`).
+    :func:`output_margins`).
 
     *heads* are the whitened boxes of the running heads a redaction took
     the reporter's citation from (see :func:`_header_redaction_box`), and
@@ -1126,7 +1126,7 @@ def crop_pdf_to_content(
     boxes — a lossless crop that removes the wide blank borders while leaving
     the original (selectable) text untouched.  The margin is *side_scale*
     times as wide at the sides and *end_scale* times as deep at the top and
-    foot (see :func:`_output_margins`).
+    foot (see :func:`output_margins`).
 
     Content is detected from the page objects (:func:`page_content_box_pts`),
     which is exact for a born-digital file.  A *scan* is different: the page's

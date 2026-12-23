@@ -35,6 +35,7 @@ except ImportError:  # pragma: no cover - exercised on a bare checkout
 try:  # the saved-margin tests need only pdfium (and the app's tkinter)
     import pypdfium2 as pdfium
     import courtlistener_gui as g
+    import app_settings
     import pdf_pages
     _HAVE_PDFIUM = True
 except ImportError:  # pragma: no cover - exercised on a bare checkout
@@ -1074,11 +1075,11 @@ class OutputMarginTests(unittest.TestCase):
 
     def _config(self, config: dict):
         from unittest import mock
-        return mock.patch.object(g, "_load_config", return_value=config)
+        return mock.patch.object(app_settings, "load_config", return_value=config)
 
     def test_the_sides_are_twice_by_default(self):
         with self._config({}):
-            self.assertEqual(g._output_margins(), (2.0, 1.0))
+            self.assertEqual(app_settings.output_margins(), (2.0, 1.0))
 
     def test_the_readers_choice_is_read_and_kept_in_bounds(self):
         for chosen, read in (({"sides": 3, "ends": 0.5}, (3.0, 0.5)),
@@ -1087,7 +1088,7 @@ class OutputMarginTests(unittest.TestCase):
                              ("wide", (2.0, 1.0))):
             with self.subTest(chosen=chosen), \
                     self._config({"output_margins": chosen}):
-                self.assertEqual(g._output_margins(), read)
+                self.assertEqual(app_settings.output_margins(), read)
 
     def test_the_choice_is_saved_with_the_rest_of_the_config(self):
         from pathlib import Path
@@ -1096,10 +1097,10 @@ class OutputMarginTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "config.json"
             path.write_text('{"token": "abc"}', encoding="utf-8")
-            with mock.patch.object(g, "_CONFIG_PATH", path):
-                g._save_output_margins(1.5, 2.0)
-                self.assertEqual(g._output_margins(), (1.5, 2.0))
-                self.assertEqual(g._load_config()["token"], "abc")
+            with mock.patch.object(app_settings, "CONFIG_PATH", path):
+                app_settings.save_output_margins(1.5, 2.0)
+                self.assertEqual(app_settings.output_margins(), (1.5, 2.0))
+                self.assertEqual(app_settings.load_config()["token"], "abc")
 
     def test_the_choices_read_plainly(self):
         self.assertEqual(g.CourtListenerGUI._margin_choice_label(2.0), "2×")
@@ -1141,7 +1142,7 @@ class OutputMarginTests(unittest.TestCase):
         fh.close()
         self.addCleanup(os.unlink, fh.name)
         pane = _stand_in_pane(_scan_of(_bordered_picture()))
-        with mock.patch.object(g, "_output_margins", return_value=margins):
+        with mock.patch.object(g, "output_margins", return_value=margins):
             if raster:
                 pane.export_pdf(fh.name, clean_borders=True)
             else:

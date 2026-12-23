@@ -22,6 +22,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import courtlistener_gui
+import reading_cache
 import ecfr
 import us_code
 from us_code import (
@@ -634,7 +635,7 @@ class ViewerTests(unittest.TestCase):
                           courtlistener_gui._StatuteWindow._build_ui))
 
     def test_a_table_goes_with_a_bookmarked_section(self):
-        doc = courtlistener_gui._SavedStatuteDoc({
+        doc = reading_cache.SavedStatuteDoc({
             "kind": "usc", "label": "26 U.S.C. § 1",
             "paras": [["table-head", 0, "a\tb"], ["table", 0, "1\t2"]]})
         self.assertEqual(doc.paras, [("table-head", 0, "a\tb"),

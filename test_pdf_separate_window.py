@@ -478,7 +478,7 @@ READER_NS = _load(
      "_is_us_reports_pdf": lambda url: "usrep" in (url or "").lower(),
      "_scan_citation_item": lambda item, url, printed="": dict(
          item, **({"_us_reports_cite": printed} if printed else {})),
-     "_bluebook_display_name": lambda item: item.get("bluebook", ""),
+     "bluebook_display_name": lambda item: item.get("bluebook", ""),
      },
 )
 

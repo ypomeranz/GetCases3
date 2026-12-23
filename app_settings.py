@@ -1,0 +1,180 @@
+"""What the user has chosen, kept in the application's config file.
+
+The CourtListener token, how Ctrl-C copies, the Spotlight hotkey, the margins
+a PDF is saved with.  A setting never saved, or a file that cannot be read,
+gives the default; a failure to save is not worth stopping anyone for.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from pathlib import Path
+
+
+CONFIG_PATH = Path.home() / ".config" / "courtlistener" / "config.json"
+# Where the GetCases answering the hotkey says how to reach it (see
+# single_instance).
+INSTANCE_PATH = CONFIG_PATH.with_name("instance.json")
+
+
+def load_config() -> dict:
+    """Return the saved app config, or an empty dict if it is missing/broken."""
+    try:
+        data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_config(data: dict) -> None:
+    """Persist the app config.  Failures are non-fatal."""
+    try:
+        CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        CONFIG_PATH.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def load_saved_token() -> str:
+    """Return the token saved in the config file, or '' if none."""
+    return load_config().get("api_token", "")
+
+
+def save_token(token: str) -> None:
+    """Persist *token* to the config file."""
+    data = load_config()
+    data["api_token"] = token
+    save_config(data)
+
+
+def token_prompt_suppressed() -> bool:
+    """True once the user has told the startup token prompt to stay away."""
+    return bool(load_config().get("suppress_token_prompt", False))
+
+
+def save_token_prompt_suppressed(suppress: bool) -> None:
+    data = load_config()
+    data["suppress_token_prompt"] = bool(suppress)
+    save_config(data)
+
+
+# How Ctrl-C copies from an opinion reader.  The reader offers all three from
+# its "Copy" menu and remembers the last one across sessions.
+#
+#   plain  the selection alone
+#   cite   the selection with the Bluebook citation under it (the long-standing
+#          default, and what the old "Copy with citation" checkbox did)
+#   quote  the selection wrapped in double quotes with the citation one space
+#          after the closing quote — a quotation ready to drop into a brief
+COPY_MODES = ("plain", "cite", "quote", "parenthetical")
+COPY_MODE_LABELS = (
+    ("plain", "Copy without citation"),
+    ("cite", "Copy with citation"),
+    ("quote", "Copy as quote"),
+    ("parenthetical", "Copy as parenthetical"),
+)
+DEFAULT_COPY_MODE = "cite"
+
+
+def load_copy_mode() -> str:
+    """The copy style last chosen, defaulting to the historical behaviour."""
+    mode = load_config().get("copy_mode")
+    return mode if mode in COPY_MODES else DEFAULT_COPY_MODE
+
+
+def save_copy_mode(mode: str) -> None:
+    if mode not in COPY_MODES:
+        return
+    data = load_config()
+    data["copy_mode"] = mode
+    save_config(data)
+
+
+def load_copy_preview() -> bool:
+    """Whether a copy briefly shows what it put on the clipboard.  On by
+    default: the preview is how a reader checks the Bluebooking before
+    pasting, which is no use to them if they have to find it first."""
+    return bool(load_config().get("copy_preview", True))
+
+
+def save_copy_preview(show: bool) -> None:
+    data = load_config()
+    data["copy_preview"] = bool(show)
+    save_config(data)
+
+
+def next_copy_mode(mode: str) -> str:
+    """The mode reached by one press of the reader's ``x`` shortcut."""
+    try:
+        index = COPY_MODES.index(mode)
+    except ValueError:
+        index = COPY_MODES.index(DEFAULT_COPY_MODE)
+    return COPY_MODES[(index + 1) % len(COPY_MODES)]
+
+
+def default_spotlight_hotkey() -> str:
+    return "<ctrl>+<space>" if sys.platform == "darwin" else "<ctrl>+<space>"
+
+
+def load_saved_spotlight_hotkey() -> str:
+    key = load_config().get("spotlight_hotkey")
+    return key if isinstance(key, str) and key.strip() else default_spotlight_hotkey()
+
+
+def save_spotlight_hotkey(hotkey: str) -> None:
+    data = load_config()
+    data["spotlight_hotkey"] = hotkey
+    save_config(data)
+
+
+def display_hotkey(hotkey: str) -> str:
+    names = {
+        "ctrl": "Ctrl", "cmd": "Cmd", "alt": "Alt", "shift": "Shift",
+        "space": "Space", "enter": "Enter", "esc": "Esc", "tab": "Tab",
+        "backspace": "Backspace", "delete": "Delete", "up": "Up",
+        "down": "Down", "left": "Left", "right": "Right",
+        "home": "Home", "end": "End", "page_up": "Page Up",
+        "page_down": "Page Down",
+    }
+    parts: list[str] = []
+    for raw in re.findall(r"<[^>]+>|[^+]+", hotkey or ""):
+        token = raw.strip().strip("<>").lower()
+        if not token:
+            continue
+        if re.fullmatch(r"f\d{1,2}", token):
+            parts.append(token.upper())
+        elif len(token) == 1:
+            parts.append(token.upper())
+        else:
+            parts.append(names.get(token, token.replace("_", " ").title()))
+    return "+".join(parts) or display_hotkey(default_spotlight_hotkey())
+
+
+#: The margins a page is saved and printed with, as multiples of the one the
+#: viewer draws around it on screen: ``(sides, top and foot)``.  Saved as
+#: the viewer showed it, the type came out close to the paper's edges; the
+#: sides are twice as wide unless the reader chooses otherwise (Settings ▸
+#: Print & Download Margins…).
+OUTPUT_MARGINS_DEFAULT = (2.0, 1.0)
+#: The multiples offered for each.
+OUTPUT_MARGIN_CHOICES = (0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0)
+
+
+def output_margins() -> tuple:
+    """The margins the reader chose for saving and printing — ``(sides, top
+    and foot)``, multiples of the viewer's own (see
+    :data:`OUTPUT_MARGINS_DEFAULT`)."""
+    chosen = load_config().get("output_margins")
+    try:
+        sides, ends = float(chosen["sides"]), float(chosen["ends"])
+    except (KeyError, TypeError, ValueError):
+        return OUTPUT_MARGINS_DEFAULT
+    return (min(max(sides, 0.0), 6.0), min(max(ends, 0.0), 6.0))
+
+
+def save_output_margins(sides: float, ends: float) -> None:
+    config = load_config()
+    config["output_margins"] = {"sides": sides, "ends": ends}
+    save_config(config)
