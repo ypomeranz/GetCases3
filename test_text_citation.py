@@ -117,7 +117,7 @@ class TextViewTests(unittest.TestCase):
         win._win = Mock()
         win._status_var = Mock()
         win._show_copy_preview = Mock()
-        with patch("courtlistener_gui._copy_rich_clipboard",
+        with patch("rtf_output.copy_rich_clipboard",
                    return_value="formatted text") as copy:
             win._copy_text_citation_to_clipboard()
         rtf, plain = copy.call_args.args[1:]

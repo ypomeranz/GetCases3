@@ -2,81 +2,22 @@
 
 The quotation style is the one with real logic in it: a passage going inside
 fresh double quotes has to have its own quotes demoted a level, without touching
-apostrophes, in both the plain text and the RTF the clipboard carries.  Those
-pieces are lifted out of ``courtlistener_gui`` with ``ast`` — the module imports
-tkinter, which a headless run does not have.
+apostrophes, in both the plain text and the RTF the clipboard carries.
 """
 
 import ast
-import json
 import pathlib
-import re
 import tempfile
 import unittest
+from unittest import mock
 
-from bluebook_parentheticals import join_parentheticals
-
-
-def _load(*names):
-    src = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text(
-        encoding="utf-8")
-    src += "\n" + pathlib.Path(__file__).with_name("app_settings.py").read_text(
-        encoding="utf-8")
-    tree = ast.parse(src)
-    wanted = set(names)
-    found = {}
-    for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name in wanted:
-            found[node.name] = ast.get_source_segment(src, node)
-    need_consts = {
-        "_QUOTE_OPEN", "_QUOTE_CLOSE", "_SQUOTE_OPEN", "_SQUOTE_CLOSE",
-        "_RTF_QUOTE_TOKEN_RE", "COPY_MODES", "COPY_MODE_LABELS",
-        "DEFAULT_COPY_MODE", "CONFIG_PATH",
-        "_RTF_HEADER", "_RTF_CONTROL_RE", "_RTF_SKIPPED_DESTINATIONS",
-        "_PREVIEW_HEAD_CHARS", "_PREVIEW_TAIL_CHARS",
-    }
-    consts = {}
-
-    def _names(target):
-        """Names bound by an assignment target, tuple unpacking included."""
-        if isinstance(target, ast.Name):
-            return [target.id]
-        if isinstance(target, (ast.Tuple, ast.List)):
-            return [n for t in target.elts for n in _names(t)]
-        return []
-
-    for node in tree.body:
-        targets = (node.targets if isinstance(node, ast.Assign)
-                   else [node.target] if isinstance(node, ast.AnnAssign)
-                   else [])
-        bound = {n for t in targets for n in _names(t)}
-        if bound & need_consts:
-            consts[tuple(sorted(bound))] = ast.get_source_segment(src, node)
-    still_missing = need_consts - {n for key in consts for n in key}
-    if still_missing:
-        raise AssertionError(f"constants not found: {sorted(still_missing)}")
-    missing = wanted - set(found)
-    if missing:
-        raise AssertionError(f"not found at module level: {sorted(missing)}")
-    ns = {"re": re, "json": json, "pathlib": pathlib, "Path": pathlib.Path,
-          "join_parentheticals": join_parentheticals}
-    for body in consts.values():
-        exec(body, ns)
-    for name in names:
-        exec(found[name], ns)
-    return ns
+import app_settings
+import rtf_output
 
 
-NS = _load(
-    "_QuoteFlipper", "_flip_quotes", "_rtf_escape", "_flip_rtf_quotes",
-    "_parenthetical_plain", "_parenthetical_rtf",
-    "load_config", "save_config", "load_copy_mode", "save_copy_mode",
-    "next_copy_mode", "load_copy_preview", "save_copy_preview",
-    "_rtf_document", "_rtf_preview_runs", "_elide_preview_runs",
-)
-flip = NS["_flip_quotes"]
-flip_rtf = NS["_flip_rtf_quotes"]
-esc = NS["_rtf_escape"]
+flip = rtf_output.flip_quotes
+flip_rtf = rtf_output.flip_rtf_quotes
+esc = rtf_output.rtf_escape
 
 LD, RD = "\u201c", "\u201d"      # “ ”
 LS, RS = "\u2018", "\u2019"      # ‘ ’
@@ -162,21 +103,21 @@ class ParentheticalCopyTests(unittest.TestCase):
     def test_plain_quotation_is_flipped(self):
         passage = f"The Court called it {LD}plain{RD} and O{RS}Connor agreed."
         self.assertEqual(
-            NS["_parenthetical_plain"](passage),
+            rtf_output.parenthetical_plain(passage),
             f"{LD}The Court called it {LS}plain{RS} and "
             f"O{RS}Connor agreed.{RD}",
         )
 
     def test_notes_about_the_quotation_nest_after_it_in_order(self):
         self.assertEqual(
-            NS["_parenthetical_plain"](
+            rtf_output.parenthetical_plain(
                 "words", ("footnote omitted", "emphasis added")),
             f"{LD}words{RD} (emphasis added) (footnote omitted)",
         )
 
     def test_rtf_drops_the_paragraph_break_and_nests_the_note(self):
         passage = "\\pard The " + esc(LD) + "plain" + esc(RD) + "\\par\n"
-        got = NS["_parenthetical_rtf"](passage, ("footnote omitted",))
+        got = rtf_output.parenthetical_rtf(passage, ("footnote omitted",))
         self.assertEqual(
             got,
             (
@@ -188,68 +129,76 @@ class ParentheticalCopyTests(unittest.TestCase):
 
 class CopyModePersistenceTests(unittest.TestCase):
     def setUp(self):
-        NS["CONFIG_PATH"] = pathlib.Path(tempfile.mkdtemp()) / "config.json"
+        patcher = mock.patch.object(
+            app_settings, "CONFIG_PATH",
+            pathlib.Path(tempfile.mkdtemp()) / "config.json")
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_default_is_the_long_standing_behaviour(self):
-        self.assertEqual(NS["load_copy_mode"](), "cite")
+        self.assertEqual(app_settings.load_copy_mode(), "cite")
 
     def test_each_mode_round_trips(self):
-        for mode in NS["COPY_MODES"]:
+        for mode in app_settings.COPY_MODES:
             with self.subTest(mode=mode):
-                NS["save_copy_mode"](mode)
-                self.assertEqual(NS["load_copy_mode"](), mode)
+                app_settings.save_copy_mode(mode)
+                self.assertEqual(app_settings.load_copy_mode(), mode)
 
     def test_an_unknown_mode_is_ignored(self):
-        NS["save_copy_mode"]("quote")
-        NS["save_copy_mode"]("nonsense")
-        self.assertEqual(NS["load_copy_mode"](), "quote")
+        app_settings.save_copy_mode("quote")
+        app_settings.save_copy_mode("nonsense")
+        self.assertEqual(app_settings.load_copy_mode(), "quote")
 
     def test_a_corrupt_config_falls_back_to_the_default(self):
-        NS["CONFIG_PATH"].parent.mkdir(parents=True, exist_ok=True)
-        NS["CONFIG_PATH"].write_text("{not json")
-        self.assertEqual(NS["load_copy_mode"](), "cite")
+        app_settings.CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        app_settings.CONFIG_PATH.write_text("{not json")
+        self.assertEqual(app_settings.load_copy_mode(), "cite")
 
     def test_saving_the_mode_keeps_other_settings(self):
-        NS["save_config"]({"api_token": "abc123"})
-        NS["save_copy_mode"]("quote")
-        self.assertEqual(NS["load_config"]()["api_token"], "abc123")
+        app_settings.save_config({"api_token": "abc123"})
+        app_settings.save_copy_mode("quote")
+        self.assertEqual(app_settings.load_config()["api_token"], "abc123")
 
     def test_the_labels_cover_every_mode(self):
-        self.assertEqual(tuple(v for v, _l in NS["COPY_MODE_LABELS"]),
-                         NS["COPY_MODES"])
+        self.assertEqual(tuple(v for v, _l in app_settings.COPY_MODE_LABELS),
+                         app_settings.COPY_MODES)
         self.assertIn(
             ("parenthetical", "Copy as parenthetical"),
-            NS["COPY_MODE_LABELS"],
+            app_settings.COPY_MODE_LABELS,
         )
 
     def test_x_cycle_visits_every_mode_and_wraps(self):
-        mode = NS["COPY_MODES"][0]
+        mode = app_settings.COPY_MODES[0]
         visited = []
-        for _ in NS["COPY_MODES"]:
+        for _ in app_settings.COPY_MODES:
             visited.append(mode)
-            mode = NS["next_copy_mode"](mode)
-        self.assertEqual(tuple(visited), NS["COPY_MODES"])
-        self.assertEqual(mode, NS["COPY_MODES"][0])
+            mode = app_settings.next_copy_mode(mode)
+        self.assertEqual(tuple(visited), app_settings.COPY_MODES)
+        self.assertEqual(mode, app_settings.COPY_MODES[0])
 
 
 class CopyPreviewPersistenceTests(unittest.TestCase):
     def setUp(self):
-        NS["CONFIG_PATH"] = pathlib.Path(tempfile.mkdtemp()) / "config.json"
+        patcher = mock.patch.object(
+            app_settings, "CONFIG_PATH",
+            pathlib.Path(tempfile.mkdtemp()) / "config.json")
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_the_preview_is_on_until_turned_off(self):
-        self.assertTrue(NS["load_copy_preview"]())
+        self.assertTrue(app_settings.load_copy_preview())
 
     def test_the_choice_round_trips(self):
         for want in (False, True):
             with self.subTest(want=want):
-                NS["save_copy_preview"](want)
-                self.assertIs(NS["load_copy_preview"](), want)
+                app_settings.save_copy_preview(want)
+                self.assertIs(app_settings.load_copy_preview(), want)
 
     def test_saving_it_keeps_other_settings(self):
-        NS["save_config"]({"api_token": "abc123", "copy_mode": "quote"})
-        NS["save_copy_preview"](False)
-        self.assertEqual(NS["load_config"]()["api_token"], "abc123")
-        self.assertEqual(NS["load_copy_mode"](), "quote")
+        app_settings.save_config({"api_token": "abc123", "copy_mode": "quote"})
+        app_settings.save_copy_preview(False)
+        self.assertEqual(app_settings.load_config()["api_token"], "abc123")
+        self.assertEqual(app_settings.load_copy_mode(), "quote")
 
 
 class RtfPreviewReadbackTests(unittest.TestCase):
@@ -260,7 +209,7 @@ class RtfPreviewReadbackTests(unittest.TestCase):
     """
 
     def runs(self, body):
-        return NS["_rtf_preview_runs"](NS["_rtf_document"](body))
+        return rtf_output.rtf_preview_runs(rtf_output.rtf_document(body))
 
     def text_of(self, body):
         return "".join(t for t, _s in self.runs(body))
@@ -314,13 +263,13 @@ class RtfPreviewReadbackTests(unittest.TestCase):
     def test_junk_never_raises(self):
         for junk in ("", "{", "}}}", "not rtf", "{\\rtf1\\ansi", "\\u"):
             with self.subTest(junk=junk):
-                NS["_rtf_preview_runs"](junk)   # must not raise
+                rtf_output.rtf_preview_runs(junk)   # must not raise
 
 
 class PreviewElisionTests(unittest.TestCase):
     def test_a_short_copy_is_shown_whole(self):
         runs = [("A short passage.", frozenset())]
-        head, tail, elided = NS["_elide_preview_runs"](runs)
+        head, tail, elided = rtf_output.elide_preview_runs(runs)
         self.assertFalse(elided)
         self.assertEqual(head, runs)
         self.assertEqual(tail, [])
@@ -332,7 +281,7 @@ class PreviewElisionTests(unittest.TestCase):
                 ("\n\n", frozenset()),
                 ("Palsgraf v. Long Island R.R. Co.", frozenset({"italic"})),
                 (", 248 N.Y. 339, 344 (1928).", frozenset())]
-        head, tail, elided = NS["_elide_preview_runs"](runs)
+        head, tail, elided = rtf_output.elide_preview_runs(runs)
         self.assertTrue(elided)
         self.assertTrue("".join(t for t, _ in head).startswith("Quoted prose."))
         joined = "".join(t for t, _ in tail)
@@ -342,7 +291,7 @@ class PreviewElisionTests(unittest.TestCase):
 
     def test_neither_end_runs_past_its_budget(self):
         runs = [("x" * 5000, frozenset())]
-        head, tail, _ = NS["_elide_preview_runs"](runs, head=40, tail=25)
+        head, tail, _ = rtf_output.elide_preview_runs(runs, head=40, tail=25)
         self.assertEqual(sum(len(t) for t, _ in head), 40)
         self.assertEqual(sum(len(t) for t, _ in tail), 25)
 

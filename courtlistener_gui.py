@@ -1319,6 +1319,36 @@ import scholar_window
 import us_reports_pdf
 import brief_reader
 import browser_links
+import rtf_output
+from latex_output import (
+    BARE_HEADING_RE,
+    compile_latex,
+    dump_export_paragraphs,
+    ExpPara,
+    find_latex_engine,
+    FN_BODY_MARK_RE,
+    latex_escape,
+    latex_footnote_body,
+    latex_paragraphs,
+    LATEX_PREAMBLE,
+    section_body_ranges,
+    strip_note_marker,
+    tk_ix,
+)
+from rtf_output import (
+    dump_statute_rtf,
+    elide_preview_runs,
+    flip_quotes,
+    flip_rtf_quotes,
+    opinion_rtf_from_blocks,
+    parenthetical_plain,
+    parenthetical_rtf,
+    QUOTE_CLOSE,
+    QUOTE_OPEN,
+    rtf_escape,
+    RTF_HEADER,
+    rtf_preview_runs,
+)
 import case_text
 import us_reports_cites
 from bylines import (
@@ -14238,10 +14268,6 @@ class _DbMatchDialog:
 _OP_ID_RE = re.compile(r"/opinions/(\d+)/?")
 
 
-# ---------------------------------------------------------------------------
-# RTF generation + rich clipboard (used by the Scholar text window)
-# ---------------------------------------------------------------------------
-
 # The CourtListener metadata header can put all parallels on one centered
 # comma-separated line.  Scan each field rather than recognizing only its
 # first citation.
@@ -14255,10 +14281,6 @@ _HEADER_CITE_SCAN_RE = re.compile(
 _CITE_ONLY_LINE_RE = re.compile(
     r"^\d{1,4}\s+[A-Z][A-Za-z0-9.'’ ]{0,30}?\s+\d{1,5}(?:\s*\(\d{4}\))?$"
 )
-
-# Marker opening a footnote body, e.g. "[4] …" or "* …" (fallback when the
-# parser found no footnote anchor ids)
-_FN_BODY_MARK_RE = re.compile(r"^\s*(?:\[([^\]\s]{1,6})\]|(\*{1,3}|†|‡))(?=\s|$)")
 
 
 def _normalize_scholar_cite(cite: str) -> str:
@@ -14408,344 +14430,6 @@ def _scholar_result_cite(r) -> str:
     return cite or ""
 
 
-# Quotation marks, for the "copy as quote" style.  Text going inside a fresh
-# pair of double quotes has to have its own quotes demoted a level: the doubles
-# it contains become singles and the singles become doubles, so the nesting
-# reads correctly in the brief it is pasted into.
-_QUOTE_OPEN, _QUOTE_CLOSE = "\u201c", "\u201d"          # “ ”
-_SQUOTE_OPEN, _SQUOTE_CLOSE = "\u2018", "\u2019"        # ‘ ’
-
-
-class _QuoteFlipper:
-    """Swaps single and double quotation marks, one character at a time.
-
-    Stateful because of ``’``, which is both a closing single quote and an
-    apostrophe.  It is only flipped while a ``‘`` has a quotation open, so
-    "the Government’s brief" and "Ass’n" come through untouched while a genuine
-    nested ‘quotation’ is promoted.  Fed characters in reading order — the same
-    instance walks the plain text and the RTF, which is why it is a class and
-    not a function.
-    """
-
-    def __init__(self) -> None:
-        self._single_open = False
-
-    def flip(self, ch: str) -> str:
-        if ch == _SQUOTE_OPEN:
-            self._single_open = True
-            return _QUOTE_OPEN
-        if ch == _SQUOTE_CLOSE:
-            if not self._single_open:
-                return ch  # an apostrophe, not the end of a quotation
-            self._single_open = False
-            return _QUOTE_CLOSE
-        if ch == _QUOTE_OPEN:
-            return _SQUOTE_OPEN
-        if ch == _QUOTE_CLOSE:
-            return _SQUOTE_CLOSE
-        if ch == '"':
-            return "'"
-        return ch
-
-
-def _flip_quotes(text: str) -> str:
-    """Demote the quotation marks in *text* by one level (see _QuoteFlipper)."""
-    flipper = _QuoteFlipper()
-    return "".join(flipper.flip(ch) for ch in text)
-
-
-# A quotation mark in an RTF body: either a literal ASCII one or the ``\uNNNN?``
-# escape _rtf_escape writes for anything above ASCII.
-_RTF_QUOTE_TOKEN_RE = re.compile(r"\\u(-?\d+)\?|\"")
-
-
-def _flip_rtf_quotes(rtf: str) -> str:
-    """:func:`_flip_quotes` over an RTF fragment, leaving its markup alone.
-
-    The rich copy is the one that matters for a brief, so the flip has to reach
-    the escaped characters too.  Non-quote escapes pass through the flipper
-    unchanged, and control words never match the token pattern.
-    """
-    flipper = _QuoteFlipper()
-
-    def replace(m: "re.Match") -> str:
-        if m.group(1) is None:
-            return _rtf_escape(flipper.flip(m.group(0)))
-        cp = int(m.group(1))
-        return _rtf_escape(flipper.flip(chr(cp + 65536 if cp < 0 else cp)))
-
-    return _RTF_QUOTE_TOKEN_RE.sub(replace, rtf)
-
-
-def _parenthetical_plain(passage: str, notes: tuple[str, ...] = ()) -> str:
-    """What a parenthetical quoting *passage* holds: ``“passage”``, its own
-    quotation marks flipped.  *notes* about the quotation ("footnote
-    omitted") nest inside, after the closing quote, in Bluebook rule 1.5(b)
-    order — ``“passage” (footnote omitted)`` — since they describe it, not
-    the case."""
-    quoted = _QUOTE_OPEN + _flip_quotes(passage or "") + _QUOTE_CLOSE
-    return quoted + join_parentheticals(notes)
-
-
-def _parenthetical_rtf(passage: str, notes: tuple[str, ...] = ()) -> str:
-    """RTF counterpart of :func:`_parenthetical_plain`, for the paragraph
-    fragment ``_dump_to_rtf`` returns; the result runs on inside the
-    citation (``_bluebook_citation``'s ``explanatory``)."""
-    body = _flip_rtf_quotes(passage or "")
-    tail = "\\par\n"
-    if body.endswith(tail):
-        body = body[:-len(tail)]
-    return (_rtf_escape(_QUOTE_OPEN) + body + _rtf_escape(_QUOTE_CLOSE)
-            + _rtf_escape(join_parentheticals(notes)))
-
-
-def _rtf_escape(s: str) -> str:
-    out: list[str] = []
-    for ch in s:
-        if ch in "\\{}":
-            out.append("\\" + ch)
-        elif ch == "\n":
-            out.append("\\line ")
-        elif ch == "\t":
-            out.append("\\tab ")
-        elif ch == "\u00a0":
-            out.append("\\~")   # a non-breaking space, as in "§ 1983"
-        elif ord(ch) < 128:
-            out.append(ch)
-        else:
-            cp = ord(ch)
-            if cp > 32767:  # RTF \u takes a signed 16-bit value
-                cp -= 65536
-            out.append(f"\\u{cp}?")
-    return "".join(out)
-
-
-# Color table: 1 = star-pagination marker (purple), 2 = dissent (dark red),
-# 3 = concurrence (dark green), 4 = unclassified separate opinion (slate).
-# Citation links stay black in copied and
-# exported text; the blue is only an on-screen affordance.  The dissent/
-# concurrence colors are used only on the running heading of a section in the
-# RTF export — opinion body text is always black.
-_RTF_HEADER = (
-    "{\\rtf1\\ansi\\deff0"
-    "{\\fonttbl{\\f0\\froman Times New Roman;}}"
-    "{\\colortbl ;\\red142\\green68\\blue173;"
-    "\\red163\\green21\\blue21;\\red26\\green122\\blue60;"
-    "\\red89\\green99\\blue111;}"
-    "\\f0\\fs22\n"
-)
-
-
-def _rtf_document(
-    body: str, two_columns: bool = False, page_footer: bool = False
-) -> str:
-    sect = "\\sectd\\sbknone\\cols2\\colsx432\n" if two_columns else ""
-    footer = "{\\footer\\pard\\qc\\fs18\\chpgn\\par}\n" if page_footer else ""
-    return _RTF_HEADER + sect + footer + body + "}"
-
-
-def _run_to_rtf(seg: str, active: set[str], part_colors: bool = False) -> str:
-    codes: list[str] = []
-    for t in active:
-        if t.startswith("fnt_") and len(t) == 8:
-            italic, bold, small, sup = (c == "1" for c in t[4:])
-            if italic:
-                codes.append("\\i")
-            if bold:
-                codes.append("\\b")
-            if small:
-                codes.append("\\fs18")
-            if sup:
-                codes.append("\\super\\fs16")
-    if "underline" in active:
-        codes.append("\\ul")
-    if "pagenum" in active:
-        codes.append("\\cf1\\b")
-    elif part_colors and "part-dissent" in active:
-        codes.append("\\cf2")
-    elif part_colors and "part-concurrence" in active:
-        codes.append("\\cf3")
-    elif part_colors and "part-separate" in active:
-        codes.append("\\cf4")
-    esc = _rtf_escape(seg)
-    return "{" + "".join(codes) + " " + esc + "}" if codes else esc
-
-
-def _fn_bookmark(side: str, fid: str) -> str:
-    """RTF bookmark name for a footnote anchor: the in-text reference
-    ("fnref") or the footnote body ("fndef")."""
-    safe = re.sub(r"\W+", "_", str(fid))
-    return ("FNR_" if side == "fnref" else "FNB_") + safe
-
-
-def _collapse_pagenum_omission_seam(
-    value: str, previous_char: str, omitted_pagenum: bool,
-) -> str:
-    """Remove the right-hand space only when omitting an inline page marker
-    would otherwise leave spaces on both sides of the omission.
-
-    This deliberately does not insert spacing where either side lacked it and
-    does not collapse across a newline.  CourtListener source text is not as
-    consistent as Scholar about surrounding ``*123`` with two spaces.
-    """
-    if omitted_pagenum and previous_char == " " and value.startswith(" "):
-        return value.lstrip(" ")
-    return value
-
-
-def _dump_to_rtf(
-    txt: tk.Text, start: str, end: str, part_colors: bool = False,
-    fn_links: Optional[dict[str, tuple[str, str]]] = None,
-    omit_tags: Optional[set[str]] = None,
-) -> str:
-    """Convert a Tk Text range (with the Scholar window's tags) to an RTF
-    body.  `fn_links` maps link-tag names to ("fnref"|"fndef", id);
-    matching runs become RTF bookmark/hyperlink pairs so footnote markers
-    stay clickable in the exported document.  Text under any tag in
-    `omit_tags` is dropped (quote-ready copies omit footnote markers)."""
-    fn_links = fn_links or {}
-    omit_tags = omit_tags or set()
-    out: list[str] = []
-    # Seed with tags already open at *start*; dump only reports transitions.
-    active: set[str] = set(txt.tag_names(start))
-    active.discard("sel")
-    par_open = False
-    pending_marks: list[str] = []   # bookmarks to emit at the next run
-    marks_done: set[str] = set()    # bookmark names must be unique
-    omitted_pagenum = False
-    previous_char = ""
-
-    def par_prefix() -> str:
-        if "center" in active:
-            return "\\pard\\qc\\sa120 "
-        if "blockquote" in active:
-            return "\\pard\\li720\\ri720\\sa120 "
-        return "\\pard\\sa120 "
-
-    def queue_mark(tag: str) -> None:
-        side, fid = fn_links[tag]
-        name = _fn_bookmark(side, fid)
-        if name not in marks_done:
-            marks_done.add(name)
-            pending_marks.append(
-                "{\\*\\bkmkstart " + name + "}{\\*\\bkmkend " + name + "}"
-            )
-
-    def fn_target() -> Optional[str]:
-        for t in active:
-            if t in fn_links:
-                side, fid = fn_links[t]
-                # a reference links to the body and vice versa
-                return _fn_bookmark("fndef" if side == "fnref" else "fnref",
-                                    fid)
-        return None
-
-    for t in active:
-        if t in fn_links:
-            queue_mark(t)
-    for key, value, _index in txt.dump(start, end, text=True, tag=True):
-        if key == "tagon":
-            active.add(value)
-            if value in fn_links:
-                queue_mark(value)
-        elif key == "tagoff":
-            active.discard(value)
-        elif key == "text":
-            if "justify-pad" in active:
-                continue
-            if active & omit_tags:
-                if "pagenum" in active and "pagenum" in omit_tags:
-                    omitted_pagenum = True
-                continue
-            value = _collapse_pagenum_omission_seam(
-                value, previous_char, omitted_pagenum,
-            )
-            omitted_pagenum = False
-            for i, seg in enumerate(value.split("\n")):
-                if i and par_open:
-                    out.append("\\par\n")
-                    par_open = False
-                if seg:
-                    if not par_open:
-                        out.append(par_prefix())
-                        par_open = True
-                    if pending_marks:
-                        out.extend(pending_marks)
-                        pending_marks.clear()
-                    run = _run_to_rtf(seg, active, part_colors)
-                    target = fn_target()
-                    if target:
-                        run = ("{\\field{\\*\\fldinst{HYPERLINK \\\\l \""
-                               + target + "\"}}{\\fldrslt " + run + "}}")
-                    out.append(run)
-            if value:
-                previous_char = value[-1]
-    if par_open:
-        out.append("\\par\n")
-    return "".join(out)
-
-
-def _blocks_rtf_body(blocks) -> str:
-    """An RTF body built straight from parsed opinion blocks — no Tk widget —
-    so the "Download Cited Cases" compiler can export an opinion to RTF off the
-    main thread.  Mirrors :func:`_dump_to_rtf`'s run handling (the same
-    ``_run_to_rtf`` codes for italic/bold/small/super/underline and the purple
-    star-pagination markers), producing the same document the reader's
-    "Export → RTF" does.  The block list already holds the whole opinion,
-    footnotes included, so nothing else need be appended."""
-    out: list[str] = []
-    for b in blocks:
-        spans = getattr(b, "spans", None) or []
-        if not spans:
-            continue
-        kind = getattr(b, "kind", "para")
-        if kind == "center":
-            prefix = "\\pard\\qc\\sa120 "
-        elif kind == "blockquote":
-            prefix = "\\pard\\li720\\ri720\\sa120 "
-        else:
-            prefix = "\\pard\\sa120 "
-        runs: list[str] = []
-        for s in spans:
-            text = getattr(s, "text", "") or ""
-            if not text:
-                continue
-            active = {
-                "fnt_"
-                + ("1" if getattr(s, "italic", False) else "0")
-                + ("1" if getattr(s, "bold", False) else "0")
-                + ("1" if getattr(s, "small", False) else "0")
-                + ("1" if getattr(s, "sup", False) else "0")
-            }
-            if getattr(s, "underline", False):
-                active.add("underline")
-            if getattr(s, "pagenum", False):
-                active.add("pagenum")
-            runs.append(_run_to_rtf(text, active))
-        joined = "".join(runs)
-        if not joined.strip():
-            continue
-        out.append(prefix + joined + "\\par\n")
-    return "".join(out)
-
-
-def _opinion_rtf_from_blocks(blocks, citation_line: str = "") -> str:
-    """A complete two-column RTF document for an opinion, from parsed blocks.
-
-    When *citation_line* (the Bluebook citation) is given it becomes a centered
-    running head on every page — matching the reader's RTF export — over a
-    page-number footer.  Used by the brief-authority compiler, which has no live
-    reader window to dump from."""
-    body = _blocks_rtf_body(blocks)
-    if citation_line:
-        header = ("{\\header\\pard\\qc\\fs18\\i "
-                  + _rtf_escape(citation_line.rstrip(".")) + "\\par}\n")
-        return (_RTF_HEADER + "\\sectd\\sbknone\\cols2\\colsx432\n"
-                + header + "{\\footer\\pard\\qc\\fs18\\chpgn\\par}\n"
-                + body + "}")
-    return _rtf_document(body, two_columns=True, page_footer=True)
-
-
 def _scholar_item_from_blocks(blocks, fallback_name: str = "",
                               fallback_cite: str = "") -> dict:
     """A search-result-shaped item (caseName, citation, dateFiled, court_id)
@@ -14782,911 +14466,6 @@ def _scholar_item_from_blocks(blocks, fallback_name: str = "",
         "court_id": court if is_id else "",
         "court": "" if is_id else court,
     }
-
-
-def _plain_without_layout_chars(
-    txt: tk.Text, start: str, end: str,
-    omit_tags: Optional[set[str]] = None,
-) -> str:
-    """Text content without temporary on-screen justification fragments.
-    Text under any tag in `omit_tags` is dropped too (omitted footnote
-    markers in quote-ready copies)."""
-    out: list[str] = []
-    omit_tags = omit_tags or set()
-    active: set[str] = set(txt.tag_names(start))
-    omitted_pagenum = False
-    previous_char = ""
-    for key, value, _index in txt.dump(start, end, text=True, tag=True):
-        if key == "tagon":
-            active.add(value)
-        elif key == "tagoff":
-            active.discard(value)
-        elif key == "text" and "justify-pad" not in active:
-            if active & omit_tags:
-                if "pagenum" in active and "pagenum" in omit_tags:
-                    omitted_pagenum = True
-                continue
-            value = _collapse_pagenum_omission_seam(
-                value, previous_char, omitted_pagenum,
-            )
-            omitted_pagenum = False
-            out.append(value)
-            if value:
-                previous_char = value[-1]
-    return "".join(out)
-
-
-# ---------------------------------------------------------------------------
-# Copy preview — reading the clipboard's own RTF back into styled runs
-# ---------------------------------------------------------------------------
-# The preview has to show what was *copied*, not what was on screen: the two
-# differ wherever a copy style acts (a quotation's flipped quote marks, an
-# appended citation, omitted footnote markers and page numbers).  Reading the
-# finished RTF back is what keeps them from drifting — the preview is built
-# from the same bytes the clipboard receives, so a change to the copy path
-# shows up in the preview without anything here being taught about it.
-
-# Groups holding machinery rather than visible text.  ``\*`` marks an
-# ignorable destination in general; these are the named ones this app writes.
-_RTF_SKIPPED_DESTINATIONS = frozenset({
-    "fonttbl", "colortbl", "stylesheet", "info", "header", "footer",
-    "fldinst", "bkmkstart", "bkmkend",
-})
-
-# A control word (with its optional numeric argument and the single space that
-# delimits it) or a control symbol.
-_RTF_CONTROL_RE = re.compile(r"\\(?:([a-zA-Z]+)(-?\d+)? ?|(.))", re.DOTALL)
-
-# Visible characters kept before and after the elision in a long preview.  The
-# tail matters as much as the head: the citation this feature exists to check
-# is appended at the very end of the copy.
-_PREVIEW_HEAD_CHARS = 320
-_PREVIEW_TAIL_CHARS = 260
-
-
-def _rtf_preview_runs(rtf: str) -> "list[tuple[str, frozenset]]":
-    """An RTF document this app produced, read back as ``(text, styles)`` runs.
-
-    A reader for the subset :func:`_rtf_document`, :func:`_dump_to_rtf` and
-    :func:`_run_to_rtf` write — character formatting, paragraph shape, the
-    escapes, and the bookmark/hyperlink groups wrapped around footnote markers
-    — not a general RTF parser.  Control words it does not know are dropped
-    rather than shown, so an unrecognised one cannot leak into the preview as
-    literal text.
-
-    Styles are the names the preview renders: ``italic``, ``bold``,
-    ``underline``, ``small``, ``super``, ``center``, ``indent``, ``pagenum``.
-    """
-    runs: list[tuple[str, frozenset]] = []
-    buf: list[str] = []
-    state = {"italic": False, "bold": False, "underline": False,
-             "small": False, "super": False, "color": 0,
-             "center": False, "indent": False}
-    stack: list[dict] = []
-    skip_depth: "Optional[int]" = None
-    depth = 0
-
-    def styles() -> frozenset:
-        out = {k for k in ("italic", "bold", "underline", "super",
-                           "center", "indent") if state[k]}
-        if state["small"] and not state["super"]:
-            out.add("small")   # \super already carries its own smaller size
-        if state["color"] == 1:
-            out.add("pagenum")
-        return frozenset(out)
-
-    def flush() -> None:
-        if buf:
-            runs.append(("".join(buf), styles()))
-            buf.clear()
-
-    def emit(text: str) -> None:
-        if skip_depth is None and text:
-            buf.append(text)
-
-    def setst(key: str, value) -> None:
-        if state[key] != value:
-            flush()          # the run so far still belongs to the old style
-            state[key] = value
-
-    i, n = 0, len(rtf)
-    while i < n:
-        ch = rtf[i]
-        if ch == "{":
-            flush()
-            stack.append(dict(state))
-            depth += 1
-            i += 1
-            continue
-        if ch == "}":
-            flush()
-            if skip_depth is not None and depth <= skip_depth:
-                skip_depth = None
-            if stack:
-                state = stack.pop()
-            depth -= 1
-            i += 1
-            continue
-        if ch != "\\":
-            j = i
-            while j < n and rtf[j] not in "\\{}":
-                j += 1
-            # A raw newline in the source is RTF's ignorable whitespace, not
-            # content; the breaks the reader should see arrive as \par.
-            emit(rtf[i:j].replace("\r", "").replace("\n", ""))
-            i = j
-            continue
-
-        m = _RTF_CONTROL_RE.match(rtf, i)
-        if not m:
-            i += 1
-            continue
-        word, arg, symbol = m.group(1), m.group(2), m.group(3)
-        i = m.end()
-
-        if symbol is not None:
-            if symbol in "\\{}":
-                emit(symbol)
-            elif symbol == "~":
-                emit("\u00a0")
-            elif symbol == "-":
-                pass             # optional hyphen: invisible unless it breaks
-            elif symbol == "'":
-                pair, i = rtf[i:i + 2], i + 2
-                try:
-                    emit(bytes.fromhex(pair).decode("cp1252"))
-                except (ValueError, UnicodeDecodeError):
-                    pass
-            elif symbol == "*" and skip_depth is None:
-                skip_depth = depth
-            continue
-
-        if word in _RTF_SKIPPED_DESTINATIONS:
-            if skip_depth is None:
-                skip_depth = depth
-            continue
-        if skip_depth is not None:
-            continue
-
-        value = int(arg) if arg is not None else None
-        if word in ("par", "line"):
-            flush()
-            runs.append(("\n", styles()))
-        elif word == "tab":
-            emit("\t")
-        elif word == "u" and value is not None:
-            emit(chr(value if value >= 0 else value + 65536))
-            # \uN is followed by the fallback character it replaces.
-            if i < n and rtf[i] not in "\\{}":
-                i += 1
-        elif word == "pard":
-            setst("center", False)
-            setst("indent", False)
-        elif word == "qc":
-            setst("center", True)
-        elif word == "li":
-            setst("indent", bool(value))
-        elif word == "i":
-            setst("italic", value != 0)
-        elif word == "b":
-            setst("bold", value != 0)
-        elif word == "ul":
-            setst("underline", value != 0)
-        elif word == "ulnone":
-            setst("underline", False)
-        elif word == "super":
-            setst("super", True)
-        elif word in ("nosupersub", "sub"):
-            setst("super", False)
-        elif word == "fs":
-            setst("small", value is not None and value < 22)
-        elif word == "cf":
-            setst("color", value or 0)
-    flush()
-
-    # Merge neighbours sharing a style, then drop the blank lines the document
-    # opens and closes on — the preview is a fragment, not a page.
-    merged: list[tuple[str, frozenset]] = []
-    for text, style in runs:
-        if merged and merged[-1][1] == style:
-            merged[-1] = (merged[-1][0] + text, style)
-        else:
-            merged.append((text, style))
-    while merged and not merged[0][0].strip():
-        merged.pop(0)
-    while merged and not merged[-1][0].strip():
-        merged.pop()
-    if merged:
-        merged[0] = (merged[0][0].lstrip("\n"), merged[0][1])
-        merged[-1] = (merged[-1][0].rstrip("\n"), merged[-1][1])
-    return [(t, s) for t, s in merged if t]
-
-
-def _elide_preview_runs(
-    runs: "list[tuple[str, frozenset]]",
-    head: int = _PREVIEW_HEAD_CHARS,
-    tail: int = _PREVIEW_TAIL_CHARS,
-) -> "tuple[list, list, bool]":
-    """Split *runs* into a head and a tail with the middle left out.
-
-    Returns ``(head_runs, tail_runs, elided)``.  Both ends are kept because
-    both ends are what a reader checks: the opening of the passage, and the
-    citation the copy appends after it.  A short copy comes back whole, with
-    an empty tail.
-    """
-    total = sum(len(t) for t, _ in runs)
-    if total <= head + tail:
-        return runs, [], False
-
-    def take(source, budget):
-        out, used = [], 0
-        for text, style in source:
-            if used + len(text) <= budget:
-                out.append((text, style))
-                used += len(text)
-                continue
-            room = budget - used
-            if room > 0:
-                out.append((text[:room], style))
-            break
-        return out
-
-    head_runs = take(runs, head)
-    tail_runs = [(t[::-1], s) for t, s in
-                 take([(t[::-1], s) for t, s in reversed(runs)], tail)][::-1]
-    return head_runs, tail_runs, True
-
-
-def _dump_statute_rtf(txt: tk.Text, start: str, end: str) -> str:
-    """Convert a statute / rule / constitution window's Text range to an RTF
-    body, mapping the ``_StatuteWindow`` tag set — section headings, bold
-    enumerators, indent levels, source credits and notes — to RTF.  Mirrors
-    :func:`_dump_to_rtf` but for that window's tags (the Scholar tags it knows
-    don't appear here, so the two need separate dumpers)."""
-    out: list[str] = []
-    active: set[str] = set(txt.tag_names(start))
-    active.discard("sel")
-    par_open = False
-
-    def indent_level() -> int:
-        for i in range(6, -1, -1):
-            if f"ind{i}" in active:
-                return i
-        return 0
-
-    def par_prefix() -> str:
-        parts = ["\\pard"]
-        li = indent_level() * 360  # ~0.25" per nesting level
-        if li:
-            parts.append(f"\\li{li}")
-        if "sechead" in active:
-            parts.append("\\sb120\\sa120")
-        elif "credit" in active or "notehead" in active:
-            parts.append("\\sb120\\sa60")
-        else:
-            parts.append("\\sa120")
-        for tag in active:
-            # A table's columns, at the stops they have on screen: a pixel
-            # is 15 twips at Tk's 96 per inch.
-            if tag.startswith("table-"):
-                parts.extend(
-                    f"\\tx{int(str(stop)) * 15}" for stop
-                    in txt.tk.splitlist(txt.tag_cget(tag, "tabs")))
-        return "".join(parts) + " "
-
-    def run_to_rtf(seg: str) -> str:
-        codes: list[str] = []
-        if "sechead" in active:
-            codes.append("\\b\\fs28")
-        elif active & {"headline", "notehead", "enum", "tablehead",
-                       "notetablehead"}:
-            codes.append("\\b")
-        if "credit" in active or "notebody" in active:
-            codes.append("\\fs18")
-        # "§ 1983" held together, as an opinion's text holds it.
-        from google_scholar import bind_signs_to_numbers
-        esc = _rtf_escape(bind_signs_to_numbers(seg))
-        return "{" + "".join(codes) + " " + esc + "}" if codes else esc
-
-    for key, value, _index in txt.dump(start, end, text=True, tag=True):
-        if key == "tagon":
-            active.add(value)
-        elif key == "tagoff":
-            active.discard(value)
-        elif key == "text":
-            for i, seg in enumerate(value.split("\n")):
-                if i and par_open:
-                    out.append("\\par\n")
-                    par_open = False
-                if seg:
-                    if not par_open:
-                        out.append(par_prefix())
-                        par_open = True
-                    out.append(run_to_rtf(seg))
-    if par_open:
-        out.append("\\par\n")
-    return "".join(out)
-
-
-# ---------------------------------------------------------------------------
-# LaTeX export (typeset to PDF here, or saved as .tex to typeset elsewhere).
-# The writer works from a formatting-preserving dump of the reader's Tk Text
-# widget (_dump_export_paragraphs) that mirrors _dump_to_rtf's tag handling:
-# on-screen justification fragments are dropped, the hidden hyphenation
-# originals are kept.
-# ---------------------------------------------------------------------------
-
-
-@dataclass
-class _ExpRun:
-    """One styled run of exported opinion text."""
-
-    text: str
-    italic: bool = False
-    bold: bool = False
-    small: bool = False
-    sup: bool = False
-    underline: bool = False
-    pagenum: bool = False   # reporter star-pagination marker, e.g. "*123"
-    fnref: str = ""         # footnote anchor id of an in-text reference
-    fndef: str = ""         # footnote anchor id opening a footnote body
-
-    def same_style(self, other: "_ExpRun") -> bool:
-        return (
-            self.italic, self.bold, self.small, self.sup, self.underline,
-            self.pagenum, self.fnref, self.fndef,
-        ) == (
-            other.italic, other.bold, other.small, other.sup,
-            other.underline, other.pagenum, other.fnref, other.fndef,
-        )
-
-
-@dataclass
-class _ExpPara:
-    """One paragraph of exported opinion text."""
-
-    kind: str = "para"      # para | center | blockquote | heading | fnhead
-    runs: list = field(default_factory=list)
-
-
-def _tk_ix(index: str) -> tuple[int, int]:
-    """A Tk Text index string ("line.char") as a comparable tuple."""
-    line, _, char = index.partition(".")
-    return int(line), int(char)
-
-
-def _dump_export_paragraphs(
-    txt: tk.Text,
-    ranges: list[tuple[str, str]],
-    fn_links: dict[str, tuple[str, str]],
-) -> list[_ExpPara]:
-    """Convert Tk Text ranges (with the Scholar window's tags) into styled
-    paragraphs — the source the LaTeX export is written from."""
-    paras: list[_ExpPara] = []
-    for start, end in ranges:
-        active: set[str] = set(txt.tag_names(start))
-        active.discard("sel")
-        cur: Optional[_ExpPara] = None
-
-        def para_kind() -> str:
-            for k in ("fnhead", "center", "blockquote", "heading"):
-                if k in active:
-                    return k
-            return "para"
-
-        def styled(seg: str) -> _ExpRun:
-            r = _ExpRun(text=seg)
-            for t in active:
-                if len(t) == 8 and t[:4] in ("fnt_", "fna_"):
-                    r.italic, r.bold, r.small, r.sup = (
-                        c == "1" for c in t[4:]
-                    )
-                elif t == "underline":
-                    r.underline = True
-                elif t == "pagenum":
-                    r.pagenum = True
-                elif t in fn_links:
-                    side, fid = fn_links[t]
-                    if side == "fnref":
-                        r.fnref = fid
-                    else:
-                        r.fndef = fid
-            return r
-
-        for key, value, _index in txt.dump(start, end, text=True, tag=True):
-            if key == "tagon":
-                active.add(value)
-            elif key == "tagoff":
-                active.discard(value)
-            elif key == "text":
-                if "justify-pad" in active:
-                    continue
-                for i, seg in enumerate(value.split("\n")):
-                    if i and cur is not None:
-                        paras.append(cur)
-                        cur = None
-                    if seg:
-                        if cur is None:
-                            cur = _ExpPara(kind=para_kind())
-                        run = styled(seg)
-                        if cur.runs and cur.runs[-1].same_style(run):
-                            cur.runs[-1].text += seg
-                        else:
-                            cur.runs.append(run)
-        if cur is not None:
-            paras.append(cur)
-    return paras
-
-
-def _strip_note_marker(paras: list[_ExpPara]) -> tuple[str, str]:
-    """Remove the leading footnote marker from a note body's paragraphs.
-    Returns (anchor id, marker text) — either may be empty."""
-    if not paras or not paras[0].runs:
-        return "", ""
-    runs = paras[0].runs
-    for j, r in enumerate(runs[:2]):
-        if r.fndef:
-            disp = r.text.strip()
-            del runs[j]
-            if j < len(runs):
-                runs[j].text = runs[j].text.lstrip()
-            return r.fndef, disp
-    t = runs[0].text
-    m = _FN_BODY_MARK_RE.match(t)
-    if m:
-        runs[0].text = t[m.end():].lstrip()
-        return "", (m.group(1) or m.group(2) or "").strip()
-    return "", ""
-
-
-def _section_body_ranges(
-    sec_start: str, sec_end: str, note_regions: list
-) -> list[tuple[str, str]]:
-    """The section's text ranges with its footnote-body regions cut out."""
-    ranges: list[tuple[str, str]] = []
-    cur = sec_start
-    for rs, rend, _num, _page in note_regions:
-        if _tk_ix(rs) > _tk_ix(cur):
-            ranges.append((cur, rs))
-        if _tk_ix(rend) > _tk_ix(cur):
-            cur = rend
-    if _tk_ix(sec_end) > _tk_ix(cur):
-        ranges.append((cur, sec_end))
-    return ranges
-
-
-# LaTeX escapes: specials, plus TeX idioms for the typographic characters
-# opinions use constantly (quotes, dashes, §, ¶) so every engine renders
-# them with proper kerning.
-_LATEX_CHAR_MAP = {
-    "\\": r"\textbackslash{}", "{": r"\{", "}": r"\}", "$": r"\$",
-    "&": r"\&", "#": r"\#", "_": r"\_", "%": r"\%",
-    "~": r"\textasciitilde{}", "^": r"\textasciicircum{}",
-    " ": "~",  # non-breaking space
-    "‘": "`", "’": "'",
-    "“": "``", "”": "''",
-    "–": "--", "—": "---",
-    "…": r"\ldots{}", "•": r"\textbullet{}",
-    "§": r"\S{}", "¶": r"\P{}",
-    "†": r"\dag{}", "‡": r"\ddag{}",
-}
-
-
-def _latex_escape(s: str) -> str:
-    return "".join(_LATEX_CHAR_MAP.get(ch, ch) for ch in s)
-
-
-def _latex_run(
-    run: _ExpRun,
-    notes: Optional[dict[str, tuple[str, str]]],
-    used: Optional[set[str]],
-    marks: bool = True,
-    has_prior_text: bool = False,
-) -> str:
-    """One styled run as LaTeX.  `notes` maps footnote anchor ids to
-    (label, body-latex); the first reference to a note replaces its marker
-    with a real \\footnote so it lands at the bottom of that page."""
-    if run.pagenum:
-        text = run.text
-        lead = text[: len(text) - len(text.lstrip())]
-        trail = text[len(text.rstrip()):]
-        disp = _latex_escape(text.strip())
-        m = re.search(r"\d+", text)
-        if marks and m:
-            return (
-                lead
-                + "\\starpage{%s}{%s}{%d}"
-                % (m.group(0), disp, 1 if has_prior_text else 0)
-                + trail
-            )
-        return lead + "\\starpagetext{%s}" % disp + trail
-    if run.fnref:
-        if notes and used is not None and run.fnref in notes \
-                and run.fnref not in used:
-            used.add(run.fnref)
-            label, body = notes[run.fnref]
-            return "\\opfootnote{%s}{%s}" % (_latex_escape(label), body)
-        # A repeated reference (or one whose body wasn't found): keep the
-        # superscript marker.
-        return "\\textsuperscript{%s}" % _latex_escape(run.text.strip())
-    if run.fndef:
-        return "\\textsuperscript{%s}" % _latex_escape(run.text.strip())
-    out = _latex_escape(run.text)
-    if run.underline:
-        out = "\\opuline{" + out + "}"
-    if run.bold:
-        out = "\\textbf{" + out + "}"
-    if run.italic:
-        out = "\\textit{" + out + "}"
-    if run.sup:
-        out = "\\textsuperscript{" + out + "}"
-    elif run.small:
-        # \small{} rather than "\small ": a control word would eat the
-        # run's own leading space ("…an {\small  inside}" → "aninside").
-        out = "{\\small{}" + out + "}"
-    return out
-
-
-# A section marker standing alone on its own (usually centered) line — the
-# way Supreme Court opinions head their parts: a bare roman numeral ("II"),
-# capital letter ("A") or number ("1"), optionally compounded ("II-B"), with
-# an optional trailing period.  Star-pagination markers may precede it.
-_BARE_HEADING_RE = re.compile(
-    r"^(?:[IVXLCDM]+|[A-Z]|\d{1,2})"
-    r"(?:\s*[-–—.]\s*(?:[IVXLCDM]+|[A-Z]|\d{1,2}))?\s*\.?$"
-)
-
-
-def _para_plain_text(p: _ExpPara) -> str:
-    """The paragraph's prose, page markers and footnote anchors dropped."""
-    return "".join(
-        r.text for r in p.runs if not (r.pagenum or r.fnref or r.fndef)
-    ).strip()
-
-
-def _heading_like(p: _ExpPara) -> bool:
-    """True when the paragraph acts as a section heading for page-break
-    purposes: an explicit heading block, or a centered section marker —
-    Supreme Court opinions head their parts with a bare "II" / "A" / "1" on
-    its own centered line, other courts with a short bold centered title."""
-    if p.kind == "heading":
-        return True
-    if p.kind != "center":
-        return False
-    text = re.sub(r"\s+", " ", _para_plain_text(p))
-    text = re.sub(r"^(?:\*\d+\s*)+", "", text).strip()  # leading page markers
-    if not text:
-        return False
-    if _BARE_HEADING_RE.match(text):
-        return True
-    # A short, all-bold centered line mid-opinion is an explanatory heading
-    # ("I. BACKGROUND").  " v. " keeps centered case-caption lines out.
-    styled = [r for r in p.runs
-              if r.text.strip() and not (r.pagenum or r.fnref or r.fndef)]
-    return (len(text) <= 80 and " v. " not in text
-            and bool(styled) and all(r.bold for r in styled))
-
-
-def _latex_paragraphs(
-    paras: list[_ExpPara],
-    notes: Optional[dict[str, tuple[str, str]]] = None,
-    used: Optional[set[str]] = None,
-    title_block: bool = False,
-) -> str:
-    """Paragraphs as LaTeX body text.  With `title_block`, a leading centered
-    paragraph (the case caption) is set large and bold.
-
-    Headings — explicit heading blocks and the bare centered section markers
-    Supreme Court opinions use ("II", "A", "1") — are glued to what follows
-    with \\nopagebreak so a heading (or a run of headings) can never be left
-    at the bottom of a page while its text starts on the next: TeX then has
-    no legal break point between the heading and the second line of the
-    following paragraph (\\clubpenalty already guards the first), so the
-    whole group moves to the fresh page instead."""
-    # Pass 1: typeset each paragraph, in order (footnote placement depends on
-    # first-reference order), remembering which ones behave as headings.
-    items: list[tuple[_ExpPara, str, bool]] = []  # (para, latex, is_title)
-    title_pending = title_block
-    for p in paras:
-        if p.kind == "fnhead":
-            continue  # "Footnotes" label: notes are typeset at page bottoms
-        pieces: list[str] = []
-        seen_text = False
-        for r in p.runs:
-            pieces.append(_latex_run(
-                r, notes, used, has_prior_text=seen_text))
-            if (not r.pagenum and not r.fnref and not r.fndef
-                    and r.text.strip()):
-                seen_text = True
-        body = "".join(pieces).strip()
-        if not body:
-            continue
-        items.append((p, body, title_pending and p.kind == "center"))
-        title_pending = False
-
-    # Pass 2: assemble, keeping headings attached to their following text.
-    out: list[str] = []
-    quote_open = False
-
-    def close_quote() -> None:
-        nonlocal quote_open
-        if quote_open:
-            out.append("\\end{quote}\n\n")
-            quote_open = False
-
-    for i, (p, body, is_title) in enumerate(items):
-        if p.kind == "blockquote":
-            if not quote_open:
-                out.append("\\begin{quote}\n")
-                quote_open = True
-            out.append(body + "\n\n")
-            continue
-        close_quote()
-        # \nopagebreak only helps when something follows in this section.
-        heading = not is_title and _heading_like(p)
-        glue = "\\nopagebreak" if heading and i + 1 < len(items) else ""
-        if p.kind == "center":
-            if is_title:
-                body = "{\\large\\bfseries " + body + "}"
-            if heading:
-                # Not a center environment: its surrounding list glue would
-                # reopen a legal page-break point after the \nopagebreak.
-                out.append("\\medskip{\\centering " + body + "\\par}"
-                           + glue + "\\medskip\n\n")
-            else:
-                out.append("\\begin{center}\n" + body + "\n\\end{center}\n\n")
-        elif p.kind == "heading":
-            out.append("\\medskip\\noindent\\textbf{" + body + "}\\par"
-                       + glue + "\n\n")
-        else:
-            out.append(body + "\n\n")
-    close_quote()
-    return "".join(out)
-
-
-def _latex_footnote_body(paras: list[_ExpPara]) -> str:
-    """A footnote's paragraphs as the argument of \\footnote (page markers
-    inside a note stay visible but don't feed the running head)."""
-    chunks: list[str] = []
-    for p in paras:
-        if p.kind == "fnhead":
-            continue
-        body = "".join(
-            _latex_run(r, None, None, marks=False) for r in p.runs
-        ).strip()
-        if body:
-            chunks.append(body)
-    return "\\par ".join(chunks)
-
-
-# Two columns, justified (LaTeX's default), first-line paragraph indents,
-# widow/orphan control — the layout of a printed reporter.  The narrower
-# margins and the wider stretch keep the columns from going loose: a line
-# there holds about half the words of a single column's.  The face is
-# Century Schoolbook (the Supreme Court's own), falling back to Palatino,
-# then Times, then Computer Modern, whichever the local TeX carries.
-_LATEX_PREAMBLE = r"""\documentclass[11pt,twocolumn]{article}
-\usepackage{iftex}
-\ifPDFTeX
-  \usepackage[T1]{fontenc}
-  \usepackage[utf8]{inputenc}
-  \usepackage{textcomp}
-  \IfFileExists{tgschola.sty}{\usepackage{tgschola}}{%
-    \IfFileExists{tgpagella.sty}{\usepackage{tgpagella}}{%
-      \IfFileExists{mathptmx.sty}{\usepackage{mathptmx}}{}}}
-\else
-  \usepackage{fontspec}
-  \IfFontExistsTF{TeX Gyre Schola}{\setmainfont{TeX Gyre Schola}}{%
-    \IfFontExistsTF{TeX Gyre Pagella}{\setmainfont{TeX Gyre Pagella}}{}}
-\fi
-\IfFileExists{microtype.sty}{\usepackage{microtype}}{}
-\usepackage{graphicx}
-\IfFileExists{ulem.sty}{\usepackage[normalem]{ulem}%
-  \newcommand{\opuline}[1]{\uline{#1}}}{%
-  \newcommand{\opuline}[1]{\underline{#1}}}
-\usepackage[letterpaper,margin=0.8in,headheight=15pt,footskip=0.55in]{geometry}
-\setlength{\columnsep}{0.3in}
-\usepackage{fancyhdr}
-\setlength{\parindent}{1.4em}
-\setlength{\parskip}{0pt plus 1pt}
-\setlength{\emergencystretch}{3em}
-\clubpenalty=10000 \widowpenalty=10000
-\raggedbottom
-\setlength{\footnotesep}{0.85\baselineskip}
-\addtolength{\skip\footins}{0.4\baselineskip}
-% Star pagination: an inline reporter page marker that also feeds the
-% running head's page range through TeX's mark mechanism.  Marks store
-% {last reporter page visible}{first reporter page visible}.  A marker
-% such as *23 marks the break from reporter page 22 to 23, so a sheet that
-% contains actual text before that marker reports 22--23.  If the marker is
-% the first actual text on the sheet, the sheet begins on 23.
-\newcount\opfirstreporterpage
-\opfirstreporterpage=1
-\newcommand{\opfirstvisiblepage}[1]{%
-  \ifnum#1>\opfirstreporterpage
-    \number\numexpr#1-1\relax
-  \else
-    #1%
-  \fi}
-\newcommand{\starpage}[3]{%
-  \ifnum#3>0
-    \markboth{#1}{\opfirstvisiblepage{#1}}%
-  \else
-    \ifdim\pagetotal>0pt
-      \markboth{#1}{\opfirstvisiblepage{#1}}%
-    \else
-      \markboth{#1}{#1}%
-    \fi
-  \fi
-  {\bfseries\footnotesize #2}}
-\newcommand{\starpagetext}[1]{{\bfseries\footnotesize #1}}
-% A footnote carrying the reporter's own number (or symbol).
-\newcommand{\opfootnote}[2]{\begingroup
-  \renewcommand{\thefootnote}{#1}\footnote{#2}\endgroup}
-% Reporter pages visible on the current sheet: first mark--last mark.
-\makeatletter
-\newcommand{\reporterrange}{%
-  \begingroup
-  \edef\rr@first{\rightmark}\edef\rr@last{\leftmark}%
-  \ifx\rr@first\rr@last \rr@first\else\rr@first--\rr@last\fi
-  \endgroup}
-\makeatother
-\newcommand{\opinionhead}{}
-\newcommand{\reporterhead}{}
-\newlength{\opheadavail}
-% The header line is assembled by hand so the case line on the left can
-% never collide with the reporter page range on the right: both are
-% measured, and when the case line would intrude on the range (kept at
-% its natural width) it is scaled down just enough to fit beside it.
-\newcommand{\opheadline}{%
-  \sbox0{\small\opinionhead}%
-  \sbox1{\small\reporterhead}%
-  \setlength{\opheadavail}{\headwidth}%
-  \ifdim\wd1>0pt
-    \addtolength{\opheadavail}{-\wd1}%
-    \addtolength{\opheadavail}{-1.5em}%
-  \fi
-  \ifdim\wd0>\opheadavail
-    \resizebox{\opheadavail}{!}{\usebox0}%
-  \else
-    \usebox0%
-  \fi
-  \hfill\usebox1}
-\pagestyle{fancy}
-\fancyhf{}
-\fancyhead[L]{\opheadline}
-\fancyfoot[C]{\small\thepage}
-\renewcommand{\headrulewidth}{0.4pt}
-\fancypagestyle{plain}{\fancyhf{}\fancyfoot[C]{\small\thepage}%
-  \renewcommand{\headrulewidth}{0pt}}
-"""
-
-
-_LATEX_ENGINE_NAMES = ("pdflatex", "xelatex", "lualatex", "tectonic")
-
-
-def _is_executable_file(path: str) -> bool:
-    return bool(path and os.path.isfile(path) and os.access(path, os.X_OK))
-
-
-def _mac_latex_search_paths() -> list[str]:
-    """Common TeX/MiKTeX locations missed by GUI-launched macOS apps."""
-    if sys.platform != "darwin":
-        return []
-    home = str(Path.home())
-    paths = [
-        "/Library/TeX/texbin",
-        "/usr/local/bin",
-        "/opt/homebrew/bin",
-        "/usr/texbin",
-        os.path.join(home, "bin"),
-        os.path.join(home, ".local", "bin"),
-        "/Applications/MiKTeX Console.app/Contents/bin",
-        "/Applications/MiKTeX Console.app/Contents/MacOS",
-        os.path.join(home, "Applications", "MiKTeX Console.app",
-                     "Contents", "bin"),
-        os.path.join(home, "Applications", "MiKTeX Console.app",
-                     "Contents", "MacOS"),
-    ]
-    for parent in (
-        Path(home) / "Library" / "Application Support" / "MiKTeX"
-        / "texmfs" / "install" / "miktex" / "bin",
-        Path("/Library/Application Support/MiKTeX/texmfs/install/miktex/bin"),
-    ):
-        try:
-            paths.extend(str(p) for p in parent.glob("*-darwin") if p.is_dir())
-        except OSError:
-            pass
-    return paths
-
-
-def _which_from_login_shell(name: str) -> Optional[str]:
-    """Find TeX binaries from the user's login shell on macOS."""
-    if sys.platform != "darwin":
-        return None
-    shells = [
-        os.environ.get("SHELL", ""),
-        "/bin/zsh",
-        "/bin/bash",
-    ]
-    seen: set[str] = set()
-    for shell in shells:
-        if not shell or shell in seen or not os.path.exists(shell):
-            continue
-        seen.add(shell)
-        try:
-            proc = subprocess.run(
-                [shell, "-lc", f"command -v {name}"],
-                capture_output=True, text=True, errors="replace", timeout=5,
-            )
-        except (OSError, subprocess.SubprocessError):
-            continue
-        for line in (proc.stdout or "").splitlines():
-            path = line.strip()
-            if os.path.isabs(path) and _is_executable_file(path):
-                return path
-    return None
-
-
-def _find_latex_engine() -> Optional[tuple[str, str]]:
-    """The first available LaTeX→PDF engine, as (name, executable path)."""
-    extra_path = os.pathsep.join(_mac_latex_search_paths())
-    for name in _LATEX_ENGINE_NAMES:
-        exe = shutil.which(name)
-        if exe:
-            return name, exe
-        if extra_path:
-            exe = shutil.which(name, path=extra_path)
-            if exe:
-                return name, exe
-        exe = _which_from_login_shell(name)
-        if exe:
-            return name, exe
-    return None
-
-
-def _compile_latex(
-    tex: str, engine: tuple[str, str], out_pdf: str
-) -> tuple[bool, str]:
-    """Typeset *tex* with *engine* in a scratch directory and copy the PDF
-    to *out_pdf*.  Returns (ok, log tail when not ok)."""
-    name, exe = engine
-    with tempfile.TemporaryDirectory(prefix="opinion_tex_") as td:
-        src = os.path.join(td, "opinion.tex")
-        with open(src, "w", encoding="utf-8") as f:
-            f.write(tex)
-        if name == "tectonic":
-            cmd = [exe, "--outdir", td, src]
-        else:
-            # nonstopmode without -halt-on-error: a stray glyph the font
-            # lacks shouldn't sink the whole export.
-            cmd = [exe, "-interaction=nonstopmode", "opinion.tex"]
-        try:
-            proc = subprocess.run(
-                cmd, cwd=td, capture_output=True, text=True,
-                errors="replace", timeout=300,
-            )
-        except (OSError, subprocess.SubprocessError) as exc:
-            return False, str(exc)
-        pdf = os.path.join(td, "opinion.pdf")
-        if os.path.exists(pdf):
-            try:
-                shutil.copyfile(pdf, out_pdf)
-            except OSError as exc:
-                return False, str(exc)
-            return True, ""
-        log = ""
-        log_path = os.path.join(td, "opinion.log")
-        if os.path.exists(log_path):
-            try:
-                with open(log_path, encoding="utf-8", errors="replace") as f:
-                    log = f.read()
-            except OSError:
-                pass
-        if not log:
-            log = (proc.stdout or "") + (proc.stderr or "")
-        lines = [ln for ln in log.splitlines() if ln.strip()]
-        return False, "\n".join(lines[-15:])
 
 
 def _ask_print_text(parent) -> Optional[str]:
@@ -15775,74 +14554,6 @@ def _latex_edit_window(parent, tex_path: str, make_pdf) -> None:
     _ui_button(buttons, "Close", command=dlg.destroy, width=86).pack(
         side="left")
     dlg.bind("<Escape>", lambda _e: dlg.destroy())
-
-
-def _copy_rich_clipboard(widget: tk.Misc, rtf: str, plain: str) -> str:
-    """
-    Put *rtf* on the system clipboard (with *plain* as fallback where the
-    platform allows both).  Returns a short description of what was copied.
-    """
-    rtf_bytes = rtf.encode("ascii", "replace")
-    if sys.platform == "win32":
-        try:
-            import ctypes
-            from ctypes import wintypes
-
-            user32 = ctypes.windll.user32
-            kernel32 = ctypes.windll.kernel32
-            kernel32.GlobalAlloc.restype = ctypes.c_void_p
-            kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
-            kernel32.GlobalLock.restype = ctypes.c_void_p
-            kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
-            kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
-            user32.OpenClipboard.argtypes = [ctypes.c_void_p]
-            user32.SetClipboardData.restype = ctypes.c_void_p
-            user32.SetClipboardData.argtypes = [wintypes.UINT, ctypes.c_void_p]
-
-            CF_UNICODETEXT = 13
-            GMEM_MOVEABLE = 0x0002
-            cf_rtf = user32.RegisterClipboardFormatW("Rich Text Format")
-
-            def set_data(fmt: int, data: bytes) -> None:
-                handle = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
-                ptr = kernel32.GlobalLock(handle)
-                ctypes.memmove(ptr, data, len(data))
-                kernel32.GlobalUnlock(handle)
-                user32.SetClipboardData(fmt, handle)
-
-            if not user32.OpenClipboard(None):
-                raise OSError("OpenClipboard failed")
-            try:
-                user32.EmptyClipboard()
-                set_data(cf_rtf, rtf_bytes + b"\x00")
-                set_data(CF_UNICODETEXT, plain.encode("utf-16-le") + b"\x00\x00")
-            finally:
-                user32.CloseClipboard()
-            return "formatted text (RTF)"
-        except Exception as exc:
-            print(f"[copy] Windows RTF clipboard failed: {exc}")
-    elif sys.platform == "darwin":
-        try:
-            subprocess.run(
-                ["pbcopy", "-Prefer", "rtf"], input=rtf_bytes, check=True, timeout=10
-            )
-            return "formatted text (RTF)"
-        except Exception as exc:
-            print(f"[copy] pbcopy RTF failed: {exc}")
-    else:
-        candidates = []
-        if os.environ.get("WAYLAND_DISPLAY"):
-            candidates.append(["wl-copy", "--type", "text/rtf"])
-        candidates.append(["xclip", "-selection", "clipboard", "-t", "text/rtf"])
-        for cmd in candidates:
-            try:
-                subprocess.run(cmd, input=rtf_bytes, check=True, timeout=10)
-                return "formatted text (RTF)"
-            except Exception as exc:
-                print(f"[copy] {cmd[0]} RTF failed: {exc}")
-    widget.clipboard_clear()
-    widget.clipboard_append(plain)
-    return "plain text (no RTF clipboard tool available)"
 
 
 # Minimum word-shingle containment between the Scholar candidate and the
@@ -23064,13 +21775,13 @@ class _ScholarTextWindow:
             return
         self._hide_copy_preview()
         try:
-            runs = _rtf_preview_runs(rtf)
+            runs = rtf_preview_runs(rtf)
         except Exception as exc:            # a preview is never worth a crash
             print(f"[copy] preview could not read the RTF: {exc}")
             return
         if not runs:
             return
-        head, tail, elided = _elide_preview_runs(runs)
+        head, tail, elided = elide_preview_runs(runs)
 
         try:
             tip = tk.Toplevel(self._text)
@@ -24017,7 +22728,7 @@ class _ScholarTextWindow:
                 body_text = "".join(
                     s.text for s in block.spans if not s.pagenum
                 ).lstrip()
-                m = _FN_BODY_MARK_RE.match(body_text)
+                m = FN_BODY_MARK_RE.match(body_text)
                 if m:
                     num = (m.group(1) or m.group(2) or "").strip()
             # Record the note's text, keyed by its anchor id, for hover tips.
@@ -26991,11 +25702,11 @@ class _ScholarTextWindow:
         ``explanatory_rtf`` (already RTF) is set in a parenthetical after
         ``rest`` and before ``history``, which closes the citation, and
         ``end`` after that: "" for one a sentence goes on around."""
-        italic = "{\\i " + _rtf_escape(name) + "}" if name else ""
-        body = italic + _rtf_escape(rest)
+        italic = "{\\i " + rtf_escape(name) + "}" if name else ""
+        body = italic + rtf_escape(rest)
         if explanatory_rtf:
             body += (" (" if body else "(") + explanatory_rtf + ")"
-        body += _rtf_escape(history + end)
+        body += rtf_escape(history + end)
         if inline:
             return " " + body
         return "\\par\\pard\\sa120 " + body + "\\par\n"
@@ -27322,8 +26033,8 @@ class _ScholarTextWindow:
             self._status_var.set("No case citation is available to copy.")
             return
         fragment = fragment[1:] if fragment.startswith(" ") else fragment
-        rtf = _rtf_document("\\pard\\sa120 " + fragment + "\\par\n")
-        how = _copy_rich_clipboard(
+        rtf = rtf_output.rtf_document("\\pard\\sa120 " + fragment + "\\par\n")
+        how = rtf_output.copy_rich_clipboard(
             self._win, rtf, plain
         )
         self._status_var.set(f"Copied the case citation as {how}.")
@@ -27341,8 +26052,8 @@ class _ScholarTextWindow:
             self._status_var.set("No case citation is available to copy.")
             return
         fragment = fragment[1:] if fragment.startswith(" ") else fragment
-        rtf = _rtf_document("\\pard\\sa120 " + fragment + "\\par\n")
-        how = _copy_rich_clipboard(self._win, rtf, plain)
+        rtf = rtf_output.rtf_document("\\pard\\sa120 " + fragment + "\\par\n")
+        how = rtf_output.copy_rich_clipboard(self._win, rtf, plain)
         self._status_var.set(f"Copied the case citation for use in text as "
                              f"{how}.")
         self._show_copy_preview(
@@ -27385,10 +26096,10 @@ class _ScholarTextWindow:
             # pagination and interrupts the copied prose.  A copy without a
             # citation deliberately retains the markers.
             omit_tags.add("pagenum")
-        body = _dump_to_rtf(txt, start, end, fn_links=self._fn_link_map(),
-                            omit_tags=omit_tags)
-        plain = _plain_without_layout_chars(txt, start, end,
-                                            omit_tags=omit_tags).strip()
+        body = rtf_output.dump_to_rtf(txt, start, end, fn_links=self._fn_link_map(),
+                                      omit_tags=omit_tags)
+        plain = rtf_output.plain_without_layout_chars(txt, start, end,
+                                                      omit_tags=omit_tags).strip()
         if with_cite:
             # Pin cites and the writer parenthetical apply whenever the opinion
             # on screen actually carries reporter page markers — the Google
@@ -27436,8 +26147,8 @@ class _ScholarTextWindow:
                 # of any subsequent history; a note about the quotation —
                 # "(footnote omitted)" — nests inside it (Bluebook rule
                 # 1.5(b)) rather than following the case.
-                explanatory = (_parenthetical_plain(plain, extras),
-                               _parenthetical_rtf(body, extras))
+                explanatory = (parenthetical_plain(plain, extras),
+                               parenthetical_rtf(body, extras))
                 extras = ()
             plain_cite, rtf_cite = self._bluebook_citation(
                 pin, writer, extras, inline=(quote or parenthetical),
@@ -27447,31 +26158,31 @@ class _ScholarTextWindow:
         if parenthetical:
             plain = plain_cite
             cite = rtf_cite[1:] if rtf_cite.startswith(" ") else rtf_cite
-            rtf = _rtf_document(cite + "\\par\n")
+            rtf = rtf_output.rtf_document(cite + "\\par\n")
         elif quote:
             # A quotation: the passage's own quotation marks drop a level, the
             # whole thing goes inside double quotes, and the citation follows
             # the closing quote after one space.  The flip runs first, so the
             # quotes added here are not themselves demoted.
-            body = _flip_rtf_quotes(body)
-            plain = _QUOTE_OPEN + _flip_quotes(plain) + _QUOTE_CLOSE
+            body = flip_rtf_quotes(body)
+            plain = QUOTE_OPEN + flip_quotes(plain) + QUOTE_CLOSE
             if plain_cite:
                 plain += " " + plain_cite
             # The closing quote and the citation belong to the passage's last
             # paragraph, so they go before the break the dump ends on.
-            closing = _rtf_escape(_QUOTE_CLOSE) + rtf_cite
+            closing = rtf_escape(QUOTE_CLOSE) + rtf_cite
             tail = "\\par\n"
             if body.endswith(tail):
                 body = body[:-len(tail)] + closing + tail
             else:
                 body += closing
-            body = _rtf_escape(_QUOTE_OPEN) + body
-            rtf = _rtf_document(body)
+            body = rtf_escape(QUOTE_OPEN) + body
+            rtf = rtf_output.rtf_document(body)
         else:
-            rtf = _rtf_document(body + rtf_cite)
+            rtf = rtf_output.rtf_document(body + rtf_cite)
             if plain_cite:
                 plain += "\n\n" + plain_cite + "\n"
-        how = _copy_rich_clipboard(self._win, rtf, plain)
+        how = rtf_output.copy_rich_clipboard(self._win, rtf, plain)
         what = "selection" if selected else "full text"
         styled = {"plain": ".", "cite": "; citation appended.",
                   "quote": "; quoted with citation.",
@@ -27754,12 +26465,12 @@ class _ScholarTextWindow:
             head = f"{case_line} — {label}" if label else case_line
             out.append(
                 "{\\header\\pard\\qc\\fs18\\i " + head_cf.get(kind, "")
-                + _rtf_escape(head) + "\\par}\n"
+                + rtf_escape(head) + "\\par}\n"
             )
             out.append("{\\footer\\pard\\qc\\fs18\\chpgn\\par}\n")
-            out.append(_dump_to_rtf(txt, rs, rend, part_colors=False,
-                                    fn_links=self._fn_link_map()))
-        return _RTF_HEADER + "".join(out) + "}"
+            out.append(rtf_output.dump_to_rtf(txt, rs, rend, part_colors=False,
+                                              fn_links=self._fn_link_map()))
+        return RTF_HEADER + "".join(out) + "}"
 
     def _export_rtf(self) -> None:
         if self._mode == "scholar" and self._parts:
@@ -27775,9 +26486,9 @@ class _ScholarTextWindow:
                     self._current_part = prev
                     self._render_scholar()
         else:
-            body = _dump_to_rtf(self._text, "1.0", "end-1c",
-                                fn_links=self._fn_link_map())
-            rtf = _rtf_document(body, two_columns=True, page_footer=True)
+            body = rtf_output.dump_to_rtf(self._text, "1.0", "end-1c",
+                                          fn_links=self._fn_link_map())
+            rtf = rtf_output.rtf_document(body, two_columns=True, page_footer=True)
         default = _build_default_filename(self._filename_item())
         path = filedialog.asksaveasfilename(
             defaultextension=".rtf",
@@ -27845,7 +26556,7 @@ class _ScholarTextWindow:
         sec_start: str,
         sec_end: str,
         fn_links: dict[str, tuple[str, str]],
-    ) -> tuple[list, list[tuple[str, str, list[_ExpPara]]]]:
+    ) -> tuple[list, list[tuple[str, str, list[ExpPara]]]]:
         """
         The footnote-body regions inside a section, plus each note parsed
         into (anchor id, label, body paragraphs) with its leading marker
@@ -27853,8 +26564,8 @@ class _ScholarTextWindow:
         """
         txt = self._text
         # A region's endpoints are Tk *marks* (see _fn_region_mark), not raw
-        # "line.char" indices, so _tk_ix cannot parse them and neither can the
-        # caller's _section_body_ranges.  Resolve each through the widget once,
+        # "line.char" indices, so tk_ix cannot parse them and neither can the
+        # caller's section_body_ranges.  Resolve each through the widget once,
         # here, and hand back regions whose endpoints are real indices — the
         # note bodies are still dumped from the live marks first, so a mark
         # that has drifted is read where it actually sits.
@@ -27864,17 +26575,17 @@ class _ScholarTextWindow:
             except tk.TclError:
                 return index
 
-        lo, hi = _tk_ix(canon(sec_start)), _tk_ix(canon(sec_end))
+        lo, hi = tk_ix(canon(sec_start)), tk_ix(canon(sec_end))
         in_section = sorted(
             (r for r in getattr(self, "_fn_regions", []) or []
-             if lo <= _tk_ix(canon(r[0])) < hi),
-            key=lambda r: _tk_ix(canon(r[0])),
+             if lo <= tk_ix(canon(r[0])) < hi),
+            key=lambda r: tk_ix(canon(r[0])),
         )
         regions: list = []
-        parsed: list[tuple[str, str, list[_ExpPara]]] = []
+        parsed: list[tuple[str, str, list[ExpPara]]] = []
         for nrs, nre, num, page in in_section:
-            paras = _dump_export_paragraphs(txt, [(nrs, nre)], fn_links)
-            fid, disp = _strip_note_marker(paras)
+            paras = dump_export_paragraphs(txt, [(nrs, nre)], fn_links)
+            fid, disp = strip_note_marker(paras)
             label = (num or disp).strip().strip("[]").rstrip(".") or "*"
             parsed.append((fid, label, paras))
             regions.append((canon(nrs), canon(nre), num, page))
@@ -27914,10 +26625,10 @@ class _ScholarTextWindow:
                         else marker_page
                     )
 
-        doc: list[str] = [_LATEX_PREAMBLE]
+        doc: list[str] = [LATEX_PREAMBLE]
         if has_marks and reporter_prefix:
             doc.append("\\renewcommand{\\reporterhead}{%s \\reporterrange}\n"
-                       % _latex_escape(reporter_prefix))
+                       % latex_escape(reporter_prefix))
         doc.append("\\begin{document}\n\\thispagestyle{plain}%\n")
         if has_marks and first_page is not None:
             doc.append("\\opfirstreporterpage=%d\\relax%%\n" % first_page)
@@ -27927,16 +26638,16 @@ class _ScholarTextWindow:
         head_name = self._citation_name()
         if head_name and case_line.startswith(head_name):
             head_cite = ("\\textit{%s}%s"
-                         % (_latex_escape(head_name),
-                            _latex_escape(case_line[len(head_name):])))
+                         % (latex_escape(head_name),
+                            latex_escape(case_line[len(head_name):])))
         else:
-            head_cite = _latex_escape(case_line)
+            head_cite = latex_escape(case_line)
         for i, (label, rs, rend, _kind) in enumerate(sections):
             if i:
                 doc.append("\\clearpage\n")
             head = head_cite
             if label:
-                head += " --- " + _latex_escape(label)
+                head += " --- " + latex_escape(label)
             doc.append("\\renewcommand{\\opinionhead}{%s}%%\n" % head)
             doc.append(self._latex_section_body(
                 rs, rend, fn_links, title_block=(i == 0)))
@@ -27957,16 +26668,16 @@ class _ScholarTextWindow:
         notes: dict[str, tuple[str, str]] = {}
         ordered: list[tuple[str, str, str]] = []
         for fid, label, paras in parsed:
-            body = _latex_footnote_body(paras)
+            body = latex_footnote_body(paras)
             if fid and fid not in notes:
                 notes[fid] = (label, body)
             ordered.append((fid, label, body))
 
-        body_paras = _dump_export_paragraphs(
-            txt, _section_body_ranges(sec_start, sec_end, regions), fn_links
+        body_paras = dump_export_paragraphs(
+            txt, section_body_ranges(sec_start, sec_end, regions), fn_links
         )
         used: set[str] = set()
-        out = [_latex_paragraphs(body_paras, notes, used,
+        out = [latex_paragraphs(body_paras, notes, used,
                                  title_block=title_block)]
         leftovers = [(label, body) for fid, label, body in ordered
                      if (not fid or fid not in used) and body]
@@ -27979,7 +26690,7 @@ class _ScholarTextWindow:
             )
             for label, body in leftovers:
                 out.append("\\noindent\\textsuperscript{%s} %s\\par\\smallskip\n"
-                           % (_latex_escape(label), body))
+                           % (latex_escape(label), body))
             out.append("\\end{footnotesize}\n")
         return "".join(out)
 
@@ -27990,7 +26701,7 @@ class _ScholarTextWindow:
         first, to edit and then make the PDF from (see
         _edit_latex_then_typeset).  Where it is not, the PDF export says so
         and offers the source alone."""
-        engine = _find_latex_engine()
+        engine = find_latex_engine()
         if engine is None:
             self._no_latex_found()
             return
@@ -28015,7 +26726,7 @@ class _ScholarTextWindow:
     def _export_pdf_latex(
         self, engine: "Optional[tuple[str, str]]" = None,
     ) -> None:
-        engine = engine or _find_latex_engine()
+        engine = engine or find_latex_engine()
         if engine is None:
             self._no_latex_found()
             return
@@ -28035,7 +26746,7 @@ class _ScholarTextWindow:
             self._win.update_idletasks()
         except tk.TclError:
             pass
-        ok, err = _compile_latex(tex, engine, path)
+        ok, err = compile_latex(tex, engine, path)
         if not ok:
             tex_path = os.path.splitext(path)[0] + ".tex"
             try:
@@ -28064,7 +26775,7 @@ class _ScholarTextWindow:
         """The Export menu's LaTeX source, to edit and then typeset: where
         LaTeX is installed, the same edit-then-make-the-PDF the print button
         offers; where it is not, the source alone."""
-        engine = _find_latex_engine()
+        engine = find_latex_engine()
         if engine is None:
             self._save_latex_source()
         else:
@@ -28131,7 +26842,7 @@ class _ScholarTextWindow:
             self._win.update_idletasks()
         except tk.TclError:
             pass
-        ok, err = _compile_latex(tex, engine, pdf_path)
+        ok, err = compile_latex(tex, engine, pdf_path)
         if not ok:
             self._status_var.set("PDF export failed.")
             messagebox.showerror(
@@ -30047,7 +28758,7 @@ class _ScholarTextWindow:
             if len(label) > 110:
                 label = label[:107] + "…"
             style = self._OUTLINE_PART_STYLES.get(part.kind, "olpart")
-            entries.append((_tk_ix(rs), 0, style, label, rs))
+            entries.append((tk_ix(rs), 0, style, label, rs))
         for tag in ("heading", "center"):
             ranges = txt.tag_ranges(tag)
             for i in range(0, len(ranges), 2):
@@ -30059,7 +28770,7 @@ class _ScholarTextWindow:
                     level = self._outline_level(t, tag)
                     if level is not None:
                         pos = txt.index(f"{start}+{off}c")
-                        entries.append((_tk_ix(pos), level, "", t, pos))
+                        entries.append((tk_ix(pos), level, "", t, pos))
                     off += len(line) + 1
         entries.sort(key=lambda e: e[0])
         return [(level, style, text, pos)
@@ -30083,7 +28794,7 @@ class _ScholarTextWindow:
             m = re.match(r"([IVXLCDM]+|[A-Z]|\d{1,2})[.)]\s+\S", t)
             return depth(m.group(1)) if m else 1
         # Centered lines: only the bare section markers count ("II", "A.").
-        m = _BARE_HEADING_RE.match(t)
+        m = BARE_HEADING_RE.match(t)
         if not m:
             return None
         lead = re.match(r"[IVXLCDM]+|[A-Z]|\d{1,2}", t)
@@ -36903,7 +35614,7 @@ class _BriefCompileResolver:
             except Exception:
                 item = None
         stem = self._case_stem(item, blocks, cite, name)
-        return _opinion_rtf_from_blocks(blocks, stem), stem, source
+        return opinion_rtf_from_blocks(blocks, stem), stem, source
 
     def recap_pdf(self, spec_json: str):
         """(pdf bytes, Bluebook citation) for an unpublished opinion from the
@@ -38372,9 +37083,9 @@ class _StatuteWindow:
             selected = False
         if self._unit is not None:
             # A table of contents has no citation of its own to append.
-            body = _dump_statute_rtf(txt, start, end)
-            how = _copy_rich_clipboard(
-                self._win, _rtf_document(body),
+            body = dump_statute_rtf(txt, start, end)
+            how = rtf_output.copy_rich_clipboard(
+                self._win, rtf_output.rtf_document(body),
                 txt.get(start, end).rstrip() + "\n")
             what = "selection" if selected else "table of contents"
             self._status_var.set(f"Copied {what} as {how}.")
@@ -38385,12 +37096,12 @@ class _StatuteWindow:
         # pasted.
         from google_scholar import bind_signs_to_numbers
         cite = bind_signs_to_numbers(self._doc.bluebook_cite(subs) + ".")
-        body = _dump_statute_rtf(txt, start, end)
-        rtf = _rtf_document(body + "\\pard\\sa120 " + _rtf_escape(cite)
-                            + "\\par\n")
+        body = dump_statute_rtf(txt, start, end)
+        rtf = rtf_output.rtf_document(body + "\\pard\\sa120 " + rtf_escape(cite)
+                                      + "\\par\n")
         plain = (bind_signs_to_numbers(txt.get(start, end).rstrip())
                  + "\n\n" + cite + "\n")
-        how = _copy_rich_clipboard(self._win, rtf, plain)
+        how = rtf_output.copy_rich_clipboard(self._win, rtf, plain)
         what = "selection" if selected else "full text"
         self._status_var.set(f"Copied {what} as {how}; citation appended.")
 
@@ -38403,13 +37114,13 @@ class _StatuteWindow:
                  else self._doc.bluebook_cite())
         head = (
             "\\pard\\qc\\sa60{\\b\\fs30 "
-            + _rtf_escape(title) + "}\\par\n"
+            + rtf_escape(title) + "}\\par\n"
             "\\pard\\qc\\sa240{\\fs18 "
-            + _rtf_escape(f"{self._doc.source_note} — {self._current_url()}")
+            + rtf_escape(f"{self._doc.source_note} — {self._current_url()}")
             + "}\\par\n"
         )
-        body = _dump_statute_rtf(self._text, "1.0", "end-1c")
-        rtf = _rtf_document(head + body)
+        body = dump_statute_rtf(self._text, "1.0", "end-1c")
+        rtf = rtf_output.rtf_document(head + body)
         default = (title if unit is not None
                    else self._doc.label.replace("§", "Sec."))
         path = filedialog.asksaveasfilename(

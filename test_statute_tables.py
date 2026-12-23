@@ -22,6 +22,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import courtlistener_gui
+import rtf_output
 import reading_cache
 import ecfr
 import us_code
@@ -664,10 +665,10 @@ class _Text:
 
 
 class RtfTests(unittest.TestCase):
-    dump = staticmethod(courtlistener_gui._dump_statute_rtf)
+    dump = staticmethod(rtf_output.dump_statute_rtf)
 
     def test_a_tab_is_rtfs_own(self):
-        self.assertEqual(courtlistener_gui._rtf_escape("a\tb"), "a\\tab b")
+        self.assertEqual(rtf_output.rtf_escape("a\tb"), "a\\tab b")
 
     def test_a_row_keeps_its_columns(self):
         body = self.dump(_Text((284,)), "1.0", "end")

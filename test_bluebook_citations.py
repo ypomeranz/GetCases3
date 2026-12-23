@@ -71,6 +71,7 @@ from text_links import (
     special_citation_ranges,
 )
 from bluebook_names import cut_companion_cases
+from rtf_output import dump_to_rtf, plain_without_layout_chars
 from courtlistener_gui import (
     detect_brief_links,
     _scholar_item_from_blocks,
@@ -86,8 +87,6 @@ from courtlistener_gui import (
     _open_statute_action,
     _opinion_db_spotlight_results,
     _citation_link_name,
-    _dump_to_rtf,
-    _plain_without_layout_chars,
     _scholar_caption_name,
     _spotlight_case_action,
     _follow_brief_action,
@@ -3431,11 +3430,11 @@ class CopyWithCitationTests(unittest.TestCase):
     def test_copy_with_citation_omits_inline_star_pagination(self):
         win = self._window("cite")
         with (
-            patch("courtlistener_gui._dump_to_rtf", return_value="body") as dump,
-            patch("courtlistener_gui._plain_without_layout_chars",
+            patch("rtf_output.dump_to_rtf", return_value="body") as dump,
+            patch("rtf_output.plain_without_layout_chars",
                   return_value="quotation") as plain,
-            patch("courtlistener_gui._rtf_document", return_value="document"),
-            patch("courtlistener_gui._copy_rich_clipboard", return_value="rich text"),
+            patch("rtf_output.rtf_document", return_value="document"),
+            patch("rtf_output.copy_rich_clipboard", return_value="rich text"),
         ):
             win._copy_formatted()
 
@@ -3452,12 +3451,12 @@ class CopyWithCitationTests(unittest.TestCase):
             return_value=("Case, 1 F.4th 2 (“quotation” (footnote omitted)).",
                           " rtf"))
         with (
-            patch("courtlistener_gui._dump_to_rtf", return_value="body\\par\n"),
-            patch("courtlistener_gui._plain_without_layout_chars",
+            patch("rtf_output.dump_to_rtf", return_value="body\\par\n"),
+            patch("rtf_output.plain_without_layout_chars",
                   return_value="quotation"),
-            patch("courtlistener_gui._rtf_document", side_effect=lambda b: b)
+            patch("rtf_output.rtf_document", side_effect=lambda b: b)
             as document,
-            patch("courtlistener_gui._copy_rich_clipboard",
+            patch("rtf_output.copy_rich_clipboard",
                   return_value="rich text") as clip,
         ):
             win._copy_formatted()
@@ -3477,11 +3476,11 @@ class CopyWithCitationTests(unittest.TestCase):
         win = self._window("cite")
         win._omitted_footnote_tags = Mock(return_value=(set(), 2))
         with (
-            patch("courtlistener_gui._dump_to_rtf", return_value="body"),
-            patch("courtlistener_gui._plain_without_layout_chars",
+            patch("rtf_output.dump_to_rtf", return_value="body"),
+            patch("rtf_output.plain_without_layout_chars",
                   return_value="quotation"),
-            patch("courtlistener_gui._rtf_document", return_value="document"),
-            patch("courtlistener_gui._copy_rich_clipboard", return_value="rich text"),
+            patch("rtf_output.rtf_document", return_value="document"),
+            patch("rtf_output.copy_rich_clipboard", return_value="rich text"),
         ):
             win._copy_formatted()
 
@@ -3492,11 +3491,11 @@ class CopyWithCitationTests(unittest.TestCase):
     def test_copy_without_citation_keeps_inline_star_pagination(self):
         win = self._window("plain")
         with (
-            patch("courtlistener_gui._dump_to_rtf", return_value="body") as dump,
-            patch("courtlistener_gui._plain_without_layout_chars",
+            patch("rtf_output.dump_to_rtf", return_value="body") as dump,
+            patch("rtf_output.plain_without_layout_chars",
                   return_value="quotation") as plain,
-            patch("courtlistener_gui._rtf_document", return_value="document"),
-            patch("courtlistener_gui._copy_rich_clipboard", return_value="rich text"),
+            patch("rtf_output.rtf_document", return_value="document"),
+            patch("rtf_output.copy_rich_clipboard", return_value="rich text"),
         ):
             win._copy_formatted()
 
@@ -3506,10 +3505,10 @@ class CopyWithCitationTests(unittest.TestCase):
     def test_omitted_pagination_collapses_two_surrounding_spaces(self):
         txt = self.DumpText()
 
-        plain = _plain_without_layout_chars(
+        plain = plain_without_layout_chars(
             txt, "1.0", "end", omit_tags={"pagenum"},
         )
-        rtf = _dump_to_rtf(txt, "1.0", "end", omit_tags={"pagenum"})
+        rtf = dump_to_rtf(txt, "1.0", "end", omit_tags={"pagenum"})
 
         self.assertEqual(plain, "words remain")
         self.assertIn("words remain", rtf)
@@ -3525,7 +3524,7 @@ class CopyWithCitationTests(unittest.TestCase):
             with self.subTest(before=before, after=after):
                 txt = self.DumpText(before, after)
                 self.assertEqual(
-                    _plain_without_layout_chars(
+                    plain_without_layout_chars(
                         txt, "1.0", "end", omit_tags={"pagenum"},
                     ),
                     expected,
@@ -3535,7 +3534,7 @@ class CopyWithCitationTests(unittest.TestCase):
         txt = self.DumpText()
 
         self.assertEqual(
-            _plain_without_layout_chars(txt, "1.0", "end"),
+            plain_without_layout_chars(txt, "1.0", "end"),
             "words *123 remain",
         )
 

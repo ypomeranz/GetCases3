@@ -116,8 +116,8 @@ class _Reader:
         ns = {
             "tk": _Tk, "os": os, "re": re, "sys": sys,
             "Optional": typing.Optional,
-            "_find_latex_engine": find,
-            "_compile_latex": compile_latex,
+            "find_latex_engine": find,
+            "compile_latex": compile_latex,
             "_ask_print_text": self.ask_print,
             "_latex_edit_window": lambda parent, path, make: (
                 reader.edit_windows.append((parent, path, make))),

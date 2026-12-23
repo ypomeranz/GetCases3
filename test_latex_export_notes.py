@@ -2,11 +2,11 @@
 
 A note's extent is bracketed by two Tk *marks* (``__fnreg_start_N`` /
 ``__fnreg_end_N``), not by "line.char" indices.  The export's
-``_section_note_map`` fed those mark names straight into ``_tk_ix``, which
+``_section_note_map`` fed those mark names straight into ``tk_ix``, which
 parses "line.char" — so exporting any opinion that has a footnote crashed with
 ``ValueError: invalid literal for int() with base 10: '__fnreg_start_0'``.
 
-``_section_note_map`` and ``_section_body_ranges`` are lifted out of
+``_section_note_map`` and ``section_body_ranges`` are lifted out of
 ``courtlistener_gui`` with ``ast`` (it imports tkinter, absent on a headless
 run) and driven against a fake Text whose ``index`` resolves marks the way Tk
 does.  The closing mark's gravity is tested too: later opinions are appended
@@ -18,6 +18,8 @@ import ast
 import pathlib
 import typing
 import unittest
+
+import latex_output
 
 
 def _load(fns, methods_of=None):
@@ -35,7 +37,9 @@ def _load(fns, methods_of=None):
             if isinstance(node, ast.FunctionDef) and node.name in names:
                 found[node.name] = ast.get_source_segment(src, node)
     ns = {"tk": type("tk", (), {"TclError": Exception, "Text": object}),
-          "Optional": typing.Optional, "_ExpPara": object}
+          "Optional": typing.Optional, "ExpPara": object,
+          "tk_ix": latex_output.tk_ix,
+          "section_body_ranges": latex_output.section_body_ranges}
     for name, seg in found.items():
         exec(seg, ns)
     return ns
@@ -98,15 +102,14 @@ class SectionNoteMapTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         ns = _load(
-            ["_tk_ix", "_section_body_ranges", "_dump_export_paragraphs",
-             "_strip_note_marker"],
+            [],
             methods_of=("_ScholarTextWindow", ["_section_note_map"]),
         )
         # Stub the paragraph machinery — this test is about the index/mark
         # handling, not the note-body parsing.
-        ns["_dump_export_paragraphs"] = lambda txt, ranges, links: [
+        ns["dump_export_paragraphs"] = lambda txt, ranges, links: [
             ("note", ranges)]
-        ns["_strip_note_marker"] = lambda paras: ("fid1", "1")
+        ns["strip_note_marker"] = lambda paras: ("fid1", "1")
         cls.ns = ns
 
     def _reader(self, marks, regions):
@@ -125,14 +128,14 @@ class SectionNoteMapTests(unittest.TestCase):
         self.assertEqual(len(parsed), 1)
 
     def test_the_returned_regions_carry_real_indices(self):
-        # So the downstream _section_body_ranges, which _tk_ix's them, is safe.
+        # So the downstream section_body_ranges, which tk_ix's them, is safe.
         marks = {"__fnreg_start_0": "40.0", "__fnreg_end_0": "44.0"}
         r = self._reader(marks, [("__fnreg_start_0", "__fnreg_end_0", "1", 5)])
         regions, _parsed = r._section_note_map("1.0", "100.0", {})
         (rs, rend, num, page), = regions
         self.assertEqual((rs, rend, num, page), ("40.0", "44.0", "1", 5))
-        # _section_body_ranges must now consume them without raising.
-        ranges = self.ns["_section_body_ranges"]("1.0", "100.0", regions)
+        # section_body_ranges must now consume them without raising.
+        ranges = self.ns["section_body_ranges"]("1.0", "100.0", regions)
         self.assertEqual(ranges, [("1.0", "40.0"), ("44.0", "100.0")])
 
     def test_notes_outside_the_section_are_dropped(self):

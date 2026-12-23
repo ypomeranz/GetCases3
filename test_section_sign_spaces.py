@@ -21,6 +21,8 @@ try:
     import tkinter as tk
 
     import courtlistener_gui as gui
+    import latex_output
+    import rtf_output
     import reading_cache
 except ImportError:  # pragma: no cover - exercised on a bare checkout
     gui = None
@@ -85,11 +87,11 @@ class ParsersTests(unittest.TestCase):
 class ExportAndFindTests(unittest.TestCase):
 
     def test_rtf_writes_its_own_non_breaking_space(self):
-        self.assertEqual(gui._rtf_escape("§" + NBSP + "1983"),
+        self.assertEqual(rtf_output.rtf_escape("§" + NBSP + "1983"),
                          "\\u167?\\~1983")
 
     def test_latex_too(self):
-        self.assertEqual(gui._latex_escape("§" + NBSP + "1983"),
+        self.assertEqual(latex_output.latex_escape("§" + NBSP + "1983"),
                          "\\S{}~1983")
 
     def test_a_saved_copy_is_bound_when_reopened(self):
@@ -192,11 +194,11 @@ class MacReaderTextTests(unittest.TestCase):
     def test_so_copies_and_exports_keep_it(self):
         txt = self.text()
         txt.insert("end", "Under §" + NBSP, (), "1983", ("citelink",), ".", ())
-        plain = gui._plain_without_layout_chars(txt, "1.0", "end-1c")
+        plain = rtf_output.plain_without_layout_chars(txt, "1.0", "end-1c")
         self.assertEqual(plain, "Under §" + NBSP + "1983.")
-        paras = gui._dump_export_paragraphs(txt, [("1.0", "end-1c")], {})
+        paras = latex_output.dump_export_paragraphs(txt, [("1.0", "end-1c")], {})
         self.assertEqual("".join(r.text for r in paras[0].runs), plain)
-        self.assertIn("\\~1983", gui._rtf_escape(plain))
+        self.assertIn("\\~1983", rtf_output.rtf_escape(plain))
 
     def test_a_typed_space_still_finds_it(self):
         txt = self.text()
@@ -250,7 +252,7 @@ class StatuteCopyTests(unittest.TestCase):
             got.update(rtf=rtf, plain=plain)
             return "rich text"
 
-        with mock.patch.object(gui, "_copy_rich_clipboard", clip):
+        with mock.patch.object(rtf_output, "copy_rich_clipboard", clip):
             win._copy_cite()
         return got["rtf"], got["plain"]
 
@@ -263,7 +265,7 @@ class StatuteCopyTests(unittest.TestCase):
             with self.subTest(cite=cite):
                 rtf, plain = self.copied(cite)
                 self.assertTrue(plain.endswith(bound + "\n"), plain)
-                self.assertIn(gui._rtf_escape(bound), rtf)
+                self.assertIn(rtf_output.rtf_escape(bound), rtf)
                 self.assertIn("\\u167?\\~", rtf)
 
     def test_and_the_provision_s_own(self):

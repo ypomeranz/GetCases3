@@ -43,7 +43,7 @@ Supreme Court cases saved in `data/opinions.jsonl` that it lists singly:
 - A keystroke takes 16 ms in the median and under 40 ms nine times in ten.
   Drawing the rows is a small part of it, so they are not reused.
 
-## Stage 3: break up `courtlistener_gui.py` (begun: 48,200 lines, now 38,600)
+## Stage 3: break up `courtlistener_gui.py` (begun: 48,200 lines, now 37,300)
 
 34 of the 113 test files read this file's source, so each move changes tests
 as well. Move code without changing it, one commit each, in this order:
@@ -60,10 +60,11 @@ as well. Move code without changing it, one commit each, in this order:
    (static.case.law), `us_reports_scans.py` (the Library of Congress and
    GovInfo), `us_reports_cites.py` (a case's U.S. cite, from its other ones),
    `case_text.py` (a CourtListener case's text), `text_links.py` (the citation
-   links in a text), `bylines.py` (who wrote an opinion) and
-   `front_matter.py` (what is printed ahead of one). To do, about 3,100 lines:
-   the RTF and LaTeX output, the source texts (`_case_law_text_source` and its
-   neighbours), and matching a case to its Google Scholar page;
+   links in a text), `bylines.py` (who wrote an opinion),
+   `front_matter.py` (what is printed ahead of one), `rtf_output.py` (copies
+   and RTF files) and `latex_output.py` (typesetting). To do, about 2,500
+   lines: the source texts (`_case_law_text_source` and its neighbours), and
+   matching a case to its Google Scholar page;
 2. the PDF panes and windows (`_PdfPane`, `_FloatingPdfWindow`, `_PdfWindow`);
 3. Spotlight, splitting the 1,255-line `_show_spotlight_dropdown` into the
    searches, the ordering of results, and the display;
