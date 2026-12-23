@@ -17,18 +17,15 @@ lifted out of ``courtlistener_gui`` with ``ast`` since that module imports
 tkinter, which a headless run may not have.
 """
 
-import __future__
-import ast
 import json
-import pathlib
 import re
-import threading
 import unittest
 
 import brief_compiler
 import brief_reader
 import citations
 import fed_cas
+import pdf_text
 from citations import detect_links
 
 try:
@@ -597,32 +594,6 @@ _BROKEN = _pdf(
     ]),
 )
 
-_POSTPONED = __future__.annotations.compiler_flag
-
-
-def _load_gui(*names, consts=()):
-    """Lift *names* (and the assignments to *consts*) out of courtlistener_gui
-    without importing it."""
-    src = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
-    tree = ast.parse(src)
-    ns = {"re": re, "_PDFIUM_LOCK": threading.RLock(),
-          "brief_reader": brief_reader,
-          "detect_brief_links": citations.detect_links,
-          "_scan_text": citations.scan_text,
-          "_page_furniture": citations.page_furniture}
-    for node in tree.body:
-        if (isinstance(node, (ast.FunctionDef, ast.ClassDef))
-                and node.name in names):
-            exec(compile(ast.get_source_segment(src, node), "<gui>", "exec",
-                         _POSTPONED), ns)
-    for node in tree.body:
-        if (isinstance(node, ast.Assign)
-                and any(getattr(t, "id", "") in consts for t in node.targets)):
-            exec(compile(ast.get_source_segment(src, node), "<gui>", "exec",
-                         _POSTPONED), ns)
-    return ns
-
-
 @unittest.skipUnless(HAVE_PDFIUM, "pypdfium2 not installed")
 class PdfPageBreakTests(unittest.TestCase):
     """The viewer links a citation broken across a page as one citation, on
@@ -630,14 +601,10 @@ class PdfPageBreakTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.ns = _load_gui(
-            "_degenerate_ocr_metrics", "_repair_degenerate_ocr_page",
-            "_PageSlants", "_union_line_runs", "_extract_pdf_text_and_style",
-            "_citation_links_from_pages", "_column_reading_order",
-            consts=("_FONT_FLAG_ITALIC",))
-        cls.pages, cls.italics = cls.ns["_extract_pdf_text_and_style"](
+        cls.ns = vars(pdf_text)
+        cls.pages, cls.italics = cls.ns["extract_pdf_text_and_style"](
             _BROKEN)
-        cls.links = cls.ns["_citation_links_from_pages"](
+        cls.links = cls.ns["citation_links_from_pages"](
             cls.pages, cls.italics)
 
     def test_one_citation_on_both_pages(self):

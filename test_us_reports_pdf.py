@@ -21,6 +21,8 @@ import unittest
 from types import SimpleNamespace
 
 import brief_reader
+import pdf_pages
+import pdf_text
 from court_catalog import STATE_COURTS
 
 try:
@@ -52,8 +54,13 @@ def _segment(src: str, node) -> str:
 def _load(*names, consts=(), extra=None):
     src = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
     tree = ast.parse(src)
-    ns = {"re": re, "_PDFIUM_LOCK": threading.RLock()}
+    ns = {"re": re, "PDFIUM_LOCK": threading.RLock()}
     ns.update(extra or {})
+    # What works on a PDF's pages and text is imported, not lifted.
+    for module in (pdf_pages, pdf_text):
+        ns.update({n: getattr(module, n) for n in (*names, *consts)
+                   if hasattr(module, n)})
+    names = [n for n in names if n not in ns]
     found = {n.name: _segment(src, n)
              for n in tree.body
              if isinstance(n, (ast.FunctionDef, ast.ClassDef))
@@ -77,9 +84,9 @@ def _load(*names, consts=(), extra=None):
 
 
 NS = _load(
-    "_normalized_us_cite", "_text_obj_string", "_is_page_proof_object",
-    "_strip_page_proof_watermark",
-    consts=("_US_CITE_RE", "_PAGE_PROOF_RE"),
+    "_normalized_us_cite", "text_obj_string", "is_page_proof_object",
+    "strip_page_proof_watermark",
+    consts=("_US_CITE_RE", "PAGE_PROOF_RE"),
 )
 
 
@@ -126,14 +133,14 @@ class PageProofPhraseTests(unittest.TestCase):
                      "Page  Proof  Pending  Publication",
                      "PageProofPendingPublication"):
             with self.subTest(text=text):
-                self.assertTrue(NS["_PAGE_PROOF_RE"].search(text))
+                self.assertTrue(NS["PAGE_PROOF_RE"].search(text))
 
     def test_ordinary_opinion_text_is_not_the_phrase(self):
         for text in ("The judgment is affirmed.",
                      "Pending publication of the opinion",
                      "page proof"):
             with self.subTest(text=text):
-                self.assertIsNone(NS["_PAGE_PROOF_RE"].search(text))
+                self.assertIsNone(NS["PAGE_PROOF_RE"].search(text))
 
 
 def _minimal_pdf(*content_lines: str,
@@ -246,14 +253,14 @@ class WatermarkRemovalTests(unittest.TestCase):
     def test_the_stamp_is_removed(self):
         pdf = _minimal_pdf("Opinion of the Court",
                            "Page Proof Pending Publication")
-        out = NS["_strip_page_proof_watermark"](pdf)
+        out = NS["strip_page_proof_watermark"](pdf)
         self.assertIsNone(self.PHRASE.search(self._text(out)))
 
     def test_the_opinion_text_survives(self):
         pdf = _minimal_pdf("Opinion of the Court",
                            "Page Proof Pending Publication",
                            "The judgment is affirmed.")
-        out = NS["_strip_page_proof_watermark"](pdf)
+        out = NS["strip_page_proof_watermark"](pdf)
         text = self._text(out)
         self.assertIn("Opinion of the Court", text)
         self.assertIn("The judgment is affirmed.", text)
@@ -261,11 +268,11 @@ class WatermarkRemovalTests(unittest.TestCase):
     def test_a_pdf_without_the_stamp_is_returned_untouched(self):
         pdf = _minimal_pdf("Opinion of the Court",
                            "The judgment is affirmed.")
-        self.assertIs(NS["_strip_page_proof_watermark"](pdf), pdf)
+        self.assertIs(NS["strip_page_proof_watermark"](pdf), pdf)
 
     def test_the_page_count_is_unchanged(self):
         pdf = _minimal_pdf("Opinion", "Page Proof Pending Publication")
-        out = NS["_strip_page_proof_watermark"](pdf)
+        out = NS["strip_page_proof_watermark"](pdf)
         doc_in, doc_out = pypdfium2.PdfDocument(pdf), pypdfium2.PdfDocument(out)
         try:
             self.assertEqual(len(doc_in), len(doc_out))
@@ -276,13 +283,13 @@ class WatermarkRemovalTests(unittest.TestCase):
     def test_the_result_is_still_a_pdf(self):
         pdf = _minimal_pdf("Opinion", "Page Proof Pending Publication")
         self.assertTrue(
-            NS["_strip_page_proof_watermark"](pdf).startswith(b"%PDF"))
+            NS["strip_page_proof_watermark"](pdf).startswith(b"%PDF"))
 
     def test_rubbish_is_handed_back_rather_than_raising(self):
         # A watermark is a blemish; losing the document is not acceptable.
         for data in (b"", b"not a pdf at all", b"%PDF-1.4 truncated"):
             with self.subTest(data=data):
-                self.assertIs(NS["_strip_page_proof_watermark"](data), data)
+                self.assertIs(NS["strip_page_proof_watermark"](data), data)
 
 
 @unittest.skipUnless(HAVE_PDFIUM, "pypdfium2 not installed")
@@ -299,15 +306,15 @@ class LinkPipelineTests(unittest.TestCase):
     def setUpClass(cls):
         import citations
         cls.ns = _load(
-            "_degenerate_ocr_metrics", "_page_has_repairable_ocr_text",
-            "_repair_degenerate_ocr_page", "_PageSlants",
-            "_union_line_runs", "_extract_pdf_text_and_style",
-            "_extract_pdf_text_pages", "_citation_links_from_pages",
-            "_column_reading_order",
-            "_page_has_scan_background", "_pdf_ocr_scan_pages",
-            "_citation_links_from_visible_pdf_text",
-            "_detect_pdf_citation_links",
-            consts=("_FONT_FLAG_ITALIC",),
+            "degenerate_ocr_metrics", "page_has_repairable_ocr_text",
+            "repair_degenerate_ocr_page", "PageSlants",
+            "union_line_runs", "extract_pdf_text_and_style",
+            "extract_pdf_text_pages", "citation_links_from_pages",
+            "column_reading_order",
+            "page_has_scan_background", "pdf_ocr_scan_pages",
+            "citation_links_from_visible_pdf_text",
+            "detect_pdf_citation_links",
+            consts=("FONT_FLAG_ITALIC",),
             extra={"brief_reader": brief_reader,
                    "_scan_text": citations.scan_text,
                    "_page_furniture": citations.page_furniture},
@@ -316,7 +323,7 @@ class LinkPipelineTests(unittest.TestCase):
         cls.pdf = _minimal_pdf("See Roe v. Wade, 410 U.S. 113, 152 (1973).")
 
     def test_the_extractor_returns_text_and_styling_in_step(self):
-        pages, italics = self.ns["_extract_pdf_text_and_style"](self.pdf)
+        pages, italics = self.ns["extract_pdf_text_and_style"](self.pdf)
         self.assertEqual(len(pages), len(italics))
         for chars, slants in zip(pages, italics):
             self.assertEqual(len(chars), len(slants))
@@ -327,9 +334,9 @@ class LinkPipelineTests(unittest.TestCase):
         # page drawn in a box that begins at 0 must read the same — otherwise
         # every link sits 3.84 pt above its words.
         line = "See Roe v. Wade, 410 U.S. 113, 152 (1973)."
-        flat = self.ns["_extract_pdf_text_pages"](
+        flat = self.ns["extract_pdf_text_pages"](
             _minimal_pdf(line, media_box=(0, 0, 431.04, 648.96)))[0]
-        raised = self.ns["_extract_pdf_text_pages"](
+        raised = self.ns["extract_pdf_text_pages"](
             _minimal_pdf(line, media_box=(0, 3.84, 431.04, 652.8)))[0]
         self.assertEqual([ch for ch, _bx in flat], [ch for ch, _bx in raised])
         for (ch, a), (_ch, b) in zip(flat, raised):
@@ -340,26 +347,26 @@ class LinkPipelineTests(unittest.TestCase):
                 self.assertAlmostEqual(u, v, places=2, msg=repr(ch))
 
     def test_the_one_value_extractor_still_returns_just_pages(self):
-        pages = self.ns["_extract_pdf_text_pages"](self.pdf)
+        pages = self.ns["extract_pdf_text_pages"](self.pdf)
         self.assertTrue(all(len(c) == 2 for c in pages[0]),
                         "consumers unpack (char, box)")
 
     def test_the_viewer_chain_produces_rectangles(self):
-        pages, italics = self.ns["_extract_pdf_text_and_style"](self.pdf)
-        links, quiet = self.ns["_citation_links_from_visible_pdf_text"](
+        pages, italics = self.ns["extract_pdf_text_and_style"](self.pdf)
+        links, quiet = self.ns["citation_links_from_visible_pdf_text"](
             self.pdf, pages, italics)
         self.assertTrue(sum(len(v) for v in links.values()),
                         "no citation rectangles — nothing would turn blue")
         self.assertEqual(quiet, set())
 
     def test_styling_is_optional_all_the_way_down(self):
-        pages = self.ns["_extract_pdf_text_pages"](self.pdf)
-        links, _quiet = self.ns["_citation_links_from_visible_pdf_text"](
+        pages = self.ns["extract_pdf_text_pages"](self.pdf)
+        links, _quiet = self.ns["citation_links_from_visible_pdf_text"](
             self.pdf, pages)
         self.assertTrue(sum(len(v) for v in links.values()))
 
     def test_the_convenience_wrapper_agrees(self):
-        direct = self.ns["_detect_pdf_citation_links"](self.pdf)
+        direct = self.ns["detect_pdf_citation_links"](self.pdf)
         self.assertTrue(sum(len(v) for v in direct.values()))
 
 
@@ -409,8 +416,8 @@ class ColumnOrderTests(unittest.TestCase):
     def setUpClass(cls):
         import citations
         cls.ns = _load(
-            "_PageSlants", "_union_line_runs", "_column_reading_order",
-            "_citation_links_from_pages",
+            "PageSlants", "union_line_runs", "column_reading_order",
+            "citation_links_from_pages",
             extra={"_scan_text": citations.scan_text,
                    "_page_furniture": citations.page_furniture,
                    "detect_brief_links": citations.detect_links},
@@ -420,7 +427,7 @@ class ColumnOrderTests(unittest.TestCase):
         page = _page_of_lines(
             [[(40, lt), (250, rt)]
              for lt, rt in zip(_TURLEY_LEFT, _TURLEY_RIGHT)])
-        links = self.ns["_citation_links_from_pages"]([page])
+        links = self.ns["citation_links_from_pages"]([page])
         found = [(a, s) for _rect, a, s in links.get(0, ())]
         self.assertIn((("cite", "424 U.S. 319@334"),
                        "Mathews v. Eldridge, 424 U.S. 319, 334-35 (1976)"),
@@ -444,7 +451,7 @@ class ColumnOrderTests(unittest.TestCase):
         rows = [[(40, lt), (250, rt)] for lt, rt in zip(body, right)]
         rows += [[(40, nt, 8), (250, rt)]
                  for nt, rt in zip(notes, right[len(body):])]
-        links = self.ns["_citation_links_from_pages"]([_page_of_lines(rows)])
+        links = self.ns["citation_links_from_pages"]([_page_of_lines(rows)])
         actions = [a for _r, a, _s in links.get(0, ())]
         self.assertIn(("cite", "226 F.3d 568@571"), actions)
         self.assertNotIn(("cite", "226 F.3d 1"), actions)
@@ -454,7 +461,7 @@ class ColumnOrderTests(unittest.TestCase):
         # "fornia" around U+FFFE; read with it, the supra named nobody.
         rows = [[(40, "Chimel v. California, 395 U.S. 752 (1969).")],
                 [(40, "Chimel v. Cali\ufffefornia, supra, at 762-763;")]]
-        links = self.ns["_citation_links_from_pages"]([_page_of_lines(rows)])
+        links = self.ns["citation_links_from_pages"]([_page_of_lines(rows)])
         self.assertIn((("cite", "395 U.S. 752@762"),
                        "Chimel v. California, supra, at 762-763"),
                       [(a, s) for _r, a, s in links[0]])
@@ -463,12 +470,12 @@ class ColumnOrderTests(unittest.TestCase):
         page = _page_of_lines(
             [[(40, lt + " " + rt)]
              for lt, rt in zip(_TURLEY_LEFT, _TURLEY_RIGHT)])
-        self.assertIsNone(self.ns["_column_reading_order"](page))
+        self.assertIsNone(self.ns["column_reading_order"](page))
 
     def test_a_table_of_authorities_is_not_two_columns(self):
         entry = "Carroll v. United States, 267 U.S. 132 (1925)"
         page = _page_of_lines([[(40, entry), (450, "12")]] * 12)
-        self.assertIsNone(self.ns["_column_reading_order"](page))
+        self.assertIsNone(self.ns["column_reading_order"](page))
 
 
 @unittest.skipUnless(HAVE_PDFIUM, "pypdfium2 not installed")
@@ -479,20 +486,20 @@ class GovInfoHiddenTextTests(unittest.TestCase):
     def setUpClass(cls):
         import citations
         cls.ns = _load(
-            "_degenerate_ocr_metrics", "_page_has_repairable_ocr_text",
-            "_repair_degenerate_ocr_page", "_PageSlants",
-            "_union_line_runs", "_extract_pdf_text_and_style",
-            "_citation_links_from_pages", "_column_reading_order",
-            "_page_has_scan_background",
-            "_pdf_ocr_scan_pages", "_citation_links_from_visible_pdf_text",
-            consts=("_FONT_FLAG_ITALIC",),
+            "degenerate_ocr_metrics", "page_has_repairable_ocr_text",
+            "repair_degenerate_ocr_page", "PageSlants",
+            "union_line_runs", "extract_pdf_text_and_style",
+            "citation_links_from_pages", "column_reading_order",
+            "page_has_scan_background",
+            "pdf_ocr_scan_pages", "citation_links_from_visible_pdf_text",
+            consts=("FONT_FLAG_ITALIC",),
             extra={"brief_reader": brief_reader,
                    "_scan_text": citations.scan_text,
                    "_page_furniture": citations.page_furniture},
         )
         cls.ns["detect_brief_links"] = citations.detect_links
         cls.pdf = _govinfo_ocr_pdf()
-        cls.pages, cls.italics = cls.ns["_extract_pdf_text_and_style"](cls.pdf)
+        cls.pages, cls.italics = cls.ns["extract_pdf_text_and_style"](cls.pdf)
 
     def test_letter_spacing_is_repaired(self):
         text = "".join(ch for ch, _box in self.pages[0])
@@ -513,7 +520,7 @@ class GovInfoHiddenTextTests(unittest.TestCase):
         self.assertEqual(len(self.pages[0]), len(self.italics[0]))
 
     def test_links_are_found_and_colored_not_quiet(self):
-        links, quiet = self.ns["_citation_links_from_visible_pdf_text"](
+        links, quiet = self.ns["citation_links_from_visible_pdf_text"](
             self.pdf, self.pages, self.italics
         )
         self.assertTrue(sum(len(value) for value in links.values()))

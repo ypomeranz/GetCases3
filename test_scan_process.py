@@ -22,6 +22,7 @@ os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 
 import citations
 import courtlistener_gui as gui
+import pdf_text
 import scan_process
 
 HERE = pathlib.Path(__file__).parent
@@ -77,7 +78,7 @@ class HelperTests(unittest.TestCase):
         here = mock.Mock(side_effect=AssertionError("scanned in-process"))
         out = {}
         worker = threading.Thread(target=lambda: out.update(found=(
-            gui._scan_off_thread("detect_links", here, "410 U.S. 113"))))
+            scan_process.off_thread("detect_links", here, "410 U.S. 113"))))
         worker.start()
         worker.join(60)
         self.assertEqual(out["found"], citations.detect_links("410 U.S. 113"))
@@ -89,7 +90,7 @@ class RoutingTests(unittest.TestCase):
         # It must not queue behind a worker's scan in the helper.
         with mock.patch.object(scan_process, "call") as call:
             self.assertEqual(
-                gui._scan_off_thread("detect_links", lambda t: ["here"], "x"),
+                scan_process.off_thread("detect_links", lambda t: ["here"], "x"),
                 ["here"])
         call.assert_not_called()
 
@@ -98,7 +99,7 @@ class RoutingTests(unittest.TestCase):
         with mock.patch.object(scan_process, "call",
                                side_effect=scan_process.Unavailable("gone")):
             worker = threading.Thread(target=lambda: out.update(found=(
-                gui._scan_off_thread("detect_links", lambda t: ["here"],
+                scan_process.off_thread("detect_links", lambda t: ["here"],
                                      "x"))))
             worker.start()
             worker.join(10)
@@ -112,13 +113,20 @@ class RoutingTests(unittest.TestCase):
     def test_the_whole_document_scans_go_through_it(self):
         # Every caller of the GUI's detect_brief_links — the opinion text's
         # scan, a PDF's text layer's — and of its short-cite index.
-        for name, scan in (("detect_brief_links", "detect_links"),
-                           ("_build_short_cite_index",
-                            "build_short_cite_index")):
-            node = next(n for n in ast.parse(SRC).body
-                        if isinstance(n, ast.FunctionDef) and n.name == name)
-            self.assertIn(f'_scan_off_thread("{scan}"',
-                          ast.get_source_segment(SRC, node), name)
+        self.assertIs(gui.detect_brief_links, scan_process.detect_links)
+        self.assertIs(pdf_text.detect_links, scan_process.detect_links)
+        self.assertIs(gui._build_short_cite_index,
+                      scan_process.build_short_cite_index)
+        for scan in ("detect_links", "build_short_cite_index"):
+            out = {}
+            with mock.patch.object(scan_process, "call",
+                                   return_value="the helper's") as call:
+                worker = threading.Thread(target=lambda: out.update(
+                    found=getattr(scan_process, scan)("410 U.S. 113")))
+                worker.start()
+                worker.join(10)
+            self.assertEqual(out["found"], "the helper's")
+            self.assertEqual(call.call_args.args, (scan, "410 U.S. 113"))
 
     def test_the_tk_thread_s_scan_is_this_process_s(self):
         self.assertEqual(gui.detect_brief_links("See 410 U.S. 113, 152."),

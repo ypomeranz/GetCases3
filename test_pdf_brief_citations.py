@@ -14,19 +14,15 @@ lifted out of ``courtlistener_gui`` with ``ast`` since that module imports
 tkinter, which a headless run may not have.
 """
 
-import __future__
-import ast
 import json
 import os
-import pathlib
 import re
-import threading
 import unittest
 from unittest.mock import patch
 
 import brief_compiler
 import brief_reader
-import citations
+import pdf_text
 from citations import detect_links
 
 try:
@@ -354,43 +350,13 @@ _MARKED = _pdf(
     "( There is some disagreement, 12 F.3d 5.) Tj ET",
 )
 
-_POSTPONED = __future__.annotations.compiler_flag
-
-
-def _load_gui(*names, consts=()):
-    """Lift *names* (and the assignments to *consts*) out of courtlistener_gui
-    without importing it."""
-    src = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
-    tree = ast.parse(src)
-    ns = {"re": re, "_PDFIUM_LOCK": threading.RLock(),
-          "brief_reader": brief_reader,
-          "detect_brief_links": citations.detect_links,
-          "_scan_text": citations.scan_text,
-          "_page_furniture": citations.page_furniture}
-    for node in tree.body:
-        if (isinstance(node, (ast.FunctionDef, ast.ClassDef))
-                and node.name in names):
-            exec(compile(ast.get_source_segment(src, node), "<gui>", "exec",
-                         _POSTPONED), ns)
-    for node in tree.body:
-        if (isinstance(node, ast.Assign)
-                and any(getattr(t, "id", "") in consts for t in node.targets)):
-            exec(compile(ast.get_source_segment(src, node), "<gui>", "exec",
-                         _POSTPONED), ns)
-    return ns
-
-
 @unittest.skipUnless(HAVE_PDFIUM, "pypdfium2 not installed")
 class FootnoteMarkTests(unittest.TestCase):
     """A footnote mark is read as a mark, not as part of a citation."""
 
     @classmethod
     def setUpClass(cls):
-        cls.ns = _load_gui(
-            "_degenerate_ocr_metrics", "_repair_degenerate_ocr_page",
-            "_PageSlants", "_union_line_runs", "_extract_pdf_text_and_style",
-            "_citation_links_from_pages", "_column_reading_order",
-            consts=("_FONT_FLAG_ITALIC",))
+        cls.ns = vars(pdf_text)
 
     def _page(self):
         doc = pdfium.PdfDocument(_MARKED)
@@ -419,9 +385,9 @@ class FootnoteMarkTests(unittest.TestCase):
         ])
 
     def test_the_viewer_links_the_page_the_brief_printed(self):
-        pages, italics = self.ns["_extract_pdf_text_and_style"](_MARKED)
+        pages, italics = self.ns["extract_pdf_text_and_style"](_MARKED)
         self.assertEqual(len(italics[0].superscripts), 3)
-        links = self.ns["_citation_links_from_pages"](pages, italics)
+        links = self.ns["citation_links_from_pages"](pages, italics)
         actions = [a for _rect, a, _snippet in links[0]]
         self.assertIn(("cite", "558 U.S. 183"), actions)
         self.assertNotIn(("cite", "558 U.S. 1835"), actions)
@@ -430,12 +396,12 @@ class FootnoteMarkTests(unittest.TestCase):
 
     def test_the_page_text_keeps_its_digits(self):
         # Find, selection and copying read the page, not the scan's text.
-        pages, _italics = self.ns["_extract_pdf_text_and_style"](_MARKED)
+        pages, _italics = self.ns["extract_pdf_text_and_style"](_MARKED)
         self.assertIn("injury.4", "".join(ch for ch, _bx in pages[0]))
 
     def test_plain_flags_mean_no_marks(self):
-        pages, italics = self.ns["_extract_pdf_text_and_style"](_MARKED)
-        links = self.ns["_citation_links_from_pages"](
+        pages, italics = self.ns["extract_pdf_text_and_style"](_MARKED)
+        links = self.ns["citation_links_from_pages"](
             pages, [list(flags) for flags in italics])
         actions = [a for _rect, a, _snippet in links[0]]
         self.assertIn(("cite", "558 U.S. 1835"), actions)

@@ -35,6 +35,7 @@ except ImportError:  # pragma: no cover - exercised on a bare checkout
 try:  # the saved-margin tests need only pdfium (and the app's tkinter)
     import pypdfium2 as pdfium
     import courtlistener_gui as g
+    import pdf_pages
     _HAVE_PDFIUM = True
 except ImportError:  # pragma: no cover - exercised on a bare checkout
     _HAVE_PDFIUM = False
@@ -114,7 +115,7 @@ def _dark_pixels(path: str, page: int = 0, below: int = 40) -> int:
 
 @unittest.skipUnless(_READY, "needs pypdfium2, Pillow and reportlab")
 class LosslessOutputTests(unittest.TestCase):
-    """_paint_out_pdf_redactions and the crop, on a scan with an OCR layer."""
+    """paint_out_pdf_redactions and the crop, on a scan with an OCR layer."""
 
     @classmethod
     def setUpClass(cls):
@@ -138,7 +139,7 @@ class LosslessOutputTests(unittest.TestCase):
             tp = page.get_textpage()
             text = tp.get_text_range()
             tp.close()
-            boxes = g._whiten_pdf_redactions(img)
+            boxes = pdf_pages.whiten_pdf_redactions(img)
             W, H = img.size
             head = g._header_redaction_box(boxes, img.size) if header else None
             plan.append({
@@ -146,13 +147,13 @@ class LosslessOutputTests(unittest.TestCase):
                                for l, t, r, b in boxes),
                 "head": (head[0] / W, head[1] / H, head[2] / W, head[3] / H)
                         if head else None,
-                "drop": g._page_fully_redacted(text, boxes, img.size),
+                "drop": pdf_pages.page_fully_redacted(text, boxes, img.size),
             })
         return plan
 
     def test_the_fixture_really_is_a_scan_with_an_ocr_layer(self):
         doc = pdfium.PdfDocument(io.BytesIO(self.data))
-        self.assertTrue(g._page_has_scan_background(doc[0]))
+        self.assertTrue(pdf_pages.page_has_scan_background(doc[0]))
         tp = doc[0].get_textpage()
         self.assertGreater(tp.count_chars(), 100)
         tp.close()
@@ -162,7 +163,7 @@ class LosslessOutputTests(unittest.TestCase):
         # asking for the wrong one used to leave this test never firing.
         doc = pdfium.PdfDocument(io.BytesIO(self.data))
         for obj in doc[0].get_objects():
-            bounds = g._pdf_object_bounds(obj)
+            bounds = pdf_pages.pdf_object_bounds(obj)
             if bounds is not None:
                 self.assertEqual(len(bounds), 4)
                 break
@@ -170,20 +171,20 @@ class LosslessOutputTests(unittest.TestCase):
             self.fail("no page object reported its bounds")
 
     def test_painting_out_the_bars_keeps_the_text(self):
-        out, _kept = g._paint_out_pdf_redactions(self.data, self._plan())
+        out, _kept = pdf_pages.paint_out_pdf_redactions(self.data, self._plan())
         with open(self.path, "wb") as fh:
             fh.write(out)
         self.assertIn("pejoratively terms fowl", _text_of(self.path))
 
     def test_and_actually_removes_them(self):
         before = _dark_pixels_bytes(self.data)
-        out, _kept = g._paint_out_pdf_redactions(self.data, self._plan())
+        out, _kept = pdf_pages.paint_out_pdf_redactions(self.data, self._plan())
         with open(self.path, "wb") as fh:
             fh.write(out)
         self.assertLess(_dark_pixels(self.path), before / 4)
 
     def test_the_running_head_is_lettered_back_on_as_real_text(self):
-        out, _kept = g._paint_out_pdf_redactions(
+        out, _kept = pdf_pages.paint_out_pdf_redactions(
             self.data, self._plan("190 F. Supp. 116"),
             header_text="190 F. Supp. 116")
         with open(self.path, "wb") as fh:
@@ -193,7 +194,7 @@ class LosslessOutputTests(unittest.TestCase):
     def test_a_page_the_redaction_emptied_is_dropped(self):
         plan = self._plan()
         plan[0]["drop"] = True
-        out, kept = g._paint_out_pdf_redactions(
+        out, kept = pdf_pages.paint_out_pdf_redactions(
             self.data, plan, [(0, 0, 1, 1), (0.1, 0.1, 0.9, 0.9)])
         doc = pdfium.PdfDocument(io.BytesIO(out))
         self.assertEqual(len(doc), 1)
@@ -202,30 +203,30 @@ class LosslessOutputTests(unittest.TestCase):
     def test_a_scan_is_cropped_to_the_viewers_ink_not_its_ocr_layer(self):
         # The OCR glyphs sit wherever the recognizer put them, which is not
         # the printed page's margins; cropping to them throws the scan away.
-        out = g._crop_pdf_to_content(self.data, frac_boxes=self.frac)
+        out = pdf_pages.crop_pdf_to_content(self.data, frac_boxes=self.frac)
         doc = pdfium.PdfDocument(io.BytesIO(out))
         width, height = doc[0].get_size()
         self.assertGreater(width, 400)
         self.assertGreater(height, 600)
 
     def test_a_page_with_no_ink_box_is_left_at_full_size(self):
-        out = g._crop_pdf_to_content(self.data, frac_boxes=[None, None])
+        out = pdf_pages.crop_pdf_to_content(self.data, frac_boxes=[None, None])
         doc = pdfium.PdfDocument(io.BytesIO(out))
         self.assertEqual(tuple(round(v) for v in doc[0].get_size()), (612, 792))
 
     def test_the_crop_keeps_every_word(self):
-        out = g._crop_pdf_to_content(self.data, frac_boxes=self.frac)
+        out = pdf_pages.crop_pdf_to_content(self.data, frac_boxes=self.frac)
         with open(self.path, "wb") as fh:
             fh.write(out)
         self.assertIn("INTERNATIONAL SALES CORP.", _text_of(self.path))
 
     def test_the_written_file_is_never_a_bare_picture(self):
         # What sends older Acrobat off to OCR the page itself.
-        out, _kept = g._paint_out_pdf_redactions(
+        out, _kept = pdf_pages.paint_out_pdf_redactions(
             self.data, self._plan("190 F. Supp. 116"),
             header_text="190 F. Supp. 116")
         with open(self.path, "wb") as fh:
-            fh.write(g._crop_pdf_to_content(out, frac_boxes=self.frac))
+            fh.write(pdf_pages.crop_pdf_to_content(out, frac_boxes=self.frac))
         doc = pdfium.PdfDocument(self.path)
         tp = doc[0].get_textpage()
         try:
@@ -300,11 +301,11 @@ class SavedMarginTests(unittest.TestCase):
 
     def test_invisible_text_is_no_part_of_the_page(self):
         # Counting the slug left a band of blank page atop every page saved.
-        l, b, r, t = _box(g._crop_pdf_to_content(_born_digital()))
+        l, b, r, t = _box(pdf_pages.crop_pdf_to_content(_born_digital()))
         self.assertLess(t, 640)
 
     def test_a_drawn_figure_is_not_cropped_away(self):
-        l, b, r, t = _box(g._crop_pdf_to_content(_born_digital(rule=True)))
+        l, b, r, t = _box(pdf_pages.crop_pdf_to_content(_born_digital(rule=True)))
         self.assertLessEqual(b, 300)
 
     def test_the_viewers_margin_carries_over(self):
@@ -312,14 +313,14 @@ class SavedMarginTests(unittest.TestCase):
         # 54 pixels beside a type block drawn 792 wide.
         data = _born_digital(slug=False)
         doc = pdfium.PdfDocument(io.BytesIO(data))
-        cl, cb, cr, ct = g._page_content_box_pts(doc[0])
+        cl, cb, cr, ct = pdf_pages.page_content_box_pts(doc[0])
         ratio = 54 / 792
-        l, b, r, t = _box(g._crop_pdf_to_content(data, margin_ratio=ratio))
+        l, b, r, t = _box(pdf_pages.crop_pdf_to_content(data, margin_ratio=ratio))
         margin = (cr - cl) * ratio
         self.assertAlmostEqual(cl - l, margin, places=1)
         self.assertAlmostEqual(t - ct, margin, places=1)
         # Without it, the old close crop.
-        l, b, r, t = _box(g._crop_pdf_to_content(data))
+        l, b, r, t = _box(pdf_pages.crop_pdf_to_content(data))
         self.assertAlmostEqual(cl - l, 7.0, places=1)
 
     def test_the_share_is_the_viewers_at_its_fit_width(self):
@@ -352,7 +353,7 @@ class CourtPdfFramingTests(unittest.TestCase):
     def test_a_drawing_that_puts_down_no_ink_is_no_part_of_the_page(self):
         # The white boxes across the head and foot left every page whole.
         data = _pdf_of([_page_ops(self.OPINION, bands=True)])
-        out = g._crop_pdf_to_content(data,
+        out = pdf_pages.crop_pdf_to_content(data,
                                      frac_boxes=self._viewer_boxes(data))
         l, b, r, t = _box(out)
         self.assertGreater(b, 250)
@@ -360,7 +361,7 @@ class CourtPdfFramingTests(unittest.TestCase):
 
     def test_a_drawing_the_viewer_sees_still_counts(self):
         data = _pdf_of([_page_ops(self.OPINION, rule=True, bands=True)])
-        out = g._crop_pdf_to_content(data,
+        out = pdf_pages.crop_pdf_to_content(data,
                                      frac_boxes=self._viewer_boxes(data))
         l, b, r, t = _box(out)
         self.assertLessEqual(b, 298)
@@ -370,7 +371,7 @@ class CourtPdfFramingTests(unittest.TestCase):
         # which a printer fitting it to the paper set in larger type.
         data = _pdf_of([_page_ops(self.OPINION, bands=True),
                         _page_ops(LINES * 2, bands=True)])
-        out = g._crop_pdf_to_content(data,
+        out = pdf_pages.crop_pdf_to_content(data,
                                      frac_boxes=self._viewer_boxes(data))
         first, last = self._sizes(out)
         self.assertEqual(first, last)
@@ -383,16 +384,16 @@ class CourtPdfFramingTests(unittest.TestCase):
                         _page_ops(["It is so ordered."])])
         boxes = self._viewer_boxes(data)
         self.assertEqual(boxes[2], (0.0, 0.0, 1.0, 1.0))
-        sizes = self._sizes(g._crop_pdf_to_content(data, frac_boxes=boxes))
+        sizes = self._sizes(pdf_pages.crop_pdf_to_content(data, frac_boxes=boxes))
         self.assertEqual(sizes[2], sizes[0])
 
     def test_the_margin_is_the_viewers(self):
         data = _pdf_of([_page_ops(self.OPINION, bands=True)])
-        out = g._crop_pdf_to_content(data, frac_boxes=self._viewer_boxes(data),
+        out = pdf_pages.crop_pdf_to_content(data, frac_boxes=self._viewer_boxes(data),
                                      margin_ratio=54 / 792)
         doc = pdfium.PdfDocument(io.BytesIO(data))
-        cl, cb, cr, ct = g._page_content_box_pts(
-            doc[0], visible=g._frac_box_to_points(
+        cl, cb, cr, ct = pdf_pages.page_content_box_pts(
+            doc[0], visible=pdf_pages.frac_box_to_points(
                 self._viewer_boxes(data)[0], (0, 0, 612, 792)))
         l, b, r, t = _box(out)
         self.assertAlmostEqual(cl - l, (cr - cl) * 54 / 792, places=1)
@@ -452,7 +453,7 @@ def _scan_of(picture: "Image.Image", in_form: bool = False) -> bytes:
         raw.FPDF_CloseXObject(xobject)
     else:
         picture_on(doc, page)
-    text, _size = g._pdf_new_text(doc, " ".join(LINES[2:4]), size=11)
+    text, _size = pdf_pages.pdf_new_text(doc, " ".join(LINES[2:4]), size=11)
     raw.FPDFTextObj_SetTextRenderMode(text, 3)      # the OCR layer
     raw.FPDFPageObj_Transform(text, 1, 0, 0, 1, 122, 640)
     raw.FPDFPage_InsertObject(page.raw, text)
@@ -490,7 +491,7 @@ class ScanBorderTests(unittest.TestCase):
 
     def test_the_border_is_the_dark_joined_to_the_edge(self):
         gray = _bordered_picture().convert("L")
-        mask = g._scan_border_mask(gray)
+        mask = pdf_pages.scan_border_mask(gray)
         self.assertIsNotNone(mask)
         # The shadow down the binding, the corner, the foot, and the gray
         # fading off them…
@@ -505,14 +506,14 @@ class ScanBorderTests(unittest.TestCase):
         self.assertFalse(any(held[i] for i in inked))
 
     def test_a_clean_page_has_none(self):
-        self.assertIsNone(g._scan_border_mask(
+        self.assertIsNone(pdf_pages.scan_border_mask(
             _bordered_picture(shadow=False).convert("L")))
 
     def test_a_shadow_over_the_print_is_kept_to_the_edges(self):
         # A shadow so deep it runs into the lines is cut back to a band.
         img = _bordered_picture()
         ImageDraw.Draw(img).rectangle((0, 400, 600, 430), fill=(10, 10, 10))
-        mask = g._scan_border_mask(img.convert("L"))
+        mask = pdf_pages.scan_border_mask(img.convert("L"))
         self.assertEqual(mask.getpixel((20, 415)), 255)
         self.assertEqual(mask.getpixel((400, 415)), 0)
 
@@ -523,7 +524,7 @@ class ScanBorderTests(unittest.TestCase):
             for y in range(4):
                 mask.putpixel((x, y), 255)
         mask.putpixel((9, 0), 255)
-        self.assertEqual(sorted(g._mask_boxes(mask)),
+        self.assertEqual(sorted(pdf_pages.mask_boxes(mask)),
                          [(0.0, 0.0, 0.3, 1.0), (0.9, 0.0, 1.0, 0.25)])
 
     def test_saved_the_border_is_gone_and_the_text_kept(self):
@@ -556,9 +557,9 @@ class ScanBorderTests(unittest.TestCase):
 
     def test_a_typeset_page_is_not_looked_at(self):
         doc = pdfium.PdfDocument(io.BytesIO(_born_digital()))
-        self.assertFalse(g._page_is_scan(doc[0]))
+        self.assertFalse(pdf_pages.page_is_scan(doc[0]))
         doc = pdfium.PdfDocument(io.BytesIO(_scan_of(_bordered_picture())))
-        self.assertTrue(g._page_is_scan(doc[0]))
+        self.assertTrue(pdf_pages.page_is_scan(doc[0]))
 
 
 @unittest.skipUnless(_HAVE_PDFIUM, "needs pypdfium2 and tkinter")
@@ -571,7 +572,7 @@ class BlackAndWhiteTests(unittest.TestCase):
     def test_the_paper_goes_white_and_the_print_black(self):
         picture = _bordered_picture(self.YELLOWED, self.GRAY_INK,
                                     shadow=False)
-        out = g._ink_on_white(picture)
+        out = pdf_pages.ink_on_white(picture)
         self.assertEqual(out.mode, "L")
         self.assertEqual(out.getpixel((600, 1000)), 255)       # the paper
         darkest = min(out.crop((150, 180, 800, 900)).tobytes())
@@ -583,7 +584,7 @@ class BlackAndWhiteTests(unittest.TestCase):
         for in_form in (False, True):
             with self.subTest(in_form=in_form):
                 data = _scan_of(picture, in_form=in_form)
-                out = g._pdf_ink_on_white(data)
+                out = pdf_pages.pdf_ink_on_white(data)
                 doc = pdfium.PdfDocument(io.BytesIO(out))
                 tp = doc[0].get_textpage()
                 try:
@@ -670,7 +671,7 @@ class BlackAndWhiteTests(unittest.TestCase):
                 data = _hand_made_scan(picture, xref_stream=xref_stream)
                 self.assertEqual(_first_page_text(data),
                                  "PUBLIC LAW 89-110-AUGUST")
-                out = g._pdf_ink_on_white(data)
+                out = pdf_pages.pdf_ink_on_white(data)
                 # An update appended; the file as it was before it.
                 self.assertTrue(out.startswith(data))
                 self.assertEqual(_first_page_text(out),
@@ -691,9 +692,9 @@ class BlackAndWhiteTests(unittest.TestCase):
     def test_a_file_it_cannot_update_is_left_as_it_was(self):
         data = _hand_made_scan(_bordered_picture(shadow=False))
         picture = _bordered_picture(shadow=False).convert("L")
-        self.assertEqual(g._pdf_replace_images(
+        self.assertEqual(pdf_pages.pdf_replace_images(
             data, {b"bytes found nowhere in it": picture}), data)
-        self.assertEqual(g._pdf_replace_images(
+        self.assertEqual(pdf_pages.pdf_replace_images(
             data.replace(b"/Root 1 0 R", b"/Root 1 0 R /Encrypt 9 0 R"),
             {data[data.index(b"\xff\xd8"):][:64]: picture}),
             data.replace(b"/Root 1 0 R", b"/Root 1 0 R /Encrypt 9 0 R"))
@@ -771,7 +772,7 @@ def _ocr_page(lines: list, picture: "Optional[Image.Image]" = None) -> bytes:
     image.set_matrix(pdfium.PdfMatrix(612, 0, 0, 792, 0, 0))
     page.insert_obj(image)
     for x, y, text, size in lines:
-        obj, _size = g._pdf_new_text(doc, text, size=size)
+        obj, _size = pdf_pages.pdf_new_text(doc, text, size=size)
         raw.FPDFTextObj_SetTextRenderMode(obj, 3)
         raw.FPDFPageObj_Transform(obj, 1, 0, 0, 1, x, y)
         raw.FPDFPage_InsertObject(page.raw, obj)
@@ -790,7 +791,7 @@ class TextBlockTests(unittest.TestCase):
 
     def _block(self, lines: list) -> "Optional[tuple]":
         doc = pdfium.PdfDocument(io.BytesIO(_ocr_page(lines)))
-        return g._ocr_text_block(doc[0])
+        return pdf_pages.ocr_text_block(doc[0])
 
     def test_what_reads_as_print(self):
         for text, reads in (("437", True), ("Judicial reme-", True),
@@ -798,13 +799,13 @@ class TextBlockTests(unittest.TestCase):
                             ("w", False), ("^^", False), (";';'", False),
                             ("", False)):
             with self.subTest(text=text):
-                self.assertEqual(g._reads_as_print(text), reads)
+                self.assertEqual(pdf_pages.reads_as_print(text), reads)
 
     def test_side_notes_and_the_page_number_are_kept_a_scrawl_is_not(self):
         import pypdfium2.raw as raw
 
         doc = pdfium.PdfDocument.new()
-        obj, (width, _h) = g._pdf_new_text(doc, self.LINE, size=10)
+        obj, (width, _h) = pdf_pages.pdf_new_text(doc, self.LINE, size=10)
         raw.FPDFPageObj_Destroy(obj)
         right = 150 + width
         lines = [(150, 700 - 14 * k, self.LINE, 10) for k in range(12)]
@@ -865,7 +866,7 @@ class ScanLayoutTests(unittest.TestCase):
             _ocr_page([], self._picture(second, note=(520, 300, 560, 320)))])
         frac = [(x0 / 612, y0 / 792, x1 / 612, y1 / 792)
                 for x0, y0, x1, y1 in (first, second)]
-        out = g._lay_out_scan_pages(data, frac, margin_pt=10)
+        out = pdf_pages.lay_out_scan_pages(data, frac, margin_pt=10)
         size, box = self._dark_box(out, 0)
         self.assertEqual(size, (340, 540))
         for got, want in zip(box, (10, 10, 330, 530)):
@@ -892,7 +893,7 @@ class ScanLayoutTests(unittest.TestCase):
         data = _ocr_page([(number_x, 792 - 116, "437", 9)],
                          self._picture((100, 140, 500, 700)))
         frac = lambda b: (b[0] / 612, b[1] / 792, b[2] / 612, b[3] / 792)
-        out = g._lay_out_scan_pages(data, [frac(block)], heads=[frac(head)],
+        out = pdf_pages.lay_out_scan_pages(data, [frac(block)], heads=[frac(head)],
                                     header_text=self.CITE, margin_pt=10)
         doc = pdfium.PdfDocument(io.BytesIO(out))
         page = doc[0]
@@ -937,7 +938,7 @@ class ScanLayoutTests(unittest.TestCase):
         # it fit beside the page number at 8.3.
         height, size, (x, y) = self._headed((250, 104, 290, 116), 330)
         self.assertLess(size, 9.0)
-        self.assertGreaterEqual(size, g._HEAD_CITE_MIN_PT)
+        self.assertGreaterEqual(size, pdf_pages.HEAD_CITE_MIN_PT)
         self.assertAlmostEqual(x, 300, delta=1.5)
         self.assertAlmostEqual(y, 792 - 110, delta=2.5)
         self.assertEqual(height, 620)
@@ -958,7 +959,7 @@ class RedactedScanLayoutTests(unittest.TestCase):
         import pypdfium2.raw as raw
 
         doc = pdfium.PdfDocument.new()
-        obj, (width, _h) = g._pdf_new_text(doc, self.LINE, size=10)
+        obj, (width, _h) = pdf_pages.pdf_new_text(doc, self.LINE, size=10)
         raw.FPDFPageObj_Destroy(obj)
         return width
 
@@ -1038,7 +1039,7 @@ class RedactionBarTrimTests(unittest.TestCase):
         d.rectangle((100, 50, 600, 80), fill=0)
         for x in range(110, 590, 12):                  # letters, 2 px under
             d.rectangle((x, 82, x + 3, 93), fill=0)
-        boxes = g._whiten_pdf_redactions(img)
+        boxes = pdf_pages.whiten_pdf_redactions(img)
         self.assertEqual(len(boxes), 1)
         l, t, r, b = boxes[0]
         self.assertLessEqual(b, 82)
@@ -1053,7 +1054,7 @@ class RedactionBarTrimTests(unittest.TestCase):
         # Importing Co. v. B.N.S. Int'l Sales Corp., 190 F. Supp. 116.
         img = Image.new("L", (690, 300), 255)
         ImageDraw.Draw(img).rectangle((388, 116, 632, 158), fill=0)
-        g._whiten_pdf_redactions(img)
+        pdf_pages.whiten_pdf_redactions(img)
         self.assertEqual(min(img.crop((380, 110, 640, 165)).tobytes()), 255)
 
     def test_a_notched_bar_goes_entirely(self):
@@ -1061,7 +1062,7 @@ class RedactionBarTrimTests(unittest.TestCase):
         d = ImageDraw.Draw(img)
         d.rectangle((100, 50, 600, 120), fill=0)
         d.rectangle((60, 100, 100, 120), fill=0)       # a key-number box
-        g._whiten_pdf_redactions(img)
+        pdf_pages.whiten_pdf_redactions(img)
         self.assertEqual(min(img.crop((55, 45, 605, 125)).tobytes()), 255)
 
 
@@ -1110,8 +1111,8 @@ class OutputMarginTests(unittest.TestCase):
     def test_a_crop_widens_only_the_sides(self):
         data = _born_digital(slug=False)
         doc = pdfium.PdfDocument(io.BytesIO(data))
-        cl, cb, cr, ct = g._page_content_box_pts(doc[0])
-        l, b, r, t = _box(g._crop_pdf_to_content(data, side_scale=2.0))
+        cl, cb, cr, ct = pdf_pages.page_content_box_pts(doc[0])
+        l, b, r, t = _box(pdf_pages.crop_pdf_to_content(data, side_scale=2.0))
         self.assertAlmostEqual(cl - l, 14.0, places=1)
         self.assertAlmostEqual(r - cr, 14.0, places=1)
         self.assertAlmostEqual(t - ct, 7.0, places=1)
@@ -1120,7 +1121,7 @@ class OutputMarginTests(unittest.TestCase):
         block = (100, 120, 420, 640)
         img = Image.new("L", (612, 792), 255)
         ImageDraw.Draw(img).rectangle(block, fill=40)
-        out = g._lay_out_scan_pages(
+        out = pdf_pages.lay_out_scan_pages(
             _ocr_page([], img), [(100 / 612, 120 / 792, 420 / 612,
                                   640 / 792)],
             margin_pt=10, side_scale=2.0)

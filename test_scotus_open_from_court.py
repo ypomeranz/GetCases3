@@ -174,9 +174,9 @@ class OpenFromTheCourtTests(unittest.TestCase):
         pages = {RAW: 146 if cover else 9, CLEAN: 145 if cover else 9}
         with patch("courtlistener_gui.threading.Thread", Now), \
                 patch("courtlistener_gui._fetch_pdf_bytes", side_effect=fetch), \
-                patch("courtlistener_gui._strip_preliminary_print_cover",
+                patch("courtlistener_gui.strip_preliminary_print_cover",
                       side_effect=lambda data: CLEAN if cover else data), \
-                patch("courtlistener_gui._pdf_page_total",
+                patch("courtlistener_gui.pdf_page_total",
                       side_effect=lambda data: pages[data]), \
                 patch("courtlistener_gui._measure_pdf_pages",
                       return_value=MEASURED):
@@ -567,7 +567,7 @@ class SlipTextTests(unittest.TestCase):
     always read it."""
 
     def source(self, url, text="PER CURIAM.\n\nThe application is denied."):
-        with patch("courtlistener_gui._extract_pdf_text_and_style",
+        with patch("courtlistener_gui.extract_pdf_text_and_style",
                    return_value=([["page"]], [])) as extract, \
                 patch("courtlistener_gui.slip_opinion.to_clean_text",
                       return_value=text):

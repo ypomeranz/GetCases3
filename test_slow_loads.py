@@ -384,7 +384,7 @@ class DownloadProgressTests(unittest.TestCase):
 
         rec = self.Recorder()
         with mock.patch.object(gui, "_pdf_get", side_effect=get), \
-                mock.patch.object(gui, "_clean_reporter_pdf",
+                mock.patch.object(gui, "clean_reporter_pdf",
                                   side_effect=lambda d, keep_cover=False: d):
             gui._fetch_pdf_bytes("https://tile.loc.gov/x.pdf")
             with _watching(rec):

@@ -24,6 +24,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import courtlistener_gui as gui
+import pdf_text
 import google_scholar as gs
 from google_scholar import GoogleScholarFetcher, ScholarResult
 
@@ -1082,17 +1083,17 @@ class UiFirstTests(unittest.TestCase):
 
     def test_text_extraction_gives_way_page_by_page(self):
         calls = []
-        gui._extract_pdf_text_and_style(
+        pdf_text.extract_pdf_text_and_style(
             _pdf(TEXT_BLOCK, TEXT_BLOCK, TEXT_BLOCK),
             between_pages=lambda: calls.append(1))
         self.assertEqual(len(calls), 3)
 
     def test_the_citation_scan_gives_way_page_by_page(self):
         data = _pdf(TEXT_BLOCK, TEXT_BLOCK, TEXT_BLOCK)
-        pages, italics = gui._extract_pdf_text_and_style(data)
+        pages, italics = pdf_text.extract_pdf_text_and_style(data)
         calls = []
         with mock.patch.object(gui, "detect_brief_links", return_value=[]):
-            gui._citation_links_from_visible_pdf_text(
+            pdf_text.citation_links_from_visible_pdf_text(
                 data, pages, italics, between_pages=lambda: calls.append(1))
         # A page at a time in the look for OCR scans, and in the reading.
         self.assertEqual(len(calls), 6)

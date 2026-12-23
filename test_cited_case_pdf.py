@@ -448,10 +448,10 @@ APP_NS = _load(
      "_cl_text_record": CL_TEXT_RECORD,
      "_ScholarTextWindow": _FakeReader,
      "_bluebook_display_name": _bluebook_display_name,
-     "_extract_pdf_text_and_style": lambda data, **_kw: (
+     "extract_pdf_text_and_style": lambda data, **_kw: (
          [[("c", (0, 0, 1, 1))]], []),
      "_yield_to_ui": lambda: None,
-     "_citation_links_from_visible_pdf_text": lambda d, p, i, **_kw: (
+     "citation_links_from_visible_pdf_text": lambda d, p, i, **_kw: (
          {0: ["x"]}, set()),
      "slip_opinion": mock.Mock(detect_sections=lambda pages, **_kw: []),
      "_normalized_us_cite": _NORMALIZED_US_CITE,

@@ -782,8 +782,8 @@ def _pdfwin_ns(pages=(("some text",),)):
         "_PdfWindow", PDFWIN_NAMES,
         {"_FloatingPdfWindow": _HandoffViewer,
          "_PdfPane": _raise,
-         "_extract_pdf_text_and_style": lambda data: (list(pages), []),
-         "_citation_links_from_visible_pdf_text":
+         "extract_pdf_text_and_style": lambda data: (list(pages), []),
+         "citation_links_from_visible_pdf_text":
              lambda data, pages, italics: ({1: ["link"]}, set()),
          "slip_opinion": type("slip", (), {
              "detect_sections": staticmethod(lambda pages: ["section"])}),

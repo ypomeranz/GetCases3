@@ -14,8 +14,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import courtlistener_gui
+import pdf_pages
 import scotus_recent
-from courtlistener_gui import _ScholarTextWindow, _pdf_link_page_index
+from courtlistener_gui import _ScholarTextWindow, pdf_link_page_index
 
 
 # The Term's "Opinions of the Court" as supremecourt.gov lays it out: the
@@ -453,21 +454,21 @@ class PageLinkTests(unittest.TestCase):
     print's orders section, linked with "#page=N" counted cover and all."""
 
     def test_the_page_a_link_names(self):
-        self.assertEqual(_pdf_link_page_index("x/606US2PP_Ord.pdf#page=143"),
+        self.assertEqual(pdf_link_page_index("x/606US2PP_Ord.pdf#page=143"),
                          142)
-        self.assertEqual(_pdf_link_page_index("x/26a305_4g15.pdf"), 0)
-        self.assertEqual(_pdf_link_page_index(""), 0)
+        self.assertEqual(pdf_link_page_index("x/26a305_4g15.pdf"), 0)
+        self.assertEqual(pdf_link_page_index(""), 0)
 
     def test_the_cover_is_kept_when_asked(self):
-        with patch("courtlistener_gui._strip_page_proof_watermark",
+        with patch("pdf_pages.strip_page_proof_watermark",
                    side_effect=lambda data: data + b"-clean"), \
-                patch("courtlistener_gui._strip_preliminary_print_cover",
+                patch("pdf_pages.strip_preliminary_print_cover",
                       side_effect=lambda data: data + b"-nocover"):
             self.assertEqual(
-                courtlistener_gui._clean_reporter_pdf(b"%PDF"),
+                pdf_pages.clean_reporter_pdf(b"%PDF"),
                 b"%PDF-clean-nocover")
             self.assertEqual(
-                courtlistener_gui._clean_reporter_pdf(b"%PDF", keep_cover=True),
+                pdf_pages.clean_reporter_pdf(b"%PDF", keep_cover=True),
                 b"%PDF-clean")
 
     def test_the_fetch_passes_it_on(self):
@@ -475,7 +476,7 @@ class PageLinkTests(unittest.TestCase):
             url="https://www.supremecourt.gov/o.pdf", content=b"%PDF-1.7",
             headers={}, raise_for_status=lambda: None)
         with patch("courtlistener_gui._pdf_get", return_value=response), \
-                patch("courtlistener_gui._clean_reporter_pdf",
+                patch("courtlistener_gui.clean_reporter_pdf",
                       side_effect=lambda data, keep_cover=False:
                       (data, keep_cover)) as clean:
             courtlistener_gui._fetch_pdf_bytes(

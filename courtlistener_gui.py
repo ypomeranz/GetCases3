@@ -1324,8 +1324,12 @@ import sec_decisions
 import state_statutes
 import statutes_at_large
 import us_code
-import pdfium_lock
+from pdfium_lock import PDFIUM_LOCK
 import scan_process
+from scan_process import (
+    build_short_cite_index as _build_short_cite_index,
+    detect_links as detect_brief_links,
+)
 import scholar_browser
 import scholar_extension
 import scholar_window
@@ -1335,6 +1339,30 @@ import browser_links
 import oyez
 import slip_opinion
 import opinion_location
+from pdf_pages import (
+    BORDER_SCAN_DPI,
+    clean_reporter_pdf,
+    crop_pdf_to_content,
+    ink_on_white,
+    lay_out_scan_pages,
+    mask_boxes,
+    ocr_text_block,
+    page_fully_redacted,
+    page_has_scan_background,
+    page_is_scan,
+    paint_out_pdf_redactions,
+    pdf_ink_on_white,
+    pdf_link_page_index,
+    pdf_page_total,
+    scan_border_mask,
+    strip_preliminary_print_cover,
+    whiten_pdf_redactions,
+)
+from pdf_text import (
+    citation_links_from_visible_pdf_text,
+    extract_pdf_text_and_style,
+    union_line_runs,
+)
 from citations import (
     TEXT_CITE_RE as _TEXT_CITE_RE,
     NOMINATIVE_PARALLEL_RE as _NOMINATIVE_PARALLEL_RE,
@@ -1363,11 +1391,8 @@ from citations import (
     reporter_family_in_folder as _reporter_family_in_folder,
     is_federal_nominative as _is_federal_nominative,
     case_match_text as _case_match_text,
-    build_short_cite_index as _build_short_cite_index_here,
     cite_target_from_text as _cite_target_from_text,
-    detect_links as _detect_links_here,
     scan_text as _scan_text,
-    page_furniture as _page_furniture,
     docket_numbers_in as _docket_numbers_in,
     iter_docket_cites as _iter_docket_cites,
     iter_recap_cites as _iter_recap_cites,
@@ -1849,7 +1874,6 @@ def _next_copy_mode(mode: str) -> str:
     return COPY_MODES[(index + 1) % len(COPY_MODES)]
 
 
-
 def _verify_token(token: str) -> Optional[str]:
     """Try *token* against the API.  Returns ``None`` when it works, otherwise
     a one-line explanation fit for a dialog.  Called on a worker thread: the
@@ -2183,7 +2207,6 @@ def _scholar_parallel_cites(client, item: dict, exclude: str) -> list[str]:
         seen.add(k)
         out.append(c)
     return out[:4]
-
 
 
 # Strip reporter series designators ("2d", "4th") and volume/page digits
@@ -4809,33 +4832,6 @@ _TEXT_LINK_SCANS_KEPT = 6
 #: are read (see _ScholarTextWindow._prepare_text_link_ranges): reading them
 #: takes the better part of a second on a long opinion.
 _LINKS_LATER_CHARS = 30_000
-
-
-def _scan_off_thread(name: str, here, *args, **kwargs):
-    """``here(*args, **kwargs)`` — one of citations' whole-document scans,
-    *name* in it — run in the helper process (see scan_process) when asked
-    for off the Tk thread, so that it takes no turns at the GIL from the
-    window.  On the Tk thread, which must not queue behind a scan already
-    running there, and whenever the helper cannot answer, it runs here."""
-    if threading.current_thread() is not threading.main_thread():
-        try:
-            return scan_process.call(name, *args, **kwargs)
-        except scan_process.Unavailable:
-            pass
-    return here(*args, **kwargs)
-
-
-def detect_brief_links(text: str, *, italic=None) -> list:
-    """:func:`citations.detect_links` — read in the helper process when
-    asked for off the Tk thread (see _scan_off_thread)."""
-    return _scan_off_thread("detect_links", _detect_links_here, text,
-                            italic=italic)
-
-
-def _build_short_cite_index(text: str) -> dict:
-    """:func:`citations.build_short_cite_index`, likewise."""
-    return _scan_off_thread("build_short_cite_index",
-                            _build_short_cite_index_here, text)
 
 
 def _detected_text_links(text: str, italic: list,
@@ -8915,7 +8911,7 @@ def _slip_text_source(data: bytes, url: str,
     if not (data and _SLIP_PDF_URL_RE.search(url or "")):
         return None
     try:
-        pages, _italics = _extract_pdf_text_and_style(data)
+        pages, _italics = extract_pdf_text_and_style(data)
         text = slip_opinion.to_clean_text(pages) if pages else ""
     except Exception as exc:
         print(f"[cite-pdf] reading the slip opinion's own text failed: {exc}")
@@ -15320,7 +15316,7 @@ class CourtListenerGUI:
         else:
             cite = f"No. {docket}" if docket else ""
         pdf_url = url.partition("#")[0]
-        start = _pdf_link_page_index(url)
+        start = pdf_link_page_index(url)
         item = {"caseName": name, "court_id": _SCOTUS_COURT_ID,
                 "dateFiled": decided, "docketNumber": docket,
                 "citation": [cite] if paged else []}
@@ -15346,9 +15342,9 @@ class CourtListenerGUI:
             data, final_url = fetched
             first = start
             if first:
-                clean = _strip_preliminary_print_cover(data)
-                first = max(0, first - (_pdf_page_total(data)
-                                        - _pdf_page_total(clean)))
+                clean = strip_preliminary_print_cover(data)
+                first = max(0, first - (pdf_page_total(data)
+                                        - pdf_page_total(clean)))
                 data = clean
             # Measured here, off the Tk thread (see _measure_pdf_pages).
             meta = _measure_pdf_pages(data)
@@ -16220,14 +16216,14 @@ class CourtListenerGUI:
             # The window comes first: its pages are being drawn just now.
             _yield_to_ui()
             try:
-                pages, italics = _extract_pdf_text_and_style(
+                pages, italics = extract_pdf_text_and_style(
                     data, between_pages=_yield_to_ui)
             except Exception as exc:
                 print(f"[cite-pdf] text extraction failed: {exc}")
             if any(pages or []):
                 _yield_to_ui()
                 try:
-                    links, quiet = _citation_links_from_visible_pdf_text(
+                    links, quiet = citation_links_from_visible_pdf_text(
                         data, pages, italics, between_pages=_yield_to_ui)
                     if state_court:
                         # A state court's "Article I, § 7": its own.
@@ -23330,27 +23326,18 @@ class _TextFinder:
 
 
 # ---------------------------------------------------------------------------
-# Lossless PDF cropping (keeps the selectable text layer)
+# Fetching a PDF (see pdf_pages and pdf_text for the work on its pages)
 # ---------------------------------------------------------------------------
-#
-# The viewer can also export a *raster* crop (``_PdfPane.export_pdf``) which
-# normalizes every page to one size with even margins — good for scans, but it
-# rasterizes the text.  These helpers instead crop by tightening each page's
-# MediaBox/CropBox to its content: a born-digital PDF keeps its real,
-# selectable/searchable text because nothing is re-rendered — only the visible
-# page boundary moves.  PDFium (via pypdfium2, already a dependency) both
-# detects the content and writes the cropped file, so no new package is needed.
 
 
 # PDFium (the C library behind pypdfium2) is NOT thread-safe — concurrent calls,
 # even on *different* documents, can crash the interpreter.  The PDF pane renders
-# on the main thread while the citation-linking worker (_detect_pdf_citation_links)
+# on the main thread while the citation-linking worker (detect_pdf_citation_links)
 # reads text/char-boxes on a background thread, so every stretch of PDFium work is
 # serialized through the one process-wide lock in ``pdfium_lock`` — shared with
 # ``us_reports_pdf`` (opinion carving) and ``brief_reader`` (brief text), whose
 # worker-thread PDFium calls used to run unserialized against the pane's render
 # and crash the app when a case link was clicked from the PDF brief viewer.
-_PDFIUM_LOCK = pdfium_lock.PDFIUM_LOCK
 _PDF_HEADER_RE = re.compile(br"%PDF-\d")
 
 # A window going up comes before the background reading of a PDF.  Reading a
@@ -23398,9 +23385,6 @@ def _yield_to_ui() -> None:
             return
         time.sleep(min(0.05, _UI_FIRST["until"] - now))
 
-# Bit 7 of a PDF font descriptor's flags (PDF 1.7 §9.8.2, Table 123): the face
-# is italic.  Case names are set in italic and the prose around them is not.
-_FONT_FLAG_ITALIC = 1 << 6
 _PDF_LINK_ATTR_RE = re.compile(
     r"""(?is)\b(?:href|src|data|data-url)=["']([^"']+)["']"""
 )
@@ -23619,7 +23603,7 @@ def _fetch_pdf_bytes(
                 print(f"[pdf] local file read failed ({exc}): {cur}")
                 continue
             if data is not None:
-                return _clean_reporter_pdf(data, keep_cover), cur
+                return clean_reporter_pdf(data, keep_cover), cur
             continue
         watched = _load_watched()
         if watched:
@@ -23641,7 +23625,7 @@ def _fetch_pdf_bytes(
             body, resp.headers.get("Content-Encoding", ""))
         data = _normalize_pdf_bytes(content)
         if data is not None:
-            return _clean_reporter_pdf(data, keep_cover), final_url
+            return clean_reporter_pdf(data, keep_cover), final_url
         for nxt in _pdf_link_candidates_from_html(content, final_url):
             if nxt not in seen and nxt not in queue:
                 queue.append(nxt)
@@ -23878,1135 +23862,6 @@ def _in_parallel(*calls) -> list:
     return futures
 
 
-# The Reporter of Decisions stamps every page of a preliminary print with a
-# grey diagonal "Page Proof Pending Publication".  It is a real page object,
-# not part of the opinion, and it muddies the text on screen and drinks ink in
-# print — so it is taken out of the document as soon as it is fetched.
-_PAGE_PROOF_RE = re.compile(r"page\s*proof\s*pending\s*publication",
-                            re.IGNORECASE)
-
-
-def _text_obj_string(obj, textpage) -> str:
-    """The text a pdfium text object draws, or "" if it cannot be read."""
-    import ctypes
-
-    import pypdfium2.raw as C
-
-    try:
-        buf = ctypes.create_string_buffer(512)
-        n = C.FPDFTextObj_GetText(
-            obj, textpage, ctypes.cast(buf, ctypes.POINTER(ctypes.c_ushort)),
-            512,
-        )
-        if not n:
-            return ""
-        return bytes(buf[:n * 2]).decode("utf-16-le", "replace").rstrip("\x00")
-    except Exception:
-        return ""
-
-
-def _is_page_proof_object(obj, textpage, depth: int = 0) -> bool:
-    """True for the watermark: a text object drawing the phrase, or a form
-    whose contents are *entirely* such objects.  Requiring the whole form to
-    be watermark keeps a form that also carries opinion text from being
-    dropped along with it."""
-    import pypdfium2.raw as C
-
-    try:
-        kind = C.FPDFPageObj_GetType(obj)
-    except Exception:
-        return False
-    if kind == C.FPDF_PAGEOBJ_TEXT:
-        return bool(_PAGE_PROOF_RE.search(_text_obj_string(obj, textpage)))
-    if kind == C.FPDF_PAGEOBJ_FORM and depth < 3:
-        try:
-            n = C.FPDFFormObj_CountObjects(obj)
-        except Exception:
-            return False
-        return bool(n) and all(
-            _is_page_proof_object(C.FPDFFormObj_GetObject(obj, i),
-                                  textpage, depth + 1)
-            for i in range(n)
-        )
-    return False
-
-
-def _strip_page_proof_watermark(data: bytes) -> bytes:
-    """Return *data* with the "Page Proof Pending Publication" watermark
-    removed from every page, or *data* unchanged when there is none.
-
-    Cheap on the overwhelming majority of PDFs: a preliminary print carries the
-    stamp on every page, so the first page decides whether to look at the rest.
-    Any failure returns the original bytes — a watermark is a blemish, losing
-    the opinion is not.
-    """
-    import io
-
-    import pypdfium2 as pdfium
-    import pypdfium2.raw as C
-
-    try:
-        with _PDFIUM_LOCK:
-            doc = pdfium.PdfDocument(data, autoclose=False)
-    except Exception:
-        return data
-    try:
-        with _PDFIUM_LOCK:
-            if not len(doc):
-                return data
-            first = doc[0]
-            try:
-                tp = first.get_textpage()
-                try:
-                    stamped = bool(_PAGE_PROOF_RE.search(tp.get_text_range()))
-                finally:
-                    tp.close()
-            finally:
-                first.close()
-            if not stamped:
-                return data
-
-            removed = 0
-            for i in range(len(doc)):
-                page = doc[i]
-                try:
-                    tp = page.get_textpage()
-                    try:
-                        victims = [
-                            obj for obj in (
-                                C.FPDFPage_GetObject(page, k)
-                                for k in range(C.FPDFPage_CountObjects(page))
-                            )
-                            if _is_page_proof_object(obj, tp)
-                        ]
-                    finally:
-                        tp.close()
-                    for obj in victims:
-                        if C.FPDFPage_RemoveObject(page, obj):
-                            C.FPDFPageObj_Destroy(obj)
-                            removed += 1
-                    if victims:
-                        C.FPDFPage_GenerateContent(page)
-                finally:
-                    page.close()
-            if not removed:
-                return data
-            buf = io.BytesIO()
-            doc.save(buf)
-            out = buf.getvalue()
-        print(f"[pdf] removed {removed} page-proof watermarks")
-        return out if out.startswith(b"%PDF") else data
-    except Exception as exc:
-        print(f"[pdf] watermark removal failed ({exc}); keeping the original")
-        return data
-    finally:
-        try:
-            with _PDFIUM_LOCK:
-                doc.close()
-        except Exception:
-            pass
-
-
-# The cover the Reporter of Decisions puts in front of a preliminary print:
-# "PRELIMINARY PRINT / Volume 607 U. S. Part 1 / Pages 7-10 / OFFICIAL
-# REPORTS OF THE SUPREME COURT".  It names the volume but carries no part of
-# the opinion, and it is the page the reader lands on.
-_PRELIM_COVER_RE = re.compile(
-    r"PRELIMINAR\s*Y\s+PRINT", re.IGNORECASE)
-_PRELIM_COVER_CONFIRM_RE = re.compile(
-    r"OFFICIAL\s+REPORTS|REPORTER\s+OF\s+DECISIONS", re.IGNORECASE)
-
-
-def _is_preliminary_print_cover(text: str) -> bool:
-    """True for a preliminary print's title page, and only for it: the banner
-    alone is not enough, since the same words can head a reporter's note."""
-    return bool(
-        _PRELIM_COVER_RE.search(text)
-        and _PRELIM_COVER_CONFIRM_RE.search(text)
-        # The cover has no opinion on it; the syllabus page that follows runs
-        # to thousands of characters.
-        and len(text.strip()) < 1200
-    )
-
-
-def _strip_preliminary_print_cover(data: bytes) -> bytes:
-    """Return *data* without the preliminary print's title page.
-
-    The Court publishes a revised per-opinion PDF once the preliminary print
-    is set, so the opinion can be cited to the United States Reports before
-    the bound volume exists — and puts a cover in front of it.  The opinion
-    proper starts on the next page, which is where the reader wants to be and
-    where every page-matching path expects page one to be.  Any failure
-    returns the original bytes: a spare page is a blemish, losing the opinion
-    is not.
-    """
-    import io
-
-    import pypdfium2 as pdfium
-
-    try:
-        with _PDFIUM_LOCK:
-            doc = pdfium.PdfDocument(data, autoclose=False)
-    except Exception:
-        return data
-    try:
-        with _PDFIUM_LOCK:
-            if len(doc) < 2:
-                return data      # never leave a document with no pages
-            page = doc[0]
-            try:
-                tp = page.get_textpage()
-                try:
-                    cover = _is_preliminary_print_cover(tp.get_text_range())
-                finally:
-                    tp.close()
-            finally:
-                page.close()
-            if not cover:
-                return data
-            doc.del_page(0)
-            buf = io.BytesIO()
-            doc.save(buf)
-            out = buf.getvalue()
-        print("[pdf] dropped the preliminary print's cover page")
-        return out if out.startswith(b"%PDF") else data
-    except Exception as exc:
-        print(f"[pdf] cover removal failed ({exc}); keeping the original")
-        return data
-    finally:
-        try:
-            with _PDFIUM_LOCK:
-                doc.close()
-        except Exception:
-            pass
-
-
-def _pdf_link_page_index(url: str) -> int:
-    """The page a PDF link's ``#page=N`` names, as a 0-based index into the
-    PDF as published — 0 when it names none."""
-    match = re.search(r"#page=(\d+)", url or "", re.IGNORECASE)
-    return max(0, int(match.group(1)) - 1) if match else 0
-
-
-def _pdf_page_total(data: bytes) -> int:
-    """How many pages the PDF *data* has; 0 if it will not open."""
-    import pypdfium2 as pdfium
-
-    try:
-        with _PDFIUM_LOCK:
-            doc = pdfium.PdfDocument(data)
-            try:
-                return len(doc)
-            finally:
-                doc.close()
-    except Exception:
-        return 0
-
-
-def _clean_reporter_pdf(data: bytes, keep_cover: bool = False) -> bytes:
-    """Everything a reporter PDF carries that is not the opinion: the
-    preliminary print's watermark, and — unless *keep_cover* — its cover
-    page."""
-    data = _strip_page_proof_watermark(data)
-    return data if keep_cover else _strip_preliminary_print_cover(data)
-
-
-def _pdf_object_bounds(obj) -> Optional[tuple]:
-    """A page object's ``(left, bottom, right, top)`` in page points.
-
-    pypdfium2 has called this ``get_bounds`` and, in older releases,
-    ``get_pos``; asking for the wrong one raises AttributeError, which is easy
-    to swallow and leaves whatever depends on it quietly never firing."""
-    for name in ("get_bounds", "get_pos"):
-        getter = getattr(obj, name, None)
-        if getter is None:
-            continue
-        try:
-            left, bottom, right, top = getter()
-        except Exception:
-            return None
-        return (left, bottom, right, top)
-    return None
-
-
-def _page_has_scan_background(page) -> bool:
-    """True when a page appears to be an OCR layer over a full-page scan."""
-    import pypdfium2.raw as C
-
-    try:
-        text_objs = 0
-        invisible_text_objs = 0
-        image_objs = 0
-        mb = tuple(page.get_mediabox())
-        page_w, page_h = mb[2] - mb[0], mb[3] - mb[1]
-        page_area = max(1.0, page_w * page_h)
-        invisible_mode = getattr(C, "FPDF_TEXTRENDERMODE_INVISIBLE", 3)
-        for obj in page.get_objects():
-            try:
-                obj_type = C.FPDFPageObj_GetType(obj.raw)
-            except Exception:
-                obj_type = None
-            if obj_type == C.FPDF_PAGEOBJ_TEXT:
-                text_objs += 1
-                try:
-                    if C.FPDFTextObj_GetTextRenderMode(obj.raw) == invisible_mode:
-                        invisible_text_objs += 1
-                except Exception:
-                    pass
-                continue
-            if obj_type == C.FPDF_PAGEOBJ_IMAGE:
-                image_objs += 1
-            elif obj_type is not None:
-                continue
-            bounds = _pdf_object_bounds(obj)
-            if bounds is None:
-                continue
-            ol, ob, orr, ot = bounds
-            ow, oh = orr - ol, ot - ob
-            if ow <= 0 or oh <= 0:
-                continue
-            if (ow * oh >= 0.80 * page_area
-                    and ow >= 0.70 * page_w
-                    and oh >= 0.70 * page_h):
-                return True
-        if text_objs >= 10 and invisible_text_objs / text_objs >= 0.75:
-            return True
-        if image_objs and text_objs >= 10 and invisible_text_objs / text_objs >= 0.5:
-            return True
-    except Exception:
-        return False
-    return False
-
-
-def _pdf_ocr_scan_pages(pdf_bytes: bytes, between_pages=None) -> set[int]:
-    """Page indexes whose OCR geometry is not safe to color.
-
-    Some GovInfo U.S. Reports PDFs (including volume 567) are full-page
-    images, but their hidden ABBYY-style text is accurately positioned. Its
-    oddity is that every glyph has an almost zero-height box and words arrive
-    letter-spaced (``"C i t e  a s: 5 6 7 U. S."``). The extractor repairs
-    that distinctive geometry; those pages can therefore use the ordinary
-    blue citation treatment. Other OCR-over-scan pages remain quiet.
-
-    The PDFium lock is taken a page at a time, as in
-    :func:`_extract_pdf_text_and_style`, and ``between_pages`` is called
-    before each page (see _yield_to_ui).
-    """
-    import pypdfium2 as pdfium
-
-    pages: set[int] = set()
-    with _PDFIUM_LOCK:
-        doc = pdfium.PdfDocument(pdf_bytes)
-    try:
-        with _PDFIUM_LOCK:
-            n_pages = len(doc)
-        for i in range(n_pages):
-            if between_pages is not None:
-                between_pages()
-            with _PDFIUM_LOCK:
-                page = doc[i]
-                try:
-                    if (
-                        _page_has_scan_background(page)
-                        and not _page_has_repairable_ocr_text(page)
-                    ):
-                        pages.add(i)
-                finally:
-                    page.close()
-    finally:
-        with _PDFIUM_LOCK:
-            doc.close()
-    return pages
-
-
-def _page_content_box_pts(page, visible: Optional[tuple] = None
-                          ) -> Optional[tuple]:
-    """The bounding box of a page's actual content in PDF points
-    ``(left, bottom, right, top)``, or ``None`` when it can't be determined
-    (e.g. a bare scanned image with no text or vector objects).
-
-    Built from the page's own objects so it is exact for born-digital PDFs:
-    the union of every glyph box (the selectable text) plus any image/vector
-    object that does not span almost the whole page — a near-full-page image is
-    treated as a scan background and left to the caller's raster fallback.
-
-    Text set *invisible* is no content: GovInfo's U.S. Reports carry the
-    printer's slug ("553US2 Unit: $U42 … PAGES PGT: OPIN") in invisible type
-    above the running head, and counting it left a band of blank page atop
-    every page saved, which the viewer, cropping to what it can see, does
-    not show.
-
-    Nor is a drawing that puts no ink on the page.  The Court's own PDFs —
-    its slip opinions in the U.S. Reports' form, its preliminary prints and
-    bound volumes — lay a white box the width of the page across its foot
-    and a band of nothing across its head, and with them in the box no page
-    was cropped at all.  Given *visible*, the box ``(left, bottom, right,
-    top)`` the viewer found ink in, a drawing counts only as far as it lies
-    within it."""
-    import ctypes
-    import math
-    import pypdfium2.raw as C
-
-    l = b = math.inf
-    r = t = -math.inf
-
-    def invisible(text_obj) -> bool:
-        try:
-            return bool(text_obj) and (
-                C.FPDFTextObj_GetTextRenderMode(text_obj)
-                == C.FPDF_TEXTRENDERMODE_INVISIBLE)
-        except Exception:
-            return False
-
-    tp = None
-    try:
-        tp = page.get_textpage()
-    except Exception:
-        tp = None
-    if tp is not None:
-        try:
-            for k in range(tp.count_chars()):
-                if invisible(C.FPDFText_GetTextObject(tp.raw, k)):
-                    continue
-                cl, cr, cb, ct = (ctypes.c_double() for _ in range(4))
-                if not C.FPDFText_GetCharBox(
-                    tp.raw, k, ctypes.byref(cl), ctypes.byref(cr),
-                    ctypes.byref(cb), ctypes.byref(ct),
-                ):
-                    continue
-                if cr.value <= cl.value or ct.value <= cb.value:
-                    continue  # empty / whitespace glyph box
-                l, r = min(l, cl.value), max(r, cr.value)
-                b, t = min(b, cb.value), max(t, ct.value)
-        except Exception:
-            pass
-        finally:
-            try:
-                tp.close()
-            except Exception:
-                pass
-
-    # Include drawn objects (images, vector graphics) so a figure isn't clipped,
-    # but skip any single object covering ~the whole page — that is the scan
-    # image itself, whose own margins are exactly what we want to crop away.
-    # Text is in the glyph boxes above, invisible text left out.  (Asked for
-    # its bounds as get_pos, which pypdfium2 5 calls get_bounds, every drawn
-    # object used to be passed over, a figure's included: see
-    # _pdf_object_bounds.)
-    try:
-        mb = tuple(page.get_mediabox())
-        page_area = max(1.0, (mb[2] - mb[0]) * (mb[3] - mb[1]))
-        for obj in page.get_objects():
-            if obj.type == C.FPDF_PAGEOBJ_TEXT:
-                continue
-            bounds = _pdf_object_bounds(obj)
-            if bounds is None:
-                continue
-            ol, ob, orr, ot = bounds
-            if (orr - ol) * (ot - ob) >= 0.9 * page_area:
-                continue
-            if visible is not None:
-                ol, ob = max(ol, visible[0]), max(ob, visible[1])
-                orr, ot = min(orr, visible[2]), min(ot, visible[3])
-                if orr <= ol or ot <= ob:
-                    continue
-            l, r = min(l, ol), max(r, orr)
-            b, t = min(b, ob), max(t, ot)
-    except Exception:
-        pass
-
-    if l == math.inf or r <= l or t <= b:
-        return None
-    return (l, b, r, t)
-
-
-def _frac_box_to_points(frac: tuple, mb: tuple) -> Optional[tuple]:
-    """Convert a viewer content fraction ``(l, t, r, b)`` (0..1, top-left
-    origin — what ``_PdfPane._content_frac`` detects from a low-res render) into
-    a PDF-point box ``(left, bottom, right, top)`` within media box *mb*.
-    Returns ``None`` for the whole-page fraction (nothing to crop)."""
-    fl, ft, fr, fb = frac
-    if (fl, ft, fr, fb) == (0.0, 0.0, 1.0, 1.0):
-        return None
-    w, h = mb[2] - mb[0], mb[3] - mb[1]
-    return (mb[0] + fl * w, mb[3] - fb * h, mb[0] + fr * w, mb[3] - ft * h)
-
-
-def _pdf_new_text(doc, text: str, size: float = 10.0):
-    """A text object holding *text*, and its ``(width, height)`` at *size*."""
-    import ctypes
-
-    import pypdfium2.raw as pdfium_c
-
-    font = pdfium_c.FPDFText_LoadStandardFont(doc.raw, b"Times-Roman")
-    obj = pdfium_c.FPDFPageObj_CreateTextObj(doc.raw, font, size)
-    buf = ctypes.create_string_buffer(text.encode("utf-16-le") + b"\x00\x00")
-    if not pdfium_c.FPDFText_SetText(
-        obj, ctypes.cast(buf, ctypes.POINTER(ctypes.c_ushort))
-    ):
-        pdfium_c.FPDFPageObj_Destroy(obj)
-        return None, (0.0, 0.0)
-    pdfium_c.FPDFPageObj_SetFillColor(obj, 0, 0, 0, 255)
-    left, bottom, right, top = (ctypes.c_float() for _ in range(4))
-    pdfium_c.FPDFPageObj_GetBounds(obj, left, bottom, right, top)
-    return obj, (right.value - left.value, top.value - bottom.value)
-
-
-def _paint_out_pdf_redactions(pdf_bytes: bytes, plan: list,
-                              frac_boxes: Optional[list] = None,
-                              header_text: str = "") -> tuple:
-    """Erase a redacted scan's black bars by *drawing on the page* rather than
-    by repainting a picture of it, and letter the running head back on.
-
-    The bars are baked into the page bitmap, so where they are can only be
-    found by looking at a render — that is what *plan* carries, as fractions
-    of each page.  Painting them out here, though, leaves everything else
-    alone: the scan keeps its own resolution and, above all, its text, so the
-    file that is printed or saved is still searchable and no PDF reader is
-    tempted to run its own OCR over it.
-
-    Returns the new bytes and the surviving pages' content boxes (a page the
-    redaction left with nothing but boxes and its number is dropped)."""
-    import io
-
-    import pypdfium2 as pdfium
-    import pypdfium2.raw as pdfium_c
-
-    with _PDFIUM_LOCK:
-        doc = pdfium.PdfDocument(pdf_bytes)
-        try:
-            # One size for the whole document: the text is the same on every
-            # page, so measure it once and shrink to the narrowest line.
-            probe, (text_w, text_h) = (
-                _pdf_new_text(doc, header_text) if header_text
-                else (None, (0.0, 0.0))
-            )
-            if probe is not None:
-                pdfium_c.FPDFPageObj_Destroy(probe)
-            scale = 0.0
-            if text_w > 0:
-                for i, entry in enumerate(plan):
-                    head = entry.get("head")
-                    if not head or entry.get("drop") or i >= len(doc):
-                        continue
-                    page = doc[i]
-                    try:
-                        _l, b, r, t = page.get_mediabox()
-                    finally:
-                        page.close()
-                    w_pt, h_pt = r - _l, t - b
-                    fit_w = 0.92 * (head[2] - head[0]) * w_pt / text_w
-                    fit_h = 0.80 * (head[3] - head[1]) * h_pt / max(text_h, 0.1)
-                    room = min(fit_w, fit_h)
-                    scale = room if scale == 0.0 else min(scale, room)
-            kept: list = []
-            for i in range(len(doc)):
-                entry = plan[i] if i < len(plan) else {}
-                if entry.get("drop"):
-                    continue
-                kept.append(frac_boxes[i]
-                            if frac_boxes and i < len(frac_boxes) else None)
-                page = doc[i]
-                try:
-                    ml, mb, mr, mt = page.get_mediabox()
-                    w_pt, h_pt = mr - ml, mt - mb
-                    # The detector measures a bar on a render coarser than
-                    # the scan, so its box can stop a shade inside the ink.
-                    # Paint a hair wider than asked: a sliver of surviving
-                    # bar is noticeable — but so are the tops of the line
-                    # printed just under a running head's bar, which a
-                    # wider pad cut off.
-                    pad = 0.75
-                    # Fractions are measured from the top of the page; PDF
-                    # coordinates count up from the bottom.  A scan's border
-                    # comes as a box to each run of each row, so all of them
-                    # go on as one shape (see _pdf_fill_rects).
-                    _pdf_fill_rects(page, [
-                        (ml + fl * w_pt - pad, mt - fb * h_pt - pad,
-                         ml + fr * w_pt + pad, mt - ft * h_pt + pad)
-                        for fl, ft, fr, fb in entry.get("boxes", ())])
-                    head = entry.get("head")
-                    if head and header_text and scale > 0:
-                        obj, _size = _pdf_new_text(doc, header_text)
-                        if obj is not None:
-                            cx = ml + (head[0] + head[2]) / 2 * w_pt
-                            cy = mt - (head[1] + head[3]) / 2 * h_pt
-                            pdfium_c.FPDFPageObj_Transform(
-                                obj, scale, 0, 0, scale,
-                                cx - text_w * scale / 2,
-                                cy - text_h * scale / 2)
-                            pdfium_c.FPDFPage_InsertObject(page.raw, obj)
-                    pdfium_c.FPDFPage_GenerateContent(page.raw)
-                finally:
-                    page.close()
-            for i in range(len(doc) - 1, -1, -1):
-                if i < len(plan) and plan[i].get("drop"):
-                    doc.del_page(i)
-            buf = io.BytesIO()
-            doc.save(buf)
-            return buf.getvalue(), kept
-        finally:
-            doc.close()
-
-
-def _pdf_fill_rects(page, rects: list, rgb: tuple = (255, 255, 255)) -> None:
-    """Paint *rects* (each ``(x0, y0, x1, y1)`` in the page's own points) on
-    to *page* as one filled shape — a scan's border is a box to each run of
-    each of its rows, hundreds of them, and an object apiece would bloat the
-    page and slow every reader that draws it."""
-    import pypdfium2.raw as pdfium_c
-
-    if not rects:
-        return
-    x0, y0, x1, y1 = rects[0]
-    obj = pdfium_c.FPDFPageObj_CreateNewPath(x0, y0)
-    for x0, y0, x1, y1 in rects:
-        pdfium_c.FPDFPath_MoveTo(obj, x0, y0)
-        pdfium_c.FPDFPath_LineTo(obj, x1, y0)
-        pdfium_c.FPDFPath_LineTo(obj, x1, y1)
-        pdfium_c.FPDFPath_LineTo(obj, x0, y1)
-        pdfium_c.FPDFPath_Close(obj)
-    pdfium_c.FPDFPageObj_SetFillColor(obj, rgb[0], rgb[1], rgb[2], 255)
-    pdfium_c.FPDFPath_SetDrawMode(obj, pdfium_c.FPDF_FILLMODE_WINDING, False)
-    pdfium_c.FPDFPage_InsertObject(page.raw, obj)
-
-
-# ---------------------------------------------------------------------------
-# A scan's black border, and its paper made white
-# ---------------------------------------------------------------------------
-# A page scanned from a bound volume comes with the dark of what lay around
-# it: the scanner's lid, the binding, the shadow of the page's own edge —
-# uneven, as on every page of the static.case.law scan of Palsgraf v. Long
-# Island R.R. Co., 248 N.Y. 339.  Saved or printed, it is an ink-drinking
-# frame around the opinion.  What belongs to it is the dark joined to the
-# image's edge, and the gray that fades off that dark; the print never
-# touches the edge.
-
-#: A border pixel's darkness: the dark that starts one, the gray that may
-#: carry it on (0 black, 255 white).
-_BORDER_DARK = 110
-_BORDER_GRAY = 200
-#: The resolution a border is looked for at.
-_BORDER_SCAN_DPI = 100
-
-
-def _scan_border_mask(gray):
-    """The border of a scanned page's render *gray* (mode "L") as a mask —
-    255 where it is, 0 elsewhere — or None where it has none worth the
-    name.
-
-    Flooded from every dark pixel on the image's edge, through the dark and
-    gray joined to it.  Where that runs into the page's middle, the border
-    has reached the print (a shadow over the lines nearest the binding),
-    and it is kept to a band along the edges instead."""
-    from PIL import ImageDraw, ImageFilter
-
-    W, H = gray.size
-    if W < 16 or H < 16:
-        return None
-    marked = 60     # what a flooded pixel becomes: neither dark nor gray
-    work = gray.point(lambda v: 0 if v < _BORDER_DARK
-                      else 30 if v < _BORDER_GRAY else 255)
-    px = work.load()
-    edge = ([(x, 0) for x in range(W)] + [(x, H - 1) for x in range(W)]
-            + [(0, y) for y in range(H)] + [(W - 1, y) for y in range(H)])
-    for xy in edge:
-        if px[xy] == 0:
-            # Seeded on black, it takes in the gray (30) joined to it.
-            ImageDraw.floodfill(work, xy, marked, thresh=30)
-    mask = work.point(lambda v: 255 if v == marked else 0)
-    if mask.histogram()[255] < 0.001 * W * H:
-        return None
-    # The soft edge left around it.
-    mask = mask.filter(ImageFilter.MaxFilter(3))
-    middle = (int(W * 0.2), int(H * 0.12), int(W * 0.8), int(H * 0.88))
-    if mask.crop(middle).getbbox() is not None:
-        band = mask.copy()
-        band.paste(0, (int(W * 0.12), int(H * 0.08),
-                       int(W * 0.88), int(H * 0.92)))
-        mask = band
-    return mask if mask.getbbox() is not None else None
-
-
-def _mask_boxes(mask) -> tuple:
-    """*mask* as boxes of fractions of the image, ``(l, t, r, b)``: a box to
-    each run of each row, the runs of rows alike taken together."""
-    W, H = mask.size
-    data = mask.tobytes()
-    boxes: list = []
-    open_runs: dict = {}        # (x0, x1) -> top row
-    for y in range(H + 1):
-        row = data[y * W:(y + 1) * W] if y < H else b""
-        runs = set()
-        x = 0
-        while x < len(row):
-            if row[x]:
-                start = x
-                while x < len(row) and row[x]:
-                    x += 1
-                runs.add((start, x))
-            else:
-                x += 1
-        for run in list(open_runs):
-            if run not in runs:
-                top = open_runs.pop(run)
-                boxes.append((run[0] / W, top / H, run[1] / W, y / H))
-        for run in runs:
-            open_runs.setdefault(run, y)
-    return tuple(boxes)
-
-
-def _reads_as_print(text: str) -> bool:
-    """Whether *text*, the recognizer's reading of a few marks, reads as
-    print rather than a scrawl: a number — a page number — or letters and
-    figures, two at least, making up half of it.  A reader's note comes out
-    a letter or two of stray punctuation ("w", "^^")."""
-    text = "".join(text.split())
-    alnum = sum(ch.isalnum() for ch in text)
-    return text.isdigit() or (alnum >= 2 and 2 * alnum >= len(text))
-
-
-def _ocr_text_block(page) -> "Optional[tuple]":
-    """The block of print on a scanned *page*, as fractions of it measured
-    from the top, ``(l, t, r, b)`` — read off its OCR layer, which knows
-    the print from a reader's notes in the margin, a stray mark or what is
-    left of the border, as the ink alone does not (on Palsgraf v. Long
-    Island R.R. Co., 248 N.Y. 339, the ink fills nearly every page).  Lines
-    of fewer than four characters do not count: a printer's signature mark
-    at the foot, a scribble the recognizer read as letters.  None for a
-    page with no OCR layer, or one that reads fewer than five lines of the
-    page — too little to tell where its print is, when the print outside
-    them would be cut away."""
-    try:
-        ml, mb, mr, mt = page.get_mediabox()
-        w, h = mr - ml, mt - mb
-        tp = page.get_textpage()
-    except Exception:
-        return None
-    try:
-        lines: list = []        # each line's characters, (box, character)
-        line: list = []
-        for k in range(tp.count_chars()):
-            ch = tp.get_text_range(k, 1)
-            if ch in "\r\n":
-                if line:
-                    lines.append(line)
-                line = []
-                continue
-            box = tp.get_charbox(k)
-            if not ch.isspace() and box[2] - box[0] > 0.2:
-                line.append((box, ch))
-        if line:
-            lines.append(line)
-    finally:
-        tp.close()
-    lines = [ln for ln in lines if len(ln) >= 4]
-    boxes = [(min(b[0] for b, _ch in ln), min(b[1] for b, _ch in ln),
-              max(b[2] for b, _ch in ln), max(b[3] for b, _ch in ln))
-             for ln in lines]
-    if len(boxes) < 5 or w <= 0 or h <= 0:
-        return None
-    # A reader's note the recognizer ran on to a printed line ("… if a
-    # wrong in No") makes that line long; the print's edges are where most
-    # lines start and end — a justified column's within a hair of each
-    # other — not where the longest do.
-    slack = 0.015 * w
-    lefts = sorted(x[0] for x in boxes)
-    rights = sorted(x[2] for x in boxes)
-    inner = [x for x in boxes
-             if x[0] >= lefts[len(lefts) // 5] - slack
-             and x[2] <= rights[(4 * len(rights)) // 5] + slack] or boxes
-    l, r = min(x[0] for x in inner), max(x[2] for x in inner)
-    # What lies past those edges is the page's all the same where it reads
-    # as print: a second column, most of it redacted, that the recognizer
-    # ran on to lines of the first (Frigaliment Importing Co. v. B.N.S.
-    # Int'l Sales Corp., 190 F. Supp. 116); a statute's side notes; the
-    # page number at the running head's far end.
-    low, high = l - slack, r + slack
-    for ln in lines:
-        middles = [((b[0] + b[2]) / 2, b, ch) for b, ch in ln]
-        for past in ([m for m in middles if m[0] < low],
-                     [m for m in middles if m[0] > high]):
-            if past and _reads_as_print("".join(m[2] for m in past)):
-                l = min(l, min(m[1][0] for m in past))
-                r = max(r, max(m[1][2] for m in past))
-    # Its top and bottom: the lines that lie mostly within it, a short last
-    # one too.
-    rows = [x for x in boxes
-            if min(x[2], r) - max(x[0], l) >= 0.6 * (x[2] - x[0])] or boxes
-    b, t = min(x[1] for x in rows), max(x[3] for x in rows)
-    return ((l - ml) / w, (mt - t) / h, (r - ml) / w, (mt - b) / h)
-
-
-def _page_is_scan(page) -> bool:
-    """Whether a picture fills most of *page* — a scan, with or without an
-    OCR layer — rather than the page being typeset."""
-    import pypdfium2.raw as pdfium_c
-
-    try:
-        ml, mb, mr, mt = page.get_mediabox()
-        area = max(1.0, (mr - ml) * (mt - mb))
-        for obj in page.get_objects():
-            if obj.type != pdfium_c.FPDF_PAGEOBJ_IMAGE:
-                continue
-            l, b, r, t = obj.get_bounds()
-            if (r - l) * (t - b) >= 0.5 * area:
-                return True
-    except Exception:
-        pass
-    return False
-
-
-def _ink_on_white(img):
-    """A scanned page's paper made white and its print black — the yellow
-    of an old volume of the Statutes at Large and the gray of its type
-    gone — keeping the soft edge of each letter, as grayscale.
-
-    The paper is the page's commonest light (its 60th percentile), the ink
-    its darkest; what is near the paper goes white, what is within the
-    darker part of the way to the ink goes black, and between them the
-    tones are spread out."""
-    gray = img.convert("L")
-    hist = gray.histogram()
-    total = max(1, sum(hist))
-
-    def level(share: float) -> int:
-        seen = 0
-        for value, count in enumerate(hist):
-            seen += count
-            if seen >= share * total:
-                return value
-        return 255
-
-    paper, ink = level(0.60), level(0.01)
-    span = max(paper - ink, 1)
-    lo, hi = ink + 0.40 * span, paper - 0.12 * span
-    if hi <= lo:
-        return gray
-    return gray.point([0 if v <= lo else 255 if v >= hi
-                       else round(255 * (v - lo) / (hi - lo))
-                       for v in range(256)])
-
-
-def _pdf_ink_on_white(pdf_bytes: bytes) -> bytes:
-    """*pdf_bytes* with each page's scan made black on white (see
-    :func:`_ink_on_white`), its OCR text left as it was — the file still
-    searchable and selectable.
-
-    The pictures are replaced in the file itself (see
-    :func:`_pdf_replace_images`), not through PDFium, which would rewrite
-    the pages' content to show them: rewritten, an OCR layer loses the
-    spacing that set each word where it was printed, and comes out "PUBLI C
-    LAW 89-110-AUGUS T 6, 196 5" — the file no longer found by what it
-    says.  A picture already black and white, one bit deep, is left be."""
-    import pypdfium2 as pdfium
-    import pypdfium2.raw as pdfium_c
-
-    pictures: dict = {}     # a picture's bytes in the file -> made over
-    with _PDFIUM_LOCK:
-        doc = pdfium.PdfDocument(pdf_bytes)
-        try:
-            for i in range(len(doc)):
-                page = doc[i]
-                try:
-                    for image in page.get_objects(
-                            filter=[pdfium_c.FPDF_PAGEOBJ_IMAGE]):
-                        if image.get_metadata().bits_per_pixel == 1:
-                            continue
-                        stored = bytes(image.get_data())
-                        if not stored or stored in pictures:
-                            continue
-                        source = image.get_bitmap(render=False)
-                        try:
-                            pictures[stored] = _ink_on_white(source.to_pil())
-                        finally:
-                            source.close()
-                finally:
-                    page.close()
-        finally:
-            doc.close()
-    return _pdf_replace_images(pdf_bytes, pictures)
-
-
-def _pdf_replace_images(pdf_bytes: bytes, pictures: dict) -> bytes:
-    """*pdf_bytes* with each image whose stream holds the bytes of a key of
-    *pictures* replaced by that grayscale picture — written as an update
-    appended to the file, as an editor saving in place does, so all the
-    rest, the pages' content and their text included, stays byte for byte
-    as it was.  An image that cannot be found plainly in the file (an
-    encrypted one, say) is left as it was."""
-    import re
-    import struct
-    import zlib
-
-    from PIL import Image
-
-    if not pictures or b"/Encrypt" in pdf_bytes:
-        return pdf_bytes
-    at = pdf_bytes.rfind(b"startxref")
-    found = at >= 0 and re.match(rb"startxref\s+(\d+)", pdf_bytes[at:])
-    if not found:
-        return pdf_bytes
-    prev = int(found.group(1))
-    # The last cross-reference section — a table and its trailer, or a
-    # stream — whose entries the update's trailer carries on.
-    table = pdf_bytes[prev:prev + 4] == b"xref"
-    if table:
-        start = pdf_bytes.find(b"trailer", prev)
-        trailer = pdf_bytes[start:pdf_bytes.find(b"startxref", start)]
-    else:
-        start = pdf_bytes.find(b"stream", prev)
-        trailer = pdf_bytes[prev:start]
-        if b"/XRef" not in trailer:
-            return pdf_bytes
-    root = re.search(rb"/Root\s*(\d+\s+\d+\s+R)", trailer)
-    size = re.search(rb"/Size\s+(\d+)", trailer)
-    if start < 0 or not root or not size:
-        return pdf_bytes
-    carried = b"/Root " + root.group(1)
-    for key, value in ((b"/Info", rb"\d+\s+\d+\s+R"),
-                       (b"/ID", rb"\[[^\]]*\]")):
-        entry = re.search(re.escape(key) + rb"\s*(" + value + rb")", trailer)
-        if entry:
-            carried += key + b" " + entry.group(1)
-
-    heads = [(m.start(), int(m.group(1)), int(m.group(2))) for m in
-             re.finditer(rb"(?<![0-9])(\d+)\s+(\d+)\s+obj\b", pdf_bytes)]
-    out = bytearray(pdf_bytes)
-    if not out.endswith(b"\n"):
-        out += b"\n"
-    written: dict = {}      # object number -> (offset, generation)
-    for stored, picture in pictures.items():
-        where = pdf_bytes.find(stored)
-        before = [h for h in heads if h[0] < where] if where > 0 else []
-        if not before:
-            continue
-        head, number, generation = before[-1]
-        # The bytes are the image's own stream, begun just after its
-        # dictionary — not text that happens to match within another.
-        object_ = re.fullmatch(rb"\d+\s+\d+\s+obj\s*<<(.*)>>\s*stream\r?\n",
-                               pdf_bytes[head:where], re.DOTALL)
-        held = object_.group(1) if object_ else b""
-        if (not re.search(rb"/Subtype\s*/Image", held)
-                or re.search(rb"/(?:S?Mask|ImageMask)\b", held)):
-            continue
-        # Sixteen grays, which a page of print made black on white needs
-        # no more than, at four bits a pixel: no bigger than the scan was.
-        gray = picture.convert("L").point(
-            [(v * 15 + 127) // 255 for v in range(256)])
-        data = zlib.compress(Image.frombytes(
-            "P", gray.size, gray.tobytes()).tobytes("raw", "P;4"), 9)
-        written[number] = (len(out), generation)
-        out += (b"%d %d obj\n<</Type/XObject/Subtype/Image/Width %d/Height %d"
-                b"/ColorSpace/DeviceGray/BitsPerComponent 4/Filter/FlateDecode"
-                b"/Length %d>>\nstream\n" % (number, generation, gray.width,
-                                             gray.height, len(data)))
-        out += data + b"\nendstream\nendobj\n"
-    if not written:
-        return pdf_bytes
-    count = max(int(size.group(1)), max(written) + 1)
-    xref_at = len(out)
-    if table:
-        out += b"xref\n"
-        for number in sorted(written):
-            out += b"%d 1\n%010d %05d n\r\n" % ((number,) + written[number])
-        out += (b"trailer\n<</Size %d%s/Prev %d>>\n" % (count, carried, prev))
-    else:
-        # A cross-reference stream answers one.
-        number_x, count = count, count + 1
-        written[number_x] = (xref_at, 0)
-        numbers = sorted(written)
-        rows = b"".join(struct.pack(">BIH", 1, *written[n]) for n in numbers)
-        out += (b"%d 0 obj\n<</Type/XRef/Size %d%s/Prev %d/W[1 4 2]"
-                b"/Index[%s]/Length %d>>\nstream\n"
-                % (number_x, count, carried, prev,
-                   b" ".join(b"%d 1" % n for n in numbers), len(rows)))
-        out += rows + b"\nendstream\nendobj\n"
-    out += b"startxref\n%d\n%%%%EOF\n" % xref_at
-    return bytes(out)
-
-
-#: The size a running head's citation is lettered at where its box allows
-#: (points) — the reporters' own running heads are set about so — and the
-#: least it is shrunk to, to fit the block of print.
-_HEAD_CITE_PT = 9.0
-_HEAD_CITE_MIN_PT = 6.5
-
-
-def _head_line_room(page, head: tuple, block: tuple) -> tuple:
-    """How far the running-head line leaves room either side of the block
-    of print's middle — ``(left, right)`` in the page's points, the nearest
-    print (a page number, the case's name) on each side of the whitened
-    box *head*; the block's own edges where there is none.  *head* and
-    *block* are ``(l, b, r, t)`` points."""
-    hl, hb, hr, ht = head
-    bl, _bb, br, _bt = block
-    middle = (bl + br) / 2
-    left, right = bl, br
-    tp = page.get_textpage()
-    try:
-        for k in range(tp.count_chars()):
-            if tp.get_text_range(k, 1).isspace():
-                continue
-            cl, cb, cr, ct = tp.get_charbox(k)
-            overlap = min(ct, ht) - max(cb, hb)
-            if overlap < 0.4 * max(ct - cb, 0.1) or hl <= (cl + cr) / 2 <= hr:
-                continue
-            if (cl + cr) / 2 < middle:
-                left = max(left, cr)
-            else:
-                right = min(right, cl)
-    finally:
-        tp.close()
-    return left, right
-
-
-def _lay_out_scan_pages(pdf_bytes: bytes, blocks: list, heads: list = (),
-                        header_text: str = "", margin_pt: float = 7.0,
-                        margin_ratio: Optional[float] = None,
-                        side_scale: float = 1.0,
-                        end_scale: float = 1.0) -> bytes:
-    """Each scanned page cut down to its block of print and set, with every
-    other, on a page of one size: the block centered across it and at one
-    top margin, so the margins are even however the volume lay on the
-    scanner.  *blocks* are each page's block (fractions of it from the
-    top, ``(l, t, r, b)``), None to leave a page be; everything about a
-    block — a reader's notes, what is left of the border — is painted out.
-    The margin is *margin_pt*, or the viewer's own share of the block's
-    width (*margin_ratio*) when wider — *side_scale* times that at the
-    sides and *end_scale* times it at the top and foot (see
-    :func:`_output_margins`).
-
-    *heads* are the whitened boxes of the running heads a redaction took
-    the reporter's citation from (see :func:`_header_redaction_box`), and
-    *header_text* the citation lettered back.  Where its box holds it at a
-    reading size (:data:`_HEAD_CITE_PT`) it goes there, as it always has;
-    where the box would hold it only small, it goes on the running-head
-    line itself, centered on the block and clear of the page number, made
-    as small as it must be for that — down to :data:`_HEAD_CITE_MIN_PT`;
-    and failing that on a line of its own above the running head, on every
-    page alike."""
-    import io
-
-    import pypdfium2 as pdfium
-    import pypdfium2.raw as pdfium_c
-
-    with _PDFIUM_LOCK:
-        doc = pdfium.PdfDocument(pdf_bytes)
-        try:
-            pts: list = []      # each page's block, then its head, in points
-            for i in range(len(doc)):
-                frac = blocks[i] if i < len(blocks) else None
-                head = heads[i] if i < len(heads) else None
-                if not frac:
-                    pts.append(None)
-                    continue
-                page = doc[i]
-                try:
-                    ml, mb, mr, mt = page.get_mediabox()
-                finally:
-                    page.close()
-                w, h = mr - ml, mt - mb
-
-                def points(f: tuple) -> tuple:
-                    return (ml + f[0] * w, mt - f[3] * h,
-                            ml + f[2] * w, mt - f[1] * h)
-
-                pts.append((points(frac), points(head) if head else None))
-            laid = [p for p in pts if p]
-            if not laid:
-                return pdf_bytes
-            block_w = max(b[2] - b[0] for b, _h in laid)
-            block_h = max(b[3] - b[1] for b, _h in laid)
-            margin = max(margin_pt, block_w * margin_ratio
-                         if margin_ratio else 0.0)
-            side, end = margin * side_scale, margin * end_scale
-
-            # Where the citation goes, the same on every page.
-            where, size = "", 0.0
-            headed = [(i, p) for i, p in enumerate(pts) if p and p[1]]
-            if header_text and headed:
-                probe, (unit_w, unit_h) = _pdf_new_text(doc, header_text,
-                                                        size=1.0)
-                if probe is not None:
-                    pdfium_c.FPDFPageObj_Destroy(probe)
-                if unit_w > 0:
-                    in_box = min(min(0.92 * (hd[2] - hd[0]) / unit_w,
-                                     0.80 * (hd[3] - hd[1]) / max(unit_h,
-                                                                   0.01))
-                                 for _i, (_b, hd) in headed)
-                    if in_box >= 0.85 * _HEAD_CITE_PT:
-                        where, size = "box", min(in_box, _HEAD_CITE_PT)
-                    else:
-                        # On the line, the size every page's line has room
-                        # for, a little clear of the page number each side:
-                        # Milburn ex rel. Milburn v. Anne Arundel Cnty.
-                        # Dep't of Soc. Servs., 871 F.2d 474, went above at
-                        # 9 points, where it fit beside 475 at 8.3.
-                        wide = min(_HEAD_CITE_PT, 0.96 * block_w / unit_w)
-                        size = wide
-                        for i, (block, head) in headed:
-                            page = doc[i]
-                            try:
-                                left, right = _head_line_room(page, head,
-                                                              block)
-                            finally:
-                                page.close()
-                            middle = (block[0] + block[2]) / 2
-                            size = min(size, min(middle - left, right - middle)
-                                       / (unit_w / 2 + 0.6))
-                        where = "line"
-                        if size < _HEAD_CITE_MIN_PT:
-                            where = "above"
-                            size = max(_HEAD_CITE_MIN_PT, wide)
-            above = 1.8 * size if where == "above" else 0.0
-            page_w = block_w + 2 * side
-            page_h = block_h + 2 * end + above
-            pad = 1.5
-            for i, entry in enumerate(pts):
-                if not entry:
-                    continue
-                (bl, bb, br, bt), head = entry
-                left = bl - side - (block_w - (br - bl)) / 2
-                top = bt + end + above
-                right, bottom = left + page_w, top - page_h
-                page = doc[i]
-                try:
-                    # All but the print, white — the page's own edge too,
-                    # where the new one reaches past it.
-                    _pdf_fill_rects(page, [
-                        r for r in ((left, bottom, right, bb - pad),
-                                    (left, bt + pad, right, top),
-                                    (left, bb - pad, bl - pad, bt + pad),
-                                    (br + pad, bb - pad, right, bt + pad))
-                        if r[2] > r[0] and r[3] > r[1]])
-                    if where and head:
-                        obj, (text_w, text_h) = _pdf_new_text(
-                            doc, header_text, size=size)
-                        if obj is not None:
-                            if where == "box":
-                                x = (head[0] + head[2]) / 2 - text_w / 2
-                            else:
-                                x = (bl + br) / 2 - text_w / 2
-                            if where == "above":
-                                y = bt + 0.6 * size
-                            else:
-                                y = (head[1] + head[3]) / 2 - text_h / 2
-                            pdfium_c.FPDFPageObj_Transform(obj, 1, 0, 0, 1,
-                                                           x, y)
-                            pdfium_c.FPDFPage_InsertObject(page.raw, obj)
-                    pdfium_c.FPDFPage_GenerateContent(page.raw)
-                    page.set_mediabox(left, bottom, right, top)
-                    page.set_cropbox(left, bottom, right, top)
-                finally:
-                    page.close()
-            buf = io.BytesIO()
-            doc.save(buf)
-            return buf.getvalue()
-        finally:
-            doc.close()
-
-
 #: The margins a page is saved and printed with, as multiples of the one the
 #: viewer draws around it on screen: ``(sides, top and foot)``.  Saved as
 #: the viewer showed it, the type came out close to the paper's edges; the
@@ -25035,723 +23890,6 @@ def _save_output_margins(sides: float, ends: float) -> None:
     _save_config(config)
 
 
-def _crop_pdf_to_content(
-    pdf_bytes: bytes,
-    frac_boxes: Optional[list] = None,
-    margin_pt: float = 7.0,
-    margin_ratio: Optional[float] = None,
-    side_scale: float = 1.0,
-    end_scale: float = 1.0,
-) -> bytes:
-    """Return *pdf_bytes* cropped to each page's content by tightening the page
-    boxes — a lossless crop that removes the wide blank borders while leaving
-    the original (selectable) text untouched.  The margin is *side_scale*
-    times as wide at the sides and *end_scale* times as deep at the top and
-    foot (see :func:`_output_margins`).
-
-    Content is detected from the page objects (:func:`_page_content_box_pts`),
-    which is exact for a born-digital file.  A *scan* is different: the page's
-    objects are a full-page picture — which that function ignores, as it tells
-    nothing about where the ink is — over an OCR layer whose invisible glyphs
-    sit wherever the recognizer put them, which is not the printed page's
-    margins.  So a scanned page is cropped to the viewer's own ink-detected
-    box from *frac_boxes* instead, which is what the reader sees on screen.
-
-    A small *margin_pt* is left around the content and the result is clamped to
-    the original media box so a page is never enlarged.  Given *margin_ratio*
-    — the viewer's margin as a share of the content's width (see
-    :meth:`_PdfPane._margin_ratio`) — the margin is the one the viewer
-    draws instead, when wider: the U.S. Reports' small type block, shown on
-    a roomy margin, came out of Save cropped close.
-
-    Pages the viewer frames alike — one box shared by every page of an
-    opinion (see :meth:`_PdfPane._apply_uniform_crop`) — are saved alike,
-    each in the box that holds all their content.  Cropped page by page, an
-    opinion's short last page came out a short sheet, which a printer, fitting
-    each page to the paper, set in larger type than the rest."""
-    import io
-
-    import pypdfium2 as pdfium
-
-    with _PDFIUM_LOCK:
-        doc = pdfium.PdfDocument(pdf_bytes)
-        try:
-            def union(a: tuple, b: tuple) -> tuple:
-                return (min(a[0], b[0]), min(a[1], b[1]),
-                        max(a[2], b[2]), max(a[3], b[3]))
-
-            # Pass 1 — each page's content, and the frame the viewer put it in.
-            pages: list = []   # [media box, content box, frame, digital]
-            for i in range(len(doc)):
-                page = doc[i]
-                try:
-                    mb = tuple(page.get_mediabox())
-                    frac = (frac_boxes[i] if frac_boxes and i < len(frac_boxes)
-                            else None)
-                    ink = _frac_box_to_points(frac, mb) if frac else None
-                    digital = not _page_has_scan_background(page)
-                    box = (_page_content_box_pts(page, visible=ink)
-                           if digital else None)
-                    if box is None:
-                        box = ink
-                    frame = ((tuple(frac), tuple(round(v, 1) for v in mb))
-                             if ink is not None else None)
-                    pages.append([mb, box, frame, digital])
-                finally:
-                    page.close()
-            # Pass 2 — one box for the pages that share a frame.
-            shared: dict = {}
-            counts: dict = {}
-            for _mb, box, frame, _digital in pages:
-                if frame is None or box is None:
-                    continue
-                shared[frame] = (union(shared[frame], box)
-                                 if frame in shared else box)
-                counts[frame] = counts.get(frame, 0) + 1
-            # A born-digital page the viewer could not measure — a short last
-            # page, too little on it to be sure of — and so shows whole is
-            # framed as the rest of the opinion is, when that frame holds it:
-            # its own box alone made a scrap of a page.
-            sizes: dict = {}
-            for mb, _box, _frame, _digital in pages:
-                key = tuple(round(v, 1) for v in mb)
-                sizes[key] = sizes.get(key, 0) + 1
-            usual: dict = {}   # media box → the frame most of its pages are in
-            for frame, n in counts.items():
-                if n >= 2 and 2 * n >= sizes.get(frame[1], 0) and (
-                        frame[1] not in usual or n > counts[usual[frame[1]]]):
-                    usual[frame[1]] = frame
-            for i, entry in enumerate(pages):
-                mb, _box, frame, digital = entry
-                common = usual.get(tuple(round(v, 1) for v in mb))
-                if frame is not None or not digital or common is None:
-                    continue
-                page = doc[i]
-                try:
-                    box = _page_content_box_pts(
-                        page, visible=_frac_box_to_points(common[0], mb))
-                finally:
-                    page.close()
-                entry[1] = (union(shared[common], box) if box is not None
-                            else shared[common])
-            # Pass 3 — crop.
-            for i, (mb, box, frame, _digital) in enumerate(pages):
-                box = shared.get(frame, box)
-                if box is None:
-                    continue  # leave this page at full size
-                l, b, r, t = box
-                m = margin_pt
-                if margin_ratio:
-                    m = max(m, (r - l) * margin_ratio)
-                side, end = m * side_scale, m * end_scale
-                l, b = max(mb[0], l - side), max(mb[1], b - end)
-                r, t = min(mb[2], r + side), min(mb[3], t + end)
-                if r - l < 1 or t - b < 1:
-                    continue  # implausibly tight — skip rather than clip
-                page = doc[i]
-                try:
-                    page.set_mediabox(l, b, r, t)
-                    page.set_cropbox(l, b, r, t)
-                finally:
-                    page.close()
-            buf = io.BytesIO()
-            doc.save(buf)
-            return buf.getvalue()
-        finally:
-            doc.close()
-
-
-# ---------------------------------------------------------------------------
-# Citation detection over a PDF's text layer (for the "link citations" feature)
-# ---------------------------------------------------------------------------
-
-
-def _union_line_runs(boxes: list) -> list:
-    """Group glyph boxes (in reading order, PDF points ``(l, b, r, t)``) into
-    one union rectangle per line: a new run starts whenever a box no longer
-    shares a vertical band with the current one (i.e. the citation wrapped to
-    the next line).  So a cite split across lines yields one rectangle per line
-    that the overlay can highlight separately."""
-    runs: list = []
-    cur: list = []
-    for bx in boxes:
-        if cur and (bx[3] <= cur[-1][1] or bx[1] >= cur[-1][3]):
-            runs.append(cur)
-            cur = [bx]
-        else:
-            cur.append(bx)
-    if cur:
-        runs.append(cur)
-    out: list = []
-    for run in runs:
-        out.append((
-            min(b[0] for b in run), min(b[1] for b in run),
-            max(b[2] for b in run), max(b[3] for b in run),
-        ))
-    return out
-
-
-def _column_reading_order(chars: list) -> "Optional[list]":
-    """The order to read a page set in two columns — its characters' local
-    indexes, with ``-1`` wherever a line break has to be supplied — or
-    ``None`` for a page in one column, read in the order its text came.
-
-    A reporter's scan prints two columns, and its text layer can run each line
-    straight across the gutter: "provide. Cf. Mathews v. Eldridge, 424 act or
-    failure to act. / U.S. 319, 334-35, …" — a citation broken at a line's end
-    in one column continued only after the other column's line.  Read column
-    by column it is one citation again.  The gutter is where no line's glyphs
-    reach across the middle of the page while both sides of it are thick with
-    text (a table of authorities, its page numbers set flush right, is not);
-    a line that does reach across it — a caption, a heading set full width —
-    closes the columns above it, which are read first.
-
-    Each column's footnotes, set in smaller type at its foot, are read after
-    both columns' text: a sentence the left column breaks off — "(quoting
-    Zimmerman v. Tribble, 226 F.3d" — goes on at the top of the right one
-    ("568, 571 (7th Cir.2000)"), not in the note below it ("1. Section
-    1915A …", which read as 226 F.3d 1)."""
-    import statistics
-
-    lines: list = []
-    cur: list = []
-    for i, (ch, _bx) in enumerate(chars):
-        cur.append(i)
-        if ch == "\n":
-            lines.append(cur)
-            cur = []
-    if cur:
-        lines.append(cur)
-    glyphs = [(i, bx) for i, (ch, bx) in enumerate(chars)
-              if bx is not None and not ch.isspace()]
-    if len(lines) < 8 or len(glyphs) < 200:
-        return None
-    left = min(bx[0] for _i, bx in glyphs)
-    width = max(bx[2] for _i, bx in glyphs) - left
-    if width < 100:
-        return None
-    # How many lines have ink at each point across the page.
-    cover = [0] * (int(width) + 2)
-    counted = 0
-    for line in lines:
-        marks: set = set()
-        for i in line:
-            ch, bx = chars[i]
-            if bx is not None and not ch.isspace():
-                marks.update(range(int(bx[0] - left), int(bx[2] - left) + 1))
-        if marks:
-            counted += 1
-            for x in marks:
-                if 0 <= x < len(cover):
-                    cover[x] += 1
-    lo, hi = int(0.3 * width), int(0.7 * width)
-    gut = min(range(lo, hi + 1), key=lambda x: cover[x])
-    if counted < 8 or cover[gut] > 0.08 * counted:
-        return None
-    a = b = gut
-    while a > lo and cover[a - 1] <= cover[gut]:
-        a -= 1
-    while b < hi and cover[b + 1] <= cover[gut]:
-        b += 1
-
-    def thick(x0: float, x1: float) -> bool:
-        band = cover[max(0, int(x0)):max(0, int(x1))]
-        return bool(band) and sum(band) / len(band) >= 0.4 * counted
-
-    if not (thick(0.1 * width, a - 0.05 * width)
-            and thick(b + 0.05 * width, 0.9 * width)):
-        return None
-    gutter = left + (a + b) / 2
-
-    # Small type: a line whose lowercase letters stand well short of the
-    # page's own — a footnote's.  None when a line has too few to say.
-    lower = [bx[3] - bx[1] for i, bx in glyphs if chars[i][0].islower()]
-    small_h = 0.9 * statistics.median(lower) if len(lower) >= 50 else 0.0
-
-    def small(part: list) -> "Optional[bool]":
-        heights = [chars[i][1][3] - chars[i][1][1] for i in part
-                   if i >= 0 and chars[i][1] is not None
-                   and chars[i][0].islower()]
-        if len(heights) < 4:
-            return None
-        return statistics.median(heights) < small_h
-
-    def fresh() -> dict:
-        return {"text": [], "notes": [], "maybe": [], "in_notes": False}
-
-    cols = {"L": fresh(), "R": fresh()}
-
-    def add(col: dict, part: list) -> None:
-        """One line's worth of a column.  Two small lines running start its
-        notes, and everything below them in the column is notes too."""
-        kind = small(part)
-        if col["in_notes"]:
-            col["notes"] += part
-        elif kind or (kind is None and col["maybe"]):
-            col["maybe"].append(part)
-            if kind and sum(small(p) is True for p in col["maybe"]) >= 2:
-                col["in_notes"] = True
-                col["notes"] += [i for p in col["maybe"] for i in p]
-                col["maybe"] = []
-        else:
-            col["text"] += [i for p in col["maybe"] for i in p] + part
-            col["maybe"] = []
-
-    def flush() -> list:
-        out = cols["L"]["text"] + cols["R"]["text"]
-        for col in (cols["L"], cols["R"]):
-            out += col["notes"] + [i for p in col["maybe"] for i in p]
-        cols["L"], cols["R"] = fresh(), fresh()
-        return out
-
-    order: list = []
-    for line in lines:
-        sides: list = []
-        side = None
-        across = False
-        for i in line:
-            ch, bx = chars[i]
-            if bx is not None and not ch.isspace():
-                across = across or bx[0] < gutter < bx[2]
-                side = "L" if (bx[0] + bx[2]) / 2 < gutter else "R"
-            sides.append(side)
-        if across:
-            order += flush() + line
-            continue
-        # Whatever comes before the line's first glyph goes with it; spaces
-        # and the line's end go with the glyph before them.
-        first = next((s for s in sides if s), "L")
-        sides = [s or first for s in sides]
-        for want in ("L", "R"):
-            part = [i for i, s in zip(line, sides) if s == want]
-            if part:
-                if chars[part[-1]][0] != "\n":
-                    part.append(-1)
-                add(cols[want], part)
-    return order + flush()
-
-
-def _extract_pdf_text_pages(pdf_bytes: bytes) -> list:
-    """The character/box data alone — see :func:`_extract_pdf_text_and_style`."""
-    return _extract_pdf_text_and_style(pdf_bytes)[0]
-
-
-def _degenerate_ocr_metrics(chars: list) -> "Optional[tuple[float, float]]":
-    """Return ``(median glyph width, inferred line gap)`` for the repairable
-    GovInfo/ABBYY hidden-text shape, or ``None`` for ordinary PDF text.
-
-    In the affected U.S. Reports files the OCR font is one point high but its
-    text matrix has effectively no vertical scale: glyph boxes are several PDF
-    points wide and only hundredths of a point tall. That ratio is far outside
-    real typesetting, and gives us a narrow signature that does not rewrite
-    conventional born-digital text or ordinary OCR layers.
-    """
-    import statistics
-
-    boxes = [
-        box
-        for ch, box in (chars or ())
-        if (
-            box is not None
-            and ch
-            and not ch.isspace()
-            and box[2] > box[0]
-            and box[3] > box[1]
-        )
-    ]
-    if len(boxes) < 40:
-        return None
-    widths = [box[2] - box[0] for box in boxes]
-    heights = [box[3] - box[1] for box in boxes]
-    median_width = statistics.median(widths)
-    median_height = statistics.median(heights)
-    if median_width <= 0 or median_height >= 0.08 * median_width:
-        return None
-
-    # Merge tiny baseline jitter before measuring the distance between lines.
-    levels: list[float] = []
-    for y in sorted((box[3] for box in boxes), reverse=True):
-        if not levels or levels[-1] - y > 1.0:
-            levels.append(y)
-    gaps = [
-        upper - lower
-        for upper, lower in zip(levels, levels[1:])
-        if 4.0 <= upper - lower <= 30.0
-    ]
-    line_gap = (
-        statistics.median(gaps)
-        if gaps
-        else max(8.0, median_width * 3.0)
-    )
-    return median_width, line_gap
-
-
-def _page_has_repairable_ocr_text(page) -> bool:
-    """Whether *page* carries the zero-height OCR geometry repaired below.
-
-    Only a prefix is needed to recognize the signature. Keeping this check
-    inside :func:`_pdf_ocr_scan_pages` lets that pass decide whether links may
-    be colored without changing the extraction function's long-standing
-    two-value return type.
-    """
-    tp = None
-    try:
-        tp = page.get_textpage()
-        count = min(tp.count_chars(), 768)
-        if count < 40:
-            return False
-        whole = tp.get_text_range(0, count)
-        aligned = len(whole) == count
-        chars = []
-        for i in range(count):
-            ch = whole[i] if aligned else tp.get_text_range(i, 1)
-            try:
-                box = tp.get_charbox(i)
-            except Exception:
-                box = None
-            chars.append((ch or " ", box))
-        return _degenerate_ocr_metrics(chars) is not None
-    except Exception:
-        return False
-    finally:
-        if tp is not None:
-            try:
-                tp.close()
-            except Exception:
-                pass
-
-
-def _repair_degenerate_ocr_page(
-    chars: list, slants: list,
-) -> "tuple[list, list]":
-    """Repair GovInfo's zero-height, letter-spaced hidden OCR text.
-
-    The returned character stream keeps a parallel italic flag for every
-    character. Artificial inter-letter spaces are removed using the glyph
-    positions, real word/line gaps are retained, and the baseline-only boxes
-    are expanded to the inferred printed line height. Citation detection,
-    text selection, section recognition, and reporter-page alignment can then
-    consume the page exactly like a normal text-bearing PDF.
-    """
-    import statistics
-
-    metrics = _degenerate_ocr_metrics(chars)
-    if metrics is None:
-        return chars, slants
-    _median_width, line_gap = metrics
-    glyph_height = min(14.0, max(6.0, line_gap * 0.72))
-
-    # Build nearest-visible-glyph indexes once. A typical opinion has hundreds
-    # of synthetic spaces per page; rescanning for each one would be quadratic.
-    count = len(chars)
-    previous: list["Optional[int]"] = [None] * count
-    following: list["Optional[int]"] = [None] * count
-    visible = None
-    for i, (ch, box) in enumerate(chars):
-        previous[i] = visible
-        if ch and not ch.isspace() and box is not None:
-            visible = i
-    visible = None
-    for i in range(count - 1, -1, -1):
-        following[i] = visible
-        ch, box = chars[i]
-        if ch and not ch.isspace() and box is not None:
-            visible = i
-
-    expanded: list = []
-    for ch, box in chars:
-        if box is not None and ch and not ch.isspace():
-            baseline = (box[1] + box[3]) / 2.0
-            box = (
-                box[0],
-                baseline - glyph_height * 0.20,
-                box[2],
-                baseline + glyph_height * 0.80,
-            )
-        expanded.append((ch, box))
-
-    out_chars: list = []
-    out_slants: list = []
-    i = 0
-    while i < count:
-        ch, _box = chars[i]
-        if not ch.isspace():
-            out_chars.append(expanded[i])
-            out_slants.append(bool(slants[i]) if i < len(slants) else False)
-            i += 1
-            continue
-
-        end = i + 1
-        while end < count and chars[end][0].isspace():
-            end += 1
-        whitespace = "".join(value for value, _box in chars[i:end])
-        left = previous[i]
-        right = following[end - 1]
-        keep = False
-        value = " "
-        if "\r" in whitespace or "\n" in whitespace:
-            keep, value = True, "\n"
-        elif left is None or right is None:
-            keep = True
-        else:
-            left_ch, left_box = chars[left]
-            right_ch, right_box = chars[right]
-            if abs(left_box[3] - right_box[3]) > max(1.0, line_gap * 0.20):
-                keep, value = True, "\n"
-            else:
-                gap = right_box[0] - left_box[2]
-                width = statistics.median((
-                    left_box[2] - left_box[0],
-                    right_box[2] - right_box[0],
-                ))
-                # Display-cap runs in the Reporter are deliberately tracked
-                # more widely than prose. Wide m/w glyphs also need a little
-                # extra room because this OCR font gives every box one width.
-                threshold = (
-                    1.85
-                    if left_ch.isupper() and right_ch.isupper()
-                    else 1.45
-                )
-                if left_ch in "mMwW" or right_ch in "mMwW":
-                    threshold += 0.20
-                keep = width > 0 and gap >= threshold * width
-        if keep:
-            out_chars.append((value, None))
-            out_slants.append(False)
-        i = end
-    return out_chars, out_slants
-
-
-class _PageSlants(list):
-    """One page's italic flags — a bool per character, as ever — carrying the
-    page's superscript digits beside them: ``superscripts``, the indexes of
-    its footnote marks (see :func:`brief_reader.superscript_digits`), which the
-    citation scan must not read as a volume or a page.  They ride on the flags
-    so the extractor keeps the two-value return every PDF viewer unpacks and
-    hands on unchanged; a plain list of flags simply has none."""
-
-    def __init__(self, flags=(), superscripts=()) -> None:
-        super().__init__(flags)
-        self.superscripts = frozenset(superscripts)
-
-
-def _extract_pdf_text_and_style(
-    pdf_bytes: bytes, between_pages=None,
-) -> "tuple[list, list]":
-    """Extract a PDF's text layer, as ``(pages, italics)``.
-
-    ``pages`` is ``[[(char, box_or_None), …], …]`` — one list per page, each a
-    parallel run of characters and their glyph boxes ``(left, bottom, right,
-    top)`` in PDF points (``None`` for a char with no usable box, e.g. a line
-    break), measured from the corner of the page as it is shown.  PDFium gives
-    them in the page's own coordinate space, which need not begin at 0 — a
-    Library of Congress U.S. Reports scan's page box begins 1.92 or 3.84 pt up
-    — while everything that places a box on the rendered page (the viewer's
-    links, search hits and selection) counts from the corner; left as they
-    came, the boxes landed that far above their words, the bottom of every
-    citation outside its own link.
-
-    ``italics`` is the same shape with a bool per character, true where
-    the glyph is set in an italic face: case names are italicised and the prose
-    around them is not, which is what tells a citation from a sentence that
-    merely ends in a capitalised word.  Each page's flags are a
-    :class:`_PageSlants`, which also names the page's footnote marks.
-
-    Runs on a background thread: it loads its *own* pdfium document (never the
-    pane's), touches no tk objects, and returns plain data.  Every PDFium call is
-    taken under :data:`_PDFIUM_LOCK`, per page, so it interleaves safely with the
-    main thread's page rendering instead of racing it.  Shared by the citation
-    linker and the find bar so the text is extracted only once.
-    ``between_pages`` is called before each page — :func:`_yield_to_ui`, by a
-    reader that should give way to a window going up."""
-    import pypdfium2 as pdfium
-
-    with _PDFIUM_LOCK:
-        doc = pdfium.PdfDocument(pdf_bytes)
-    try:
-        pages: list = []
-        italics: list = []
-        try:
-            with _PDFIUM_LOCK:
-                n_pages = len(doc)
-        except Exception:
-            return [], []
-        import ctypes
-
-        import pypdfium2.raw as C
-
-        # The font descriptor's italic bit.  Only the flags are wanted, so the
-        # name buffer is as small as the call will accept.
-        name_buf = ctypes.create_string_buffer(4)
-        font_flags = ctypes.c_int(0)
-        for pi in range(n_pages):
-            if between_pages is not None:
-                between_pages()
-            chars: list = []
-            slants: list = []
-            marks: set = set()
-            with _PDFIUM_LOCK:
-                page = doc[pi]
-                try:
-                    try:
-                        ox, oy = page.get_cropbox()[:2]
-                    except Exception:
-                        ox = oy = 0.0
-                    tp = page.get_textpage()
-                    try:
-                        n = tp.count_chars()
-                        whole = tp.get_text_range()
-                        aligned = len(whole) == n
-                        for i in range(n):
-                            ch = whole[i] if aligned else tp.get_text_range(i, 1)
-                            if not ch:
-                                ch = " "
-                            try:
-                                bx = tp.get_charbox(i)
-                                if not (bx and bx[2] > bx[0] and bx[3] > bx[1]):
-                                    bx = None
-                                elif ox or oy:
-                                    bx = (bx[0] - ox, bx[1] - oy,
-                                          bx[2] - ox, bx[3] - oy)
-                            except Exception:
-                                bx = None
-                            chars.append((ch, bx))
-                            try:
-                                font_flags.value = 0
-                                C.FPDFText_GetFontInfo(
-                                    tp.raw, i, name_buf, 4,
-                                    ctypes.byref(font_flags),
-                                )
-                                slants.append(
-                                    bool(font_flags.value & _FONT_FLAG_ITALIC))
-                            except Exception:
-                                slants.append(False)
-                        try:
-                            marks = brief_reader.superscript_digits(
-                                tp, [ch for ch, _bx in chars])
-                        except Exception:
-                            marks = set()
-                    finally:
-                        tp.close()
-                except Exception:
-                    chars = []
-                    slants = []
-                finally:
-                    page.close()
-            repaired, slants = _repair_degenerate_ocr_page(chars, slants)
-            if repaired is not chars:
-                marks = set()   # the repair renumbers the characters
-            pages.append(repaired)
-            italics.append(_PageSlants(slants, marks))
-        return pages, italics
-    finally:
-        with _PDFIUM_LOCK:
-            doc.close()
-
-
-def _citation_links_from_pages(pages: list, italics: "Optional[list]" = None,
-                               between_pages=None) -> dict:
-    """Build the per-page clickable-citation rectangles from extracted page char
-    data (see :func:`_extract_pdf_text_pages`).  Pure — no PDFium, no tk — so it
-    is cheap to run on the worker right after extraction:
-
-        {page_index: [(rect_pts, action, snippet), …]}
-
-    Detection runs over the whole document at once (so "Id." and short forms
-    resolve against citations anywhere in it); a per-character offset map ties
-    each detected span back to its glyph boxes, and a citation that wraps across
-    lines (or pages) becomes one rectangle per line.  ``between_pages`` is
-    called before each page is read (see _yield_to_ui)."""
-    parts: list = []               # global text pieces
-    gmap: list = []                # global index -> (page, local) or (None, None)
-    slants: list = []              # global index -> is the glyph italic
-    for pi, chars in enumerate(pages):
-        if between_pages is not None:
-            between_pages()
-        page_italics = italics[pi] if italics and pi < len(italics) else ()
-        # A footnote mark is scanned as a space: in front of a record cite it
-        # would be a volume ("injury.⁴ Appl. 6" as 4 Appl. 6), after a page
-        # more of the page ("183⁴" as 1834).  So is the page's furniture — its
-        # e-filing stamp, and its number on the first or last line — which a
-        # citation broken across the page would otherwise run through ("253
-        # [stamp] 20 F.3d 1020" as 20 F.3d 1020).  The page keeps both.
-        blank = set(getattr(page_italics, "superscripts", ()))
-        page_text = "".join(ch for ch, _bx in chars)
-        if len(page_text) == len(chars):
-            for s, e in _page_furniture(page_text):
-                blank.update(range(s, e))
-        # A two-column page is read column by column (-1: a line break the
-        # text layer ran across the gutter instead of giving).
-        order = _column_reading_order(chars)
-        for li in range(len(chars)) if order is None else order:
-            if li < 0:
-                parts.append("\n")
-                gmap.append((None, None))
-                slants.append(False)
-                continue
-            ch = chars[li][0]
-            if ch in "\ufffe\u00ad":
-                # The hyphen of a word broken at a line's end, which PDFium
-                # joins back up around U+FFFE: read without it, "Cali\ufffe
-                # fornia, supra" names California and "Com\ufffepare" is the
-                # signal it is.
-                continue
-            parts.append(" " if li in blank and not ch.isspace() else ch)
-            gmap.append((pi, li))
-            slants.append(li < len(page_italics) and bool(page_italics[li]))
-        parts.append("\n")          # page separator (keeps words from fusing)
-        gmap.append((None, None))
-        slants.append(False)
-    text = _scan_text("".join(parts))
-    try:
-        links = detect_brief_links(
-            text, italic=slants if italics is not None else None)
-    except Exception:
-        return {}
-
-    result: dict = {}
-    for start, end, action in links:
-        per_page: dict = {}
-        for g in range(start, end):
-            pi, li = gmap[g]
-            if pi is None or text[g].isspace():
-                continue    # a mark or furniture read as a space draws no link
-            bx = pages[pi][li][1]
-            if bx is not None:
-                per_page.setdefault(pi, []).append(bx)
-        snippet = re.sub(r"\s+", " ", text[start:end]).strip()
-        for pi, boxes in per_page.items():
-            for rect in _union_line_runs(boxes):
-                result.setdefault(pi, []).append((rect, action, snippet))
-    return result
-
-
-def _detect_pdf_citation_links(pdf_bytes: bytes) -> dict:
-    """Convenience wrapper: extract a PDF's text and return its citation
-    rectangles (see :func:`_citation_links_from_pages`)."""
-    return _citation_links_from_pages(*_extract_pdf_text_and_style(pdf_bytes))
-
-
-def _citation_links_from_visible_pdf_text(
-    pdf_bytes: bytes, pages: list, italics: "Optional[list]" = None,
-    between_pages=None,
-) -> "tuple[dict, set[int]]":
-    """Citation rectangles for the whole document, plus the page indexes
-    whose OCR glyph geometry remains unsuitable for coloring. The repairable
-    zero-height GovInfo layer has already been normalized by extraction; other
-    OCR boxes can land imprecisely, so the pane renders those pages' links
-    *quietly* — no tint, no recoloring — while keeping them clickable (see
-    :meth:`_PdfPane.set_citation_links`).  ``between_pages`` is called
-    before each page is read, in both passes (see _yield_to_ui)."""
-    try:
-        ocr_pages = _pdf_ocr_scan_pages(pdf_bytes, between_pages)
-    except Exception as exc:
-        print(f"[pdf-links] OCR scan check failed: {exc}")
-        ocr_pages = set()
-    return (_citation_links_from_pages(pages, italics, between_pages),
-            ocr_pages)
-
-
 # ---------------------------------------------------------------------------
 # Main-thread-only Tk image lifecycle.
 #
@@ -25762,8 +23900,8 @@ def _citation_links_from_visible_pdf_text(
 # ``ImageTk.PhotoImage.__del__`` calls Tcl's ``image delete``.  So a page
 # image that dies inside a reference cycle (a closed viewer window, say) can
 # fire a Tcl call from a PDF-scanning worker thread.  That call blocks the
-# worker — while it holds ``_PDFIUM_LOCK`` — until the main loop services it;
-# if the main thread is itself waiting on ``_PDFIUM_LOCK`` to render a page,
+# worker — while it holds ``PDFIUM_LOCK`` — until the main loop services it;
+# if the main thread is itself waiting on ``PDFIUM_LOCK`` to render a page,
 # the app deadlocks, and the tangle ends in
 # ``Fatal Python error: PyEval_RestoreThread``.
 #
@@ -26015,159 +24153,6 @@ def _blend_hex(color: str, toward: str, f: float) -> str:
     return "#" + "".join(
         f"{int(round(v + (w - v) * f)):02x}" for v, w in zip(a, b)
     )
-
-
-def _region_mostly_black(img, box, frac: float = 0.90) -> bool:
-    """True when at least `frac` of the pixels inside `box` are near-black —
-    the full-resolution confirmation that a small candidate really is a solid
-    redaction rectangle and not a bold word (whose inter-letter white always
-    drops it well below the bar)."""
-    l, t, r, b = box
-    area = (r - l) * (b - t)
-    if area <= 0:
-        return False
-    hist = img.crop(box).convert("L").histogram()
-    return sum(hist[:100]) >= frac * area
-
-
-def _whiten_pdf_redactions(img, _ds: int = 4) -> list:
-    """Erase the solid black redaction rectangles from a rendered page image
-    (in place), returning the erased boxes as ``[(l, t, r, b), …]`` in image
-    pixels.
-
-    The static.case.law scans black out still-copyrighted West material
-    (headnotes, syllabus, key numbers) with filled rectangles baked into the
-    page bitmap; printed, they drink ink.  The image is box-averaged down 4×
-    so solid black stays near 0 while text and halftones rise, and
-    near-black blocks are grown into connected components.  Two shapes
-    qualify: the big blocks (wide — ≥8% of the page — at least a text line
-    tall, and ≥88% solid, which body text and headings never are), and the
-    small one-line boxes West's key-number cites leave at paragraph heads —
-    those are additionally verified at full resolution, where anything made
-    of glyphs shows its white."""
-    from PIL import Image
-    W, H = img.size
-    w, h = max(1, W // _ds), max(1, H // _ds)
-    small = img.convert("L").resize((w, h), Image.BOX)
-
-    def full(box: tuple) -> tuple:
-        """Reduced pixels *box* ``(l, t, r, b)`` on the full page, by its
-        true scale — a shade over *_ds* where the page's size is no multiple
-        of it, which, rounded down, put a box 2 or 3 pixels short of its bar
-        at the far side of the page."""
-        l, t, r, b = box
-        return (max(0, int(l * W / w)), max(0, int(t * H / h)),
-                min(W, -int(-r * W // w)), min(H, -int(-b * H // h)))
-
-    black = [v <= 48 for v in small.tobytes()]
-    seen = bytearray(w * h)
-    min_w = max(6, int(0.08 * w))
-    min_h = max(3, int(0.005 * h))
-    max_key_h = max(4, int(0.035 * h))   # a key-cite box is ~one text line
-    boxes: list[tuple[int, int, int, int]] = []
-    for start in range(w * h):
-        if not black[start] or seen[start]:
-            continue
-        seen[start] = 1
-        stack = [start]
-        n = 0
-        lo_x = hi_x = start % w
-        lo_y = hi_y = start // w
-        while stack:
-            p = stack.pop()
-            n += 1
-            x, y = p % w, p // w
-            if x < lo_x:
-                lo_x = x
-            elif x > hi_x:
-                hi_x = x
-            if y < lo_y:
-                lo_y = y
-            elif y > hi_y:
-                hi_y = y
-            for q in (p - 1 if x else -1,
-                      p + 1 if x < w - 1 else -1,
-                      p - w, p + w if y < h - 1 else -1):
-                if q >= 0 and black[q] and not seen[q]:
-                    seen[q] = 1
-                    stack.append(q)
-        bw, bh = hi_x - lo_x + 1, hi_y - lo_y + 1
-        keep = bw >= min_w and bh >= min_h and n >= 0.88 * bw * bh
-        if (not keep and 2 <= bh <= max_key_h and 2 <= bw <= int(0.3 * w)
-                and n >= 0.72 * bw * bh):
-            keep = _region_mostly_black(
-                img, full((lo_x, lo_y, hi_x + 1, hi_y + 1)))
-        if keep:
-            boxes.append((lo_x, lo_y, hi_x, hi_y))
-    fill = 255 if img.mode == "L" else (255,) * len(img.getbands())
-    gray = img.convert("L") if boxes else None
-    out: list = []
-    for lo_x, lo_y, hi_x, hi_y in boxes:
-        # Found on the reduced page, a box is known only to a reduced
-        # pixel; at full size it is trimmed to the bar itself, and a
-        # pixel more for its soft edge.  Padded a reduced pixel instead, it
-        # took the tops off the line printed just under a running head's
-        # bar (Milburn ex rel. Milburn v. Anne Arundel Cnty. Dep't of Soc.
-        # Servs., 871 F.2d 474, 475).
-        box = _solid_extent(gray, full((lo_x - 1, lo_y - 1,
-                                        hi_x + 2, hi_y + 2)), 2 * _ds)
-        img.paste(fill, box)
-        out.append(box)
-    return out
-
-
-def _solid_extent(gray, box: tuple, band: int) -> tuple:
-    """*box*, on the grayscale page *gray*, its edges drawn in — by at most
-    *band* pixels — to where the bar it was found around ends, and a pixel
-    wider for the bar's soft edge.  Each side is followed out from the line
-    just within the band, where the bar is dark, to the first line white
-    where that one is dark: so a bar's notch is kept, and its edge where
-    the scan set it askew (the faint lines left down the redacted caption
-    of Frigaliment Importing Co. v. B.N.S. Int'l Sales Corp., 190 F. Supp.
-    116), and the print beside it, past a gap, is not."""
-    from PIL import ImageChops
-
-    l, t, r, b = box
-    w, h = r - l, b - t
-    if w <= 2 * band or h <= 2 * band:
-        return box
-    dark = gray.crop(box).point(lambda v: 255 if v < 128 else 0)
-
-    def drawn_in(line) -> int:
-        """How many of the band's lines, *line(k)* the k-th from outside,
-        lie outside the bar."""
-        core = line(band)
-        need = core.histogram()[255]
-        if not need:
-            return 0
-        for k in range(band - 1, -1, -1):
-            hit = ImageChops.multiply(line(k), core).histogram()[255]
-            if hit <= 0.02 * need:
-                return k + 1
-        return 0
-
-    top = drawn_in(lambda k: dark.crop((0, k, w, k + 1)))
-    bottom = drawn_in(lambda k: dark.crop((0, h - 1 - k, w, h - k)))
-    left = drawn_in(lambda k: dark.crop((k, 0, k + 1, h)))
-    right = drawn_in(lambda k: dark.crop((w - 1 - k, 0, w - k, h)))
-    return (l + max(0, left - 1), t + max(0, top - 1),
-            r - max(0, right - 1), b - max(0, bottom - 1))
-
-
-def _page_fully_redacted(text: str, boxes: list, size: tuple) -> bool:
-    """True when redaction left the page with nothing worth printing:
-    erased boxes covering a good share of it and a text layer holding no
-    real words — just the page number, since case.law strips the text under
-    its redactions.  That's a headnotes page of a fully-redacted West
-    opinion (all boxes, "286" at the top); the print omits it entirely.
-    Every content page keeps dozens of words, so the margin is wide."""
-    if not boxes:
-        return False
-    W, H = size
-    area = sum((r - l) * (b - t) for l, t, r, b in boxes)
-    if area < 0.15 * W * H:
-        return False
-    return len(re.findall(r"[A-Za-z]{2,}", text or "")) < 3
 
 
 class _PartNameFlash:
@@ -26569,7 +24554,7 @@ class _PdfPane(ttk.Frame):
         # it with the Tk thread held — so a caller that fetched the pages on a
         # worker thread measures them there (``meta``, see measure_pdf) and
         # hands the answer over; only one that did not is measured here.
-        with _PDFIUM_LOCK:
+        with PDFIUM_LOCK:
             count = len(self._doc)
         # How many pages' crop the measurements read for real; the rest are
         # provisional, read in the background once the pane is up.
@@ -26882,14 +24867,14 @@ class _PdfPane(ttk.Frame):
         ``between_pages`` is called before each page (see _yield_to_ui)."""
         full = (0.0, 0.0, 1.0, 1.0)
         meta: list[tuple] = []
-        with _PDFIUM_LOCK:
+        with PDFIUM_LOCK:
             count = len(doc)
         for i in range(start, count):
             if between_pages is not None:
                 between_pages()
             if first is not None and i >= first:
                 # A page's size is read without decoding its image.
-                with _PDFIUM_LOCK:
+                with PDFIUM_LOCK:
                     page = doc[i]
                     try:
                         w_pt, h_pt = page.get_size()
@@ -26898,7 +24883,7 @@ class _PdfPane(ttk.Frame):
                 meta.append((w_pt, h_pt, None))
                 continue
             lo = None
-            with _PDFIUM_LOCK:
+            with PDFIUM_LOCK:
                 page = doc[i]
                 try:
                     w_pt, h_pt = page.get_size()
@@ -26930,12 +24915,12 @@ class _PdfPane(ttk.Frame):
         reads them for real in the background (see _finish_measuring)."""
         import pypdfium2 as pdfium
 
-        with _PDFIUM_LOCK:
+        with PDFIUM_LOCK:
             doc = pdfium.PdfDocument(pdf_bytes)
         try:
             meta = cls._measure(doc, first=first)
         finally:
-            with _PDFIUM_LOCK:
+            with PDFIUM_LOCK:
                 doc.close()
         if first is None or all(m[2] is not None for m in meta):
             return meta
@@ -26971,13 +24956,13 @@ class _PdfPane(ttk.Frame):
             import pypdfium2 as pdfium
             _yield_to_ui()
             try:
-                with _PDFIUM_LOCK:
+                with PDFIUM_LOCK:
                     doc = pdfium.PdfDocument(data)
                 try:
                     rest = type(self)._measure(doc, start=start,
                                                between_pages=_yield_to_ui)
                 finally:
-                    with _PDFIUM_LOCK:
+                    with PDFIUM_LOCK:
                         doc.close()
             except Exception as exc:
                 print(f"[pdf] measuring the rest of the pages failed: {exc}")
@@ -27181,7 +25166,7 @@ class _PdfPane(ttk.Frame):
     def _render_page(self, i: int) -> None:
         from PIL import Image
         y, slot_h, frac, scale = self._slots[i]
-        with _PDFIUM_LOCK:
+        with PDFIUM_LOCK:
             page = self._doc[i]
             try:
                 full = page.render(scale=scale).to_pil()
@@ -27221,7 +25206,7 @@ class _PdfPane(ttk.Frame):
                            quiet_pages: "Optional[set[int]]" = None) -> None:
         """Attach clickable citation overlays.  ``page_links`` maps a page index
         to ``[(rect_pts, action, snippet), …]`` (see
-        :func:`_detect_pdf_citation_links`).  ``on_left(action, snippet)`` fires
+        :func:`detect_pdf_citation_links`).  ``on_left(action, snippet)`` fires
         on a left click, ``on_right(action, snippet)`` on a right click.
         Links on a page in ``quiet_pages`` (OCR-over-scan text, whose glyph
         boxes are imprecise) are drawn with no tint or recoloring at all but
@@ -27626,7 +25611,7 @@ class _PdfPane(ttk.Frame):
 
     def enable_find(self, pages: list, bind_keys: bool = True) -> None:
         """Turn on the text layer using ``pages`` (the extracted per-page
-        char data from :func:`_extract_pdf_text_pages`): Ctrl-F text search
+        char data from :func:`extract_pdf_text_pages`): Ctrl-F text search
         and mouse text selection (drag to select, Ctrl-C to copy).  A no-op
         when ``pages`` is empty (a scan with no text layer).
 
@@ -27759,7 +25744,7 @@ class _PdfPane(ttk.Frame):
                     break
                 boxes = [chars[idxmap[j]][1] for j in range(k, k + len(qn))
                          if chars[idxmap[j]][1] is not None]
-                rects = _union_line_runs(boxes) if boxes else []
+                rects = union_line_runs(boxes) if boxes else []
                 if rects:
                     matches.append((pi, rects))
                 start = k + len(qn)
@@ -27988,7 +25973,7 @@ class _PdfPane(ttk.Frame):
         boxes = [b for ch, b in chars[lo:hi + 1]
                  if b is not None and (not ch or ch not in "\r\n")]
         ids: list = []
-        for rect in _union_line_runs(boxes):
+        for rect in union_line_runs(boxes):
             x0, y0, x1, y1 = self._rect_to_canvas(i, rect)
             ids.append(c.create_rectangle(
                 x0, y0, x1, y1, width=0, fill=self._SEL_FILL,
@@ -28039,17 +26024,17 @@ class _PdfPane(ttk.Frame):
 
         ``whiten_redactions=True`` additionally erases the solid black
         redaction rectangles the case.law scans carry (see
-        :func:`_whiten_pdf_redactions`) — for printing, where they'd waste
+        :func:`whiten_pdf_redactions`) — for printing, where they'd waste
         ink.  ``header_cite`` is then drawn centered on each page's whitened
         running-head line (whose redaction took the reporter citation with
         it), at one size for the whole document: the erased bars vary a
         little page to page, so each page's line is measured and every page
         gets the largest fit any of them would choose.  A page the redaction
         left with nothing but boxes and its page number (see
-        :func:`_page_fully_redacted`) is omitted from the output altogether.
+        :func:`page_fully_redacted`) is omitted from the output altogether.
         ``clean_borders`` paints out a scan's black border and crops to what
         it framed (see :meth:`_scan_plan`); ``black_and_white`` makes its
-        paper white and its print black (see :func:`_ink_on_white`).
+        paper white and its print black (see :func:`ink_on_white`).
         Returns how many rectangles were erased (0 without the flag)."""
         from PIL import Image, ImageDraw
         scale = dpi / 72.0
@@ -28065,7 +26050,7 @@ class _PdfPane(ttk.Frame):
             # Pass 1 — render and whiten, keeping each page's header line.
             rendered: list = []   # [(full image, frac box, header box), …]
             for i, (w_pt, h_pt, frac) in enumerate(self._meta):
-                with _PDFIUM_LOCK:
+                with PDFIUM_LOCK:
                     page = self._doc[i]
                     try:
                         full = page.render(scale=scale).to_pil().convert("RGB")
@@ -28082,7 +26067,7 @@ class _PdfPane(ttk.Frame):
                     finally:
                         page.close()
                 if black_and_white:
-                    full = _ink_on_white(full).convert("RGB")
+                    full = ink_on_white(full).convert("RGB")
                 border = borders[i] if i < len(borders) else None
                 if border and border["boxes"]:
                     W, H = full.size
@@ -28094,9 +26079,9 @@ class _PdfPane(ttk.Frame):
                     frac = border["frac"] or frac
                 hbox = None
                 if whiten_redactions:
-                    boxes = _whiten_pdf_redactions(full)
+                    boxes = whiten_pdf_redactions(full)
                     whitened += len(boxes)
-                    if _page_fully_redacted(page_text, boxes, full.size):
+                    if page_fully_redacted(page_text, boxes, full.size):
                         omitted += 1
                         continue
                     if header_cite:
@@ -28151,11 +26136,11 @@ class _PdfPane(ttk.Frame):
         worth doing instead of the raster export."""
         any_text = False
         try:
-            with _PDFIUM_LOCK:
+            with PDFIUM_LOCK:
                 for i in range(len(self._doc)):
                     page = self._doc[i]
                     try:
-                        if _page_has_scan_background(page):
+                        if page_has_scan_background(page):
                             return False
                         tp = page.get_textpage()
                         try:
@@ -28180,13 +26165,13 @@ class _PdfPane(ttk.Frame):
         The bars are part of the scan's own bitmap, so the only way to find
         them is to look at a render — but recorded as fractions they can be
         painted out on the page itself, which is what keeps the text layer
-        (see :func:`_paint_out_pdf_redactions`)."""
+        (see :func:`paint_out_pdf_redactions`)."""
         plan: list = []
         scale = self._REDACT_SCAN_DPI / 72.0
         for i in range(len(self._meta)):
             entry: dict = {"boxes": (), "head": None, "drop": False}
             try:
-                with _PDFIUM_LOCK:
+                with PDFIUM_LOCK:
                     page = self._doc[i]
                     try:
                         img = page.render(scale=scale).to_pil().convert("RGB")
@@ -28200,7 +26185,7 @@ class _PdfPane(ttk.Frame):
                             text = ""
                     finally:
                         page.close()
-                boxes = _whiten_pdf_redactions(img)
+                boxes = whiten_pdf_redactions(img)
                 size = img.size
                 img.close()
             except Exception as exc:
@@ -28208,7 +26193,7 @@ class _PdfPane(ttk.Frame):
                 plan.append(entry)
                 continue
             W, H = size
-            if _page_fully_redacted(text, boxes, size):
+            if page_fully_redacted(text, boxes, size):
                 entry["drop"] = True
                 plan.append(entry)
                 continue
@@ -28228,28 +26213,28 @@ class _PdfPane(ttk.Frame):
 
     def _scan_plan(self) -> list:
         """What saving makes of each scanned page: ``{"boxes": its black
-        border as fractions of the page (see :func:`_scan_border_mask`) —
+        border as fractions of the page (see :func:`scan_border_mask`) —
         () where it has none, "frac": its content box without it, "block":
-        its block of print (see :func:`_ocr_text_block`), or None}`` — and
+        its block of print (see :func:`ocr_text_block`), or None}`` — and
         None for a page typeset rather than scanned, which is left as it
         is."""
         from PIL import ImageChops
 
         plan: list = []
-        scale = _BORDER_SCAN_DPI / 72.0
+        scale = BORDER_SCAN_DPI / 72.0
         reach = self._BLOCK_INK_REACH
         for i in range(len(self._meta)):
             try:
-                with _PDFIUM_LOCK:
+                with PDFIUM_LOCK:
                     page = self._doc[i]
                     try:
-                        scan = _page_is_scan(page)
+                        scan = page_is_scan(page)
                         gray = (page.render(scale=scale).to_pil().convert("L")
                                 if scan else None)
-                        block = _ocr_text_block(page) if scan else None
+                        block = ocr_text_block(page) if scan else None
                     finally:
                         page.close()
-                mask = _scan_border_mask(gray) if gray is not None else None
+                mask = scan_border_mask(gray) if gray is not None else None
             except Exception as exc:
                 print(f"[pdf] reading page {i + 1} as a scan: {exc}")
                 gray = None
@@ -28273,7 +26258,7 @@ class _PdfPane(ttk.Frame):
                          frac[2] if frac[2] <= block[2] + reach else block[2],
                          frac[3] if frac[3] <= block[3] + reach else block[3])
             plan.append({
-                "boxes": _mask_boxes(mask) if mask is not None else (),
+                "boxes": mask_boxes(mask) if mask is not None else (),
                 "frac": frac, "block": block})
         found = sum(1 for p in plan if p and p["boxes"])
         if found:
@@ -28284,7 +26269,7 @@ class _PdfPane(ttk.Frame):
                            header_cite: str = "", clean_borders: bool = False,
                            black_and_white: bool = False) -> None:
         """Write a PDF cropped to each page's content with the selectable text
-        layer preserved (see :func:`_crop_pdf_to_content`).  The viewer's
+        layer preserved (see :func:`crop_pdf_to_content`).  The viewer's
         ink-detected boxes are passed as the per-page fallback so scanned pages
         still crop.
 
@@ -28294,17 +26279,17 @@ class _PdfPane(ttk.Frame):
         the text survives.  ``clean_borders`` paints out a scan's black
         border the same way, cuts each scanned page down to its block of
         print and sets the blocks on pages of one size, with even margins
-        (see :meth:`_scan_plan`, :func:`_lay_out_scan_pages`) — the
+        (see :meth:`_scan_plan`, :func:`lay_out_scan_pages`) — the
         running head's citation lettered at a reading size where its box
         would hold it only small.  ``black_and_white`` makes the scan's
         paper white and its print black, its text layer kept (see
-        :func:`_pdf_ink_on_white`).  The margins are the reader's choice
+        :func:`pdf_ink_on_white`).  The margins are the reader's choice
         (see :func:`_output_margins`)."""
         data = self._pdf_bytes
         frac_boxes = [m[2] for m in self._meta]
         sides, ends = _output_margins()
         if black_and_white:
-            data = _pdf_ink_on_white(data)
+            data = pdf_ink_on_white(data)
         plan = (self._redaction_plan(header_cite) if whiten_redactions
                 else [{"boxes": (), "head": None, "drop": False}
                       for _ in frac_boxes])
@@ -28329,24 +26314,24 @@ class _PdfPane(ttk.Frame):
                 frac_boxes[i] = scan["frac"] or frac_boxes[i]
         lay_out = any(scan and scan["block"] for scan in scans)
         if whiten_redactions or any(entry["boxes"] for entry in plan):
-            data, frac_boxes = _paint_out_pdf_redactions(
+            data, frac_boxes = paint_out_pdf_redactions(
                 data, plan, frac_boxes,
                 header_text="" if lay_out else header_cite)
         if lay_out:
-            # The pages the redaction left, as _paint_out_pdf_redactions
+            # The pages the redaction left, as paint_out_pdf_redactions
             # left them.
             kept = [i for i, entry in enumerate(plan)
                     if not entry.get("drop")]
             blocks = [scans[i]["block"] if i < len(scans) and scans[i]
                       else None for i in kept]
-            data = _lay_out_scan_pages(
+            data = lay_out_scan_pages(
                 data, blocks, heads=[plan[i].get("head") for i in kept],
                 header_text=header_cite, margin_ratio=self._margin_ratio(),
                 side_scale=sides, end_scale=ends)
             # A page laid out is boxed already; the rest crop as before.
             frac_boxes = [None if block else frac
                           for block, frac in zip(blocks, frac_boxes)]
-        out = _crop_pdf_to_content(data, frac_boxes=frac_boxes,
+        out = crop_pdf_to_content(data, frac_boxes=frac_boxes,
                                    margin_ratio=self._margin_ratio(),
                                    side_scale=sides, end_scale=ends)
         with open(path, "wb") as fh:
@@ -28394,7 +26379,7 @@ class _PdfPane(ttk.Frame):
         doc = getattr(self, "_doc", None)
         if doc is not None:
             try:
-                with _PDFIUM_LOCK:
+                with PDFIUM_LOCK:
                     doc.close()
             except Exception:
                 pass
@@ -28422,7 +26407,7 @@ def _is_statutes_at_large_pdf(url: str) -> bool:
 
 # The Harvard CAP scans on static.case.law redact still-copyrighted West
 # material with big solid black rectangles baked into the page images; the
-# print path whitens those (see _whiten_pdf_redactions).  Detected from the
+# print path whitens those (see whiten_pdf_redactions).  Detected from the
 # resolved PDF URL so official court/RECAP/CommonLII scans are never touched.
 def _is_redacted_case_pdf(url: "Optional[str]") -> bool:
     return "case.law" in (url or "").lower()
@@ -30868,7 +28853,7 @@ def _case_law_print_citation(pdf_bytes: bytes, url: str, title: str = "",
         text = ""
         try:
             import pypdfium2 as pdfium
-            with _PDFIUM_LOCK:
+            with PDFIUM_LOCK:
                 doc = pdfium.PdfDocument(pdf_bytes)
                 try:
                     tp = doc[0].get_textpage()
@@ -40894,7 +38879,7 @@ class _ScholarTextWindow:
             # A window going up comes first (see _ui_first).
             _yield_to_ui()
             try:
-                pages, italics = _extract_pdf_text_and_style(
+                pages, italics = extract_pdf_text_and_style(
                     data, between_pages=_yield_to_ui)
             except Exception as exc:
                 print(f"[pdf-text] extraction failed: {exc}")
@@ -40902,7 +38887,7 @@ class _ScholarTextWindow:
             if any(pages or []):
                 _yield_to_ui()
                 try:
-                    links, quiet = _citation_links_from_visible_pdf_text(
+                    links, quiet = citation_links_from_visible_pdf_text(
                         data, pages, italics, between_pages=_yield_to_ui
                     )
                     if state_court:
@@ -43278,12 +41263,12 @@ class _PdfWindow:
             quiet: set = set()
             sections: list = []
             try:
-                pages, italics = _extract_pdf_text_and_style(data)
+                pages, italics = extract_pdf_text_and_style(data)
             except Exception as exc:
                 print(f"[reporter] text extraction failed: {exc}")
             if any(pages or []) and self._is_case:
                 try:
-                    links, quiet = _citation_links_from_visible_pdf_text(
+                    links, quiet = citation_links_from_visible_pdf_text(
                         data, pages, italics)
                     if state_court:
                         # A state court's "Article I, § 7": its own.
@@ -43370,7 +41355,7 @@ class _PdfWindow:
 
         def extract_text(d=data, p=pane) -> None:
             try:
-                pages, italics = _extract_pdf_text_and_style(d)
+                pages, italics = extract_pdf_text_and_style(d)
             except Exception as exc:
                 print(f"[pdf-text] extraction failed: {exc}")
                 return
@@ -43381,7 +41366,7 @@ class _PdfWindow:
                 return
             if self._is_case:
                 try:
-                    links, quiet = _citation_links_from_visible_pdf_text(
+                    links, quiet = citation_links_from_visible_pdf_text(
                         d, pages, italics)
                     if state_court:
                         # A state court's "Article I, § 7": its own.
@@ -43467,7 +41452,7 @@ class _PdfWindow:
         """Save the pages as this window shows them — the same file Print
         produces, rather than the document as it was fetched.  A volume of
         the Statutes at Large may be saved in black and white: its yellowed
-        paper white, its print black (see :func:`_ink_on_white`)."""
+        paper white, its print black (see :func:`ink_on_white`)."""
         data = self._bytes
         if not data:
             return
@@ -43561,9 +41546,9 @@ def _write_output_pdf(path: str, data: bytes, pane, *,
     is no pane, or when both routes fail.
 
     ``clean_borders``: a scan's black border painted out (see
-    :func:`_scan_border_mask`) — every scan but the U.S. Reports', which are
+    :func:`scan_border_mask`) — every scan but the U.S. Reports', which are
     clean.  ``black_and_white``: its paper made white and its print black
-    (see :func:`_ink_on_white`)."""
+    (see :func:`ink_on_white`)."""
     if pane is not None:
         try:
             pane.export_cropped_pdf(path, whiten_redactions=whiten,
@@ -43893,7 +41878,7 @@ def _windows_print_pdf(path: str, printer: str, two_sided: bool = False,
                   f"(error {ctypes.get_last_error()})")
             return False
         started = True
-        with _PDFIUM_LOCK:
+        with PDFIUM_LOCK:
             doc = pdfium.PdfDocument(path)
             try:
                 for i in range(len(doc)):
@@ -45223,7 +43208,7 @@ class _SlipOpinionWindow:
         self._url = url
         # A link into a larger PDF — a writing in a preliminary print's
         # orders section — names its page with "#page=N".
-        self._start_page = _pdf_link_page_index(url)
+        self._start_page = pdf_link_page_index(url)
         self._title = title
         self._description = description
         self._app = app
@@ -45460,7 +43445,7 @@ class _SlipOpinionWindow:
         """Worker: extract the text layer once; build citation links and the
         section list from it."""
         try:
-            pages, italics = _extract_pdf_text_and_style(data)
+            pages, italics = extract_pdf_text_and_style(data)
         except Exception as exc:
             print(f"[slip] text extraction failed: {exc}")
             pages, italics = [], []
@@ -45469,7 +43454,7 @@ class _SlipOpinionWindow:
         sections: list = []
         if pages:
             try:
-                links, quiet = _citation_links_from_visible_pdf_text(
+                links, quiet = citation_links_from_visible_pdf_text(
                     data, pages, italics)
             except Exception as exc:
                 print(f"[slip] citation scan failed: {exc}")
@@ -46719,7 +44704,7 @@ class _LinkedPdfWindow:
     Constitution in the statute viewer, right-click opens in the browser.
 
     The citation scan runs on a background thread; PDFium access (here and in the
-    pane's rendering) is serialized through ``_PDFIUM_LOCK`` so the scan and the
+    pane's rendering) is serialized through ``PDFIUM_LOCK`` so the scan and the
     render never call the C library at the same time — the threading conflict
     that sank the earlier attempt.  Detection produces only plain data, which is
     handed to the pane back on the main thread.
@@ -46844,8 +44829,8 @@ class _LinkedPdfWindow:
     def _scan(self) -> None:
         try:
             # one extraction pass, text and styling together
-            pages, italics = _extract_pdf_text_and_style(self._bytes)
-            links, quiet = _citation_links_from_visible_pdf_text(
+            pages, italics = extract_pdf_text_and_style(self._bytes)
+            links, quiet = citation_links_from_visible_pdf_text(
                 self._bytes, pages, italics)
         except Exception as exc:
             self._post(self._scan_failed, str(exc))
