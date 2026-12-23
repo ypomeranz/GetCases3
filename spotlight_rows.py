@@ -3,9 +3,9 @@
 Several sources answer one search, each in its own time.
 :class:`SpotlightRows` takes what each finds and decides whether it is a new
 case or one already up, whether there is room for it, whether it must wait for
-Google Scholar's, and what the status line says meanwhile.  A row never moves once it is shown: a
-result the reader is reaching for must not slide to a different rank because
-a slower source finally answered.
+Google Scholar's, and what the status line says meanwhile. A row never moves
+once it is shown: a result the reader is reaching for must not slide to a
+different rank because a slower source finally answered.
 
 Everything here runs on the Tk thread but where it says otherwise.
 """
