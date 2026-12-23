@@ -26,7 +26,9 @@ import scholar_cases
 import case_law_files
 import search_ranking
 import case_matching
-from google_scholar import GoogleScholarFetcher
+import spotlight_search
+from google_scholar import GoogleScholarFetcher, ScholarResult
+from spotlight_fakes import FakeScholar, make_search
 
 SRC = Path(gui.__file__).read_text(encoding="utf-8")
 TREE = ast.parse(SRC)
@@ -261,24 +263,27 @@ class SpotlightTests(unittest.TestCase):
         self.assertEqual(search_ranking.spotlight_phrase_page(page, 0, False, True),
                          page)
 
-    def _nested(self, inner: str) -> str:
-        cls = next(n for n in TREE.body if isinstance(n, ast.ClassDef)
-                   and n.name == "CourtListenerGUI")
-        method = next(n for n in cls.body if isinstance(n, ast.FunctionDef)
-                      and n.name == "_show_spotlight_dropdown")
-        node = next(n for n in ast.walk(method)
-                    if isinstance(n, ast.FunctionDef) and n.name == inner)
-        return ast.get_source_segment(SRC, node)
-
     def test_the_search_asks_for_the_citation_rows(self):
-        search = self._nested("search_scholar")
-        self.assertIn("citations=True", search)
-        self.assertIn("scholar_citation_case_law_cite(r)", search)
-        self.assertIn('"caselaw"', search)
-        self.assertIn("self._case_law_citation_opener(", search)
+        cited = ScholarResult("Palsgraf Case", "",
+                              "162 NE 99, 248 NY 339, 225 NYS 412 - 1928",
+                              cited_by=7377)
+        opinion = ScholarResult(
+            "Petition of Kinsman Transit Company",
+            "https://scholar.google.com/scholar_case?case=1",
+            "388 F. 2d 821 - Court of Appeals, 2nd Circuit, 1968")
+        scholar = FakeScholar([cited, opinion])
+        search = make_search("Palsgraf", scholar=scholar)
+        with patch.object(spotlight_search, "case_law_row_details",
+                          return_value={}):
+            search._ask_scholar()
+            search.root.run()
+        self.assertEqual(scholar.asked, [("Palsgraf", True)])
+        row, = search.view.rows
+        self.assertEqual((row["name"], row["bucket"], row["open_fn"]),
+                         ("Palsgraf Case", "caselaw",
+                          ("caselaw", "248 N.Y. 339")))
         # The phrase fallback reads opinions only.
-        self.assertLess(search.index("scholar_page[:] = results"),
-                        search.index("if query_kind == \"phrase\""))
+        self.assertEqual(search._rows.scholar_page, [opinion])
 
 
 class OpenTests(unittest.TestCase):

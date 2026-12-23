@@ -43,7 +43,7 @@ Supreme Court cases saved in `data/opinions.jsonl` that it lists singly:
 - A keystroke takes 16 ms in the median and under 40 ms nine times in ten.
   Drawing the rows is a small part of it, so they are not reused.
 
-## Stage 3: break up `courtlistener_gui.py` (begun: 48,200 lines, now 26,800)
+## Stage 3: break up `courtlistener_gui.py` (begun: 48,200 lines, now 25,100)
 
 About 30 of the 116 test files read this file's source, so each move changes
 tests as well: they read it through `app_source.py`, whose list of files a new
@@ -83,8 +83,13 @@ window module must be added to. Move code without changing it, one commit each, 
    `print_dialog.py`, `view_hosts.py`, `leghist_window.py`,
    `eng_rep_window.py` and `open_links.py`. These know nothing of the reader:
    they ask the app for it (`open_text_reader`, `follow_citation`);
-3. Spotlight, splitting the 1,255-line `_show_spotlight_dropdown` into the
-   searches, the ordering of results, and the display;
+3. Spotlight's results — done: `spotlight_search.py` (asking each source),
+   `spotlight_rows.py` (which cases are shown, and where), `spotlight_view.py`
+   (the dropdown, its keys and the pointer), `spotlight_list.py` (the rows as
+   drawn) and `saved_opinion_search.py`. They replace a 1,205-line method of
+   31 nested functions; their tests run them against `spotlight_fakes.py`
+   instead of reading their source. The search field itself, about 500 lines,
+   is still in the window's class;
 4. the reader, `_ScholarTextWindow` (11,000 lines), by feature: side panel,
    copying, find, footnotes;
 5. the source fetching in `_CaseOpenRace` and `_resolve_pdf_url`.

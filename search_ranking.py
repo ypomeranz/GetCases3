@@ -66,7 +66,7 @@ SPOTLIGHT_PHRASE_MAX_ROWS = 1
 
 #: The longest a Supreme Court row from the saved-opinion database or
 #: CourtListener waits for Google Scholar's merits-first page before it is
-#: shown anyway (see _show_spotlight_dropdown).  Scholar usually answers in a
+#: shown anyway (see spotlight_rows).  Scholar usually answers in a
 #: second or two; a search spaced out behind an earlier request (the fetcher
 #: waits about three seconds between them) takes nearer five.
 SPOTLIGHT_SCOTUS_HOLD_MS = 6000
@@ -87,7 +87,7 @@ SPOTLIGHT_PHRASE_CL_WAIT_S = 8.0
 # full-text page, as Scholar ranked it, that answers it.  A query plainly
 # one or the other is read so from the start; one that might be either is
 # searched as a name, and read as a phrase the moment Scholar's page shows
-# that no case is called that (see _show_spotlight_dropdown).
+# that no case is called that (see spotlight_rows).
 #
 # Checked against the names of the saved opinions, the English Reports and
 # the reprinted volumes as a reader would type them — without the "v.", or

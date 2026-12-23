@@ -27,6 +27,11 @@ FILES = (
     "leghist_window.py",
     "eng_rep_window.py",
     "open_links.py",
+    "spotlight_list.py",
+    "spotlight_view.py",
+    "spotlight_rows.py",
+    "spotlight_search.py",
+    "saved_opinion_search.py",
 )
 
 SRC = "\n\n".join(

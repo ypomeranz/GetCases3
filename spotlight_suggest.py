@@ -18,7 +18,7 @@ from typing import Callable, Sequence
 class SuggestionPanel:
     """*suggest* gives the cases for a text; *open_case* opens one, and
     *fill* puts one's name in the field.  *make_list* makes the row list (the
-    app's _SpotlightList) in a frame, and *row* says what a case's row shows,
+    app's SpotlightList) in a frame, and *row* says what a case's row shows,
     as that list's ``add`` takes it.  *resize* fits the popup to the height
     of the list, 0 when there is none."""
 

@@ -766,7 +766,7 @@ def cl_lone_scotus_opinions(items) -> set:
 
     Supreme Court rows wait for Scholar because a case comes back as a family
     of writings and Scholar's page puts the merits opinion first (see
-    ``_show_spotlight_dropdown``).  Where CourtListener's own answer leaves no
+    :mod:`spotlight_rows`).  Where CourtListener's own answer leaves no
     doubt which writing that is, there is nothing to wait for: the opinions
     under a caption (:data:`CL_OPINION_MIN_CITES`) were all filed the one
     day, so they are one decision — CourtListener often holds it twice.

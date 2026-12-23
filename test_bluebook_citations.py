@@ -83,12 +83,12 @@ from source_texts import (
 )
 from typed_citations import citation_link_name
 from pdf_window import PdfWindow
+from saved_opinion_search import opinion_db_spotlight_results
 from courtlistener_gui import (
     detect_brief_links,
     CourtListenerGUI,
     _ScholarTextWindow,
     _open_statute_action,
-    _opinion_db_spotlight_results,
     _scholar_caption_name,
     _spotlight_case_action,
     _follow_brief_action,
@@ -3574,7 +3574,7 @@ class OpinionDatabaseSpotlightTests(unittest.TestCase):
              "court": "ca1", "year": "2025", "url": "u5"},
         ]
 
-        hits = _opinion_db_spotlight_results(
+        hits = opinion_db_spotlight_results(
             self.DB(rows), "Acme Corporation v. Smith", limit=3)
 
         self.assertEqual([h["scholar_id"] for h in hits], ["2", "3", "1"])
@@ -3590,7 +3590,7 @@ class OpinionDatabaseSpotlightTests(unittest.TestCase):
              "court": "scotus", "year": "2024", "url": "u1"},
         ]
 
-        hits = _opinion_db_spotlight_results(
+        hits = opinion_db_spotlight_results(
             self.DB(rows), "Acme Corp. v. Smith (9th Cir. 2024)", limit=3)
 
         self.assertEqual([h["scholar_id"] for h in hits], ["9"])
@@ -3608,7 +3608,7 @@ class OpinionDatabaseSpotlightTests(unittest.TestCase):
              "cite": "2 U.S. 2", "cites": ["2 U.S. 2"],
              "court": "scotus", "year": "2007", "url": "u2"},
         ]
-        hits = _opinion_db_spotlight_results(
+        hits = opinion_db_spotlight_results(
             self.DB(rows), "Foo Industries v. United States", limit=3)
         self.assertEqual(hits, [])
 
@@ -3618,7 +3618,7 @@ class OpinionDatabaseSpotlightTests(unittest.TestCase):
              "cite": "1 U.S. 1", "cites": ["1 U.S. 1"],
              "court": "scotus", "year": "2009", "url": "u1"},
         ]
-        hits = _opinion_db_spotlight_results(
+        hits = opinion_db_spotlight_results(
             self.DB(rows), "Miranda v. Arizona", limit=3)
         self.assertEqual(hits, [])
 
@@ -3630,7 +3630,7 @@ class OpinionDatabaseSpotlightTests(unittest.TestCase):
              "cite": "1 U.S. 1", "cites": ["1 U.S. 1"],
              "court": "scotus", "year": "2018", "url": "u1"},
         ]
-        hits = _opinion_db_spotlight_results(
+        hits = opinion_db_spotlight_results(
             self.DB(rows), "Carpenter v. United States", limit=3)
         self.assertEqual([h["scholar_id"] for h in hits], ["1"])
 
@@ -3642,7 +3642,7 @@ class OpinionDatabaseSpotlightTests(unittest.TestCase):
              "cite": "1 U.S. 1", "cites": ["1 U.S. 1"],
              "court": "scotus", "year": "1974", "url": "u1"},
         ]
-        hits = _opinion_db_spotlight_results(
+        hits = opinion_db_spotlight_results(
             self.DB(rows), "United States v. Nixon", limit=3)
         self.assertEqual([h["scholar_id"] for h in hits], ["1"])
 

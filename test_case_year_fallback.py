@@ -235,20 +235,15 @@ class SpotlightCitationTests(unittest.TestCase):
         self.assertIn("self.open_cited_case_pdf(", src)
         self.assertIn("fallback=as_text", src)
 
-    def test_so_does_one_typed_over_an_earlier_searchs_results(self):
+    def test_one_typed_over_an_earlier_searchs_results_is_read_the_same(self):
+        # The dropdown hands Return back to the popup's own handler.
         self.assertIn("popup._spotlight_submit = _submit",
                       gui_source("_toggle_quick_search_popup"))
-        self.assertIn('getattr(popup, "_spotlight_submit", None)',
+        self.assertIn("submit=popup._spotlight_submit",
                       gui_source("_show_spotlight_dropdown"))
 
-    def test_return_runs_one_search_however_many_came_before(self):
-        # CTkEntry.bind adds to the bindings before it: a dropdown binding
-        # Return on each search ran every earlier dropdown's handler too
-        # (one Scholar search, then two, then four).  The keys are bound
-        # once, with the popup, and the dropdown takes them over.
-        self.assertNotIn("entry.bind(", gui_source("_show_spotlight_dropdown"))
-        self.assertIn("popup._spotlight_keys.update(",
-                      gui_source("_show_spotlight_dropdown"))
+    def test_the_popup_answers_return_until_a_dropdown_does(self):
+        # See test_spotlight_list for the dropdown's side of it.
         self.assertRegex(
             gui_source("_toggle_quick_search_popup"),
             r'popup\._spotlight_keys = \{\s*"<Return>": _submit,')

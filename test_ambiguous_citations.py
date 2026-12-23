@@ -12,11 +12,9 @@ Swope v. Chambers.  The reader is now asked which, in a window like the
 English Reports' for a page several cases share.
 """
 
-import ast
 import unittest
 from unittest import mock
 
-import app_source
 try:
     import tkinter as tk
 
@@ -28,6 +26,7 @@ try:
     import us_reports_cites
     import case_matching
     from google_scholar import ScholarResult
+    from spotlight_fakes import make_search
 except ImportError:  # pragma: no cover - exercised on a bare checkout
     gui = None
 
@@ -409,15 +408,28 @@ def _descendants(widget):
 class DropdownTests(unittest.TestCase):
 
     def test_the_dropdown_takes_every_case_at_the_citation(self):
-        tree = app_source.TREE
-        body = next(n.body for n in tree.body
-                    if isinstance(n, ast.ClassDef)
-                    and n.name == "CourtListenerGUI")
-        node = next(n for n in body if isinstance(n, ast.FunctionDef)
-                    and n.name == "_show_spotlight_dropdown")
-        src = app_source.segment(node)
-        self.assertIn('entry.get("status") not in (200, 300)', src)
-        self.assertIn("_scholar_bears_citation(r, c)", src)
+        client = mock.Mock()
+        client.lookup_citation.return_value = [{
+            "status": 300, "clusters": [
+                _cluster("Pleasants v. Pleasants", 1, "1800-01-01"),
+                _cluster("Commonwealth v. Carter", 2, "1822-01-01"),
+                _cluster("Swope v. Chambers", 3, "1845-01-01")]}]
+        search = make_search("2 Va 319", client=client)
+        self.assertEqual(
+            [it["caseName"] for it in search._cl_cited()],
+            ["Pleasants v. Pleasants", "Commonwealth v. Carter",
+             "Swope v. Chambers"])
+        client.search.assert_not_called()
+
+    def test_of_scholars_only_the_cases_that_bear_it(self):
+        # Its full-text search answers "2 Va 319" with opinions that merely
+        # have the numbers.
+        borne = ScholarResult("Pleasants v. Pleasants", "u1",
+                              "2 Va. 319 - Va: Court of Appeals, 1800")
+        other = ScholarResult("Hirabayashi v. United States", "u2",
+                              "319 U.S. 624 - Supreme Court, 1943")
+        search = make_search("2 Va. 319")
+        self.assertEqual(search._rank_scholar([other, borne]), [borne])
 
 
 if __name__ == "__main__":

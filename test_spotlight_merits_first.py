@@ -14,15 +14,14 @@ and a Spotlight row never moves once it is shown; their Supreme Court rows are
 held until Scholar's merits-first page is up.
 """
 
-import ast
 import pathlib
 import tempfile
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
-import app_source
+import spotlight_search
 from case_search import cl_name_search
-from court_hints import SCOTUS_COURT_ID
 from search_ranking import (
     looks_like_scotus_order,
     rank_scholar_spotlight_results,
@@ -31,6 +30,12 @@ from search_ranking import (
     SPOTLIGHT_SCOTUS_HOLD_MS,
 )
 from google_scholar import ScholarResult
+from spotlight_fakes import (
+    FakeScholar,
+    make_rows,
+    make_search,
+    scholar_page,
+)
 
 
 def row(title, source, snippet, cited_by=0, case="1"):
@@ -461,9 +466,24 @@ class RowsAsEachSearchAnswersTests(unittest.TestCase):
                          [it["caseName"] for _bucket, it in whole])
 
     def test_the_dropdown_shows_them_as_they_come(self):
-        cl = _nested("cl_search")
-        self.assertIn("cl_name_search_batches(client, query)", cl)
-        self.assertIn("cl_rows_as_they_come(batches)", cl)
+        search = make_search("Tinker v. Des Moines", client=object())
+        up = []
+
+        def batches(_client, query):
+            self.assertEqual(query, "Tinker v. Des Moines")
+            for i in (1, 2):
+                yield [("ranked", {"caseName": f"Tinker v. School {i}",
+                                   "citation": [f"{380 + i} F.2d 988"],
+                                   "court_id": "ca8", "dateFiled": "1967"})]
+                search.root.run()
+                up.append(len(search.view.rows))
+
+        with patch.object(spotlight_search, "cl_name_search_batches",
+                          batches), \
+                patch.object(search, "_cl_preview", return_value=""):
+            search._ask_courtlistener()
+        # The first pass's row was up before the second pass answered.
+        self.assertEqual(up, [1, 2])
 
 
 class SavedNamesTests(unittest.TestCase):
@@ -485,177 +505,202 @@ class SavedNamesTests(unittest.TestCase):
                             "statute does not reach him. Dubin is right."}
 
     def test_the_name_comes_without_reading_the_opinion(self):
-        from courtlistener_gui import (
-            _bluebook_saved_opinion_name, _opinion_db_spotlight_results)
+        from saved_opinion_search import (
+            bluebook_saved_opinion_name,
+            opinion_db_spotlight_results,
+        )
         db = self.DB()
-        hits = _opinion_db_spotlight_results(
+        hits = opinion_db_spotlight_results(
             db, "Dubin v. United States", read_text=False)
         self.assertEqual(db.read, [])
         self.assertEqual([h["name"] for h in hits],
                          ["David Fox Dubin v. United States"])
         # The name as saved rides along, for the reading that follows.
-        settled = _bluebook_saved_opinion_name(
+        settled = bluebook_saved_opinion_name(
             db, {**hits[0], "name": hits[0]["stored_name"]})
         self.assertEqual(db.read, ["7"])
         self.assertEqual(settled, "Dubin v. United States")
 
     def test_the_search_reads_the_opinions_only_after_posting_the_rows(self):
-        saved = _nested("opinion_db_search")
-        self.assertIn("read_text=False", saved)
-        self.assertLess(saved.index('0, add, "opiniondb"'),
-                        saved.index("self.root.after(0, _rename_saved"))
+        db = self.DB()
+        search = make_search("Dubin v. United States", saved=db)
+        read_when_posted = []
+        post = search._rows.post
+        search._rows.post = lambda fn, *a, **kw: (
+            read_when_posted.append((fn.__name__, list(db.read))),
+            post(fn, *a, **kw))
+        search._ask_saved_opinions(db)
+        self.assertEqual(read_when_posted, [
+            ("add_after_scholar", []), ("show_status", []),
+            ("rename_saved", ["7"])])
+        search.root.run()
+        search._rows.release_held()
+        self.assertEqual(search.view.names(), ["Dubin v. United States"])
 
-    def renamer(self, held, rows):
-        self.updates = []
-        ns = {
-            "my_gen": 1,
-            "self": SimpleNamespace(_spotlight_generation=1),
-            "held_scotus": held,
-            "result_rows": rows,
-            "spot": SimpleNamespace(
-                update=lambda r, **changes: self.updates.append(changes)),
-        }
-        exec(_nested("_rename_saved"), ns)
-        return ns["_rename_saved"]
+    def saved_row(self, rows, add):
+        add("opiniondb", "scotus", "David Fox Dubin v. United States",
+            "599 U.S. 110", "2023", "Opinion database", None,
+            opinion_id="scholar:7")
 
     def test_a_row_that_is_up_is_renamed_where_it_is(self):
-        rows = [{"saved_id": "", "case": ("1 U.S. 1", "Other", "1800")},
-                {"saved_id": "scholar:7",
-                 "case": ("599 U.S. 110", "David Fox Dubin v. United States",
-                          "2023")}]
-        self.renamer([], rows)("scholar:7", "Dubin v. United States")
-        self.assertEqual(self.updates, [{"name": "Dubin v. United States"}])
-        self.assertEqual(rows[1]["case"],
+        rows = make_rows()
+        rows.add("index", "scotus", "Other v. Another", "1 U.S. 1", "1800",
+                 "Supreme Court", None)
+        self.saved_row(rows, rows.add)
+        rows.rename_saved("scholar:7", "Dubin v. United States")
+        self.assertEqual(rows.view.names(),
+                         ["Other v. Another", "Dubin v. United States"])
+        self.assertEqual(rows.view.rows[1]["case"],
                          ("599 U.S. 110", "Dubin v. United States", "2023"))
-        self.assertEqual(rows[0]["case"][1], "Other")
 
     def test_a_row_still_held_for_scholar_is_renamed_in_waiting(self):
-        held = [("opiniondb", "scotus", "David Fox Dubin v. United States",
-                 "599 U.S. 110", "2023", "Opinion database", None,
-                 "scholar:7", "")]
-        self.renamer(held, [])("scholar:7", "Dubin v. United States")
-        self.assertEqual(held[0][2], "Dubin v. United States")
-        self.assertEqual(held[0][3:], ("599 U.S. 110", "2023",
-                                       "Opinion database", None, "scholar:7",
-                                       ""))
-        self.assertEqual(self.updates, [])
+        rows = make_rows()
+        self.saved_row(rows, rows.add_after_scholar)
+        rows.rename_saved("scholar:7", "Dubin v. United States")
+        self.assertEqual(rows.view.rows, [])
+        rows.release_held()
+        self.assertEqual(rows.view.rows[0]["case"],
+                         ("599 U.S. 110", "Dubin v. United States", "2023"))
 
 
 # ---------------------------------------------------------------------------
 # The dropdown: Supreme Court rows from other sources wait for Scholar
 # ---------------------------------------------------------------------------
 
-TREE = app_source.TREE
 
-
-def _dropdown():
-    cls = next(n for n in TREE.body
-               if isinstance(n, ast.ClassDef) and n.name == "CourtListenerGUI")
-    return next(n for n in cls.body if isinstance(n, ast.FunctionDef)
-                and n.name == "_show_spotlight_dropdown")
-
-
-def _nested(name):
-    for node in ast.walk(_dropdown()):
-        if isinstance(node, ast.FunctionDef) and node.name == name:
-            return app_source.segment(node)
-    raise AssertionError(f"_show_spotlight_dropdown has no {name}")
+def _add(add, bucket, court, name, cite):
+    add(bucket, court, name, cite, "2026", "CourtListener", None)
 
 
 class HeldRowsTests(unittest.TestCase):
     def setUp(self):
-        self.added = []
-        self.ns = {
-            "scholar_answered": [False],
-            "scholar_returned": [False],
-            "held_scotus": [],
-            "_add_result": lambda *args: self.added.append(args),
-            "SCOTUS_COURT_ID": SCOTUS_COURT_ID,
-        }
-        exec(_nested("_add_after_scholar"), self.ns)
-        exec(_nested("_release_held_scotus"), self.ns)
-        exec(_nested("_release_held_scotus_late"), self.ns)
+        self.rows = make_rows()
+        self.view = self.rows.view
+
+    def hold_slaughter(self):
+        _add(self.rows.add_after_scholar, "cl", "scotus",
+             "Trump v. Slaughter", "606 U.S. 1")
 
     def test_the_time_limit_releases_them_while_scholar_is_still_out(self):
-        self.ns["_add_after_scholar"]("cl", "scotus", "Trump v. Slaughter")
-        self.ns["_release_held_scotus_late"]()
-        self.assertEqual(len(self.added), 1)
+        self.hold_slaughter()
+        self.rows.release_held_late()
+        self.assertEqual(len(self.view.rows), 1)
 
     def test_but_not_ahead_of_rows_scholar_has_already_sent(self):
         # Scholar's page is in and its rows are being put up; its own thread
         # releases the held rows after them.
-        self.ns["_add_after_scholar"]("cl", "scotus", "Trump v. Slaughter")
-        self.ns["scholar_returned"][0] = True
-        self.ns["_release_held_scotus_late"]()
-        self.assertEqual(self.added, [])
-        self.ns["_release_held_scotus"]()
-        self.assertEqual(len(self.added), 1)
+        self.hold_slaughter()
+        self.rows.scholar_returned = True
+        self.rows.release_held_late()
+        self.assertEqual(self.view.rows, [])
+        self.rows.release_held()
+        self.assertEqual(len(self.view.rows), 1)
 
     def test_supreme_court_rows_wait_and_others_do_not(self):
-        add = self.ns["_add_after_scholar"]
-        add("opiniondb", "scotus", "Chatrie v. United States")
-        add("cl", "ca4", "United States v. Chatrie")
-        add("scotus", "scotus", "Chatrie v. United States")
-        self.assertEqual([a[2] for a in self.added],
-                         ["United States v. Chatrie"])
+        add = self.rows.add_after_scholar
+        _add(add, "opiniondb", "scotus", "Chatrie v. United States",
+             "606 U.S. 1")
+        _add(add, "cl", "ca4", "United States v. Chatrie", "136 F.4th 100")
+        _add(add, "scotus", "scotus", "Trump v. Slaughter", "606 U.S. 90")
+        self.assertEqual(self.view.names(), ["United States v. Chatrie"])
 
-        self.ns["_release_held_scotus"]()
-        self.assertEqual([a[0] for a in self.added],
+        self.rows.release_held()
+        self.assertEqual([r["bucket"] for r in self.view.rows],
                          ["cl", "opiniondb", "scotus"])
 
     def test_once_released_rows_go_straight_up(self):
-        self.ns["_release_held_scotus"]()
-        self.ns["_add_after_scholar"]("cl", "scotus", "Trump v. Slaughter")
-        self.assertEqual(len(self.added), 1)
+        self.rows.release_held()
+        self.hold_slaughter()
+        self.assertEqual(len(self.view.rows), 1)
 
     def test_releasing_twice_adds_nothing_twice(self):
-        self.ns["_add_after_scholar"]("cl", "scotus", "Trump v. Slaughter")
-        self.ns["_release_held_scotus"]()
-        self.ns["_release_held_scotus"]()
-        self.assertEqual(len(self.added), 1)
+        self.hold_slaughter()
+        self.rows.release_held()
+        self.rows.release_held()
+        self.assertEqual(len(self.view.rows), 1)
+
+    def test_they_are_up_before_the_phrase_fallback_counts_rows(self):
+        # Two held cases of the name: the page is no phrase's answer.
+        self.rows.expect(1)
+        self.rows.scholar_page = scholar_page(6)
+        self.hold_slaughter()
+        _add(self.rows.add_after_scholar, "cl", "scotus",
+             "Slaughter v. Trump", "607 U.S. 5")
+        self.rows.finished()
+        self.rows.show_status()
+        self.assertEqual(self.view.status, "2 results")
 
 
 class HoldWiringTests(unittest.TestCase):
-    """Read off the dropdown's source, where the closures are wired."""
+    """Who waits for whom, in the searches."""
 
-    def setUp(self):
-        self.src = app_source.segment(_dropdown())
+    def held_after(self, scholar):
+        """What is up once *scholar* has answered, a Supreme Court row held
+        for it."""
+        search = make_search("Trump v. Slaughter", scholar=scholar)
+        _add(search._rows.add_after_scholar, "cl", "scotus",
+             "Trump v. Slaughter", "999 U.S. 1")
+        search._ask_scholar()
+        search.root.run()
+        return search.view
 
     def test_scholar_releases_them_however_its_search_ends(self):
-        search = _nested("scholar_search")
-        self.assertIn("finally:", search)
-        self.assertLess(search.index("finally:"),
-                        search.index("_release_held_scotus"))
+        self.assertEqual(len(self.held_after(None).rows), 1)
+        self.assertEqual(len(self.held_after(FakeScholar()).rows), 1)
 
-    def test_they_are_up_before_the_phrase_fallback_counts_rows(self):
-        status = _nested("_update_status")
-        self.assertLess(status.index("_release_held_scotus()"),
-                        status.index("_phrase_fallback()"))
+        search = make_search("Trump v. Slaughter", scholar=FakeScholar())
+        _add(search._rows.add_after_scholar, "cl", "scotus",
+             "Trump v. Slaughter", "999 U.S. 1")
+        with patch.object(search, "_scholar_page",
+                          side_effect=RuntimeError("blocked")), \
+                self.assertRaises(RuntimeError):
+            search._ask_scholar()
+        search.root.run()
+        self.assertEqual(len(search.view.rows), 1)
+
+    def test_they_follow_scholars_own(self):
+        merits = row("Trump v. Slaughter", "Supreme Court, 2026",
+                     SLAUGHTER_MERITS, case="5")
+        view = self.held_after(FakeScholar([merits]))
+        self.assertEqual([r["bucket"] for r in view.rows][0], "scholar")
 
     def test_a_slow_scholar_does_not_keep_them_off_screen(self):
-        self.assertIn(
-            "self.root.after(SPOTLIGHT_SCOTUS_HOLD_MS, "
-            "_release_held_scotus_late)", self.src)
+        search = make_search("Trump v. Slaughter")
+        with patch.object(spotlight_search.threading, "Thread"), \
+                patch.object(spotlight_search.scotus_index, "ready",
+                             return_value=False):
+            search._start()
+        _add(search._rows.add_after_scholar, "cl", "scotus",
+             "Trump v. Slaughter", "999 U.S. 1")
+        search.root.run()
+        self.assertEqual(search.view.rows, [])
+        search.root.run(ms=SPOTLIGHT_SCOTUS_HOLD_MS)
+        self.assertEqual(len(search.view.rows), 1)
         self.assertLessEqual(SPOTLIGHT_SCOTUS_HOLD_MS, 8000)
-
-    def test_scholar_says_when_its_page_is_in(self):
-        search = _nested("search_scholar")
-        self.assertLess(search.index("fetcher.search_cases("),
-                        search.index("scholar_returned[0] = True"))
-        self.assertLess(search.index("scholar_returned[0] = True"),
-                        search.index("rank_scholar_spotlight_results("))
 
     def test_courtlistener_rows_are_held(self):
         # …all but a hit that is plainly the one opinion under its caption
         # (see cl_lone_scotus_opinions), which has nothing to wait for.
-        cl = _nested("cl_search")
-        self.assertIn("_add_after_scholar", cl)
-        self.assertIn("_add_result if at_once else _add_after_scholar", cl)
+        for at_once, up in ((False, 0), (True, 1)):
+            search = make_search("Trump v. Slaughter")
+            with patch.object(search, "_cl_preview", return_value=""):
+                search._add_courtlistener("scotus", {
+                    "caseName": "Trump v. Slaughter", "court_id": "scotus",
+                    "citation": ["606 U.S. 1"], "dateFiled": "2026-05-01",
+                }, at_once)
+                search.root.run()
+            self.assertEqual(len(search.view.rows), up)
 
     def test_a_saved_merits_opinion_is_shown_at_once(self):
-        saved = _nested("opinion_db_search")
-        self.assertIn("SAVED_SCOTUS_OPINION_BYTES", saved)
-        self.assertIn("_add_after_scholar", saved)
+        for size, up in ((SAVED_SCOTUS_OPINION_BYTES, 1),
+                         (SAVED_SCOTUS_OPINION_BYTES - 1, 0)):
+            search = make_search("Trump v. Slaughter")
+            search._add_saved_opinion(None, {
+                "name": "Trump v. Slaughter", "court": "scotus",
+                "year": "2026", "cites": ["606 U.S. 1"], "scholar_id": "5",
+                "size": size})
+            search.root.run()
+            self.assertEqual(len(search.view.rows), up)
         self.assertGreater(SAVED_SCOTUS_OPINION_BYTES, 8_000)
 
 
