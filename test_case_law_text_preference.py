@@ -21,6 +21,7 @@ import pathlib
 import re
 import typing
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 import case_law_files
@@ -169,7 +170,7 @@ def _case_law_text_source(cites, name="", date=""):
     return CAP_ANSWER[0]
 
 
-def _assemble_case_parts(client, item):
+def assemble_case_parts(client, item):
     return CL_PARTS[0]
 
 
@@ -180,7 +181,7 @@ APP_NS = _load(
     {"_ScholarTextWindow": _Reader,
      "_case_law_text_source": _case_law_text_source,
      "_item_case_law_key": ITEM_CASE_LAW_KEY,
-     "_assemble_case_parts": _assemble_case_parts,
+     "case_text": SimpleNamespace(assemble_case_parts=assemble_case_parts),
      "pick_citation": lambda cites: (cites or [""])[0],
      "blocks_to_text": lambda blocks: "scholar text",
      "parse_opinion_blocks": lambda html: [html],

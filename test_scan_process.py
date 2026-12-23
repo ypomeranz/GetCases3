@@ -13,7 +13,6 @@ import ast
 import os
 import pathlib
 import threading
-import time
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -22,6 +21,7 @@ os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 
 import citations
 import courtlistener_gui as gui
+import text_links
 import pdf_text
 import scan_process
 
@@ -31,7 +31,7 @@ SRC = (HERE / "courtlistener_gui.py").read_text(encoding="utf-8")
 
 def _opinion_text(name="johnson_scholar.html"):
     html = (HERE / "test_data" / name).read_text(encoding="utf-8")
-    blocks, _parts = gui._parsed_opinion(html)
+    blocks, _parts = text_links.parsed_opinion(html)
     return gui.blocks_to_text(blocks)
 
 
@@ -114,9 +114,10 @@ class RoutingTests(unittest.TestCase):
         # Every caller of the GUI's detect_brief_links — the opinion text's
         # scan, a PDF's text layer's — and of its short-cite index.
         self.assertIs(gui.detect_brief_links, scan_process.detect_links)
-        self.assertIs(pdf_text.detect_links, scan_process.detect_links)
-        self.assertIs(gui._build_short_cite_index,
+        self.assertIs(text_links.detect_links, scan_process.detect_links)
+        self.assertIs(text_links.build_short_cite_index,
                       scan_process.build_short_cite_index)
+        self.assertIs(pdf_text.detect_links, scan_process.detect_links)
         for scan in ("detect_links", "build_short_cite_index"):
             out = {}
             with mock.patch.object(scan_process, "call",

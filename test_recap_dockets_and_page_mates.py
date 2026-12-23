@@ -22,6 +22,7 @@ import courtlistener as cl
 
 try:
     import courtlistener_gui as gui
+    import us_reports_cites
     import web_session
     import us_reports_scans
     import case_law_files
@@ -364,7 +365,7 @@ class CasesAtAPageTests(unittest.TestCase):
     def test_the_cases_are_courtlistener_s_and_static_case_law_s(self):
         page = [SimpleNamespace(url="u-stuart", name="Stuart v. Laird"),
                 SimpleNamespace(url="u-other", name="Marbury v. Madison")]
-        with mock.patch.object(gui, "cases_bearing_citation",
+        with mock.patch.object(us_reports_cites, "cases_bearing_citation",
                                return_value=[dict(c) for c in self.CASES]), \
                 mock.patch.object(case_law_files, "official_series_for",
                                   return_value=[]), \
@@ -372,7 +373,7 @@ class CasesAtAPageTests(unittest.TestCase):
                                   return_value=page), \
                 mock.patch.object(case_law_files, "case_law_opinion_name",
                                   side_effect=lambda op: op.name):
-            cases = gui._cases_beginning_at("client", "1 Cranch 299")
+            cases = us_reports_cites.cases_beginning_at("client", "1 Cranch 299")
         self.assertEqual(
             [(c["name"], c["year"], c.get("url")) for c in cases],
             [("Stuart v. Laird", "1803", "u-stuart"),
@@ -395,7 +396,7 @@ class CasesAtAPageTests(unittest.TestCase):
                                   return_value=None),
                 mock.patch.object(case_law_files, "case_law_page_cases",
                                   return_value=[]),
-                mock.patch.object(gui, "_cases_beginning_at",
+                mock.patch.object(us_reports_cites, "cases_beginning_at",
                                   return_value=self.CASES))
 
     def test_where_nothing_opens_the_reader_is_asked(self):

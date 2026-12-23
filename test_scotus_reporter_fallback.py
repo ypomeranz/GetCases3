@@ -11,6 +11,7 @@ from unittest import mock
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 
 import courtlistener_gui as gui
+import us_reports_cites
 import web_session
 import us_reports_scans
 import case_law_files
@@ -22,21 +23,21 @@ from opinion_db import OpinionDB
 class AgeGateTests(unittest.TestCase):
     def test_case_must_be_strictly_more_than_four_years_old(self):
         today = dt.date(2026, 7, 29)
-        self.assertTrue(gui._more_than_four_years_old(
+        self.assertTrue(us_reports_cites.more_than_four_years_old(
             {"dateFiled": "2022-07-28"}, today,
         ))
-        self.assertFalse(gui._more_than_four_years_old(
+        self.assertFalse(us_reports_cites.more_than_four_years_old(
             {"dateFiled": "2022-07-29"}, today,
         ))
-        self.assertFalse(gui._more_than_four_years_old(
+        self.assertFalse(us_reports_cites.more_than_four_years_old(
             {"dateFiled": "2022-07-30"}, today,
         ))
 
     def test_bare_year_is_used_conservatively(self):
         today = dt.date(2026, 7, 29)
-        self.assertTrue(gui._more_than_four_years_old({"year": "2021"}, today))
-        self.assertFalse(gui._more_than_four_years_old({"year": "2022"}, today))
-        self.assertFalse(gui._more_than_four_years_old(
+        self.assertTrue(us_reports_cites.more_than_four_years_old({"year": "2021"}, today))
+        self.assertFalse(us_reports_cites.more_than_four_years_old({"year": "2022"}, today))
+        self.assertFalse(us_reports_cites.more_than_four_years_old(
             {"dateFiled": "not-a-date"}, today,
         ))
 
@@ -60,7 +61,7 @@ class ScholarParallelCitationTests(unittest.TestCase):
             ),
         ])
         self.assertEqual(
-            gui._us_reports_cite_from_scholar_parallel(
+            us_reports_cites.us_reports_cite_from_scholar_parallel(
                 fetcher, "Ramos v. Louisiana", "140 S. Ct. 1390",
             ),
             "590 U.S. 83",
@@ -85,7 +86,7 @@ class ScholarParallelCitationTests(unittest.TestCase):
             ),
         ])
         self.assertIsNone(
-            gui._us_reports_cite_from_scholar_parallel(
+            us_reports_cites.us_reports_cite_from_scholar_parallel(
                 fetcher, "Ramos v. Louisiana", "140 S. Ct. 1390",
             )
         )
@@ -115,7 +116,7 @@ class CitingTextTests(unittest.TestCase):
             "590 U. S. 83, 90, 140 S. Ct. 1390 (2020)."
         )
         self.assertEqual(
-            gui._us_reports_cite_in_citing_text(
+            us_reports_cites.us_reports_cite_in_citing_text(
                 text, "Ramos v. Louisiana", "140 S. Ct. 1390",
             ),
             "590 U.S. 83",
@@ -123,7 +124,7 @@ class CitingTextTests(unittest.TestCase):
 
     def test_accepts_target_short_name_when_sct_cite_was_dropped(self):
         self.assertEqual(
-            gui._us_reports_cite_in_citing_text(
+            us_reports_cites.us_reports_cite_in_citing_text(
                 "See Ramos, 590 U.S. 83, 90 (2020).",
                 "Ramos v. Louisiana",
                 "140 S. Ct. 1390",
@@ -133,7 +134,7 @@ class CitingTextTests(unittest.TestCase):
 
     def test_rejects_unrelated_us_cite_after_semicolon(self):
         self.assertIsNone(
-            gui._us_reports_cite_in_citing_text(
+            us_reports_cites.us_reports_cite_in_citing_text(
                 "Ramos v. Louisiana, 140 S. Ct. 1390; "
                 "Roe v. Wade, 410 U.S. 113.",
                 "Ramos v. Louisiana",
@@ -193,7 +194,7 @@ class CitingOpinionPaginationTests(unittest.TestCase):
             },
         )
         self.assertEqual(
-            gui._us_reports_cite_from_citing_opinions(
+            us_reports_cites.us_reports_cite_from_citing_opinions(
                 client, self.target, "Ramos v. Louisiana",
                 "140 S. Ct. 1390",
             ),
@@ -232,7 +233,7 @@ class CitingOpinionPaginationTests(unittest.TestCase):
             }
         client = FakeCitingClient(pages, texts)
         self.assertIsNone(
-            gui._us_reports_cite_from_citing_opinions(
+            us_reports_cites.us_reports_cite_from_citing_opinions(
                 client, self.target, "Ramos v. Louisiana",
                 "140 S. Ct. 1390",
             )
@@ -252,15 +253,15 @@ class FallbackOrderingTests(unittest.TestCase):
     def test_scholar_success_skips_citing_opinions(self):
         with (
             mock.patch.object(
-                gui, "_us_reports_cite_from_scholar_parallel",
+                us_reports_cites, "us_reports_cite_from_scholar_parallel",
                 return_value="590 U.S. 83",
             ) as scholar,
             mock.patch.object(
-                gui, "_us_reports_cite_from_citing_opinions",
+                us_reports_cites, "us_reports_cite_from_citing_opinions",
             ) as citing,
         ):
             self.assertEqual(
-                gui._late_scotus_us_reports_cite(
+                us_reports_cites.late_scotus_us_reports_cite(
                     object(), object(), self.old_item, self.cites,
                     today=dt.date(2026, 7, 29),
                 ),
@@ -273,13 +274,13 @@ class FallbackOrderingTests(unittest.TestCase):
         item = dict(self.old_item, dateFiled="2024-04-20")
         with (
             mock.patch.object(
-                gui, "_us_reports_cite_from_scholar_parallel",
+                us_reports_cites, "us_reports_cite_from_scholar_parallel",
             ) as scholar,
             mock.patch.object(
-                gui, "_us_reports_cite_from_citing_opinions",
+                us_reports_cites, "us_reports_cite_from_citing_opinions",
             ) as citing,
         ):
-            self.assertIsNone(gui._late_scotus_us_reports_cite(
+            self.assertIsNone(us_reports_cites.late_scotus_us_reports_cite(
                 object(), object(), item, self.cites,
                 today=dt.date(2026, 7, 29),
             ))
@@ -473,7 +474,7 @@ class ResolverIntegrationTests(unittest.TestCase):
                 gui, "_courtlistener_pdf_fallback_item", return_value=None,
             ),
             mock.patch.object(
-                gui, "_late_scotus_us_reports_cite",
+                us_reports_cites, "late_scotus_us_reports_cite",
                 return_value="590 U.S. 83",
             ),
         ):
@@ -520,7 +521,7 @@ class ResolverIntegrationTests(unittest.TestCase):
                 gui.us_reports_pdf, "extract_citation", return_value=None,
             ),
             mock.patch.object(
-                gui, "_late_scotus_us_reports_cite",
+                us_reports_cites, "late_scotus_us_reports_cite",
             ) as late_fallback,
         ):
             url = gui.CourtListenerGUI._resolve_pdf_url(app, None, item)
@@ -609,7 +610,7 @@ class ResolverIntegrationTests(unittest.TestCase):
             mock.patch.object(
                 case_law_files, "case_law_page_cases", return_value=orders),
             mock.patch.object(
-                gui, "_late_scotus_us_reports_cite") as late,
+                us_reports_cites, "late_scotus_us_reports_cite") as late,
         ):
             url = gui.CourtListenerGUI._resolve_pdf_url(app, None, item)
         late.assert_not_called()    # nothing below the orders is asked
@@ -697,7 +698,7 @@ class ResolverIntegrationTests(unittest.TestCase):
                 gui, "_courtlistener_pdf_fallback_item", return_value=None,
             ),
             mock.patch.object(
-                gui, "_late_scotus_us_reports_cite",
+                us_reports_cites, "late_scotus_us_reports_cite",
                 return_value="590 U.S. 83",
             ),
         ):

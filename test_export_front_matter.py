@@ -8,7 +8,7 @@ number, argument and decision dates, counsel and amici listings), which is
 most of what sits above an opinion, or a header that segmentation has swept
 the opinion itself into.
 
-``_front_matter_section_label`` and ``_export_section_list`` are lifted out of
+``front_matter_section_label`` and ``_export_section_list`` are lifted out of
 ``courtlistener_gui`` with ``ast`` (it imports tkinter, absent on a headless
 run) and driven against fake blocks and part regions.  The samples are the
 shapes the real corpus has: Cedar Point's syllabus, Copperweld's four
@@ -22,6 +22,8 @@ import re
 import typing
 import unittest
 
+from front_matter import front_matter_section_label
+
 
 def _load(fns, methods_of=None, consts=()):
     src = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text(
@@ -29,15 +31,15 @@ def _load(fns, methods_of=None, consts=()):
     src += "\n" + pathlib.Path(__file__).with_name("cite_forms.py").read_text(
         encoding="utf-8")
     tree = ast.parse(src)
-    ns = {"re": re, "Optional": typing.Optional}
+    ns = {"re": re, "Optional": typing.Optional,
+          "front_matter_section_label": front_matter_section_label}
     wanted = set(fns)
     for node in tree.body:
         targets = (node.targets if isinstance(node, ast.Assign)
                    else [node.target] if isinstance(node, ast.AnnAssign)
                    else [])
         names = [t.id for t in targets if isinstance(t, ast.Name)]
-        if any(n.startswith(("_FM_", "_FRONT_MATTER_")) or n in consts
-               for n in names):
+        if any(n in consts for n in names):
             exec(ast.get_source_segment(src, node), ns)
         if isinstance(node, ast.FunctionDef) and node.name in wanted:
             exec(ast.get_source_segment(src, node), ns)
@@ -59,13 +61,13 @@ def _load(fns, methods_of=None, consts=()):
 
 
 NS = _load(
-    ["_front_matter_section_label", "_latex_escape", "_export_section_list",
+    ["_latex_escape", "_export_section_list",
      "_build_export_latex"],
     methods_of=("_ScholarTextWindow",
                 ["_export_section_list", "_build_export_latex"]),
     consts=("CITE_PARSE_RE", "_LATEX_PREAMBLE", "_LATEX_CHAR_MAP"),
 )
-label_of = NS["_front_matter_section_label"]
+label_of = front_matter_section_label
 
 
 class _Block:

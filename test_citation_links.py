@@ -19,6 +19,7 @@ from types import SimpleNamespace
 import citations
 from citations import _valid_case_reporter, detect_links
 import federal_register
+import text_links
 
 
 def _spans(text: str):
@@ -502,27 +503,13 @@ class FederalRegisterTests(unittest.TestCase):
         )
 
 
-def _load_text_opinion_link_ranges():
-    src = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
-    tree = ast.parse(src)
-    node = next(
-        n for n in tree.body
-        if isinstance(n, ast.FunctionDef)
-        and n.name == "_text_opinion_link_ranges"
-    )
-    ns = {"detect_brief_links": detect_links,
-          "_detected_text_links":
-              lambda text, italic: detect_links(text, italic=italic)}
-    exec(ast.get_source_segment(src, node), ns)
-    return ns["_text_opinion_link_ranges"]
-
-
 class TextOpinionLinkRangeTests(unittest.TestCase):
     """The PDF detector's document context survives styled text blocks."""
 
     @classmethod
     def setUpClass(cls):
-        cls.detect_blocks = staticmethod(_load_text_opinion_link_ranges())
+        cls.detect_blocks = staticmethod(
+            text_links.text_opinion_link_ranges)
 
     @staticmethod
     def _block(*spans):

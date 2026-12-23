@@ -17,6 +17,7 @@ from bluebook_names import abbreviate_case_name, normal_case_caption
 
 try:
     import courtlistener_gui as gui
+    import text_links
     import case_matching
     from google_scholar import parse_opinion_blocks
 except ImportError:  # pragma: no cover - exercised on a bare checkout
@@ -102,7 +103,7 @@ class StateConstitutionTests(unittest.TestCase):
 
     def test_only_the_united_states_constitution_named_is_linked(self):
         links = gui.detect_brief_links(self.TEXT)
-        kept = gui._federal_constitution_only(links, self.TEXT)
+        kept = text_links.federal_constitution_only(links, self.TEXT)
         self.assertEqual(
             [self.TEXT[s:e] for s, e, a in kept if a[0] == "const"],
             ["U.S. Const. art. I, § 8, cl. 3"])
@@ -114,7 +115,7 @@ class StateConstitutionTests(unittest.TestCase):
                       "U.S. Const. art. I, § 8"),
                      ((0, 0, 1, 1), ("cite", "410 U.S. 113"),
                       "Roe v. Wade, 410 U.S. 113")]}
-        kept = gui._federal_constitution_only_pages(links)
+        kept = text_links.federal_constitution_only_pages(links)
         self.assertEqual([link[2] for link in kept[0]],
                          ["U.S. Const. art. I, § 8",
                           "Roe v. Wade, 410 U.S. 113"])
@@ -148,7 +149,7 @@ class StateConstitutionTests(unittest.TestCase):
         part = OpinionPart("Opinion", "majority",
                            [Block("para", [Span(self.TEXT)])])
         for state, expected in ((True, 1), (False, 3)):
-            ranges = gui._text_opinion_link_ranges([part], state_court=state)
+            ranges = text_links.text_opinion_link_ranges([part], state_court=state)
             consts = [a for links in ranges.values() for _s, _e, a in links
                       if a[0] == "const"]
             self.assertEqual(len(consts), expected, state)

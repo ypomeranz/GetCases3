@@ -254,13 +254,13 @@ class TextViewTests(unittest.TestCase):
         win._post = Mock()
         with (
             patch("courtlistener_gui.threading.Thread", ImmediateThread),
-            patch("courtlistener_gui._cited_opinion_ids",
+            patch("us_reports_cites.cited_opinion_ids",
                   return_value=[87010]),
             patch("case_name_usage.remembered_form", return_value=None),
             patch("case_name_usage.remember_form") as remember,
             # The page's 1855 may be its term's (see test_decision_year);
             # nothing outside answers here.
-            patch("courtlistener_gui._citing_decision_year",
+            patch("us_reports_cites.citing_decision_year",
                   return_value=("", {})),
             patch("courtlistener_gui._case_law_decision_year",
                   return_value=""),

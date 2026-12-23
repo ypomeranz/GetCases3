@@ -64,6 +64,13 @@ from case_law_files import (
     match_page_opinion,
     static_case_law_url,
 )
+from case_text import combined_parts_cover_typed, pick_combined_opinion
+from text_links import (
+    recap_citation_ranges,
+    build_recap_spec_index,
+    special_citation_ranges,
+)
+from bluebook_names import cut_companion_cases
 from courtlistener_gui import (
     detect_brief_links,
     _scholar_item_from_blocks,
@@ -79,16 +86,10 @@ from courtlistener_gui import (
     _open_statute_action,
     _opinion_db_spotlight_results,
     _citation_link_name,
-    _combined_parts_cover_typed,
-    _cut_companion_cases,
     _dump_to_rtf,
-    _pick_combined_opinion,
     _plain_without_layout_chars,
-    _recap_citation_ranges,
-    _recap_spec_index,
     _scholar_caption_name,
     _spotlight_case_action,
-    _special_citation_ranges,
     _follow_brief_action,
 )
 from google_scholar import (
@@ -1173,7 +1174,7 @@ class StoredCaptionTests(unittest.TestCase):
                 "In re Adoption of T.R.M., An Indian Child. & J.Q., (Nat. "
                 "Mother) v. D.R.L."):
             with self.subTest(caption=caption):
-                self.assertEqual(_cut_companion_cases(caption), caption)
+                self.assertEqual(cut_companion_cases(caption), caption)
 
     def test_a_municipal_party_named_first_is_the_party(self):
         self.assertNames([
@@ -1856,7 +1857,7 @@ class ConsolidatedAndSinglePartyCaptionTests(unittest.TestCase):
                 self.assertEqual(res_heading(caption), "")
 
     def test_the_in_rem_companion_cut_leaves_one_ship_alone(self):
-        cut = _cut_companion_cases
+        cut = cut_companion_cases
         # Both ships, however the source cases them.
         self.assertEqual(cut("THE PAQUETE HABANA. THE LOLA."),
                          "THE PAQUETE HABANA.")
@@ -1881,7 +1882,7 @@ class ConsolidatedAndSinglePartyCaptionTests(unittest.TestCase):
         # The Josefa Segunda, 23 U.S. (10 Wheat.) 312 (1825), had been cited
         # "The Josefa Segunda. Roberts"; the Barge Sadie (62 F.2d 1076)
         # carried "Fulton Lighterage Co." with it.
-        cut = _cut_companion_cases
+        cut = cut_companion_cases
         self.assertEqual(
             cut("THE JOSEFA SEGUNDA. ROBERTS and others, Claimants."),
             "THE JOSEFA SEGUNDA.")
@@ -2072,7 +2073,7 @@ class ConsolidatedAndSinglePartyCaptionTests(unittest.TestCase):
         # ZF Automotive US, Inc. v. Luxshare, Ltd., 596 U.S. 619 (2022):
         # the consolidated AlixPartners case follows the first respondent's
         # "LTD." and is omitted (rule 10.2.1(b)).
-        right = _cut_companion_cases(
+        right = cut_companion_cases(
             "LUXSHARE, LTD. AlixPartners, LLP, et al., Petitioners v. The "
             "Fund for Protection of Investors' Rights in Foreign States.")
         self.assertEqual(right, "LUXSHARE, LTD.")
@@ -2108,7 +2109,7 @@ class ConsolidatedAndSinglePartyCaptionTests(unittest.TestCase):
         # Bostock: the companion party's own periods ("Inc.") defeat the
         # simple lookahead; the fallback cuts before "Altitude".
         self.assertEqual(
-            _cut_companion_cases(
+            cut_companion_cases(
                 "CLAYTON COUNTY, GEORGIA. Altitude Express, Inc., et al., "
                 "Petitioners v. Melissa Zarda"),
             "CLAYTON COUNTY, GEORGIA.",
@@ -2116,26 +2117,26 @@ class ConsolidatedAndSinglePartyCaptionTests(unittest.TestCase):
         # Olmstead: "GREEN ET AL. v. SAME." defeats the lookahead at the
         # first boundary but not the second — the earliest cut wins.
         self.assertEqual(
-            _cut_companion_cases(
+            cut_companion_cases(
                 "UNITED STATES. GREEN ET AL. v. SAME. McINNIS v. SAME."),
             "UNITED STATES.",
         )
         # An entity abbreviation's period is a boundary only when the name
         # does not continue past it.
         self.assertEqual(
-            _cut_companion_cases(
+            cut_companion_cases(
                 "ST. PAUL FIRE & MARINE INS. CO. SAME v. OTHER."),
             "ST. PAUL FIRE & MARINE INS. CO.",
         )
         self.assertEqual(
-            _cut_companion_cases("Acme Co. of America"),
+            cut_companion_cases("Acme Co. of America"),
             "Acme Co. of America",
         )
         # ZF Automotive US, Inc. v. Luxshare, Ltd., 596 U.S. 619 (2022):
         # the first respondent's own "Ltd." closes the case, and the
         # consolidated AlixPartners case follows.
         self.assertEqual(
-            _cut_companion_cases(
+            cut_companion_cases(
                 "LUXSHARE, LTD. AlixPartners, LLP, et al., Petitioners v. "
                 "The Fund for Protection of Investors' Rights in Foreign "
                 "States."),
@@ -2143,7 +2144,7 @@ class ConsolidatedAndSinglePartyCaptionTests(unittest.TestCase):
         )
         # …but a continuing name keeps its entity abbreviation mid-name.
         self.assertEqual(
-            _cut_companion_cases(
+            cut_companion_cases(
                 "TRAVELERS INS. CO. OF HARTFORD. Acme Widgets, Inc., "
                 "Petitioners v. Doe"),
             "TRAVELERS INS. CO. OF HARTFORD.",
@@ -4645,7 +4646,7 @@ class CaseLawPdfTextTests(unittest.TestCase):
                   return_value=record),
             patch("courtlistener_gui.cl_item_for_citation",
                   return_value=target) as find,
-            patch("courtlistener_gui._assemble_case_parts",
+            patch("case_text.assemble_case_parts",
                   return_value=(["part"], ["block"], "CL opinion", {})),
         ):
             source = _case_pdf_text_source(
@@ -4988,9 +4989,9 @@ class OpinionUnpublishedCaseLinkTests(unittest.TestCase):
             "(D.N.J. Mar. 28, 2024). Later the court cited "
             "2024 WL 1327972, at *9 (D.N.J. Mar. 28, 2024)."
         )
-        index = _recap_spec_index(full_text)
+        index = build_recap_spec_index(full_text)
 
-        ranges = _recap_citation_ranges(
+        ranges = recap_citation_ranges(
             "2024 WL 1327972, at *9 (D.N.J. Mar. 28, 2024).",
             index,
         )
@@ -5008,7 +5009,7 @@ class OpinionUnpublishedCaseLinkTests(unittest.TestCase):
             "No. 23-1971 (4th Cir. Feb. 12, 2024)"
         )
 
-        ranges = _special_citation_ranges([Span(text)], {})
+        ranges = special_citation_ranges([Span(text)], {})
 
         self.assertEqual(len(ranges), 1)
         self.assertEqual(ranges[0][2][0], "recap")
@@ -7552,7 +7553,7 @@ class JudgeNameCaseTests(unittest.TestCase):
     """A judge's name from an all-caps byline, in the case it is written."""
 
     def test_names_with_capitals_inside(self):
-        from courtlistener_gui import _fix_name_case
+        from bylines import fix_name_case
         for caps, name in (
                 ("O’CONNOR", "O’Connor"), ("O'CONNOR", "O'Connor"),
                 ("O'SCANNLAIN", "O'Scannlain"), ("D'AMATO", "D'Amato"),
@@ -7571,12 +7572,12 @@ class JudgeNameCaseTests(unittest.TestCase):
                 ("MR. JUSTICE HOLMES", "Mr. Justice Holmes"),
                 ("Wood", "Wood"), ("O'Connor", "O'Connor")):
             with self.subTest(caps=caps):
-                self.assertEqual(_fix_name_case(caps), name)
+                self.assertEqual(fix_name_case(caps), name)
 
     def test_a_line_up_keeps_its_prose(self):
-        from courtlistener_gui import _fix_name_case
+        from bylines import fix_name_case
         self.assertEqual(
-            _fix_name_case("O’CONNOR, J., delivered the opinion of the "
+            fix_name_case("O’CONNOR, J., delivered the opinion of the "
                            "Court, in which BURGER, C. J., and WHITE, JJ., "
                            "joined."),
             "O’Connor, J., delivered the opinion of the Court, in which "
@@ -8175,7 +8176,7 @@ class CombinedOpinionCompletenessTests(unittest.TestCase):
             "type": "010combined",
             "plain_text": "Lead opinion.\n\nJustice Jones, dissenting.\n\nI dissent.",
         }
-        self.assertIs(_pick_combined_opinion([combined]), combined)
+        self.assertIs(pick_combined_opinion([combined]), combined)
 
     def test_truncated_combined_cannot_hide_typed_separate_writings(self):
         opinions = [
@@ -8186,7 +8187,7 @@ class CombinedOpinionCompletenessTests(unittest.TestCase):
         ]
         combined_parts = [OpinionPart("Opinion", "majority", [])]
 
-        self.assertFalse(_combined_parts_cover_typed(opinions, combined_parts))
+        self.assertFalse(combined_parts_cover_typed(opinions, combined_parts))
 
     def test_more_complete_combined_document_remains_eligible(self):
         opinions = [
@@ -8200,7 +8201,7 @@ class CombinedOpinionCompletenessTests(unittest.TestCase):
             SimpleNamespace(kind="dissent"),
         ]
 
-        self.assertTrue(_combined_parts_cover_typed(opinions, combined_parts))
+        self.assertTrue(combined_parts_cover_typed(opinions, combined_parts))
 
 
 class FederalCasesLookupTests(unittest.TestCase):

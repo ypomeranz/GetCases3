@@ -25,6 +25,8 @@ import typing
 import unittest
 from unittest import mock
 
+import bylines
+
 
 SRC = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
 TREE = ast.parse(SRC)
@@ -1383,20 +1385,15 @@ class _RailCanvas:
             self._text_at[tid][1] += dy
 
 
-PART_AUTHOR = _load_function("_part_author")
-PART_TIP_TEXT = _load_function(
-    "_part_tip_text",
-    {"_part_author": PART_AUTHOR,
-     "_PART_KIND_NAMES": _module_dict("_PART_KIND_NAMES"),
-     "_AUTHORED_PART_KINDS": _module_dict("_AUTHORED_PART_KINDS")},
-)
+PART_AUTHOR = bylines.part_author
+PART_TIP_TEXT = bylines.part_tip_text
 
 RAIL_NS = _load(
     "_ScholarTextWindow",
     ["_draw_part_map", "_draw_part_rail", "_partmap_short_label",
      "_partmap_row_at", "_partmap_tip_text", "_partmap_start_page",
      "_on_partmap_click"],
-    {"_part_author": PART_AUTHOR, "_part_tip_text": PART_TIP_TEXT,
+    {"part_author": PART_AUTHOR, "part_tip_text": PART_TIP_TEXT,
      "_PdfPane": type("_PdfPane", (), {
         "_RAIL_W": RAIL_W, "_RAIL_TICK_H": RAIL_TICK_H,
         "_RAIL_MIN_BAND_H": RAIL_MIN_BAND_H,

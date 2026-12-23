@@ -21,6 +21,8 @@ import sys
 import typing
 import unittest
 
+import bylines
+
 
 SRC = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
 TREE = ast.parse(SRC)
@@ -138,17 +140,10 @@ def _module_value(name: str, ns=None):
 # The real helpers the flash is made of
 # ---------------------------------------------------------------------------
 
-FUNCS = _load_functions(["_wash_hex", "_blend_hex", "_part_author"])
+FUNCS = _load_functions(["_wash_hex", "_blend_hex"])
 WASH_HEX, BLEND_HEX = FUNCS["_wash_hex"], FUNCS["_blend_hex"]
-KIND_NAMES = _module_value("_PART_KIND_NAMES")
-AUTHORED = _module_value("_AUTHORED_PART_KINDS")
-FALLBACKS = _module_value("_PART_FLASH_FALLBACKS")
-FLASH_NAME = _load_functions(
-    ["_part_flash_name"],
-    {"_part_author": FUNCS["_part_author"], "_PART_KIND_NAMES": KIND_NAMES,
-     "_AUTHORED_PART_KINDS": AUTHORED,
-     "_PART_FLASH_FALLBACKS": FALLBACKS},
-)["_part_flash_name"]
+AUTHORED = bylines.AUTHORED_PART_KINDS
+FLASH_NAME = bylines.part_flash_name
 
 PART_COLORS = {
     kind: _class_attr("_ScholarTextWindow", attr)
@@ -606,8 +601,8 @@ class FlashBindingTests(unittest.TestCase):
 
 PANE_NS = _load(
     "_PdfPane", ["_flash_rows"],
-    {"_PDF_PART_COLORS": PDF_PART_COLORS, "_AUTHORED_PART_KINDS": AUTHORED,
-     "_part_flash_name": FLASH_NAME},
+    {"_PDF_PART_COLORS": PDF_PART_COLORS, "AUTHORED_PART_KINDS": AUTHORED,
+     "part_flash_name": FLASH_NAME},
 )
 
 
@@ -646,7 +641,7 @@ class ScanRowTests(unittest.TestCase):
 
 TEXT_NS = _load(
     "_ScholarTextWindow", ["_flash_part_rows"],
-    {"_AUTHORED_PART_KINDS": AUTHORED, "_part_flash_name": FLASH_NAME},
+    {"AUTHORED_PART_KINDS": AUTHORED, "part_flash_name": FLASH_NAME},
 )
 
 

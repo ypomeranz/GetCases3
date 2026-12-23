@@ -94,8 +94,8 @@ def _load(cls, names, extra=None) -> dict:
     ns = {"tk": _Tk, "re": re, "Optional": typing.Optional,
           "time": time, "threading": mock.Mock(Thread=_Thread, Lock=threading.Lock)}
     ns.update(extra or {})
-    for module in ("case_law_files", "load_watch", "pdf_fetch",
-                   "us_reports_scans"):
+    for module in ("case_law_files", "case_text", "load_watch", "pdf_fetch",
+                   "us_reports_cites", "us_reports_scans"):
         ns.setdefault(module, _Names(ns))
     for name in names:
         exec(found[name], ns)
@@ -248,7 +248,7 @@ CL_PARTS: dict = {}          # cluster id -> (parts, blocks, plain text, meta)
 CL_CAPTIONS: dict = {}       # tuple(blocks) -> the caption they read as
 
 
-def _assemble_case_parts(client, item):
+def assemble_case_parts(client, item):
     return CL_PARTS.get(item.get("cluster_id"), ([], [], "", {}))
 
 
@@ -259,8 +259,9 @@ COURTLISTENER_TEXT_SOURCE = _load_function(
     "_courtlistener_text_source",
     {"_CasePdfTextSource": CASE_PDF_TEXT_SOURCE,
      "cl_item_for_citation": cl_item_for_citation,
-     "_assemble_case_parts": _assemble_case_parts,
-     "_assemble_case_text": lambda client, item: ""})
+     "case_text": SimpleNamespace(
+         assemble_case_parts=assemble_case_parts),
+     "assemble_case_text": lambda client, item: ""})
 
 CASE_LAW_TEXTS: dict = {}    # cite -> the static.case.law text found for it
 CASE_LAW_SCANS: dict = {}    # scan url -> the text that scan's own file holds
@@ -418,7 +419,7 @@ APP_NS = _load(
      "fetch_pdf_bytes": fetch_pdf_bytes,
      "shared_pdf_bytes": fetch_pdf_bytes,
      "_CaseOpenRace": _ScanOnlyRace,
-     "_scan_opinion_links_ahead": lambda html: None,
+     "scan_opinion_links_ahead": lambda html: None,
      "_us_reports_cite": lambda cite: (
          "5 U.S. 137" if "Cranch" in cite else ""),
      # The official-series form: the same stand-in for the early Supreme

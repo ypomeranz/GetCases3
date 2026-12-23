@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 os.environ["GETCASES_SKIP_DEPENDENCY_PROMPT"] = "1"
 
 import courtlistener_gui
+import us_reports_cites
 import decision_year
 from courtlistener_gui import _ScholarTextWindow
 from google_scholar import Block, Span
@@ -245,12 +246,12 @@ class CourtListenerAndCapTests(unittest.TestCase):
 
 
 class AskingTheCitingOpinionsTests(unittest.TestCase):
-    """courtlistener_gui._citing_decision_year, the text view's way in."""
+    """courtlistener_gui.citing_decision_year, the text view's way in."""
 
     def ask(self, client, court="scotus", ids=(88804,)):
-        with patch("courtlistener_gui._cited_opinion_ids",
+        with patch("us_reports_cites.cited_opinion_ids",
                    return_value=list(ids)) as cited:
-            found = courtlistener_gui._citing_decision_year(
+            found = us_reports_cites.citing_decision_year(
                 client, "85 U.S. 163", {}, "Ex parte Lange", "1873", court)
         return found, cited
 
@@ -325,7 +326,7 @@ class TextViewTests(IsolatedCache):
             stack.enter_context(
                 patch("courtlistener_gui.threading.Thread", ImmediateThread))
             sample = stack.enter_context(
-                patch("courtlistener_gui._citing_decision_year",
+                patch("us_reports_cites.citing_decision_year",
                       return_value=citing))
             cl = stack.enter_context(
                 patch.object(_ScholarTextWindow, "_cl_court_and_year",

@@ -24,6 +24,8 @@ import typing
 import unittest
 from unittest import mock
 
+import bylines
+
 
 SRC = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
 TREE = ast.parse(SRC)
@@ -525,18 +527,13 @@ class _MapCanvas:
                 if kind == "text"]
 
 
-PART_AUTHOR = _load_function("_part_author")
-PART_TIP_TEXT = _load_function(
-    "_part_tip_text",
-    {"_part_author": PART_AUTHOR,
-     "_PART_KIND_NAMES": _module_dict("_PART_KIND_NAMES"),
-     "_AUTHORED_PART_KINDS": _module_dict("_AUTHORED_PART_KINDS")},
-)
+PART_AUTHOR = bylines.part_author
+PART_TIP_TEXT = bylines.part_tip_text
 
 MAP_NS = _load(
     "_ScholarTextWindow",
     ["_draw_part_map", "_partmap_short_label"],
-    {"_PARTMAP_COLORS": PART_COLORS, "_part_author": PART_AUTHOR},
+    {"_PARTMAP_COLORS": PART_COLORS, "part_author": PART_AUTHOR},
 )
 
 

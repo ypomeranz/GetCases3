@@ -43,7 +43,7 @@ Supreme Court cases saved in `data/opinions.jsonl` that it lists singly:
 - A keystroke takes 16 ms in the median and under 40 ms nine times in ten.
   Drawing the rows is a small part of it, so they are not reused.
 
-## Stage 3: break up `courtlistener_gui.py` (begun: 48,200 lines, now 40,500)
+## Stage 3: break up `courtlistener_gui.py` (begun: 48,200 lines, now 38,600)
 
 34 of the 113 test files read this file's source, so each move changes tests
 as well. Move code without changing it, one commit each, in this order:
@@ -57,9 +57,13 @@ as well. Move code without changing it, one commit each, in this order:
    a case on CourtListener), `web_session.py` (the session other sites are
    asked through), `load_watch.py` (what a load reports, and when it waits for
    the window), `pdf_fetch.py` (downloading a PDF once), `case_law_files.py`
-   (static.case.law) and `us_reports_scans.py` (the Library of Congress and
-   GovInfo). To do, about 4,800 lines: the citation links in a text, judges'
-   bylines, and the RTF and LaTeX output;
+   (static.case.law), `us_reports_scans.py` (the Library of Congress and
+   GovInfo), `us_reports_cites.py` (a case's U.S. cite, from its other ones),
+   `case_text.py` (a CourtListener case's text), `text_links.py` (the citation
+   links in a text), `bylines.py` (who wrote an opinion) and
+   `front_matter.py` (what is printed ahead of one). To do, about 3,100 lines:
+   the RTF and LaTeX output, the source texts (`_case_law_text_source` and its
+   neighbours), and matching a case to its Google Scholar page;
 2. the PDF panes and windows (`_PdfPane`, `_FloatingPdfWindow`, `_PdfWindow`);
 3. Spotlight, splitting the 1,255-line `_show_spotlight_dropdown` into the
    searches, the ordering of results, and the display;
@@ -79,6 +83,8 @@ What the first moves taught:
 - A function that tests replace is called through its module
   (`case_law_files.case_law_metadata(…)`), so one replacement reaches every
   caller. Test helpers that lift code should use the real modules' names.
+- The app starts without Google Scholar's libraries, so a new module imports
+  `google_scholar` inside the function that uses it.
 - Compare the old and new code on real data: every saved opinion's citation,
   and one scan's links and saved PDF.
 

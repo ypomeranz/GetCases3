@@ -22,6 +22,7 @@ try:  # the app itself needs tkinter, which a headless run may not have
     import tkinter as tk
 
     import courtlistener_gui as gui
+    import us_reports_cites
     import case_law_files
     import case_search
 except Exception:  # pragma: no cover - depends on the machine
@@ -104,7 +105,7 @@ class AskedTests(unittest.TestCase):
                                   return_value=[]),
                 mock.patch.object(case_law_files, "official_series_for",
                                   return_value=[]),
-                mock.patch.object(gui, "_cases_beginning_at",
+                mock.patch.object(us_reports_cites, "cases_beginning_at",
                                   return_value=cases)):
             patch.start()
             self.addCleanup(patch.stop)

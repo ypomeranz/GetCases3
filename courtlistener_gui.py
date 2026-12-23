@@ -19,10 +19,8 @@ from __future__ import annotations
 
 import bisect
 import contextlib
-import datetime as _dt
 import gc
 import heapq
-import html as _html
 import importlib.util
 import json
 import os
@@ -1260,7 +1258,6 @@ from bluebook_names import (
     apply_caption_case_reference,
     abbreviate_case_name,
     caption_case_reference_tokens,
-    cut_companion_cases,
     ejectment_case_names,
     group_case_name,
     _is_known_given_name as _judge_given_name,
@@ -1287,10 +1284,6 @@ from citation_overrides import (
     format_edited_citation,
     update_overrides,
 )
-from case_law_parse import (
-    split_embedded_writings as _split_embedded_writings,
-)
-from cl_parse import parse_cl_html as _parse_cl_html
 import case_law_reporters
 import case_name_usage
 import citing_cases
@@ -1318,7 +1311,6 @@ import us_code
 from pdfium_lock import PDFIUM_LOCK
 import scan_process
 from scan_process import (
-    build_short_cite_index as _build_short_cite_index,
     detect_links as detect_brief_links,
 )
 import scholar_browser
@@ -1327,6 +1319,43 @@ import scholar_window
 import us_reports_pdf
 import brief_reader
 import browser_links
+import case_text
+import us_reports_cites
+from bylines import (
+    AUTHORED_PART_KINDS,
+    byline_writers,
+    fix_name_case,
+    IN_CHAMBERS_BYLINE_RE,
+    IN_CHAMBERS_HEADING_RE,
+    joint_writers,
+    JUSTICE_BYLINE_RE,
+    part_author,
+    part_flash_name,
+    part_tip_text,
+)
+from case_text import (
+    assemble_case_text,
+    strip_html,
+)
+from front_matter import (
+    front_matter_section_label,
+)
+from text_links import (
+    federal_constitution_only,
+    federal_constitution_only_pages,
+    id_pin_in_range,
+    parsed_opinion,
+    recap_citation_ranges,
+    scan_opinion_links_ahead,
+    scholar_anchors,
+    special_citation_ranges,
+    text_indexes,
+    text_opinion_link_ranges,
+)
+from us_reports_cites import (
+    ejectment_usage_form,
+    us_reports_cite_via_courtlistener,
+)
 import case_law_files
 import load_watch
 import pdf_fetch
@@ -1377,15 +1406,12 @@ from us_reports_scans import (
 from case_matching import (
     case_signature,
     cite_state,
-    is_common_party,
     is_the_named_case,
     match_tier,
     NAME_MATCH_MIN,
     name_match_score,
-    name_parties,
     NAME_PARTY_SPLIT_RE,
     name_tokens,
-    party_overlap,
     same_case,
     scholar_result_identity,
     state_court_cite,
@@ -1393,7 +1419,6 @@ from case_matching import (
 )
 from case_search import (
     answers_to_name,
-    cases_bearing_citation,
     cases_by_another_name,
     cl_item_for_citation,
     cl_item_for_name,
@@ -1467,7 +1492,6 @@ from cite_forms import (
     CAP_SCOTUS_RE,
     citation_search_variants,
     CITE_PARSE_RE,
-    cite_start_page,
     cluster_citations_to_strings,
     court_for_paren,
     court_result_label,
@@ -1560,8 +1584,6 @@ from citations import (
     case_match_text as _case_match_text,
     scan_text as _scan_text,
     docket_numbers_in as _docket_numbers_in,
-    iter_docket_cites as _iter_docket_cites,
-    iter_recap_cites as _iter_recap_cites,
 )
 from court_catalog import (
     CATALOG as _COURT_CATALOG,
@@ -1669,24 +1691,6 @@ def _verify_token(token: str) -> Optional[str]:
         return f"CourtListener returned HTTP {exc.status_code}."
     except Exception:
         return "Couldn't reach CourtListener to check the token."
-
-
-# An "Id., at N" cite links to the case last cited only when N is plausibly a
-# page of that reporter — within this many pages of its start.  A small record
-# page ("Id., at 45" pointing into the trial record, not the reporter) falls
-# outside the window and is left as plain text.
-_ID_PIN_WINDOW = 100
-
-
-def _id_pin_in_range(base_cite: str, pin) -> bool:
-    """True when an "Id., at *pin*" page falls within ``_ID_PIN_WINDOW`` pages of
-    *base_cite*'s start page — i.e. a page of that reporter, not a record page."""
-    start = cite_start_page(base_cite)
-    try:
-        n = int(pin)
-    except (TypeError, ValueError):
-        return False
-    return start is not None and start <= n <= start + _ID_PIN_WINDOW
 
 
 def _build_default_filename(item: dict) -> str:
@@ -2204,862 +2208,6 @@ def _courtlistener_pdf_fallback_item(
     return rated[0][2]
 
 
-# Text that can sit between a Scholar-linked case name and its citation while
-# still being part of the same reference: parallel reporter cites, commas, an
-# "at" pin, a trailing year — citation scaffolding, never prose.
-_CITE_CONNECTIVE_RE = re.compile(
-    r"^[\s,;.]*"
-    r"(?:(?:and\s+)?\(?\d{1,4}\)?\s+[A-Za-z][A-Za-z.'’ ]{0,20}?\s+\d{1,5}[a-z]?"
-    r"(?:\s*,\s*\d{1,5}(?:\s*[-–]\s*\d{1,5})?)?[\s,;.]*)*"
-    r"(?:at\s+\d{1,5}[\s,;.]*)?"
-    r"\s*$"
-)
-_CITE_YEAR_RE = re.compile(r"\s*\(\d{4}[a-z]?\)")
-
-
-def _recap_cite_key(cite: str) -> str:
-    """Stable lookup key for a WL/LEXIS citation."""
-    return re.sub(r"[^a-z0-9]", "", (cite or "").lower())
-
-
-def _recap_spec_index(text: str) -> dict[str, str]:
-    """WL/LEXIS cite → merged RECAP spec for a whole opinion.
-
-    The brief detector carries a docket printed in the first full citation to
-    later short-form occurrences.  Building this once per opinion preserves
-    that behavior even though the opinion reader renders one block at a time.
-    """
-    out: dict[str, str] = {}
-    for start, end, spec in _iter_recap_cites(text or ""):
-        if spec:
-            out[_recap_cite_key(text[start:end])] = spec
-    return out
-
-
-#: The short-cite and RECAP indexes of opinion texts read already, by text:
-#: each is a scan of the whole opinion, redone on every render, and the
-#: reader opened on a page whose citations were read ahead finds them here.
-_TEXT_INDEXES: "dict[tuple, tuple]" = {}
-_TEXT_INDEXES_LOCK = threading.Lock()
-_TEXT_INDEXES_KEPT = 4
-
-
-def _text_indexes(text: str) -> "tuple[dict, dict]":
-    """(short-cite index, RECAP spec index) of an opinion's *text* — see
-    build_short_cite_index and _recap_spec_index — built once and kept.
-    Shared, so read-only."""
-    key = (len(text), hash(text))
-    with _TEXT_INDEXES_LOCK:
-        kept = _TEXT_INDEXES.get(key)
-    if kept is not None:
-        return kept
-    built = (_build_short_cite_index(text), _recap_spec_index(text))
-    with _TEXT_INDEXES_LOCK:
-        _TEXT_INDEXES[key] = built
-        while len(_TEXT_INDEXES) > _TEXT_INDEXES_KEPT:
-            _TEXT_INDEXES.pop(next(iter(_TEXT_INDEXES)))
-    return built
-
-
-def _recap_citation_ranges(
-    text: str, spec_index: Optional[dict[str, str]] = None,
-) -> list[tuple[int, int, tuple[str, str]]]:
-    """RECAP link ranges in one rendered block, using whole-opinion context."""
-    out: list[tuple[int, int, tuple[str, str]]] = []
-    index = spec_index or {}
-    for start, end, spec in _iter_recap_cites(text or ""):
-        spec = spec or index.get(_recap_cite_key(text[start:end]))
-        if spec:
-            out.append((start, end, ("recap", spec)))
-    for start, end, spec in _iter_docket_cites(text or ""):
-        out.append((start, end, ("recap", spec)))
-    return out
-
-
-def _special_citation_ranges(
-    spans, recap_spec_index: Optional[dict[str, str]] = None,
-) -> "list[tuple[int, int, tuple[str, str]]]":
-    """Character ranges in a block's concatenated span text that should render
-    as a single one of *our* links instead of Google Scholar's, paired with the
-    action to use:
-
-      * English Reports cites in our index → ("engrep", spec) — the CommonLII scan
-      * Federal Appendix cites             → ("cite", cite)   — the case.law PDF
-      * unpublished federal cases          → ("recap", spec)  — RECAP/docket
-
-    Each such cite is extended forward over a trailing "(year)" and backward over
-    any parallel citations to a Scholar-hyperlinked case name, so the whole
-    reference (case name, parallel cites, the cite) becomes our link and no
-    Scholar link survives inside it.  Sorted, non-overlapping (start, end, action)."""
-    text = "".join(s.text for s in spans)
-    if not text:
-        return []
-    # Maximal runs of consecutive spans that share one Scholar hyperlink — these
-    # mark the case name (Scholar wraps the name, sometimes split across spans
-    # by its own italics, in a single <a> to the cited case).
-    linked: list[tuple[int, int]] = []
-    pos = 0
-    run_start = None
-    run_link = ""
-    for s in spans:
-        lk = s.link or ""
-        if not (lk and lk == run_link):
-            if run_link:
-                linked.append((run_start, pos))
-            run_link = lk
-            run_start = pos if lk else None
-        pos += len(s.text)
-    if run_link:
-        linked.append((run_start, pos))
-
-    # The cites we link ourselves, as (start, end, action).
-    targets: list[tuple[int, int, tuple[str, str]]] = []
-    targets.extend(_recap_citation_ranges(text, recap_spec_index))
-    for s, e, spec in eng_rep.iter_cites(text):
-        if eng_rep.resolve(spec):  # only cases we actually have
-            targets.append((s, e, ("engrep", spec)))
-    if FED_APPX_RE.search(text):  # cheap guard before the full reporter scan
-        for m in _TEXT_CITE_RE.finditer(text):
-            cite = re.sub(r"\s+", " ", m.group(0)).strip()
-            if FED_APPX_RE.search(cite) and static_case_law_url(cite):
-                targets.append((m.start(), m.end(), ("cite", cite)))
-
-    out: list[tuple[int, int, tuple[str, str]]] = []
-    for es, ee, action in targets:
-        ym = _CITE_YEAR_RE.match(text, ee)
-        if ym:
-            ee = ym.end()
-        start = es
-        for ls, le in linked:
-            if ls <= es < le:                 # cite sits inside the linked name
-                start = min(start, ls)
-                ee = max(ee, le)
-            elif le <= es and _CITE_CONNECTIVE_RE.match(text[le:es]):
-                start = min(start, ls)        # linked name precedes, cites between
-        out.append((start, ee, action))
-    out.sort(key=lambda r: (r[0], r[1]))
-    merged: list[tuple[int, int, tuple[str, str]]] = []
-    for s, e, action in out:
-        if merged and s <= merged[-1][1]:
-            ps, pe, pa = merged[-1]
-            merged[-1] = (ps, max(pe, e), pa)
-        else:
-            merged.append((s, e, action))
-    return merged
-
-
-#: The whole-opinion citation scans done lately, by the text scanned (see
-#: _detected_text_links) — a second of work on a long opinion, worth not
-#: doing twice for the same text.
-_TEXT_LINK_SCANS: dict = {}
-_TEXT_LINK_SCANS_LOCK = threading.Lock()
-_TEXT_LINK_SCANS_KEPT = 6
-
-
-#: A text longer than this not yet scanned is shown before its citations
-#: are read (see _ScholarTextWindow._prepare_text_link_ranges): reading them
-#: takes the better part of a second on a long opinion.
-_LINKS_LATER_CHARS = 30_000
-
-
-def _detected_text_links(text: str, italic: list,
-                         cached_only: bool = False) -> "Optional[list]":
-    """:func:`detect_brief_links` over a whole opinion's text, remembered for
-    the next asking: the T view of a scan, the window it opens into, a part
-    shown on its own all scan the same text.  A copy of the list, each time,
-    so a caller's filtering leaves the kept one be.  ``cached_only``: None
-    rather than a scan not already done."""
-    key = (len(text), hash(text), hash(bytes(bytearray(map(bool, italic)))))
-    with _TEXT_LINK_SCANS_LOCK:
-        kept = _TEXT_LINK_SCANS.get(key)
-    if kept is not None:
-        return list(kept)
-    if cached_only:
-        return None
-    detected = detect_brief_links(text, italic=italic)
-    with _TEXT_LINK_SCANS_LOCK:
-        _TEXT_LINK_SCANS[key] = list(detected)
-        while len(_TEXT_LINK_SCANS) > _TEXT_LINK_SCANS_KEPT:
-            _TEXT_LINK_SCANS.pop(next(iter(_TEXT_LINK_SCANS)))
-    return list(detected)
-
-
-#: Google Scholar opinion pages parsed already, by their HTML: (blocks,
-#: parts).  A page is parsed on a worker when it is fetched, to read its
-#: citations ahead (_scan_opinion_links_ahead); the reader that later shows
-#: it — the T view of its scan — takes that parse rather than parsing the
-#: page again on the Tk thread, a good part of the time T took to answer.
-_PARSED_OPINIONS: "dict[tuple, tuple]" = {}
-_PARSED_OPINIONS_LOCK = threading.Lock()
-_PARSED_OPINIONS_KEPT = 4
-
-
-def _parsed_opinion(html: str) -> "tuple[list, list]":
-    """(blocks, parts) of a Google Scholar opinion page, parsed once and kept
-    for the next asking.  Shared: a caller that changes a part makes its own
-    copy of it."""
-    key = (len(html), hash(html))
-    with _PARSED_OPINIONS_LOCK:
-        kept = _PARSED_OPINIONS.get(key)
-    if kept is not None:
-        return kept
-    blocks = parse_opinion_blocks(html)
-    parsed = (blocks, segment_blocks(blocks))
-    with _PARSED_OPINIONS_LOCK:
-        _PARSED_OPINIONS[key] = parsed
-        while len(_PARSED_OPINIONS) > _PARSED_OPINIONS_KEPT:
-            _PARSED_OPINIONS.pop(next(iter(_PARSED_OPINIONS)))
-    return parsed
-
-
-def _scan_opinion_links_ahead(html: str) -> None:
-    """Parse a Google Scholar opinion and scan its citations now, on a
-    worker, so the window that shows it — the T view of its scan, opened
-    later — finds both done (see _parsed_opinion, _detected_text_links).
-    After any window going up: the T view is not wanted yet, and the scan's
-    window is (see ui_first)."""
-    yield_to_ui()
-    try:
-        blocks, parts = _parsed_opinion(html)
-        _text_opinion_link_ranges(parts)
-        # The text the reader is drawn from, as it works it out.
-        _text_indexes(blocks_to_text(blocks) or _strip_html(html))
-    except Exception as exc:
-        print(f"[links] scanning the opinion ahead failed: {exc}")
-
-
-def _text_opinion_link_ranges(parts, state_court: bool = False,
-                              defer_long: bool = False
-                              ) -> "Optional[dict[int, list]]":
-    """Whole-opinion citation links mapped back to each rendered block.
-
-    PDF opinions already run :func:`citations.detect_links` over the complete
-    text layer, which is what lets an ``Id.`` see an antecedent in an earlier
-    paragraph and lets a multi-pin cite produce one link per page.  Text
-    opinions used to scan each formatting span independently instead.  Build a
-    logical full-opinion stream here, retain a character map for every block,
-    and return block-relative ranges that the styled renderer can apply.
-
-    A single newline separates paragraphs so an ``Id.`` opening the next
-    paragraph can still refer back (as it does in Giancola).  Part and
-    body/footnote boundaries use a blank line to stop an antecedent from
-    leaking into a different writing or note apparatus.
-
-    A star page is scanned as spaces, one for one: it is the reporter's page
-    break, not the opinion's words, and one falling inside a citation —
-    "California v. Carney, 471 *583 U. S. 386" — would otherwise be read as
-    its volume, linking 583 U.S. 386 and leaving the 471 behind.
-
-    ``defer_long``: None for a text longer than _LINKS_LATER_CHARS whose scan
-    has not been done — the caller shows it first and scans it on a worker.
-    """
-    chunks: list[str] = []
-    italic: list[bool] = []
-    block_offsets: list[tuple[int, int, int]] = []
-    cursor = 0
-
-    def add(text: str, slanted: bool = False) -> None:
-        nonlocal cursor
-        chunks.append(text)
-        italic.extend([slanted] * len(text))
-        cursor += len(text)
-
-    for pi, part in enumerate(parts or []):
-        if pi:
-            add("\n\n")
-        groups = (
-            list(getattr(part, "blocks", None) or []),
-            list(getattr(part, "footnotes", None) or []),
-        )
-        wrote_group = False
-        for group in groups:
-            if not group:
-                continue
-            if wrote_group:
-                add("\n\n")
-            for bi, block in enumerate(group):
-                if bi:
-                    add("\n")
-                start = cursor
-                for span in getattr(block, "spans", None) or []:
-                    text = str(getattr(span, "text", "") or "")
-                    if getattr(span, "pagenum", False):
-                        text = " " * len(text)
-                    add(text, bool(getattr(span, "italic", False)))
-                block_offsets.append((id(block), start, cursor))
-            wrote_group = True
-
-    if not block_offsets:
-        return {}
-    text = "".join(chunks)
-    try:
-        if defer_long and len(text) > _LINKS_LATER_CHARS:
-            detected = _detected_text_links(text, italic, cached_only=True)
-            if detected is None:
-                return None
-        else:
-            detected = _detected_text_links(text, italic)
-    except Exception:
-        return {}  # retain the span-by-span legacy path on detector failure
-    if state_court:
-        # "Article I, § 7" in a state court's opinion: as likely its own.
-        detected = _federal_constitution_only(detected, text)
-
-    out: dict[int, list] = {
-        block_id: [] for block_id, _start, _end in block_offsets
-    }
-    oi = 0
-    for start, end, action in detected:
-        while oi < len(block_offsets) and block_offsets[oi][2] <= start:
-            oi += 1
-        j = oi
-        while j < len(block_offsets) and block_offsets[j][1] < end:
-            block_id, block_start, block_end = block_offsets[j]
-            lo, hi = max(start, block_start), min(end, block_end)
-            if lo < hi:
-                out[block_id].append(
-                    (lo - block_start, hi - block_start, action)
-                )
-            j += 1
-    return out
-
-
-def _scholar_anchors(spans) -> "list[tuple[int, int, str, str]]":
-    """``(start, end, href, text)`` for each Google Scholar case link in a
-    block's *spans*, gathered whole.  Scholar sets one link in several styled
-    runs — "<i>Wakely</i> v. <i>Hart,</i> 6 Binney 316, 318" — and breaks it
-    around a star page that falls inside it, and every piece is still the
-    one link, whose words are what say where it goes.  Offsets count each
-    span's text, star pages included, as the whole-document scan's do; the
-    *text* leaves the star pages out."""
-    anchors: list = []
-    pos = 0
-    cur = None
-    for span in spans:
-        text = str(getattr(span, "text", "") or "")
-        start, pos = pos, pos + len(text)
-        if getattr(span, "pagenum", False):
-            continue        # a star page does not end the link it falls in
-        note = getattr(span, "fnref", None) or getattr(span, "fndef", None)
-        href = "" if note else (getattr(span, "link", None) or "")
-        if href and cur is not None and cur[2] == href:
-            cur[1] = pos
-            cur[3] += text
-            continue
-        if cur is not None:
-            anchors.append(tuple(cur))
-            cur = None
-        if href:
-            cur = [start, pos, href, text]
-    if cur is not None:
-        anchors.append(tuple(cur))
-    return anchors
-
-
-def _cases_beginning_at(client, cite: str) -> list[dict]:
-    """The different cases that begin at *cite*, for the reader to choose
-    among where nothing said which and nothing opened: CourtListener's (see
-    :func:`cases_bearing_citation`) and the ones static.case.law's volume
-    lists on the page, each case once — ``{"name", "year"}``, with ``url``,
-    its scan, where static.case.law has it."""
-    cite = (cite or "").split("@", 1)[0].strip()
-    cases = (list(cases_bearing_citation(client, cite))
-             if client is not None and cite else [])
-    page: list = []
-    for form in ([cite, *case_law_files.official_series_for(cite)] if cite else []):
-        try:
-            page = case_law_files.case_law_page_cases(normalized_us_cite(form) or form)
-        except Exception as exc:
-            print(f"[case.law] listing the cases at {form!r} failed: {exc}")
-            page = []
-        if page:
-            break
-    for opinion in page:
-        name = case_law_files.case_law_opinion_name(opinion) or opinion.name
-        if not name:
-            continue
-        known = next((case for case in cases
-                      if is_the_named_case(name, case["name"])
-                      or is_the_named_case(case["name"], name)), None)
-        if known is not None:
-            known.setdefault("url", opinion.url)
-        else:
-            cases.append({"name": name, "year": "", "url": opinion.url})
-    return cases
-
-
-def _us_reports_cite_via_courtlistener(
-    client, cites: list[str]
-) -> Optional[str]:
-    """The U.S. Reports parallel cite ("410 U.S. 113") for a SCOTUS opinion that
-    only carries a Supreme Court Reporter ("S. Ct.") cite, looked up on
-    CourtListener; ``None`` when a U.S. cite is already present, there's no
-    S. Ct. cite to resolve, or CourtListener knows no U.S. parallel.
-
-    Google Scholar frequently prints only the S. Ct. cite for a Supreme Court
-    case ("93 S. Ct. 705", no "410 U.S. 113"), which leaves the official-PDF
-    paths — all keyed on the U.S. Reports cite — with nothing to work from.
-    CourtListener's citation-lookup resolves the S. Ct. cite to the cluster that
-    bears it (via :func:`cl_item_for_citation`, which only accepts a cluster
-    whose own citations include the one asked for), and that cluster's parallel
-    citations carry the U.S. cite.  Returning it lets the caller pull the
-    official opinion scan behind the "PDF" button.  The index of the Court's
-    cases on this machine is asked first."""
-    # A U.S. Reports cite is already in hand — the PDF paths can use it directly.
-    if any(US_CITE_RE.search(c) for c in cites):
-        return None
-    indexed = next(filter(None, map(scotus_index.us_cite, cites)), "")
-    if indexed:
-        return indexed
-    if client is None:
-        return None
-    sct = next((c for c in cites if SCT_CITE_RE.search(c)), None)
-    if not sct:
-        return None
-    try:
-        item = cl_item_for_citation(client, sct)
-    except Exception as exc:
-        print(f"[resolve] S. Ct. -> U.S. lookup failed for {sct!r}: {exc}")
-        return None
-    for c in (item or {}).get("citation") or []:
-        m = US_CITE_RE.search(re.sub(r"<[^>]+>", "", str(c)))
-        if m:
-            return f"{m.group(1)} U.S. {m.group(2)}"
-    return None
-
-
-def _more_than_four_years_old(
-    item: dict, today: Optional[_dt.date] = None,
-) -> bool:
-    """Whether *item* was decided strictly more than four years ago.
-
-    A complete filing date is preferred.  A bare year is usable only when even
-    December 31 of that year is beyond the cutoff, which keeps a case near the
-    four-year boundary out of this comparatively expensive fallback.
-    """
-    current = today or _dt.date.today()
-    try:
-        cutoff = current.replace(year=current.year - 4)
-    except ValueError:  # February 29
-        cutoff = current.replace(year=current.year - 4, day=28)
-    raw = str(
-        item.get("dateFiled") or item.get("date_filed")
-        or item.get("decision_date") or item.get("year") or ""
-    ).strip()
-    try:
-        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw[:10]):
-            return _dt.date.fromisoformat(raw[:10]) < cutoff
-        if re.fullmatch(r"\d{4}", raw):
-            return _dt.date(int(raw), 12, 31) < cutoff
-    except ValueError:
-        pass
-    return False
-
-
-def _us_reports_cite_from_scholar_parallel(
-    fetcher, case_name: str, sct_cite: str,
-) -> Optional[str]:
-    """Inspect the initial Google Scholar results page for a parallel U.S. cite.
-
-    The result must itself bear the requested S. Ct. cite and have a close case
-    name.  The snippet is deliberately excluded because it can quote unrelated
-    authorities; Scholar prints a result's parallel citations in its title or
-    green byline.
-    """
-    if fetcher is None or not case_name or not sct_cite:
-        return None
-    clean_name = re.sub(r"<[^>]+>", " ", case_name)
-    clean_name = re.sub(r"\s+", " ", clean_name).strip()
-    query = f'{clean_name} "{sct_cite}"'
-    try:
-        results = fetcher.search_cases(
-            query,
-            limit=10,
-            courts={SCOTUS_COURT_ID},
-            allow_db_fallback=False,
-        )
-    except Exception as exc:
-        print(f"[resolve] Google Scholar parallel-cite search failed: {exc}")
-        return None
-    for result in results:
-        title = re.sub(r"<[^>]+>", " ", str(getattr(result, "title", "") or ""))
-        source = re.sub(r"<[^>]+>", " ", str(getattr(result, "source", "") or ""))
-        try:
-            bears_sct = _scholar_bears_citation(result, sct_cite)
-        except Exception:
-            bears_sct = bool(
-                SCT_CITE_RE.search(f"{title} ; {source}")
-                and re.sub(r"\s+", "", sct_cite).lower()
-                in re.sub(r"\s+", "", f"{title} ; {source}").lower()
-            )
-        if not bears_sct:
-            continue
-        if name_match_score(clean_name, title) < NAME_MATCH_MIN:
-            continue
-        us_cite = normalized_us_cite(f"{title} ; {source}")
-        if us_cite:
-            print(
-                f"[resolve] Google Scholar parallel cite for "
-                f"{sct_cite}: {us_cite}"
-            )
-            return us_cite
-    return None
-
-
-_OPINION_API_ID_RE = re.compile(r"/opinions/(\d+)/?")
-
-
-def _opinion_id(value) -> Optional[int]:
-    """An opinion API id from an integer, record, or API URL."""
-    if isinstance(value, dict):
-        value = value.get("id") or value.get("resource_uri") or value.get("url")
-    try:
-        if isinstance(value, int) or str(value).isdigit():
-            return int(value)
-    except (TypeError, ValueError):
-        return None
-    match = _OPINION_API_ID_RE.search(str(value or ""))
-    return int(match.group(1)) if match else None
-
-
-def _cited_opinion_ids(
-    client, item: dict, case_name: str, sct_cite: str,
-) -> list[int]:
-    """Opinion ids for the target cluster, for CourtListener's ``cites`` field."""
-    ids: list[int] = []
-
-    def add(value) -> None:
-        opinion_id = _opinion_id(value)
-        if opinion_id is not None and opinion_id not in ids:
-            ids.append(opinion_id)
-
-    opinions = item.get("opinions") or []
-    if isinstance(opinions, dict):
-        opinions = [opinions]
-    # Combined/lead opinions are the citation-graph target most often.  Keep
-    # every writing as a fallback because some citations point to a separate
-    # lead opinion rather than the cluster's combined document.
-    type_priority = {
-        "combined-opinion": 0, "010combined": 0,
-        "lead-opinion": 1, "020lead": 1,
-        "unanimous-opinion": 2, "plurality-opinion": 3,
-    }
-    for opinion in sorted(
-        (op for op in opinions if isinstance(op, dict)),
-        key=lambda op: type_priority.get(str(op.get("type") or ""), 9),
-    ):
-        add(opinion)
-
-    cluster_id = item.get("cluster_id")
-    if not cluster_id:
-        try:
-            matched = cl_item_for_citation(client, sct_cite, name=case_name)
-        except Exception:
-            matched = None
-        cluster_id = (matched or {}).get("cluster_id")
-    if cluster_id:
-        try:
-            cluster = client.get_cluster(
-                int(cluster_id), fields="sub_opinions",
-            )
-            for opinion in cluster.get("sub_opinions") or []:
-                add(opinion)
-        except Exception as exc:
-            print(
-                f"[resolve] citing-opinion target cluster fetch failed: {exc}"
-            )
-    return ids
-
-
-def _ejectment_usage_form(client, cite: str, item: dict, names,
-                          case_name: str) -> Optional[str]:
-    """The form of an ejectment party (see ejectment_case_names) the
-    opinions citing the case use, or None to keep the caption's.  Asked of
-    CourtListener once per case; the answer is kept (case_name_usage).  A
-    case CourtListener cannot find, or a search that fails, is asked about
-    again next time."""
-    key = case_name_usage.cache_key(cite, names)
-    known = case_name_usage.remembered_form(key)
-    if known is not None:
-        return known or None
-    try:
-        ids = _cited_opinion_ids(client, item, case_name, cite)
-        if not ids:
-            return None
-        form, counts = case_name_usage.most_cited_form(client, names, ids)
-    except Exception as exc:
-        print(f"[name-usage] CourtListener lookup failed for {cite!r}: {exc}")
-        return None
-    print(f"[name-usage] {cite}: {counts} -> {form or names.default}")
-    case_name_usage.remember_form(key, form, counts)
-    return form
-
-
-def _citing_decision_year(client, cite: str, item: dict, case_name: str,
-                          given: str, court: str) -> tuple[str, dict]:
-    """``(year, counts)``: the decision year the opinions of *court* citing
-    its case give it, where the year its source gives (*given*) may be its
-    term's (see decision_year.citing_sample_year), and how many gave each
-    candidate year.  ("", {}) when they settle none, or CourtListener
-    cannot find the case or fails.  Worker thread."""
-    if not court:
-        return "", {}
-    try:
-        ids = _cited_opinion_ids(client, item, case_name, cite)
-        if not ids:
-            return "", {}
-        year, counts = decision_year.citing_sample_year(
-            client, cite, ids, given, court=court)
-    except Exception as exc:
-        print(f"[decision-year] citing opinions for {cite!r} failed: {exc}")
-        return "", {}
-    print(f"[decision-year] {cite}: citing opinions {counts} -> "
-          f"{year or 'unsettled'}")
-    return year, counts
-
-
-def _target_name_near_citation(
-    text: str, cite_start: int, case_name: str,
-) -> bool:
-    """Whether a short-form target name appears just before a reporter cite."""
-    context = text[max(0, cite_start - 180):cite_start]
-    # A semicolon separates authorities in a citation string; a target name on
-    # its left cannot identify the U.S. cite belonging to the case on its right.
-    context = context.rsplit(";", 1)[-1]
-    context_tokens = set(name_tokens(context))
-    parties = name_parties(case_name)
-    if not parties or not context_tokens:
-        return False
-    distinctive = [party for party in parties if not is_common_party(party)]
-    if distinctive:
-        return any(
-            party_overlap(party, context_tokens) >= 0.6
-            for party in distinctive
-        )
-    return all(
-        party_overlap(party, context_tokens) >= 0.6 for party in parties
-    )
-
-
-def _us_reports_cite_in_citing_text(
-    text: str, case_name: str, sct_cite: str,
-) -> Optional[str]:
-    """Recover the target's U.S. cite from one later citing opinion.
-
-    A parallel citation beside the exact S. Ct. cite is strongest.  Later
-    opinions often drop the S. Ct. reporter entirely, so a U.S. cite preceded
-    by a recognizable short form of the target case name is also accepted.
-    """
-    plain = _html.unescape(re.sub(r"<[^>]+>", " ", text or ""))
-    plain = re.sub(r"\s+", " ", plain)
-    sct_match = SCT_CITE_RE.search(sct_cite or "")
-    target_sct = (
-        (sct_match.group(0) if sct_match else sct_cite).strip()
-    )
-    target_sct_key = re.sub(r"[\W_]+", "", target_sct).lower()
-    sct_occurrences = [
-        match for match in SCT_CITE_RE.finditer(plain)
-        if re.sub(r"[\W_]+", "", match.group(0)).lower() == target_sct_key
-    ]
-    us_occurrences = list(US_CITE_RE.finditer(plain))
-
-    for sct in sct_occurrences:
-        nearby: list[tuple[int, re.Match]] = []
-        for us in us_occurrences:
-            if us.end() <= sct.start():
-                gap = plain[us.end():sct.start()]
-            elif sct.end() <= us.start():
-                gap = plain[sct.end():us.start()]
-            else:
-                gap = ""
-            distance = min(
-                abs(us.end() - sct.start()),
-                abs(sct.end() - us.start()),
-            )
-            if distance <= 220 and ";" not in gap:
-                nearby.append((distance, us))
-        if nearby:
-            match = min(nearby, key=lambda row: row[0])[1]
-            return f"{match.group(1)} U.S. {match.group(2)}"
-
-    for us in us_occurrences:
-        if _target_name_near_citation(plain, us.start(), case_name):
-            return f"{us.group(1)} U.S. {us.group(2)}"
-    return None
-
-
-def _result_opinion_ids(
-    result: dict, target_ids: set[int],
-) -> list[int]:
-    """Citing sub-opinions in a CourtListener search result, best first."""
-    matching: list[int] = []
-    other: list[int] = []
-    opinions = result.get("opinions") or []
-    if isinstance(opinions, dict):
-        opinions = [opinions]
-    for opinion in opinions:
-        if not isinstance(opinion, dict):
-            continue
-        opinion_id = _opinion_id(opinion)
-        if opinion_id is None:
-            continue
-        raw_cites = opinion.get("cites") or []
-        cited = {
-            int(value) for value in raw_cites
-            if str(value).isdigit()
-        }
-        bucket = matching if cited & target_ids else other
-        if opinion_id not in bucket:
-            bucket.append(opinion_id)
-    return matching + other
-
-
-def _next_search_cursor(next_url: str) -> Optional[str]:
-    """Cursor query value from a CourtListener search response's next URL."""
-    if not next_url:
-        return None
-    parsed = urllib.parse.urlparse(next_url)
-    return urllib.parse.parse_qs(parsed.query).get("cursor", [None])[0]
-
-
-def _us_reports_cite_from_citing_opinions(
-    client, item: dict, case_name: str, sct_cite: str, *,
-    batch_size: int = 10, limit: int = 50,
-) -> Optional[str]:
-    """Check at most 50 CourtListener citing cases, ten at a time.
-
-    The citation graph is queried through the search API's ``cites`` field.
-    Within every ten-result page, the most recent case is loaded first.  Each
-    full citing opinion is inspected until it supplies the target's U.S.
-    Reports citation, or five pages / 50 unique citing cases are exhausted.
-    """
-    if client is None or not case_name or not sct_cite:
-        return None
-    target_ids = _cited_opinion_ids(client, item, case_name, sct_cite)
-    if not target_ids:
-        return None
-    target_set = set(target_ids)
-    terms = [f"cites:{opinion_id}" for opinion_id in target_ids]
-    query = terms[0] if len(terms) == 1 else f"({' OR '.join(terms)})"
-    cursor = None
-    seen_cursors: set[str] = set()
-    seen_results: set[str] = set()
-    checked = 0
-
-    while checked < limit:
-        try:
-            data = client.search(
-                query,
-                type="o",
-                cursor=cursor,
-                page_size=batch_size,
-                extra={"order_by": "dateFiled desc"},
-            )
-        except Exception as exc:
-            print(f"[resolve] CourtListener citing-opinion search failed: {exc}")
-            return None
-        batch = list(data.get("results") or [])[:batch_size]
-        batch.sort(
-            key=lambda result: str(
-                result.get("dateFiled") or result.get("date_filed") or ""
-            ),
-            reverse=True,
-        )
-        for result in batch:
-            result_key = str(
-                result.get("cluster_id") or result.get("id")
-                or tuple(_result_opinion_ids(result, target_set))
-            )
-            if result_key in seen_results:
-                continue
-            seen_results.add(result_key)
-            checked += 1
-            for opinion_id in _result_opinion_ids(result, target_set):
-                try:
-                    text = client.get_opinion_text(opinion_id)
-                except Exception as exc:
-                    print(
-                        f"[resolve] citing opinion {opinion_id} fetch failed: "
-                        f"{exc}"
-                    )
-                    continue
-                us_cite = _us_reports_cite_in_citing_text(
-                    text, case_name, sct_cite,
-                )
-                if us_cite:
-                    print(
-                        f"[resolve] citing opinion {opinion_id} supplied "
-                        f"{sct_cite} -> {us_cite}"
-                    )
-                    return us_cite
-            if checked >= limit:
-                break
-        next_cursor = _next_search_cursor(str(data.get("next") or ""))
-        if (
-            checked >= limit or not batch or not next_cursor
-            or next_cursor in seen_cursors
-        ):
-            break
-        seen_cursors.add(next_cursor)
-        cursor = next_cursor
-    return None
-
-
-def _late_scotus_us_reports_cite(
-    client, fetcher, item: dict, cites: list[str], *,
-    today: Optional[_dt.date] = None,
-) -> Optional[str]:
-    """Run the expensive old-SCOTUS citation fallback in its required order."""
-    if any(US_CITE_RE.search(cite) for cite in cites):
-        return None
-    sct_cite = next(
-        (cite for cite in cites if SCT_CITE_RE.search(cite)), None,
-    )
-    if not sct_cite or not _more_than_four_years_old(item, today=today):
-        return None
-    case_name = re.sub(
-        r"<[^>]+>", " ",
-        str(item.get("caseName") or item.get("case_name") or ""),
-    )
-    case_name = re.sub(r"\s+", " ", case_name).strip()
-    if not case_name:
-        return None
-    scholar_cite = _us_reports_cite_from_scholar_parallel(
-        fetcher, case_name, sct_cite,
-    )
-    if scholar_cite:
-        return scholar_cite
-    return _us_reports_cite_from_citing_opinions(
-        client, item, case_name, sct_cite,
-    )
-
-
-#: A Constitution citation that says it is the United States': "U.S. Const.
-#: art. I, § 8".  In a state court's opinion "Article I, Section 8" or
-#: "Amendment XIV, § 1" is as likely the state's own constitution.
-_NAMES_US_CONSTITUTION_RE = re.compile(
-    r"\bU\.?\s?S\.?\s+Const|\bUnited\s+States\b|\bFederal\s+Constitution",
-    re.IGNORECASE)
-
-
-def _federal_constitution_only(links: list, text: str) -> list:
-    """*links* ``(start, end, action)`` read from *text* — a state court's
-    opinion — without the Constitution citations that do not name the
-    United States: there they are as likely the state's."""
-    return [link for link in links
-            if link[2][0] != "const"
-            or _NAMES_US_CONSTITUTION_RE.search(text[link[0]:link[1]])]
-
-
-def _federal_constitution_only_pages(links: dict) -> dict:
-    """:func:`_federal_constitution_only` for a scan's links, kept by page as
-    ``(rect, action, snippet)``."""
-    return {page: [link for link in page_links
-                   if link[1][0] != "const"
-                   or _NAMES_US_CONSTITUTION_RE.search(link[2] or "")]
-            for page, page_links in (links or {}).items()}
-
-
 def _scholar_result_state(result) -> str:
     """The state whose court decided a Google Scholar result: its byline's
     prefix ("429 Mass. 266 - Mass: Supreme Judicial Court, 1999"), else the
@@ -3201,555 +2349,6 @@ def _opinion_db_spotlight_results(db, query: str, limit: int = 3, *,
             db, saved, read_text=read_text)
         out.append(saved)
     return out
-
-
-_OPINION_TYPE_LABELS: dict[str, str] = {
-    "010combined": "Opinion",
-    "015unamimous": "Unanimous Opinion",
-    "020lead": "Lead Opinion",
-    "025plurality": "Plurality Opinion",
-    "030concurrence": "Concurrence",
-    "035concurrenceinpart": "Concurrence in Part",
-    "040dissent": "Dissent",
-    "050addendum": "Addendum",
-    "060remittitur": "Remittitur",
-    "070rehearing": "Rehearing",
-    "080onthemerits": "On the Merits",
-    "090onmotiontoamend": "On Motion to Amend",
-}
-
-
-def _strip_html(html: str) -> str:
-    """Strip HTML tags, converting block-level tags to newlines first."""
-    text = re.sub(
-        r"<(br|/p|/div|/h[1-6]|/li|/tr|/blockquote)\b[^>]*>",
-        "\n", html, flags=re.IGNORECASE,
-    )
-    text = re.sub(r"<[^>]+>", "", text)
-    text = re.sub(r"\n{3,}", "\n\n", text)
-    return text.strip()
-
-
-# CL opinion-type codes → OpinionPart kind
-_CL_TYPE_KIND: dict[str, str] = {
-    "010combined": "majority",
-    "015unamimous": "majority",
-    "020lead": "majority",
-    "025plurality": "majority",
-    "030concurrence": "concurrence",
-    "035concurrenceinpart": "concurrence",
-    "040dissent": "dissent",
-    "050addendum": "majority",
-    "060remittitur": "majority",
-    "070rehearing": "majority",
-    "080onthemerits": "majority",
-    "090onmotiontoamend": "majority",
-}
-
-
-#: CAP headmatter elements that duplicate metadata the header already shows.
-_HEADMATTER_DROP = {"parties", "docketnumber", "court", "decisiondate",
-                    "otherdate", "citation"}
-#: Section headings for the elements that are shown, in CAP's own order.
-_HEADMATTER_HEADINGS = {
-    "headnotes": "Headnotes", "syllabus": "Syllabus", "summary": "Summary",
-    "attorneys": "Counsel", "seealso": "See Also", "history": "History",
-    "disposition": "Disposition", "correction": "Correction",
-}
-_HEADMATTER_EL_RE = re.compile(
-    r"<(parties|docketnumber|court|decisiondate|otherdate|citation|"
-    r"headnotes|syllabus|summary|attorneys|seealso|history|disposition|"
-    r"correction)\b[^>]*>(.*?)</\1>",
-    re.IGNORECASE | re.DOTALL,
-)
-
-
-def _headmatter_blocks(headmatter: str) -> "tuple[list, list]":
-    """(blocks, footnotes) rendering a cluster's CAP ``headmatter`` — the
-    material printed before the opinion (headnotes, the arguments of counsel,
-    procedural summaries).  Elements duplicating the header metadata (parties,
-    docket number, dates) are dropped; the rest keep their printed order, each
-    section introduced by a small heading.  Reporter page markers inside the
-    headmatter are removed: the argument pages would otherwise collide with
-    the opinion's own star pagination in the page map."""
-    try:
-        from google_scholar import Block, Span
-    except ImportError:
-        return [], []
-    blocks: list = []
-    footnotes: list = []
-    prev_tag = ""
-    for m in _HEADMATTER_EL_RE.finditer(headmatter or ""):
-        tag = m.group(1).lower()
-        if tag in _HEADMATTER_DROP:
-            continue
-        try:
-            parsed, fns = _parse_cl_html(m.group(2), fn_prefix="hm_")
-        except Exception:
-            parsed, fns = [], []
-        # Drop star-pagination marker spans (see docstring).
-        cleaned = []
-        for b in parsed:
-            spans = [s for s in b.spans if not s.pagenum]
-            if any(s.text.strip() for s in spans):
-                cleaned.append(Block(kind=b.kind, spans=spans))
-        if not cleaned:
-            continue
-        if tag != prev_tag:
-            heading = _HEADMATTER_HEADINGS.get(tag, tag.title())
-            blocks.append(Block(kind="heading",
-                                spans=[Span(text=heading, bold=True)]))
-            prev_tag = tag
-        blocks.extend(cleaned)
-        footnotes.extend(fns)
-    return blocks, footnotes
-
-
-def _pick_combined_opinion(opinions: list[dict]) -> Optional[dict]:
-    """The CourtListener "combined" opinion — the whole case as one
-    document — when the cluster has one.  Prefer a combined record carrying
-    reporter page markers; a lone unpaginated combined record is still useful
-    because its plain text may be the cluster's only body.  The caller checks
-    completeness against typed sub-opinions before allowing it to replace
-    them."""
-    def starred(op: dict) -> bool:
-        return "star-pagination" in (
-            op.get("html_with_citations") or op.get("html") or ""
-        )
-    combined = [op for op in opinions if "combined" in (op.get("type") or "")]
-    for op in combined:
-        if starred(op):
-            return op
-    # A number of lawbox/slip-opinion clusters expose only one combined
-    # record, without star-pagination markup.  It is still the only body and
-    # its plain_text can be segmented; the completeness gate below prevents
-    # it from displacing any typed separate writings.
-    if len(combined) == 1:
-        return combined[0]
-    hits = [op for op in opinions if starred(op)]
-    return hits[0] if len(hits) == 1 else None
-
-
-_STRUCTURAL_CL_TYPES = {
-    "015unamimous", "020lead", "025plurality", "030concurrence",
-    "035concurrenceinpart", "040dissent",
-}
-
-
-def _combined_parts_cover_typed(opinions: list[dict], parts: list) -> bool:
-    """Whether a parsed combined document preserves CourtListener's typed
-    writings.
-
-    A combined, star-paginated document is useful for reporter pages, but it
-    is not necessarily complete.  Some clusters contain a truncated combined
-    record alongside correctly typed lead/concurrence/dissent sub-opinions.
-    Never let that convenience record erase a writing the API explicitly
-    identifies.
-    """
-    expected: dict[str, int] = {"majority": 0, "concurrence": 0, "dissent": 0}
-    for op in opinions:
-        type_code = op.get("type") or ""
-        if type_code not in _STRUCTURAL_CL_TYPES:
-            continue
-        if not any((op.get(k) or "").strip() for k in (
-            "html_with_citations", "html", "plain_text",
-        )):
-            continue
-        expected[_CL_TYPE_KIND.get(type_code, "majority")] += 1
-
-    if not any(expected.values()):
-        return True
-    actual = {"majority": 0, "concurrence": 0, "dissent": 0}
-    for part in parts:
-        if getattr(part, "kind", "") in actual:
-            actual[part.kind] += 1
-    return all(actual[kind] >= count for kind, count in expected.items())
-
-
-def _assemble_case_parts(client, item: dict) -> tuple:
-    """Fetch a case from CourtListener and build structured OpinionParts.
-
-    Returns (parts, all_blocks, plain_text, cluster_metadata).
-    """
-    try:
-        from google_scholar import (
-            Block, OpinionPart, Span, bind_signs_to_numbers, blocks_to_text,
-            educate_quotes, finish_block_text, link_footnotes_by_marker,
-            parse_opinion_blocks, segment_blocks,
-        )
-    except ImportError:
-        return [], [], "", {}
-
-    cluster_id = item.get("cluster_id") or item.get("id")
-    cluster = client.get_cluster(
-        int(cluster_id),
-        fields="case_name,citations,judges,attorneys,syllabus,headnotes,"
-               "headmatter,sub_opinions,date_filed,docket",
-    )
-
-    # The Bluebook date parenthetical needs the court, but citation-lookup
-    # items don't carry it (the court lives on the docket).  Fill it in when
-    # missing so e.g. "85 F. 271" cites as "(6th Cir. 1898)".
-    if not str(item.get("court_id") or item.get("court") or "").strip():
-        docket_url = cluster.get("docket")
-        if docket_url:
-            try:
-                dk = client._get_url(docket_url, {"fields": "court_id"})
-                if dk.get("court_id"):
-                    item["court_id"] = dk["court_id"]
-            except Exception as exc:
-                print(f"[cl-parts] docket court lookup failed: {exc}")
-
-    # --- Build header part from metadata ---
-    header_blocks: list[Block] = []
-    case_name = re.sub(
-        r"<[^>]+>", "",
-        cluster.get("case_name") or item.get("caseName")
-        or item.get("case_name") or "",
-    ).strip()
-    if case_name:
-        header_blocks.append(Block(kind="center", spans=[
-            Span(text=case_name, bold=True),
-        ]))
-
-    citations = cluster.get("citations") or []
-    cite_parts: list[str] = []
-    for c in citations:
-        if isinstance(c, dict):
-            vol = c.get("volume", "")
-            reporter = c.get("reporter", "")
-            page = c.get("page", "")
-            if vol and reporter and page:
-                cite_parts.append(f"{vol} {reporter} {page}")
-        elif isinstance(c, str) and c.strip():
-            cite_parts.append(c.strip())
-    if cite_parts:
-        header_blocks.append(Block(kind="center", spans=[
-            Span(text=", ".join(cite_parts)),
-        ]))
-
-    for field_name, label in [
-        ("judges", "Judges"),
-        ("attorneys", "Attorneys"),
-    ]:
-        val = (cluster.get(field_name) or "").strip()
-        if val:
-            val = _strip_html(val)
-        if val:
-            header_blocks.append(Block(kind="para", spans=[
-                Span(text=f"{label}: ", bold=True),
-                Span(text=val),
-            ]))
-
-    # The CAP ``headmatter`` — everything printed before the opinion
-    # (headnotes, the arguments of counsel, procedural summaries) — becomes
-    # its own part.  It embeds the syllabus/headnotes, so those separate
-    # fields are only rendered when there is no headmatter to show.
-    hm_blocks, hm_footnotes = _headmatter_blocks(
-        (cluster.get("headmatter") or "").strip()
-    )
-    if not hm_blocks:
-        for field_name, label in [("syllabus", "Syllabus"),
-                                  ("headnotes", "Headnotes")]:
-            val = (cluster.get(field_name) or "").strip()
-            if val:
-                parsed, _fn = _parse_cl_html(val)  # these carry no footnotes
-                if parsed:
-                    header_blocks.append(Block(kind="heading", spans=[
-                        Span(text=label, bold=True),
-                    ]))
-                    header_blocks.extend(parsed)
-
-    parts: list[OpinionPart] = []
-    if header_blocks:
-        parts.append(OpinionPart(label="Header", kind="header", blocks=header_blocks))
-    hm_part: "Optional[OpinionPart]" = None
-    if hm_blocks:
-        hm_part = OpinionPart(label="Headmatter (headnotes & arguments)",
-                              kind="header", blocks=hm_blocks,
-                              footnotes=hm_footnotes)
-        parts.append(hm_part)
-        header_blocks = header_blocks + hm_blocks
-
-    # --- Sub-opinions ---
-    sub_urls = cluster.get("sub_opinions") or []
-    opinions: list[dict] = []
-    for url in sub_urls:
-        try:
-            op = client._get_url(
-                url,
-                {"fields": "ordering_key,type,author_str,per_curiam,"
-                           "html_with_citations,html,plain_text"},
-            )
-            opinions.append(op)
-        except Exception as exc:
-            print(f"[cl-parts] failed to fetch sub-opinion {url}: {exc}")
-
-    opinions.sort(key=lambda o: (
-        o.get("ordering_key") is None, o.get("ordering_key") or 0,
-    ))
-
-    # When CourtListener carries a star-paginated "combined" opinion — the whole
-    # case as one nicely-formatted document, the way Google Scholar serves it —
-    # show only that, parsed through the Scholar pipeline so reporter page
-    # numbers and pin cites work and the opinion splits into its parts.  This
-    # avoids rendering the same text twice (the separate sub-opinions and then
-    # the combined version) and reads like a Scholar opinion.
-    combined = _pick_combined_opinion(opinions)
-    if combined is not None:
-        html_text = (
-            combined.get("html_with_citations") or combined.get("html") or ""
-        )
-        cblocks = []
-        cfootnotes = []
-        try:
-            cblocks = parse_opinion_blocks(html_text)
-            # ``<pre class="inline">`` CourtListener records are one or two
-            # enormous DOM blocks to the Scholar parser.  The CL parser knows
-            # that blank lines inside those pre chunks are real paragraphs,
-            # which restores the bylines needed by Prado, Duncan, and similar
-            # modern slip opinions.
-            # A text in many pre chunks, a citation link set between each two
-            # (164 F.4th 529, the Sixth Circuit's order denying rehearing en
-            # banc), splits at every link — ", 735–36 (1977). I respect …" —
-            # into hundreds of fragments with no paragraph a byline could open:
-            # its paragraphs are the CL parser's too.
-            pre_chunks = html_text.count('<pre class="inline">') > 1
-            if (len(cblocks) <= 2 or pre_chunks) and len(html_text) > 4000:
-                alt_blocks, cfootnotes = _parse_cl_html(
-                    html_text, fn_prefix="combined_"
-                )
-                if len(alt_blocks) > len(cblocks) or (pre_chunks
-                                                      and alt_blocks):
-                    cblocks = alt_blocks
-                if ((not pre_chunks or len(cblocks) <= 2)
-                        and (combined.get("plain_text") or "").strip()):
-                    # Some lawbox records expose their real paragraph breaks
-                    # only in ``plain_text``; both HTML parsers see a pair of
-                    # giant centered/pre blocks.  Recover those paragraphs so
-                    # authorship headings remain classifiable.
-                    plain = (combined.get("plain_text") or "").strip()
-                    paras = [p for p in re.split(r"\n\s*\n", plain) if p.strip()]
-                    if len(paras) <= 2:
-                        # Lawbox plain text commonly uses one physical line
-                        # per paragraph and no blank separators.
-                        paras = plain.splitlines()
-                    plain_blocks = [
-                        Block(kind="para", spans=[Span(text=para.strip())])
-                        for para in paras
-                        if para.strip()
-                    ]
-                    for block in plain_blocks:
-                        finish_block_text(block)
-                    if len(plain_blocks) > len(cblocks):
-                        cblocks = plain_blocks
-            cparts = segment_blocks(cblocks)
-            if cfootnotes and cparts:
-                cparts[-1].footnotes.extend(cfootnotes)
-            link_footnotes_by_marker(cparts)  # make [N] footnotes clickable
-        except Exception as exc:
-            print(f"[cl-parts] combined-opinion parse failed: {exc}")
-            cparts = []
-        if cparts and _combined_parts_cover_typed(opinions, cparts):
-            # The combined text is the whole printed case *from the opinion
-            # on*; the CAP headmatter (headnotes, arguments of counsel) still
-            # belongs before the opinion — after the caption header when the
-            # combined text carries one.
-            if hm_part is not None:
-                at = 1 if cparts and cparts[0].kind == "header" else 0
-                cparts = cparts[:at] + [hm_part] + cparts[at:]
-            body = [b for p in cparts for b in p.blocks]
-            try:
-                plain = blocks_to_text(body)
-            except Exception:
-                plain = ""
-            return cparts, body, plain, cluster
-        if cblocks:
-            # Even when the combined body is incomplete, its printed header
-            # can contain an official reporter omitted from CourtListener's
-            # cluster metadata.  Fuse only short centered/heading fields into
-            # the metadata header; keep the typed sub-opinions as the body.
-            seen_header = {
-                re.sub(r"\s+", " ", b.text()).strip().lower()
-                for b in header_blocks
-            }
-            for b in cblocks[:12]:
-                text = re.sub(r"\s+", " ", b.text()).strip()
-                key = text.lower()
-                if (b.kind in ("center", "heading") and 0 < len(text) <= 300
-                        and key not in seen_header):
-                    header_blocks.append(b)
-                    if parts and parts[0].kind == "header":
-                        parts[0].blocks.append(b)
-                    seen_header.add(key)
-
-    all_blocks: list[Block] = list(header_blocks)
-
-    for idx, op in enumerate(opinions):
-        type_code = op.get("type") or ""
-        if "combined" in type_code:
-            # A combined record was already considered above.  If it failed
-            # the completeness check, the typed sub-opinions are the fallback;
-            # appending the same combined body here would duplicate the case.
-            continue
-        label = _OPINION_TYPE_LABELS.get(type_code, type_code or "Opinion")
-        kind = _CL_TYPE_KIND.get(type_code, "majority")
-
-        # Add author info to label
-        author = (op.get("author_str") or "").strip()
-        if op.get("per_curiam") and not author:
-            author = "Per Curiam"
-        if author:
-            label = f"{label} ({author})"
-
-        html_text = (
-            op.get("html_with_citations")
-            or op.get("html")
-            or ""
-        )
-        op_footnotes: list[Block] = []
-        if html_text:
-            # Namespace footnote ids per opinion so a case's several opinions
-            # (each numbering from 1) don't collide in the viewer.
-            op_blocks, op_footnotes = _parse_cl_html(html_text, fn_prefix=f"op{idx}_")
-        else:
-            plain = (op.get("plain_text") or "").strip()
-            if plain:
-                plain = bind_signs_to_numbers(educate_quotes(plain))
-                op_blocks = [
-                    Block(kind="para", spans=[Span(text=para.strip())])
-                    for para in re.split(r"\n{2,}", plain) if para.strip()
-                ]
-            else:
-                op_blocks = []
-
-        # CourtListener types a writing that concurs in part "Concurrence in
-        # Part" whether or not it dissents in part too; its byline says
-        # which ("concurring in part and dissenting in part"), and one that
-        # dissents is a dissent on the parts rail, as Scholar's text has it.
-        if type_code == "035concurrenceinpart" and op_blocks and re.search(
-                r"\bdissent", " ".join(b.text() for b in op_blocks[:2])[:400],
-                re.IGNORECASE):
-            kind = "dissent"
-            label = label.replace("Concurrence in Part",
-                                  "Concurrence in Part & Dissent in Part", 1)
-
-        if op_blocks:
-            parts.append(OpinionPart(label=label, kind=kind, blocks=op_blocks,
-                                     footnotes=op_footnotes))
-            all_blocks.extend(op_blocks)
-
-    # A separate writing a source left inside another opinion gets a part of
-    # its own (see case_law_parse.split_embedded_writings) — its blocks, as
-    # the split leaves them, the case's too.
-    split = _split_embedded_writings(parts)
-    if len(split) != len(parts):
-        parts = split
-        all_blocks = list(header_blocks) + [
-            b for p in parts if p.kind != "header" for b in p.blocks]
-
-    try:
-        plain_text = blocks_to_text(all_blocks)
-    except Exception:
-        plain_text = ""
-
-    return parts, all_blocks, plain_text, cluster
-
-
-def _assemble_case_text(client, item: dict) -> str:
-    """
-    Build a plain-text representation of a case from CourtListener.
-
-    Layout:
-      Case name
-      Citations
-      (blank line)
-      Judges: …        ← only if the cluster has data
-      Attorneys: …     ← only if the cluster has data
-      Syllabus: …      ← only if the cluster has data
-      Headnotes: …     ← only if the cluster has data
-      (blank line)
-      --- Opinion type ---
-      <opinion text>
-      … repeated for each sub-opinion, sorted by ordering_key …
-    """
-    lines: list[str] = []
-
-    cluster_id = item.get("cluster_id") or item.get("id")
-    print(f"[text] fetching cluster {cluster_id}")
-    cluster = client.get_cluster(
-        int(cluster_id),
-        fields="case_name,citations,judges,attorneys,syllabus,headnotes,sub_opinions",
-    )
-
-    # --- Header ---
-    case_name = re.sub(
-        r"<[^>]+>", "",
-        cluster.get("case_name") or item.get("caseName") or item.get("case_name") or "",
-    ).strip()
-    lines.append(case_name)
-
-    citations = cluster.get("citations") or []
-    cite_parts: list[str] = []
-    for c in citations:
-        if isinstance(c, dict):
-            vol = c.get("volume", "")
-            reporter = c.get("reporter", "")
-            page = c.get("page", "")
-            if vol and reporter and page:
-                cite_parts.append(f"{vol} {reporter} {page}")
-        elif isinstance(c, str) and c.strip():
-            cite_parts.append(c.strip())
-    if cite_parts:
-        lines.append(", ".join(cite_parts))
-    lines.append("")
-
-    # --- Metadata sections ---
-    for field, label in [
-        ("judges", "Judges"),
-        ("attorneys", "Attorneys"),
-        ("syllabus", "Syllabus"),
-        ("headnotes", "Headnotes"),
-    ]:
-        val = (cluster.get(field) or "").strip()
-        if val:
-            val = _strip_html(val)
-        if val:
-            lines.append(f"{label}: {val}")
-            lines.append("")
-
-    # --- Sub-opinions ---
-    sub_urls = cluster.get("sub_opinions") or []
-    opinions: list[dict] = []
-    for url in sub_urls:
-        try:
-            op = client._get_url(
-                url,
-                {"fields": "ordering_key,type,html_with_citations,html,plain_text"},
-            )
-            opinions.append(op)
-        except Exception as exc:
-            print(f"[text] failed to fetch sub-opinion {url}: {exc}")
-
-    # Sort by ordering_key ascending; None sorts last
-    opinions.sort(key=lambda o: (o.get("ordering_key") is None, o.get("ordering_key") or 0))
-
-    for op in opinions:
-        type_code = op.get("type") or ""
-        label = _OPINION_TYPE_LABELS.get(type_code, type_code or "Opinion")
-        lines.append(f"--- {label} ---")
-        lines.append("")
-        text = (
-            op.get("html_with_citations")
-            or op.get("html")
-            or op.get("plain_text")
-            or ""
-        )
-        if text:
-            lines.append(_strip_html(text))
-        lines.append("")
-
-    return "\n".join(lines)
 
 
 try:
@@ -4053,8 +2652,8 @@ def _courtlistener_text_source(
             return None
         for key, value in (defaults or {}).items():
             target.setdefault(key, value)
-        parts, blocks, plain, _cluster = _assemble_case_parts(client, target)
-        text = plain or _assemble_case_text(client, target)
+        parts, blocks, plain, _cluster = case_text.assemble_case_parts(client, target)
+        text = plain or assemble_case_text(client, target)
         if not (text or "").strip():
             return None
         source_url = str(
@@ -8519,7 +7118,7 @@ class CourtListenerGUI:
                 name, cite, pin, scholar, client, year=year, choose=False,
             ):
                 return
-            cases = _cases_beginning_at(client, cite) if choose else []
+            cases = us_reports_cites.cases_beginning_at(client, cite) if choose else []
             if cases_by_another_name(name, cases, year):
                 self._post_root(self._ask_which_cited_case, query, cite,
                                 pin, cases, fetcher, client, name)
@@ -11045,7 +9644,7 @@ class CourtListenerGUI:
                           f"failed: {exc}")
                 # T renders it later, on the Tk thread: its citations are
                 # read now, here, so pressing T does not wait on them.
-                _scan_opinion_links_ahead(fetched[1])
+                scan_opinion_links_ahead(fetched[1])
             if on_record is not None:
                 # A page that prints no year ("71 U.S. 2 (____)") gets one
                 # from where the page was found, or failing that elsewhere.
@@ -11412,7 +10011,7 @@ class CourtListenerGUI:
                         data, pages, italics, between_pages=yield_to_ui)
                     if state_court:
                         # A state court's "Article I, § 7": its own.
-                        links = _federal_constitution_only_pages(links)
+                        links = federal_constitution_only_pages(links)
                 except Exception as exc:
                     print(f"[cite-pdf] citation scan failed: {exc}")
                 try:
@@ -11611,7 +10210,7 @@ class CourtListenerGUI:
             try:
                 target = cl_target()
                 if target:
-                    parts, blocks, plain, cluster = _assemble_case_parts(
+                    parts, blocks, plain, cluster = case_text.assemble_case_parts(
                         client, target,
                     )
                     if parts or plain:
@@ -11637,7 +10236,7 @@ class CourtListenerGUI:
         # reader picks, rather than that case's scan opening unasked below
         # (or, with no scan, nothing) — or, not to ask (*choose*), nothing
         # opens, and the caller asks.
-        cases = (_cases_beginning_at(client, cite)
+        cases = (us_reports_cites.cases_beginning_at(client, cite)
                  if cite and (name or "").strip() else None)
         if cases and cases_by_another_name(name, cases, year):
             if not choose:
@@ -11665,7 +10264,7 @@ class CourtListenerGUI:
         # the reader picks, rather than hearing that nothing was found.
         if choose and cite:
             if cases is None:
-                cases = _cases_beginning_at(client, cite)
+                cases = us_reports_cites.cases_beginning_at(client, cite)
             if len(cases) > 1:
                 self._post_root(self._ask_which_case_at, target_parent, cite,
                                 pin, cases, fetcher, client, prefetch_pdf)
@@ -13225,7 +11824,7 @@ class CourtListenerGUI:
                                 "No PDF found — fetching opinion text from CourtListener…"
                             )
                             print(f"[download] no PDF found; assembling text for cluster {cluster_id}")
-                            text = _assemble_case_text(client, item)
+                            text = assemble_case_text(client, item)
                             if text.strip():
                                 txt_path = os.path.splitext(save_path)[0] + ".txt"
                                 with open(txt_path, "w", encoding="utf-8") as f:
@@ -13571,7 +12170,7 @@ class CourtListenerGUI:
         )
         if is_scotus:
             load_step("Asking CourtListener for the U.S. Reports citation…")
-        us_from_sct = _us_reports_cite_via_courtlistener(client, all_cites)
+        us_from_sct = us_reports_cite_via_courtlistener(client, all_cites)
         if us_from_sct and us_from_sct not in all_cites:
             print(f"[resolve] S. Ct. cite resolved to U.S. Reports cite: "
                   f"{us_from_sct}")
@@ -13777,7 +12376,7 @@ class CourtListenerGUI:
                     )
             load_step("Looking for a U.S. Reports citation in Google Scholar "
                        "and in later opinions…")
-            recovered_us = _late_scotus_us_reports_cite(
+            recovered_us = us_reports_cites.late_scotus_us_reports_cite(
                 client, fetcher, item, all_cites,
             )
             if recovered_us:
@@ -14307,7 +12906,7 @@ class CourtListenerGUI:
                             )
                         )
                         return
-                    parts, blocks, plain, cluster = _assemble_case_parts(
+                    parts, blocks, plain, cluster = case_text.assemble_case_parts(
                         client, target,
                     )
 
@@ -14548,7 +13147,7 @@ class CourtListenerGUI:
             if status:
                 status("Loading CourtListener text…")
             try:
-                cl_parts, cl_blocks, cl_plain, _ = _assemble_case_parts(
+                cl_parts, cl_blocks, cl_plain, _ = case_text.assemble_case_parts(
                     client, item,
                 )
                 cl_text = cl_plain or None
@@ -14639,7 +13238,7 @@ class CourtListenerGUI:
         plain = ""
         if client is not None:
             try:
-                parts, blocks, plain, _ = _assemble_case_parts(client, item)
+                parts, blocks, plain, _ = case_text.assemble_case_parts(client, item)
             except Exception as exc:
                 print(f"[scholar] CourtListener assembly failed: {exc}")
         if parts or plain:
@@ -14757,7 +13356,7 @@ class CourtListenerGUI:
 
             def run() -> None:
                 try:
-                    parts, blocks, plain, cluster = _assemble_case_parts(
+                    parts, blocks, plain, cluster = case_text.assemble_case_parts(
                         client, target_item,
                     )
                 except Exception as exc:
@@ -15642,10 +14241,6 @@ _OP_ID_RE = re.compile(r"/opinions/(\d+)/?")
 # ---------------------------------------------------------------------------
 # RTF generation + rich clipboard (used by the Scholar text window)
 # ---------------------------------------------------------------------------
-# The reporter-citation regexes (case cites, short forms, ``Id.``) and the
-# short-cite index live in ``citations`` so the brief viewer can reuse them
-# without pulling in tkinter; they're imported above under their old private
-# names (``_TEXT_CITE_RE`` etc.).
 
 # The CourtListener metadata header can put all parallels on one centered
 # comma-separated line.  Scan each field rather than recognizing only its
@@ -15664,188 +14259,6 @@ _CITE_ONLY_LINE_RE = re.compile(
 # Marker opening a footnote body, e.g. "[4] …" or "* …" (fallback when the
 # parser found no footnote anchor ids)
 _FN_BODY_MARK_RE = re.compile(r"^\s*(?:\[([^\]\s]{1,6})\]|(\*{1,3}|†|‡))(?=\s|$)")
-
-
-#: Judges' surnames whose capitals an all-caps byline hides and no rule can
-#: put back — "DEMOSS" could as well be Demoss — keyed by their letters.
-#: (The Supreme Court's need none: the rules below restore McReynolds,
-#: O'Connor and Van Devanter.)
-_MIXED_CASE_SURNAMES: dict[str, str] = {
-    re.sub(r"[^A-Z]", "", n.upper()): n for n in (
-        "DeMoss", "VanDyke", "DiClerico", "MacKinnon", "DuBose", "DeGuilio",
-    )
-}
-
-#: The short words of a name, which an all-caps byline prints in capitals:
-#: "ST. EVE" is St. Eve, "JR." Jr., "VAN DEVANTER" Van Devanter.
-_NAME_SHORT_WORDS = {
-    w.upper(): w for w in ("St", "Ste", "Jr", "Sr", "Mr", "Mrs", "Ms", "De",
-                           "Du", "Da", "Di", "La", "Le", "Van", "Von", "Del")
-}
-
-_ROMAN_NUMERAL_RE = re.compile(r"(?:I{1,3}|IV|VI{0,3}|IX|X)")
-
-
-def _fix_name_case(name: str) -> str:
-    """Render an all-caps surname from an opinion header in normal case:
-    REHNQUIST → Rehnquist, O'CONNOR (or O’CONNOR) → O'Connor, McAULIFFE →
-    McAuliffe, DeMOSS → DeMoss, ST. EVE → St. Eve.  Words already in mixed
-    case, initials and Roman numerals pass through."""
-    def cap(run: "re.Match") -> str:
-        s = run.group(0)
-        return s[:1].upper() + s[1:].lower()
-
-    def fix(wd: str) -> str:
-        letters = "".join(c for c in wd if c.isalpha())
-        if len(letters) <= 1 or _ROMAN_NUMERAL_RE.fullmatch(letters):
-            return wd                       # an initial, or "III"
-        upper = sum(c.isupper() for c in letters)
-        # The source's own capitals opening a name — "McREYNOLDS",
-        # "DeMOSS", "MacKINNON", "VanDYKE" — say how it is written.
-        lead = re.match(r"([A-Z][a-z]{1,2})([A-Z]{2,}.*)$", wd)
-        if lead and upper > len(letters) // 2:
-            return lead.group(1) + re.sub(r"[A-Za-z]+", cap, lead.group(2))
-        if upper <= len(letters) // 2 or not letters.isupper():
-            return wd                       # already mixed case (Wood)
-        known = _MIXED_CASE_SURNAMES.get(letters)
-        if known and wd.upper().startswith(known.upper()):
-            return known + wd[len(known):]
-        short = _NAME_SHORT_WORDS.get(letters)
-        if short and wd.upper().startswith(short.upper()):
-            return short + wd[len(short):]
-        if len(letters) <= 2:
-            return wd                       # "IN", "OF": no name's
-        # Each run of letters between apostrophes (straight or curly) and
-        # hyphens: O’CONNOR → O’Connor, SMITH-JONES → Smith-Jones — accented
-        # ones among them: PÉREZ → Pérez (it had been "PÉRez").
-        out = re.sub(r"[^\W\d_]+", cap, wd)
-        if out.startswith("Mc") and len(out) > 2 and out[2].isalpha():
-            out = "Mc" + out[2].upper() + out[3:]
-        return out
-
-    return " ".join(fix(w) for w in name.split())
-
-
-#: A byline's title for the judges named before it: "Circuit Judges", "JJ.",
-#: "Chief Judge", "Senior Circuit Judge", "United States District Judge".
-_BYLINE_TITLE_RE = re.compile(
-    r"(?:the\s+)?(?:united\s+states\s+)?"
-    r"(?:(?:chief|senior|presiding|associate|acting)\s+)*"
-    r"(?:circuit\s+|district\s+|bankruptcy\s+|magistrate\s+)?"
-    r"(?:judges?|justices?)"
-    r"|c\.\s?j\.|ch\.\s?j\.|jj?\.|p\.\s?j\.",
-    re.IGNORECASE)
-_BYLINE_CHIEF_RE = re.compile(r"(?:the\s+)?chief\b|c\.\s?j\.|ch\.\s?j\.",
-                              re.IGNORECASE)
-
-# A Justice's byline as Circuit Justice, deciding an application alone in
-# chambers: "CHIEF JUSTICE ROBERTS, Circuit Justice." (Maryland v. King, 567
-# U.S. 1301), "Chief Justice Rehnquist, Circuit Justice." (Morison v. United
-# States, 486 U.S. 1306), "MR. JUSTICE DOUGLAS, Circuit Justice.".
-_JUSTICE_NAME = (r"(?:\*\d+[A-Za-z]{0,2}\s+)?(?:(?:MR|MRS|MS)\.\s+)?"
-                 r"(?:THE\s+)?(?P<chief>CHIEF\s+)?JUSTICE\s+"
-                 r"(?P<name>[A-Z][\w.'’-]*(?:\s+[A-Z][\w.'’-]*)*?)")
-_IN_CHAMBERS_BYLINE_RE = re.compile(
-    _JUSTICE_NAME + r",?\s+(?:as\s+)?Circuit\s+Justice\b", re.IGNORECASE)
-# …or a bare byline, "MR. JUSTICE DOUGLAS.", under the heading the reports
-# give such an opinion: "Opinion in Chambers", "IN CHAMBERS".
-_JUSTICE_BYLINE_RE = re.compile(_JUSTICE_NAME + r"\s*[.:]?", re.IGNORECASE)
-_IN_CHAMBERS_HEADING_RE = re.compile(
-    r"(?:\*\d+[A-Za-z]{0,2}\s+)?(?:Opinion\s+)?in\s+chambers\.?",
-    re.IGNORECASE)
-
-
-def _byline_writers(head: str) -> "list[tuple[str, bool]]":
-    """The judges a byline names as writing together, each with whether
-    the Chief: "WILKINSON and AGEE, Circuit Judges, with whom NIEMEYER,
-    Circuit Judge, joins" is [("WILKINSON", False), ("AGEE", False)];
-    "JUSTICE BREYER, JUSTICE SOTOMAYOR, and JUSTICE KAGAN" the three.
-    *head* is the byline up to its role ("dissenting").  [] for a byline of
-    one writer, or one not read as names and titles alone."""
-    head = re.split(r",?\s+(?:with\s+whom|joined\s+by|in\s+which)\b", head,
-                    maxsplit=1, flags=re.IGNORECASE)[0]
-    writers: list = []
-    pending: list = []      # [name, chief, styled "JUSTICE"], title to come
-    for seg in re.split(r"\s*,\s*", head):
-        seg = re.sub(r"^(?:and|&)\s+", "", seg.strip(), flags=re.IGNORECASE)
-        # "MILAN D. SMITH, JR., Circuit Judge": the name's own, no writer.
-        if not seg or re.fullmatch(r"(?:Jr|Sr)\.?|I{2,3}|IV", seg,
-                                   re.IGNORECASE):
-            continue
-        # "KETHLEDGE, Circuit Judge. concurring." closes its title so.
-        if (_BYLINE_TITLE_RE.fullmatch(seg)
-                or _BYLINE_TITLE_RE.fullmatch(seg.rstrip("."))):
-            # "KING, Chief Judge, and …": the title is the name's before it.
-            if pending and _BYLINE_CHIEF_RE.match(seg):
-                pending[-1][1] = True
-            writers += pending
-            pending = []
-            continue
-        for piece in re.split(r"\s+(?:and|&)\s+", seg, flags=re.IGNORECASE):
-            m = re.fullmatch(r"(?:(?:MR|MRS|MS)\.\s+)?(?:(THE\s+)?(CHIEF\s+)?"
-                             r"(JUSTICE)\s+)?([A-Z][\w.'’-]*(?:\s+[A-Z][\w.'’-]*)*)",
-                             piece.strip(), re.IGNORECASE)
-            if (not m or not m.group(4)[:1].isupper()
-                    or re.search(r"\b(?:judges?|justices?)\b", m.group(4),
-                                 re.IGNORECASE)):
-                return []
-            pending.append([m.group(4), bool(m.group(2)),
-                            bool(m.group(3))])
-    # A name no title follows is a writer only as "JUSTICE KAGAN" is —
-    # "BIRCH, J., Separate Dissenting Opinion." is Birch's alone.
-    if pending and not all(styled for _n, _c, styled in pending):
-        return []
-    writers += pending
-    return ([(name, chief) for name, chief, _styled in writers]
-            if len(writers) > 1 else [])
-
-
-def _joint_writers(writers: "list[tuple[str, bool]]") -> str:
-    """Judges writing together as rule 10.6.1 names them: "Wilkinson &
-    Agee, JJ.", "Breyer, Sotomayor & Kagan, JJ." — an ampersand before the
-    last, no comma before it — and a Chief first, apart: "Roberts, C.J.,
-    Thomas & Gorsuch, JJ.", "Rehnquist, C.J., & White, J."."""
-    def amp(names: list) -> str:
-        return (names[0] if len(names) == 1
-                else ", ".join(names[:-1]) + " & " + names[-1])
-
-    chiefs = [name for name, chief in writers if chief]
-    rest = [name for name, chief in writers if not chief]
-    if not chiefs:
-        return f"{amp(rest)}, JJ."
-    lead = ", ".join(f"{name}, C.J." for name in chiefs)
-    if not rest:
-        return lead
-    if len(rest) == 1:
-        return f"{lead}, & {rest[0]}, J."
-    return f"{lead}, {amp(rest)}, JJ."
-
-
-_CAPTION_SMALL_WORDS = {
-    "of", "the", "and", "on", "in", "for", "a", "an", "ex", "rel", "re", "et", "al",
-}
-
-# Entity initialisms that stay all-caps in a normal-cased caption — title-casing
-# would otherwise turn "SEILA LAW LLC" into "Seila Law Llc".  (Unlike "Co.",
-# "Inc.", "Corp.", which are abbreviated words and *do* take title case.)
-_ENTITY_INITIALISMS = {
-    "llc", "llp", "lllp", "pllc", "plc", "pc", "pa", "lp", "na", "sa",
-    "ag", "nv", "bv",
-}
-
-
-def _titlecase_caps(s: str) -> str:
-    """Normal-case an all-caps caption fragment: 'MERCY HOSPITAL' →
-    'Mercy Hospital', 'UNITED STATES' → 'United States', 'IN RE GAULT' →
-    'In re Gault'.  Mixed-case words, abbreviations, and entity initialisms
-    ('LLC', 'LLP') pass through unchanged."""
-    return normal_case_caption(s)
-
-
-# Shared with opinion_db's caption extraction; the implementation lives in
-# bluebook_names.cut_companion_cases (tkinter-free).  The private alias keeps
-# this module's call sites and tests stable.
-_cut_companion_cases = cut_companion_cases
 
 
 def _normalize_scholar_cite(cite: str) -> str:
@@ -16693,206 +15106,6 @@ def _dump_statute_rtf(txt: tk.Text, start: str, end: str) -> str:
     if par_open:
         out.append("\\par\n")
     return "".join(out)
-
-
-# ---------------------------------------------------------------------------
-# Front matter: what a report prints ahead of the opinion of the Court — the
-# syllabus and headnotes, and in the early volumes the reporter's statement of
-# the case and the arguments of counsel.  A full-document export gives it a
-# section, and a running head, of its own when the text says what it is.
-#
-# The parts' own labels can't decide this.  Google Scholar's header part is
-# called "Header & Syllabus" whenever the opinion carries an attribution line
-# — including for the many older U.S. Reports pages that print no syllabus at
-# all, only the counsel listings — and when an early opinion opens "The
-# opinion of the court was delivered by MARSHALL, Ch. J." the segmenter can
-# sweep the whole opinion into the header instead.  So the text itself is read.
-# ---------------------------------------------------------------------------
-
-
-# Front-matter section headings, as the reports and CAP's headmatter write
-# them.  Only these name a section: a "Counsel" or "History" heading marks
-# matter that rides along with the rest, never a reason to break the page.
-_FRONT_MATTER_HEADINGS: tuple[tuple[re.Pattern, str], ...] = (
-    (re.compile(r"^syllabus\b", re.IGNORECASE), "Syllabus"),
-    (re.compile(r"^head\s?notes?\b", re.IGNORECASE), "Headnotes"),
-    (re.compile(r"^statement\s+of\s+the\s+case\b", re.IGNORECASE),
-     "Statement of the Case"),
-    (re.compile(r"^arguments?\b", re.IGNORECASE), "Argument of Counsel"),
-    (re.compile(r"^summary\b", re.IGNORECASE), "Summary"),
-)
-# One-line front matter every report prints above an opinion: the docket
-# number, the argument and decision dates, how the case arrived, the panel,
-# and the fields CourtListener supplies as metadata.  A caption made of these
-# belongs on the opinion's own first page, not on a page of its own.
-_FM_ROUTINE_RE = re.compile(
-    r"^(?:Nos?\.\s|Docket\b|Argued\b|Reargued\b|Submitted\b|Decided\b|Filed\b"
-    r"|Released\b|Signed\b|Before\b|Judges:|Attorneys:|Syllabus\b|Headnotes\b"
-    r"|(?:ON\s+)?(?:WRITS?\s+OF\s+)?CERTIORARI\b|ON\s+WRITS?\b|ON\s+PETITION\b"
-    r"|ON\s+APPLICATION\b|APPEALS?\s+FROM\b|ON\s+APPEAL\b|APPEAL\s+FROM\b"
-    r"|ERROR\s+TO\b|CERTIFICATE\b|CERTIFIED\b|MOTION\b)",
-    re.IGNORECASE,
-)
-# Counsel listings, in the house styles the reports use for them.
-_FM_COUNSEL_RE = re.compile(
-    r"\bamic(?:us|i)\s+curiae\b|\bre?argued\s+the\s+cause\b"
-    r"|\bon\s+(?:the\s+)?briefs?\b|\bfiled\s+a\s+brief\b"
-    r"|\bbriefs?\s+(?:of|for|was|were)\b|\bcounsel\s+(?:of\s+record|for)\b"
-    r"|\bof\s+counsel\b|\bpro\s+se\b|\bpro\s+hac\s+vice\b"
-    r"|\battorneys?\s+(?:at\s+law|for)\b|\bwith\s+whom\s+.{0,90}\bwere?\s+on\b"
-    r"|\bsubmitted\s+(?:on\s+)?(?:the\s+)?brief",
-    re.IGNORECASE,
-)
-# …and their shape when the phrasing gives nothing away: a name, a firm and a
-# city, closing with the party appeared for ("Robert L. Byer, Duane Morris,
-# L.L.P., Pittsburgh, for Ford Motor Company.").
-_FM_COUNSEL_LINE_RE = re.compile(
-    r",\s*(?:Counsel\s+)?for\s+[^.]{0,120}\.?\s*$", re.IGNORECASE,
-)
-_FM_FOR_PARTY_RE = re.compile(
-    r"\bfor\s+(?:the\s+)?(?:plaintiffs?|defendants?|appellants?|appellees?"
-    r"|petitioners?|respondents?|movants?|intervenors?|applicants?"
-    r"|the\s+United\s+States)\b",
-    re.IGNORECASE,
-)
-# The syllabus' closing line-up ("ROBERTS, C. J., delivered the opinion of the
-# Court, in which THOMAS … joined.  KAVANAUGH, J., filed a concurring
-# opinion.") — the reporter's, not the opinion's own byline.
-_FM_LINEUP_RE = re.compile(
-    r"\bin\s+which\s+.{0,240}?\bjoin(?:ed|s)?\b"
-    r"|\bfiled\s+(?:a|an)\s+(?:concurring|dissenting|separate|opinion)"
-    r"|\btook\s+no\s+part\s+in\s+the\s+(?:consideration|decision)\b"
-    r"|\bfor\s+a\s+unanimous\s+Court\b",
-    re.IGNORECASE,
-)
-# The line that opens an opinion of the court, in its several house styles.
-_FM_ATTRIB_RE = re.compile(
-    r"\bdeliver(?:ed|s)\s+the\s+(?:\w+\s+){0,3}opinion\b"
-    r"|\b(?:opinion|judgment)\s+of\s+the\s+court\s+(?:was|were|is)\s+delivered\b"
-    r"|\bannounced\s+the\s+judgment\b",
-    re.IGNORECASE,
-)
-# A byline or opinion heading standing alone as a whole line — nothing after
-# the name.  The oral arguments the early reports print are full of "MR.
-# JUSTICE HARLAN.  Does that apply to revenue cases?", which is a question
-# from the bench, not the opening of an opinion.
-_FM_BYLINE_RE = re.compile(
-    r"(?:OPINION(?:\s+OF\s+THE\s+COURT)?"
-    r"|PER\s+CURIAM"
-    r"|(?:MR\.|MRS\.|MS\.)?\s*(?:CHIEF\s+)?JUSTICE\s+[A-Z][\w.'’-]+"
-    r"|[A-Z][\w.'’-]+,\s*(?:C\.\s*)?J"
-    r"|[A-Z][\w.'’ -]{0,40},\s*(?:Chief\s+|Senior\s+|Circuit\s+|District\s+)*Judge)"
-    r"\s*[.:]?\s*$",
-    re.IGNORECASE,
-)
-# A syllabus in prose, for the pages that print no heading over it: the held
-# paragraph, and the pin cites to the opinion the syllabus summarizes.
-_FM_SYLLABUS_PROSE_RE = re.compile(
-    r"^Held\b[:.,]|^Held\s+that\b|\bPp?\.\s*\d+[-–—]\d+", re.IGNORECASE,
-)
-# Counsel arguing, as the early reports report it.
-_FM_ARGUMENT_PROSE_RE = re.compile(
-    r"\bfor\s+the\s+(?:plaintiffs?|defendants?)\s+in\s+error\b"
-    r"|\bin\s+support\s+of\s+the\s+(?:motion|rule|petition)\b"
-    r"|\bon\s+the\s+part\s+of\s+the\s+(?:plaintiff|defendant|appellant|appellee)\b"
-    r"|\b(?:contended|insisted|argued|urged)\s+(?:that|for)\b",
-    re.IGNORECASE,
-)
-_FM_STAR_PREFIX_RE = re.compile(r"^(?:\*\d+\s*)+")
-
-#: How long a line naming the party it appeared for can be and still read as
-#: a counsel listing rather than prose that happens to mention a party.
-_FM_COUNSEL_MAX_CHARS = 400
-#: Front matter under a heading of its own still needs some text under it…
-_FM_MIN_NAMED_CHARS = 400
-#: …and front matter recognized only from its prose needs rather more.
-_FM_MIN_CHARS = 900
-#: Text past an opinion's opening line that means the opinion is in here.
-_FM_OPINION_TAIL = 600
-
-
-def _front_matter_section_label(parts: list) -> str:
-    """The running-head label for the front matter in *parts* — "Syllabus",
-    "Headnotes", "Statement of the Case", "Argument of Counsel" — or "" when
-    it is only a caption, or when the opinion itself was segmented into it.
-
-    Prose the report prints as a matter of course — the docket line, the
-    dates, how the case arrived, the counsel and amici listings, the
-    syllabus' closing line-up — doesn't count toward the bulk that earns a
-    page: a Supreme Court header of nothing but counsel listings can run
-    several thousand characters (Copperweld's is 4,000) without a word of
-    syllabus in it.
-    """
-    rows: list[tuple[str, str]] = []
-    for part in parts:
-        for block in part.blocks:
-            text = _FM_STAR_PREFIX_RE.sub(
-                "", " ".join(block.text().split())
-            ).strip()
-            if text:
-                rows.append((block.kind, text))
-
-    names: list[str] = []
-    named_at: Optional[int] = None      # where the front matter names itself
-    opinion_at: Optional[int] = None    # where an opinion appears to open
-    syllabus_prose = argument_prose = False
-    weights: list[int] = []             # per row, 0 for the routine ones
-    for i, (kind, text) in enumerate(rows):
-        short = len(text) <= 60
-        if short:
-            for pattern, name in _FRONT_MATTER_HEADINGS:
-                if pattern.match(text):
-                    if name not in names:
-                        names.append(name)
-                    if named_at is None:
-                        named_at = i
-                    break
-        # A line the report prints as a matter of course is never an opinion
-        # opening, whatever it looks like: the panel line "Before SYKES,
-        # Chief Judge." has a byline's shape and none of its meaning.
-        if opinion_at is None and not _FM_ROUTINE_RE.match(text) and (
-            _FM_ATTRIB_RE.search(text)
-            or (short and _FM_BYLINE_RE.fullmatch(text))
-        ):
-            opinion_at = i
-        if _FM_SYLLABUS_PROSE_RE.search(text):
-            syllabus_prose = True
-            if named_at is None:
-                named_at = i
-        if _FM_ARGUMENT_PROSE_RE.search(text):
-            argument_prose = True
-        routine = (
-            kind in ("center", "heading")
-            or _FM_ROUTINE_RE.match(text)
-            or _FM_COUNSEL_RE.search(text)
-            or _FM_COUNSEL_LINE_RE.search(text)
-            or (len(text) <= _FM_COUNSEL_MAX_CHARS
-                and _FM_FOR_PARTY_RE.search(text))
-            or _FM_LINEUP_RE.search(text)
-        )
-        weights.append(0 if routine else len(text))
-
-    # An opinion never opens before the front matter has named itself: a
-    # byline out in front of any syllabus heading, with the bulk of the
-    # section behind it, means segmentation swept the opinion in here (as it
-    # does for Dartmouth College, whose "The opinion of the court was
-    # delivered by MARSHALL, Ch. J." reads nothing like a modern byline), and
-    # there is no front matter to lift out.  Once a syllabus has begun, the
-    # attributions inside it are the reporter's own ("Justice GORSUCH
-    # delivered the opinion of the Court with respect to Parts I, II-A …,
-    # concluding that …" — Ramos), and prove nothing.
-    if (opinion_at is not None and (named_at is None or opinion_at < named_at)
-            and sum(weights[opinion_at + 1:]) > _FM_OPINION_TAIL):
-        return ""
-    substantive = sum(weights)
-    if names and substantive >= _FM_MIN_NAMED_CHARS:
-        return " & ".join(names[:2])
-    if substantive >= _FM_MIN_CHARS:
-        if syllabus_prose:
-            return "Syllabus"
-        if argument_prose:
-            return "Argument of Counsel"
-    return ""
 
 
 # ---------------------------------------------------------------------------
@@ -17770,7 +15983,7 @@ def _find_scholar_for_item(
     if client is not None and cluster_id:
         status("Fetching CourtListener text for comparison…")
         try:
-            cl_text = _assemble_case_text(client, item)
+            cl_text = assemble_case_text(client, item)
         except Exception as exc:
             print(f"[verify] CourtListener text unavailable: {exc}")
 
@@ -18432,116 +16645,6 @@ def _rail_bands(tops, height: float, min_h: float) -> list:
     for i in range(count - 1, 0, -1):
         edges[i] = min(edges[i], edges[i + 1] - min_h)
     return list(zip(edges, edges[1:]))
-
-
-def _part_author(label: str, loose: bool = False) -> str:
-    """The writer named in a part's heading — "MR. JUSTICE REHNQUIST,
-    dissenting" → "Rehnquist" — or "per curiam" for an opinion issued in the
-    Court's name.  "" when the heading names nobody.
-
-    ``loose`` accepts any capitalised word as a last resort, for a heading
-    whose wording none of the usual forms match."""
-    text = re.sub(r"\s+", " ", label or "").strip()
-    # Per curiam opinions are not written by a named justice; the surname
-    # extraction below would otherwise produce the truncated "Per".
-    if re.search(r"per\s+curiam", text, re.IGNORECASE):
-        return "per curiam"
-    m = (re.search(r"\b(?:[Cc]hief\s+)?(?:JUSTICE|Justice)\s+"
-                   r"([A-Z][A-Za-z'’.]+)", text)
-         or re.search(r"\b([A-Z][A-Za-z'’]{2,}),\s*(?:C\.\s*)?J\.", text)
-         or re.search(r"\(([A-Z][A-Za-z'’.]+)", text))
-    if not m:
-        # A circuit byline names its judge in full as often as not: "KAREN
-        # LeCRAFT HENDERSON, Circuit Judge, dissenting" is Henderson, and
-        # "ST. EVE, Circuit Judge" St. Eve.
-        judge = re.match(
-            r"(?:\*\d+[A-Za-z]{0,2}\s+)*([A-Z][\w.'’ -]{1,60}?),\s*"
-            r"(?:(?:Chief|Senior|Presiding)\s+)?(?:(?:Circuit|District)\s+)?"
-            r"Judge\b", text)
-        if judge:
-            words = judge.group(1).split()
-            surname = words[-1:]
-            while (len(words) > len(surname)
-                   and words[-len(surname) - 1].rstrip(".").lower() in (
-                       "st", "van", "von", "de", "del", "della", "la", "le",
-                       "da", "di", "du")):
-                surname = words[-len(surname) - 1:]
-            return " ".join(
-                w[:1] + w[1:].lower() if w.isupper() and len(w) > 1 else w
-                for w in surname)
-        if loose:
-            m = re.search(r"\b([A-Z][A-Za-z'’]{2,})\b", text)
-    if not m:
-        return ""
-    name = m.group(1).rstrip(".")
-    if name.isupper():      # THOMAS → Thomas
-        name = name[:1] + name[1:].lower()
-    return name
-
-
-#: What each kind of writing is called in full, for a hover tip — a parts strip
-#: has room for a surname at most, and colour alone does not say whether a
-#: writing is a dissent or a concurrence.
-_PART_KIND_NAMES = {
-    "majority": "Opinion of the Court",
-    "concurrence": "Concurrence",
-    "dissent": "Dissent",
-    "separate": "Separate opinion",
-    "syllabus": "Syllabus",
-    "header": "Caption",
-}
-
-
-#: The kinds of part somebody signs.  A syllabus or a caption has no author,
-#: so a capitalised word in its heading is its own name, not a judge's.
-_AUTHORED_PART_KINDS = frozenset(
-    {"majority", "concurrence", "dissent", "separate"})
-
-
-def _part_tip_text(label: str, kind: str, page: object = None) -> str:
-    """What the pointer resting on a part of the labelled strip says: the kind
-    of writing and who wrote it, plus the page it starts on when that is
-    known.  The slim rail that replaces that strip carries no tip — pointing
-    at the scrollbar names every writing at once (see _PartNameFlash)."""
-    name = _PART_KIND_NAMES.get(kind, "Part")
-    if kind == "majority" and label == "Order":
-        # The unsigned order a court issues (google_scholar.segment_blocks).
-        return f"Order of the court — p. {page}" if page else "Order of the court"
-    if kind == "separate" and re.search(r"^\s*Statement\b|\brespecting\b",
-                                        label or "", re.IGNORECASE):
-        name = "Statement"      # respecting an order: neither concurs nor dissents
-    author = _part_author(label, loose=kind in _AUTHORED_PART_KINDS)
-    if author and author.lower() == name.lower():
-        author = ""     # a heading that is only the word "Dissent" names nobody
-    if author == "per curiam":
-        text = f"{name} (per curiam)"
-    elif author:
-        text = f"{name} — {author}"
-    else:
-        text = name
-    return f"{text} — p. {page}" if page else text
-
-
-#: What the rail flashes for a writing whose heading names nobody — the kind
-#: of writing itself, as short as it goes.
-_PART_FLASH_FALLBACKS = {
-    "majority": "OPINION",
-    "concurrence": "CONCURRENCE",
-    "dissent": "DISSENT",
-    "separate": "SEPARATE OPINION",
-    "syllabus": "SYLLABUS",
-}
-
-
-def _part_flash_name(label: str, kind: str) -> str:
-    """The name the parts rail flashes for a writing while the scrollbar is in
-    use: its author's surname set in caps, the way the reports print it —
-    "REHNQUIST", "PER CURIAM" — or the kind of writing where the heading names
-    nobody at all."""
-    name = _part_author(label, loose=kind in _AUTHORED_PART_KINDS)
-    if name and name.lower() == _PART_KIND_NAMES.get(kind, "").lower():
-        name = ""       # a heading that is only the word "Dissent" names nobody
-    return (name or _PART_FLASH_FALLBACKS.get(kind, "OPINION")).upper()
 
 
 def _blend_hex(color: str, toward: str, f: float) -> str:
@@ -19886,11 +17989,11 @@ class _PdfPane(ttk.Frame):
         rows = []
         for y0, _y1, sec in self._rail_spans:
             kind = getattr(sec, "kind", "")
-            if kind not in _AUTHORED_PART_KINDS:
+            if kind not in AUTHORED_PART_KINDS:
                 continue
             rows.append((
                 y0,
-                _part_flash_name(getattr(sec, "label", "") or "", kind),
+                part_flash_name(getattr(sec, "label", "") or "", kind),
                 _PDF_PART_COLORS.get(kind, "#666666"),
             ))
         return rows
@@ -23106,7 +21209,7 @@ def _caption_fields(text: str) -> tuple:
     raw = re.sub(r"\s+", " ", raw).strip(" ,.")
     raw = re.sub(r",?\s+v\.?\s+", " v. ", raw, flags=re.I)
     raw = re.sub(r",\s*an?\s+[A-Za-z' .]+$", "", raw)  # ", an Attorney at Law"
-    return _titlecase_caps(raw), court, year, cite_lines
+    return normal_case_caption(raw), court, year, cite_lines
 
 
 def _case_law_case_json(url: str, timeout: int = 8) -> "Optional[dict]":
@@ -23728,12 +21831,12 @@ class _ScholarTextWindow:
             self._cl_parts = cl_parts or []
             self._cl_blocks = cl_blocks or []
         else:
-            blocks, parts = _parsed_opinion(opinion_html)
+            blocks, parts = parsed_opinion(opinion_html)
             self._blocks = blocks
             self._scholar_text = (
-                blocks_to_text(self._blocks) or _strip_html(opinion_html)
+                blocks_to_text(self._blocks) or strip_html(opinion_html)
             )
-            # Copies: the parse is shared (see _parsed_opinion), and the lead
+            # Copies: the parse is shared (see parsed_opinion), and the lead
             # opinion's label is refined in place (_refine_part_labels).
             self._parts = [_dc_replace(part) for part in parts]
             self._cl_parts = None
@@ -25626,13 +23729,13 @@ class _ScholarTextWindow:
         # Scholar italicizes "Id." into its own span, splitting it from the
         # page.  Link "Id. … at N" (the already-rendered "Id." retroactively,
         # plus the pin here) only when N is a page of that reporter, not a
-        # record page (see _id_pin_in_range); otherwise leave it as plain text.
+        # record page (see id_pin_in_range); otherwise leave it as plain text.
         pend = self._pending_id
         self._pending_id = None
         if pend:
             id_start, id_end, ref = pend
             mp = re.match(r"\s*,?\s*at\s+(\d{1,5})\b", text)
-            if mp and _id_pin_in_range(ref, mp.group(1)):
+            if mp and id_pin_in_range(ref, mp.group(1)):
                 # A footnote pinpoint on that page ("at 160 n.4") belongs to
                 # the same link and decides where it lands.
                 notes, note_end = _note_pin_after_page(text, mp.end())
@@ -25646,7 +23749,7 @@ class _ScholarTextWindow:
                 if not text:
                     return
         matches: list[tuple[int, int, str, re.Match]] = []
-        for start, end, action in _recap_citation_ranges(
+        for start, end, action in recap_citation_ranges(
                 text, self._recap_spec_index):
             matches.append((start, end, "recap", action[1]))
         for m in _TEXT_CITE_RE.finditer(text):
@@ -25767,7 +23870,7 @@ class _ScholarTextWindow:
                 cite_base = m.split("@")[0]
             elif kind == "idcite":
                 # "Id., at N" → the case last cited, pinned to N — but only when
-                # N is plausibly a page of that reporter (within _ID_PIN_WINDOW
+                # N is plausibly a page of that reporter (within ID_PIN_WINDOW
                 # of its start), so an "Id., at 45" into the trial record isn't
                 # linked to the wrong page.  A bare "Id." with no page is never
                 # linked here; when its "at N" sits in the next span (Scholar
@@ -25780,7 +23883,7 @@ class _ScholarTextWindow:
                 elif la[0] == "cite":
                     action = (
                         ("cite", f"{la[1]}@{_join_note_pin(pin, id_notes)}")
-                        if _id_pin_in_range(la[1], pin) else None
+                        if id_pin_in_range(la[1], pin) else None
                     )
                 elif la[0] == "leghist":
                     # Another page of the Record volume, report or Globe
@@ -25855,7 +23958,7 @@ class _ScholarTextWindow:
     def _insert_text_with_document_links(self, text: str, tags: tuple) -> None:
         """Insert an unstyled opinion through the whole-document detector.
 
-        Parsed text opinions use :func:`_text_opinion_link_ranges` so their
+        Parsed text opinions use :func:`text_opinion_link_ranges` so their
         formatting survives.  CourtListener's rare plain-text fallback is
         already one contiguous string, so apply those ranges directly.  If
         the shared detector ever fails, retain the older local implementation
@@ -25867,7 +23970,7 @@ class _ScholarTextWindow:
             self._insert_plain_with_links(text, tags)
             return
         if self._is_state_case():
-            ranges = _federal_constitution_only(ranges, text)
+            ranges = federal_constitution_only(ranges, text)
         pos = 0
         for start, end, action in ranges:
             if start < pos:
@@ -25976,7 +24079,7 @@ class _ScholarTextWindow:
         if not scanned:
             # Legacy fallback for an ad-hoc block that was not part of the
             # prepared document scan.
-            link_ranges = _special_citation_ranges(
+            link_ranges = special_citation_ranges(
                 block.spans, self._recap_spec_index)
         if link_ranges:
             self._insert_spans_with_links(
@@ -25998,9 +24101,9 @@ class _ScholarTextWindow:
         Calder</i> v. <i>Bull,</i> 3 Dall. 386") — a single shared click action
         computed from the whole link text, so clicking the case name, the
         reporter, or anywhere in the link follows it and falls back identically.
-        A star page inside the link does not break it (see _scholar_anchors).
+        A star page inside the link does not break it (see scholar_anchors).
         Non-link spans render one at a time as before."""
-        anchors = _scholar_anchors(spans)
+        anchors = scholar_anchors(spans)
         anchor_tag: dict = {}
         pos = 0
         for span in spans:
@@ -26038,7 +24141,7 @@ class _ScholarTextWindow:
         no run touches is one link however many styled pieces it is set in,
         its action read off its whole text."""
         range_tag: list = [None] * len(ranges)  # one link tag per run
-        anchors = _scholar_anchors(block.spans)
+        anchors = scholar_anchors(block.spans)
         anchor_tag: dict = {}                    # anchor → its one link
 
         def run_tag(ri: int) -> str:
@@ -26144,7 +24247,7 @@ class _ScholarTextWindow:
         self._text_link_cache_key = block_ids
         self._links_waiting = set()
         state_court = self._is_state_case()
-        links = _text_opinion_link_ranges(parts, state_court=state_court,
+        links = text_opinion_link_ranges(parts, state_court=state_court,
                                           defer_long=True)
         if links is not None:
             self._text_block_links = links
@@ -26167,7 +24270,7 @@ class _ScholarTextWindow:
         def run() -> None:
             yield_to_ui()          # the text first: it is being drawn
             try:
-                found = _text_opinion_link_ranges(parts,
+                found = text_opinion_link_ranges(parts,
                                                   state_court=state_court)
             except Exception as exc:
                 print(f"[links] reading the opinion's citations failed: {exc}")
@@ -26261,7 +24364,7 @@ class _ScholarTextWindow:
         touches is one link of its own; page and footnote marks stay as they
         are.  Counted past the justification's padding, a hyphenated word's
         visible copy linked with the rest of it, its spaces not."""
-        anchors = _scholar_anchors(block.spans)
+        anchors = scholar_anchors(block.spans)
         linked = [span for span in block.spans
                   if span.link and not (span.pagenum or span.fnref
                                         or span.fndef)]
@@ -26355,7 +24458,7 @@ class _ScholarTextWindow:
     def _is_state_case(self) -> bool:
         """Whether this is a state court's opinion — where a Constitution
         citation not naming the United States ("Article I, § 7") is as likely
-        the state's own, and is not linked (see _federal_constitution_only).
+        the state's own, and is not linked (see federal_constitution_only).
         Read from the court, else the case's own citations."""
         item = getattr(self, "_item", None) or {}
         court_id = str(item.get("court_id") or "").strip().lower()
@@ -26431,7 +24534,7 @@ class _ScholarTextWindow:
         self._fn_def_pos: dict[str, str] = {}  # footnote id → body marker index
         self._reset_page_marks()   # star page → a mark on its marker
         self._cur_page: Optional[int] = None
-        self._short_cite_index, self._recap_spec_index = _text_indexes(
+        self._short_cite_index, self._recap_spec_index = text_indexes(
             self._scholar_text)
         self._prepare_text_link_ranges(self._parts)
         self._last_cite_action = None
@@ -27292,11 +25395,11 @@ class _ScholarTextWindow:
         rows = []
         for row in getattr(self, "_partmap_rows", None) or []:
             top, _bottom, _start, label, kind = row[:5]
-            if kind not in _AUTHORED_PART_KINDS:
+            if kind not in AUTHORED_PART_KINDS:
                 continue
             rows.append((
                 top,
-                _part_flash_name(label or "", kind),
+                part_flash_name(label or "", kind),
                 self._PARTMAP_COLORS.get(kind, "#666666"),
             ))
         return rows
@@ -27307,7 +25410,7 @@ class _ScholarTextWindow:
         opinions just the author's surname (the colour conveys its known or
         neutral role); for the main opinion 'Opinion
         (Author)'."""
-        name = _part_author(label)
+        name = part_author(label)
         if name == "per curiam":
             return "Opinion (per curiam)" if kind == "majority" else "per curiam"
         if kind == "majority":
@@ -27315,7 +25418,7 @@ class _ScholarTextWindow:
                 return "Order"
             return f"Opinion ({name})" if name else "Opinion"
         # Dissent / concurrence: surname alone (colour distinguishes the two).
-        name = name or _part_author(label, loose=True)
+        name = name or part_author(label, loose=True)
         fallback = {
             "dissent": "Dissent", "concurrence": "Concurrence",
             "separate": "Separate opinion",
@@ -27367,7 +25470,7 @@ class _ScholarTextWindow:
         row = self._partmap_row_at(y)
         if row is None or len(row) < 5:
             return ""
-        return _part_tip_text(row[3], row[4],
+        return part_tip_text(row[3], row[4],
                               self._partmap_start_page(row[2]))
 
     def _on_partmap_click(self, event) -> None:
@@ -27401,7 +25504,7 @@ class _ScholarTextWindow:
         self._fn_def_pos: dict[str, str] = {}
         self._reset_page_marks()
         self._cur_page: Optional[int] = None
-        self._short_cite_index, self._recap_spec_index = _text_indexes(
+        self._short_cite_index, self._recap_spec_index = text_indexes(
             self._scholar_text or self._cl_text or "")
         self._prepare_text_link_ranges(parts)
         self._last_cite_action = None
@@ -27943,13 +26046,13 @@ class _ScholarTextWindow:
                      if getattr(p, "kind", "") == "majority"), None)
         lines = [re.sub(r"\s+", " ", b.text()).strip()
                  for b in header[:40] + (lead.blocks[:6] if lead else [])]
-        headed = any(_IN_CHAMBERS_HEADING_RE.fullmatch(t) for t in lines)
+        headed = any(IN_CHAMBERS_HEADING_RE.fullmatch(t) for t in lines)
         found = ""
         for t in lines:
-            m = (_IN_CHAMBERS_BYLINE_RE.match(t)
-                 or (_JUSTICE_BYLINE_RE.fullmatch(t) if headed else None))
+            m = (IN_CHAMBERS_BYLINE_RE.match(t)
+                 or (JUSTICE_BYLINE_RE.fullmatch(t) if headed else None))
             if m:
-                surname = self._judge_surname(_fix_name_case(
+                surname = self._judge_surname(fix_name_case(
                     m.group("name").replace("’", "'").rstrip(".:")))
                 if surname:
                     found = (f"{surname}, "
@@ -28050,7 +26153,7 @@ class _ScholarTextWindow:
             title = ("C.J." if vm.group(1) or (vm.group(4) or "").upper() == "C."
                      else "P.J." if (vm.group(4) or "").upper() == "P."
                      else "J.")
-            surname = _fix_name_case(
+            surname = fix_name_case(
                 (vm.group(2) or vm.group(3)).replace("’", "'"))
             role = "dissenting" if vm.group(5).lower() == "dissent" else "concurring"
             if vm.group(6):
@@ -28085,7 +26188,7 @@ class _ScholarTextWindow:
                 )
                 if sm:
                     title = "C.J." if sm.group(1) else "J."
-                    surname = _fix_name_case(
+                    surname = fix_name_case(
                         sm.group(2).replace("’", "'").rstrip(".:")
                     )
                     return f"{surname}, {title}, {neutral_role}"
@@ -28100,7 +26203,7 @@ class _ScholarTextWindow:
                     part.label or "", re.IGNORECASE,
                 )
                 if jm:
-                    surname = _fix_name_case(jm.group(2).replace("’", "'"))
+                    surname = fix_name_case(jm.group(2).replace("’", "'"))
                     if jm.group(1):
                         return f"statement of {surname}, J."
                     return (f"{surname}, J., {neutral_role}"
@@ -28122,7 +26225,7 @@ class _ScholarTextWindow:
                 )
                 if wm:
                     title = "C.J." if wm.group(1) else "J."
-                    surname = _fix_name_case(wm.group(2).replace("’", "'"))
+                    surname = fix_name_case(wm.group(2).replace("’", "'"))
                     return f"{surname}, {title}, {neutral_role}"
                 bm = re.match(
                     r"((?:[A-Z][\w.'’-]*\s+)?[A-Z][\w.'’-]+),\s*"
@@ -28133,7 +26236,7 @@ class _ScholarTextWindow:
                 )
                 if bm:
                     title = "C.J." if bm.group(2) else "J."
-                    surname = _fix_name_case(bm.group(1).replace("’", "'"))
+                    surname = fix_name_case(bm.group(1).replace("’", "'"))
                     return f"{surname}, {title}, {neutral_role}"
                 dm = re.match(
                     r"(?:MR\.\s+|MRS\.\s+|MS\.\s+)?(CHIEF\s+)?JUSTICE\s+"
@@ -28143,7 +26246,7 @@ class _ScholarTextWindow:
                 )
                 if dm:
                     title = "C.J." if dm.group(1) else "J."
-                    surname = _fix_name_case(dm.group(2).replace("’", "'"))
+                    surname = fix_name_case(dm.group(2).replace("’", "'"))
                     return f"{surname}, {title}, {neutral_role}"
                 return "separate opinion" if part.kind == "separate" else ""
             key = re.sub(r"\s+", " ", lm.group(1)).strip().lower()
@@ -28164,7 +26267,7 @@ class _ScholarTextWindow:
                 return ""
             if re.search(r"per\s+curiam", author, re.IGNORECASE):
                 return f"per curiam, {phrase}"
-            surname = _fix_name_case(
+            surname = fix_name_case(
                 author.split(",")[0].split()[-1].replace("’", "'"))
             role = author.partition(",")[2]
             title = ("C.J." if re.match(r"\s*(?:Chief\b|C\.\s?J\.)", role,
@@ -28204,10 +26307,10 @@ class _ScholarTextWindow:
         # dissenting" is (Wilkinson & Agee, JJ., dissenting); Dobbs's
         # "JUSTICE BREYER, JUSTICE SOTOMAYOR, and JUSTICE KAGAN, dissenting"
         # (Breyer, Sotomayor & Kagan, JJ., dissenting).
-        writers = [(self._judge_surname(_fix_name_case(n)), chief)
-                   for n, chief in _byline_writers(head)]
+        writers = [(self._judge_surname(fix_name_case(n)), chief)
+                   for n, chief in byline_writers(head)]
         if writers and all(n for n, _chief in writers):
-            joint = _joint_writers(writers)
+            joint = joint_writers(writers)
             return (f"statement of {joint}, {phrase}" if statement
                     else f"{joint}, {phrase}")
         # The chief-justice test must look only at the author's own
@@ -28231,7 +26334,7 @@ class _ScholarTextWindow:
         name = re.sub(
             r"^(?:THE\s+)?(?:CHIEF\s+)?JUSTICE\s+", "", author_seg, flags=re.IGNORECASE
         ).strip()
-        name = _fix_name_case(name)
+        name = fix_name_case(name)
         name = self._judge_surname(name)
         if not name:
             return ""
@@ -28330,7 +26433,7 @@ class _ScholarTextWindow:
             )
             if m:
                 title = "C.J." if m.group(1) else "J."
-                return f"{_fix_name_case(m.group(2))}, {title}"
+                return f"{fix_name_case(m.group(2))}, {title}"
             # A state court's: "E. RILEY ANDERSON, J., delivered the opinion
             # of the court, in which …" (Tennessee).
             m = re.match(
@@ -28343,7 +26446,7 @@ class _ScholarTextWindow:
                 title = ("C.J." if re.match(r"C\.|Chief", m.group(2), re.IGNORECASE)
                          else "P.J." if m.group(2).upper().startswith("P")
                          else "J.")
-                return (f"{self._judge_surname(_fix_name_case(m.group(1)))}"
+                return (f"{self._judge_surname(fix_name_case(m.group(1)))}"
                         f", {title}")
             # The byline alone — or, as CourtListener's text of a Sixth
             # Circuit opinion runs it on, before the first sentence: "MURPHY,
@@ -28357,7 +26460,7 @@ class _ScholarTextWindow:
             if m:
                 title = ("C.J." if re.search(r"\bChief\b", m.group(2), re.IGNORECASE)
                          else "J.")
-                name = _fix_name_case(m.group(1).split(",")[0])
+                name = fix_name_case(m.group(1).split(",")[0])
                 return f"{self._judge_surname(name)}, {title}"
         signer = _writing_signed_by(part.blocks)
         if signer:
@@ -28368,7 +26471,7 @@ class _ScholarTextWindow:
                      else "J.")
             # A signature runs given names first: the surname is the last,
             # with any particle before it ("Willis Van Devanter").
-            words = [w for w in _fix_name_case(name).split()
+            words = [w for w in fix_name_case(name).split()
                      if not re.fullmatch(r"(?:Jr|Sr|II|III|IV)\.?,?", w)]
             k = len(words) - 1
             while k > 0 and words[k - 1].lower() in (
@@ -28435,7 +26538,7 @@ class _ScholarTextWindow:
             if named == "per curiam":
                 author = "per curiam"
             elif named:
-                author = (f"{self._judge_surname(_fix_name_case(named))}, "
+                author = (f"{self._judge_surname(fix_name_case(named))}, "
                           f"{title}")
         if signal == "per curiam" or author == "per curiam":
             author = "Per Curiam"
@@ -28596,7 +26699,7 @@ class _ScholarTextWindow:
                 # year or the next.
                 own_court = (SCOTUS_COURT_ID if self._is_scotus
                              else str(bb.get("court_id") or ""))
-                found, counts = (_citing_decision_year(
+                found, counts = (us_reports_cites.citing_decision_year(
                     client, cite, item, case_name, term_year, own_court)
                     if client is not None else ("", {}))
                 source = "citing" if found else ""
@@ -28622,7 +26725,7 @@ class _ScholarTextWindow:
             new_year = year or bb.get("year", "")
             new_name = bb.get("name", "")
             if need_usage and client is not None:
-                form = _ejectment_usage_form(
+                form = ejectment_usage_form(
                     client, cite, item, ejectment, case_name)
                 if form:
                     new_name = ejectment.names.get(form, new_name)
@@ -29597,7 +27700,7 @@ class _ScholarTextWindow:
             head_run += 1
         front_label = ""
         if 0 < head_run < len(main_regions):
-            front_label = _front_matter_section_label(
+            front_label = front_matter_section_label(
                 [parts[pi] for _rs, _rend, pi in main_regions[:head_run]]
             )
         if front_label:
@@ -31153,7 +29256,7 @@ class _ScholarTextWindow:
                 ):
                     if not lines:
                         lines.append(("h", "Line-up"))
-                    lines.append(("", _fix_name_case(t)))
+                    lines.append(("", fix_name_case(t)))
         for part in self._parts:
             if part.kind == "header":
                 continue
@@ -31165,7 +29268,7 @@ class _ScholarTextWindow:
                         r"delivered the opinion|announced the judgment",
                         t, re.IGNORECASE,
                     ):
-                        lines.append(("", _fix_name_case(t)))
+                        lines.append(("", fix_name_case(t)))
                         break
             else:
                 lines.append(("h", "Dissent" if part.kind == "dissent"
@@ -31174,7 +29277,7 @@ class _ScholarTextWindow:
                                   r"^Statement\b|\brespecting\b",
                                   part.label or "", re.IGNORECASE)
                               else "Separate opinion"))
-                lines.append(("", _fix_name_case(clean(part.label))))
+                lines.append(("", fix_name_case(clean(part.label))))
         return lines
 
     @staticmethod
@@ -31381,7 +29484,7 @@ class _ScholarTextWindow:
 
             def run() -> None:
                 try:
-                    parts, blocks, plain, _cluster = _assemble_case_parts(
+                    parts, blocks, plain, _cluster = case_text.assemble_case_parts(
                         client, item)
                     self._post(self._on_cl_link_ready, parts, blocks,
                                plain, item)
@@ -31483,7 +29586,7 @@ class _ScholarTextWindow:
         target = None
         if client is not None:
             def target() -> "Optional[citing_cases.CourtListenerTarget]":
-                ids = _cited_opinion_ids(client, item, name,
+                ids = us_reports_cites.cited_opinion_ids(client, item, name,
                                          cites[0] if cites else "")
                 if not ids:
                     return None
@@ -32361,7 +30464,7 @@ class _ScholarTextWindow:
                 cm = re.search(r"/(\d+)/", cluster_url)
                 if cm:
                     item = {"cluster_id": cm.group(1)}
-                    parts, blocks, plain, cluster = _assemble_case_parts(
+                    parts, blocks, plain, cluster = case_text.assemble_case_parts(
                         client, item,
                     )
                     self._post(self._on_cl_link_ready, parts, blocks, plain, item)
@@ -32498,7 +30601,7 @@ class _ScholarTextWindow:
                     # case there may be it by another name (see
                     # cases_by_another_name): the reader picks, rather than
                     # that case opening unasked, or another of the name.
-                    cases = _cases_beginning_at(client, cite)
+                    cases = us_reports_cites.cases_beginning_at(client, cite)
                     if cases_by_another_name(name, cases,
                                               latest=cited_by_year):
                         self._post(self._ask_cases_at, cite, pin, cases, name)
@@ -32522,7 +30625,7 @@ class _ScholarTextWindow:
                     # which: the reader picks, rather than hearing that
                     # nothing was found.
                     if cases is None:
-                        cases = _cases_beginning_at(client, cite)
+                        cases = us_reports_cites.cases_beginning_at(client, cite)
                     if len(cases) > 1:
                         self._post(self._ask_cases_at, cite, pin, cases)
                         return
@@ -32535,7 +30638,7 @@ class _ScholarTextWindow:
                     else:
                         self._post(self._on_cl_link_error, not_found, cite)
                     return
-                parts, blocks, plain, cluster = _assemble_case_parts(
+                parts, blocks, plain, cluster = case_text.assemble_case_parts(
                     client, target,
                 )
                 self._post(
@@ -32811,10 +30914,10 @@ class _ScholarTextWindow:
                     target = cl_item_for_citation(client, cite, name=case_name)
                     if not target:
                         raise RuntimeError(f"No CourtListener match for {cite!r}.")
-                parts, blocks, plain, cluster = _assemble_case_parts(
+                parts, blocks, plain, cluster = case_text.assemble_case_parts(
                     client, target,
                 )
-                text = _assemble_case_text(client, target) if not plain else plain
+                text = assemble_case_text(client, target) if not plain else plain
                 self._post(self._on_cl_ready, text, parts, blocks)
             except Exception as exc:
                 self._post(self._on_cl_error, str(exc))
@@ -32884,7 +30987,7 @@ class _ScholarTextWindow:
         except tk.TclError:
             return
         blocks = parse_opinion_blocks(html)
-        text = blocks_to_text(blocks) or _strip_html(html)
+        text = blocks_to_text(blocks) or strip_html(html)
         if not (text or "").strip():
             return
         self._scholar_url = url
@@ -33247,7 +31350,7 @@ class _ScholarTextWindow:
                     )
                     if state_court:
                         # A state court's "Article I, § 7": its own.
-                        links = _federal_constitution_only_pages(links)
+                        links = federal_constitution_only_pages(links)
                 except Exception as exc:
                     print(f"[pdf-links] citation scan failed: {exc}")
                 try:
@@ -35588,7 +33691,7 @@ class _PdfWindow:
         """Whether the scan is of a state court's reports — read from the
         citation the window is titled with ("Johnson v. X — 5 Mass. 100") —
         where a Constitution citation not naming the United States is as
-        likely the state's (see _federal_constitution_only)."""
+        likely the state's (see federal_constitution_only)."""
         if not self._is_case:
             return False
         try:
@@ -35623,7 +33726,7 @@ class _PdfWindow:
                         data, pages, italics)
                     if state_court:
                         # A state court's "Article I, § 7": its own.
-                        links = _federal_constitution_only_pages(links)
+                        links = federal_constitution_only_pages(links)
                 except Exception as exc:
                     print(f"[reporter] citation scan failed: {exc}")
                 try:
@@ -35721,7 +33824,7 @@ class _PdfWindow:
                         d, pages, italics)
                     if state_court:
                         # A state court's "Article I, § 7": its own.
-                        links = _federal_constitution_only_pages(links)
+                        links = federal_constitution_only_pages(links)
                 except Exception as exc:
                     print(f"[pdf-links] citation scan failed: {exc}")
                 try:
@@ -38242,7 +36345,7 @@ def _open_fedcas_citation(app: "CourtListenerGUI", parent: tk.Misc,
             print(f"[fedcas] lookup failed for {label!r}: {exc}")
         if item and client is not None:
             try:
-                parts, blocks, plain, _cluster = _assemble_case_parts(
+                parts, blocks, plain, _cluster = case_text.assemble_case_parts(
                     client, item)
             except Exception as exc:
                 print(f"[fedcas] assemble failed for {label!r}: {exc}")
@@ -38769,7 +36872,7 @@ class _BriefCompileResolver:
             try:
                 item = cl_item_for_citation(self._client, cite, name=name)
                 if item is not None:
-                    _parts, cl_blocks, _plain, _cluster = _assemble_case_parts(
+                    _parts, cl_blocks, _plain, _cluster = case_text.assemble_case_parts(
                         self._client, item)
                     if cl_blocks:
                         blocks = cl_blocks

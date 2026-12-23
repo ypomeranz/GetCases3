@@ -21,7 +21,9 @@ try:
     import tkinter as tk
 
     import courtlistener_gui as gui
+    import case_text
     import case_search
+    import us_reports_cites
     import case_matching
     from google_scholar import ScholarResult
 except ImportError:  # pragma: no cover - exercised on a bare checkout
@@ -155,7 +157,7 @@ class SameNameAnotherCaseTests(unittest.TestCase):
                                return_value=None), \
                 mock.patch.object(gui, "cl_item_for_citation",
                                   return_value=target) as lookup, \
-                mock.patch.object(gui, "_assemble_case_parts",
+                mock.patch.object(case_text, "assemble_case_parts",
                                   return_value=([], [], "WHITE, J;", {})):
             self.assertTrue(app._try_open_citation(
                 "Commonwealth v. Carter", "2 Va 319", "", fetcher, object()))
@@ -192,7 +194,7 @@ class LastResortTests(unittest.TestCase):
                                return_value=None), \
                 mock.patch.object(gui, "cl_item_for_citation",
                                   return_value=target) as lookup, \
-                mock.patch.object(gui, "_assemble_case_parts",
+                mock.patch.object(case_text, "assemble_case_parts",
                                   return_value=([], [], "ROANE, Judge.", {})):
             self.assertTrue(app._try_open_citation(
                 "Pleasants v Pleasants", "2 Va 319", "", fetcher, object()))
@@ -324,7 +326,7 @@ class WhichCaseTests(unittest.TestCase):
 
     def _open(self, app, name="", choose=True):
         client = mock.Mock()
-        with mock.patch.object(gui, "cases_bearing_citation",
+        with mock.patch.object(us_reports_cites, "cases_bearing_citation",
                                return_value=THREE), \
                 mock.patch.object(gui.threading, "Thread", _NowThread):
             app._open_typed_case_citation("2 Va 319", name, "2 Va 319", "",

@@ -24,6 +24,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import courtlistener_gui as gui
+import text_links
 import web_session
 import us_reports_scans
 import case_law_files
@@ -1234,34 +1235,34 @@ class LinkScanCacheTests(unittest.TestCase):
     FOUND = [(0, 4, ("cite", "410 U.S. 113"))]
 
     def setUp(self):
-        gui._TEXT_LINK_SCANS.clear()
-        self.addCleanup(gui._TEXT_LINK_SCANS.clear)
+        text_links.TEXT_LINK_SCANS.clear()
+        self.addCleanup(text_links.TEXT_LINK_SCANS.clear)
 
     def test_the_same_text_is_scanned_once(self):
-        with mock.patch.object(gui, "detect_brief_links",
+        with mock.patch.object(text_links, "detect_links",
                                return_value=list(self.FOUND)) as detect:
-            first = gui._detected_text_links("Roe.", [False] * 4)
+            first = text_links.detected_text_links("Roe.", [False] * 4)
             first.append("a caller's own change")
-            again = gui._detected_text_links("Roe.", [False] * 4)
+            again = text_links.detected_text_links("Roe.", [False] * 4)
         detect.assert_called_once()
         self.assertEqual(again, self.FOUND)
 
     def test_other_text_or_other_italics_is_scanned_afresh(self):
-        with mock.patch.object(gui, "detect_brief_links",
+        with mock.patch.object(text_links, "detect_links",
                                return_value=[]) as detect:
-            gui._detected_text_links("Roe.", [False] * 4)
-            gui._detected_text_links("Roe.", [True] * 4)
-            gui._detected_text_links("Doe.", [False] * 4)
+            text_links.detected_text_links("Roe.", [False] * 4)
+            text_links.detected_text_links("Roe.", [True] * 4)
+            text_links.detected_text_links("Doe.", [False] * 4)
         self.assertEqual(detect.call_count, 3)
 
     def test_the_text_behind_a_scan_is_scanned_as_it_comes(self):
         html = ('<div id="gs_opinion"><p>See <i>Roe</i> v. <i>Wade</i>, '
                 '410 U.S. 113 (1973).</p></div>')
-        with mock.patch.object(gui, "detect_brief_links",
-                               wraps=gui.detect_brief_links) as detect:
-            gui._scan_opinion_links_ahead(html)
+        with mock.patch.object(text_links, "detect_links",
+                               wraps=text_links.detect_links) as detect:
+            text_links.scan_opinion_links_ahead(html)
             parts = gui.segment_blocks(gui.parse_opinion_blocks(html))
-            gui._text_opinion_link_ranges(parts)   # the window, later
+            text_links.text_opinion_link_ranges(parts)   # the window, later
         detect.assert_called_once()
 
 
