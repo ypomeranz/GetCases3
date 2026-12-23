@@ -376,15 +376,15 @@ APP_NS = _load(
          else citations.state_nominative_cites(cite)),
      "_pin_display": lambda pin: pin,
      "is_us_reports_pdf": lambda url: "usrep" in (url or "").lower(),
-     # A load's progress goes to its status window (see _LoadWatch); here,
+     # A load's progress goes to its status window (see LoadWatch); here,
      # only the watch the app hands out records what it was told.
      "reporting_to": lambda watch: contextlib.nullcontext(watch),
      "load_step": lambda text: None,
      "measure_pdf_pages": lambda data: MEASURED.get(data),
      "PdfPane": type("PdfPane", (), {"_MARGIN": 18}),
-     "_FloatingPdfWindow": lambda *a, **kw: _FakeViewer(*a, **kw),
+     "FloatingPdfWindow": lambda *a, **kw: _FakeViewer(*a, **kw),
      "_follow_brief_action": lambda *a, **kw: TEXT_OPENS.append((a, kw)),
-     "_open_citation_in_browser": lambda *a: None,
+     "open_citation_in_browser": lambda *a: None,
      "_SCHOLAR_AVAILABLE": True,
      # The Federal Cases pattern, as the module defines it.
      "FED_CAS_CITE_RE": cite_forms.FED_CAS_CITE_RE,
@@ -436,7 +436,7 @@ APP_NS = _load(
      # What saving and printing both write, the real thing, so a test that
      # watches the pane sees exactly the calls the app makes.
      "pdf_printing": pdf_printing,
-     "_print_pdf_file": lambda parent, path, status: PRINTED.append(path),
+     "print_pdf_file": lambda parent, path, status: PRINTED.append(path),
      "case_law_print_citation": lambda *a, **kw: "HEADER",
      "filedialog": mock.Mock(),
      "messagebox": mock.Mock(),
@@ -445,7 +445,7 @@ APP_NS = _load(
      # Which of a page's several cases to ask about (the real rule); the
      # asking itself, a test's to answer (see PICKED).
      "choices_to_ask": choices_to_ask,
-     "_choose_case_law_page_opinion": (
+     "choose_case_law_page_opinion": (
          lambda parent, opinions, title, bring_to_front=None:
          ASKED.append((title, [o.name for o in opinions]))
          or (PICKED[0](opinions) if PICKED else None)),
@@ -474,7 +474,7 @@ MEASURED: dict = {}          # pdf bytes -> the pages' measurements
 
 
 class _FakeWatch:
-    """A slow document's status window (_LoadWatch), recording what the load
+    """A slow document's status window (LoadWatch), recording what the load
     told it."""
 
     def __init__(self, parent, label, cite=""):
@@ -795,7 +795,7 @@ class CitedCasePdfTests(unittest.TestCase):
         self.assertEqual(_FakeViewer.opened, [])
         fallback.assert_called_once_with()
 
-    # --- a slow document's status window (see _LoadWatch) ---
+    # --- a slow document's status window (see LoadWatch) ---
 
     def test_the_load_is_watched_under_the_case_s_name(self):
         self._click()
@@ -1239,7 +1239,7 @@ class OrdersPageTests(unittest.TestCase):
         self.assertEqual(self.fell_back, [])     # no text to guess with
         self.assertEqual(_FakeViewer.opened, [])
         # Said by the load: in its window, or to the reader directly when it
-        # never showed (see _LoadWatch.fail) — and only once.
+        # never showed (see LoadWatch.fail) — and only once.
         self.assertEqual(
             self.app.watches[-1].told,
             [("fail", "11 cases begin at 498 U.S. 807 — can't tell which, "
@@ -1755,7 +1755,7 @@ class PdfClickRoutingTests(unittest.TestCase):
             "_ScholarTextWindow", ["_open_pdf_cite"],
             {"_cite_for_era": citations.cite_for_era,
              "_follow_brief_action": lambda *a, **kw: TEXT_OPENS.append(a),
-             "_open_citation_in_browser": lambda *a: BROWSER.append(a)},
+             "open_citation_in_browser": lambda *a: BROWSER.append(a)},
         )
         TEXT_OPENS.clear()
         BROWSER.clear()

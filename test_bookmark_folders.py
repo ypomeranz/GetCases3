@@ -19,6 +19,8 @@ from unittest.mock import patch
 os.environ["GETCASES_SKIP_DEPENDENCY_PROMPT"] = "1"
 
 import courtlistener_gui
+import pdf_window
+import floating_pdf
 import window_menus
 from courtlistener_gui import CourtListenerGUI
 
@@ -463,7 +465,7 @@ class EverySourceTests(_Base):
         self.app._status_var = type("Var", (), {"set": lambda _s, _t: None})()
 
     def test_a_statutes_at_large_page_is_a_source_to_bookmark(self):
-        win = object.__new__(courtlistener_gui._PdfWindow)
+        win = object.__new__(pdf_window.PdfWindow)
         win._app, win._is_case = self.app, False
         win._url = "https://www.govinfo.gov/link/statute/124/119"
         win._title = "124 Stat. 119"
@@ -480,7 +482,7 @@ class EverySourceTests(_Base):
             "payload": {"type": "pdf", "url": "https://g/statute/124/119",
                         "title": "124 Stat. 119", "is_case": False}})
         entry = self.app._bookmark_entry("pdf:https://g/statute/124/119")
-        with patch("courtlistener_gui._PdfWindow", opened):
+        with patch("pdf_window.PdfWindow", opened):
             self.app._bookmark_opener_from_entry(entry)()
         (_args, kwargs), = opened.calls
         self.assertIs(kwargs["is_case"], False)
@@ -490,7 +492,7 @@ class EverySourceTests(_Base):
         opened = _Recorder()
         entry = {"key": "pdf:u", "label": "Roe",
                  "payload": {"type": "pdf", "url": "u", "title": "Roe"}}
-        with patch("courtlistener_gui._PdfWindow", opened):
+        with patch("pdf_window.PdfWindow", opened):
             self.app._bookmark_opener_from_entry(entry)()
         self.assertIs(opened.calls[0][1]["is_case"], True)
 
@@ -505,7 +507,7 @@ class EverySourceTests(_Base):
         self.assertEqual(reopened, [("https://c/2.pdf", "Roe v. Wade")])
 
     def _viewer(self, mode="pdf", reader=None, bookmarks=None, host=None):
-        viewer = object.__new__(courtlistener_gui._FloatingPdfWindow)
+        viewer = object.__new__(floating_pdf.FloatingPdfWindow)
         viewer._app, viewer._mode = self.app, mode
         viewer._reader, viewer._bookmarks = reader, bookmarks
         viewer._text_host = host

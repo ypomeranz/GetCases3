@@ -147,7 +147,7 @@ DETAILS_NS = _load(
      "_when_resized", "_show_details_panel", "_open_details_panel",
      "_on_text_configure", "_fit_reading_column"],
     {"_CaseTabPage": type("_CaseTabPage", (), {}),
-     "_EmbeddedCaseHost": type("_EmbeddedCaseHost", (), {}),
+     "EmbeddedCaseHost": type("EmbeddedCaseHost", (), {}),
      "work_area": lambda _w: (0, 0, 1600, 900)},
 )
 
@@ -747,7 +747,7 @@ class PartMapLabelTests(unittest.TestCase):
 class ReporterSidePanelTests(unittest.TestCase):
     """The reporter interface stands the side panel beside the whole window
     rather than inside it, and asks it for a shorter list of views
-    (see _FloatingPdfWindow._open_details)."""
+    (see FloatingPdfWindow._open_details)."""
 
     def test_the_panel_is_built_where_the_window_says(self):
         src = _source_of("_ScholarTextWindow", "_details_panel")

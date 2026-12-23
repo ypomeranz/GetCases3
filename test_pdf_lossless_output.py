@@ -35,6 +35,7 @@ except ImportError:  # pragma: no cover - exercised on a bare checkout
 try:  # the saved-margin tests need only pdfium (and the app's tkinter)
     import pypdfium2 as pdfium
     import courtlistener_gui as g
+    import pdf_window
     import pdf_pane
     import pdf_printing
     import running_head
@@ -617,7 +618,7 @@ class BlackAndWhiteTests(unittest.TestCase):
         file was written with — None when nothing was)."""
         from unittest import mock
 
-        win = object.__new__(g._PdfWindow)
+        win = object.__new__(pdf_window.PdfWindow)
         win._bytes, win._url, win._title = b"%PDF-1.7", url, "79 Stat. 437"
         win._pane, win._app = object(), None
         win._dialog_parent = lambda: None

@@ -82,10 +82,10 @@ from source_texts import (
     case_pdf_text_source,
 )
 from typed_citations import citation_link_name
+from pdf_window import PdfWindow
 from courtlistener_gui import (
     detect_brief_links,
     CourtListenerGUI,
-    _PdfWindow,
     _ScholarTextWindow,
     _open_statute_action,
     _opinion_db_spotlight_results,
@@ -4762,7 +4762,7 @@ class CaseWindowTests(unittest.TestCase):
             parent, "usc", "42:1983:", status, app=app, on_missing=None,
         )
 
-        with patch("courtlistener_gui._open_statute_pdf") as open_pdf:
+        with patch("pdf_window.open_statute_pdf") as open_pdf:
             _open_statute_action(
                 parent,
                 ("statpdf", "https://www.govinfo.gov/example.pdf"),
@@ -5528,7 +5528,7 @@ class PdfFirstLocationPipelineTests(unittest.TestCase):
             "case_law", "Text", "static.case.law", "case.json",
             f"{first} *899 {second}", {}, [], [],
         )
-        win = object.__new__(_PdfWindow)
+        win = object.__new__(PdfWindow)
         win._url = static_case_law_url("754 F.2d 898")
         win._text_source = source
         win._pdf_text_pages = [
@@ -5571,7 +5571,7 @@ class PdfFirstLocationPipelineTests(unittest.TestCase):
             {"citation": ["140 S. Ct. 1390", "590 U.S. 83"]},
             [], [],
         )
-        win = object.__new__(_PdfWindow)
+        win = object.__new__(PdfWindow)
         win._url = static_case_law_url("590 U.S. 83")
         win._text_source = source
         win._pdf_text_pages = [

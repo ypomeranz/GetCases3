@@ -17,6 +17,7 @@ from bluebook_names import abbreviate_case_name, normal_case_caption
 
 try:
     import courtlistener_gui as gui
+    import pdf_window
     import text_links
     import case_matching
     from google_scholar import parse_opinion_blocks
@@ -127,7 +128,7 @@ class StateConstitutionTests(unittest.TestCase):
                             ("93 B.R. 684", False)):
             with self.subTest(cite=cite):
                 self.assertEqual(case_matching.state_court_cite(cite), state)
-        win = object.__new__(gui._PdfWindow)
+        win = object.__new__(pdf_window.PdfWindow)
         win._is_case = True
         win._title = "Dittus v. Cranston — 53 Cal. 2d 284"
         self.assertTrue(win._is_state_case())

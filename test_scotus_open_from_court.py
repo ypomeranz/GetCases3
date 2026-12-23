@@ -131,7 +131,7 @@ MEASURED = [(612.0, 792.0, (0.0, 0.0, 1.0, 1.0))]
 
 
 class FakeWatch:
-    """A slow document's status window (_LoadWatch), as the opener uses it."""
+    """A slow document's status window (LoadWatch), as the opener uses it."""
 
     def __init__(self, parent, label, cite=""):
         self.parent, self.label, self.cite = parent, label, cite

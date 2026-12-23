@@ -43,9 +43,9 @@ Supreme Court cases saved in `data/opinions.jsonl` that it lists singly:
 - A keystroke takes 16 ms in the median and under 40 ms nine times in ten.
   Drawing the rows is a small part of it, so they are not reused.
 
-## Stage 3: break up `courtlistener_gui.py` (begun: 48,200 lines, now 31,000)
+## Stage 3: break up `courtlistener_gui.py` (begun: 48,200 lines, now 26,800)
 
-About 30 of the 115 test files read this file's source, so each move changes
+About 30 of the 116 test files read this file's source, so each move changes
 tests as well: they read it through `app_source.py`, whose list of files a new
 window module must be added to. Move code without changing it, one commit each, in this order:
 
@@ -73,13 +73,16 @@ window module must be added to. Move code without changing it, one commit each, 
    `pdf_printing.py` (writing the file and sending it to a printer; the Print
    dialog stays with the windows). What is left, about 700 lines, is small
    helpers that go with the windows below;
-2. the PDF panes and windows. Done: `widgets.py` (the shared buttons, labels,
+2. the PDF panes and windows — done: `widgets.py` (the shared buttons, labels,
    frames and windows), `window_menus.py`, `strip_icons.py`, `reader_keys.py`
    (scrolling, paging and find keys), `text_find.py`, `page_images.py` (page
    pictures, freed on the main thread only), `part_rail.py` (the strip of an
-   opinion's parts) and `pdf_pane.py` (the pages themselves). Next: the windows
-   around the pages — `_FloatingPdfWindow`, `_PdfWindow`, `_PrintDialog`,
-   `_LoadWatch` and `_EmbeddedCaseHost`;
+   opinion's parts), `pdf_pane.py` (the pages themselves), `floating_pdf.py`
+   (the window they are read in), `pdf_window.py` (fetching a PDF and finding
+   its text), `load_window.py` (the window a slow load shows),
+   `print_dialog.py`, `view_hosts.py`, `leghist_window.py`,
+   `eng_rep_window.py` and `open_links.py`. These know nothing of the reader:
+   they ask the app for it (`open_text_reader`, `follow_citation`);
 3. Spotlight, splitting the 1,255-line `_show_spotlight_dropdown` into the
    searches, the ordering of results, and the display;
 4. the reader, `_ScholarTextWindow` (11,000 lines), by feature: side panel,

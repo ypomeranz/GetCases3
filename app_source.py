@@ -19,6 +19,14 @@ FILES = (
     "page_images.py",
     "part_rail.py",
     "pdf_pane.py",
+    "view_hosts.py",
+    "print_dialog.py",
+    "floating_pdf.py",
+    "load_window.py",
+    "pdf_window.py",
+    "leghist_window.py",
+    "eng_rep_window.py",
+    "open_links.py",
 )
 
 SRC = "\n\n".join(

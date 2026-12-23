@@ -2,7 +2,7 @@
 
 The opinion window normally shows a PDF in place of its text.  With the new
 Window-menu setting ticked, the "PDF" button instead hands the scan to
-``_FloatingPdfWindow`` — a small Preview-style window that is nothing but the
+``FloatingPdfWindow`` — a small Preview-style window that is nothing but the
 page under a thin strip of zoom controls — and leaves the reader on the text.
 
 Because that window has no parts panel, an opinion carrying separate writings
@@ -200,7 +200,7 @@ class _FakePane:
 
 
 class _FakeFloatingWindow:
-    """Stands in for _FloatingPdfWindow while testing the reader's side."""
+    """Stands in for FloatingPdfWindow while testing the reader's side."""
 
     opened = []
 
@@ -429,11 +429,11 @@ class DocumentWindowRegistrationTests(unittest.TestCase):
 
     def test_the_floating_viewer_lists_itself(self):
         self.assertIn("list_in_window_menu(app, self._win)",
-                      _source_of("_FloatingPdfWindow", "__init__"))
+                      _source_of("FloatingPdfWindow", "__init__"))
 
     def test_the_details_panel_beside_it_is_not_a_window_of_its_own(self):
         # A column inside the viewer, not a window to be listed or placed.
-        column = _source_of("_FloatingPdfWindow", "_details_column")
+        column = _source_of("FloatingPdfWindow", "_details_column")
         self.assertNotIn("list_in_window_menu", column)
         self.assertNotIn("ui_toplevel", column)
         self.assertIn("ttk.Frame(self._win)", column)
@@ -470,9 +470,9 @@ READER_NAMES = [
 READER_NS = _load(
     "_ScholarTextWindow", READER_NAMES,
     {"PdfPane": _FakePane,
-     "_FloatingPdfWindow": _FakeFloatingWindow,
+     "FloatingPdfWindow": _FakeFloatingWindow,
      "_ScholarTextWindow": _FakeEmbeddedReader,
-     "_EmbeddedCaseHost": type("_EmbeddedCaseHost", (), {}),
+     "EmbeddedCaseHost": type("EmbeddedCaseHost", (), {}),
      "is_us_reports_pdf": lambda url: "usrep" in (url or "").lower(),
      "scan_citation_item": lambda item, url, printed="": dict(
          item, **({"_us_reports_cite": printed} if printed else {})),
@@ -728,7 +728,7 @@ class FloatingHandoffTests(unittest.TestCase):
     def test_a_viewer_that_cannot_render_falls_back_to_the_error_path(self):
         reader = _Reader()
         with mock.patch.dict(
-            READER_NS, {"_FloatingPdfWindow": mock.Mock(
+            READER_NS, {"FloatingPdfWindow": mock.Mock(
                 side_effect=RuntimeError("no pypdfium2"))}
         ):
             reader._show_pdf_floating(b"%PDF-1", "https://example.test/a.pdf")
@@ -779,11 +779,11 @@ VIEWER_NAMES = [
     "showing_text",
 ]
 
-VIEWER_NS = _load("_FloatingPdfWindow", VIEWER_NAMES)
+VIEWER_NS = _load("FloatingPdfWindow", VIEWER_NAMES)
 
 
 class _Viewer:
-    _SEPARATE_KINDS = _class_attr("_FloatingPdfWindow", "_SEPARATE_KINDS")
+    _SEPARATE_KINDS = _class_attr("FloatingPdfWindow", "_SEPARATE_KINDS")
 
     def __init__(self, url="https://example.test/a.pdf", pane=None):
         self._url = url
@@ -837,7 +837,7 @@ class WindowTitleTests(unittest.TestCase):
         body = next(
             app_source.segment(node)
             for cls in TREE.body
-            if isinstance(cls, ast.ClassDef) and cls.name == "_FloatingPdfWindow"
+            if isinstance(cls, ast.ClassDef) and cls.name == "FloatingPdfWindow"
             for node in cls.body
             if isinstance(node, ast.FunctionDef) and node.name == "_build_bar"
         )
@@ -954,7 +954,7 @@ class StripIconTests(unittest.TestCase):
         body = next(
             app_source.segment(node)
             for cls in TREE.body
-            if isinstance(cls, ast.ClassDef) and cls.name == "_FloatingPdfWindow"
+            if isinstance(cls, ast.ClassDef) and cls.name == "FloatingPdfWindow"
             for node in cls.body
             if isinstance(node, ast.FunctionDef) and node.name == "_build_bar"
         )
@@ -999,7 +999,7 @@ class StripIconTests(unittest.TestCase):
                         self.body.index('bar, "bookmarks"'))
         self.assertLess(self.body.index('bar, "bookmarks"'),
                         self.body.index('bar, "history"'))
-        button = _source_of("_FloatingPdfWindow", "_strip_menu_button")
+        button = _source_of("FloatingPdfWindow", "_strip_menu_button")
         self.assertIn('btn.pack(side="right"', button)
         self.assertIn("image=self._strip_icons[icon]", button)
         self.assertIn("HoverTip(btn, lambda: tip", button)
@@ -1025,7 +1025,7 @@ class StripIconTests(unittest.TestCase):
         # from the right: right of Window, over the panel's own side.
         self.assertLess(self.body.index("self._place_details_btn()"),
                         self.body.index('bar, "windows"'))
-        place = _source_of("_FloatingPdfWindow", "_place_details_btn")
+        place = _source_of("FloatingPdfWindow", "_place_details_btn")
         self.assertIn('side="right"', place)
         self.assertIn('"before": packed[0]', place)
 
@@ -1033,11 +1033,11 @@ class StripIconTests(unittest.TestCase):
         # A lookup that finds the case has no text after all takes the icon
         # off; an opinion arriving in a window that had none puts it back.
         self.assertIn("self._place_details_btn()",
-                      _source_of("_FloatingPdfWindow", "_sync_bar"))
+                      _source_of("FloatingPdfWindow", "_sync_bar"))
 
     def test_the_icon_changes_as_the_panel_comes_and_goes(self):
-        opened = _source_of("_FloatingPdfWindow", "_open_details")
-        hidden = _source_of("_FloatingPdfWindow", "_hide_details")
+        opened = _source_of("FloatingPdfWindow", "_open_details")
+        hidden = _source_of("FloatingPdfWindow", "_hide_details")
         self.assertIn("self._mark_details_btn(True)", opened)
         self.assertIn("self._mark_details_btn(False)", hidden)
 
@@ -1045,7 +1045,7 @@ class StripIconTests(unittest.TestCase):
         # Measured under Tk: the text side's strip (Copy ▾ in Fit's place,
         # the type size read out) with every icon at full width.
         self.assertGreaterEqual(
-            _class_attr("_FloatingPdfWindow", "_MIN_W"), 440)
+            _class_attr("FloatingPdfWindow", "_MIN_W"), 440)
 
     def test_the_artwork_draws_the_strip_s_icons(self):
         art = next(app_source.segment(n) for n in TREE.body
@@ -1098,7 +1098,7 @@ class _Button:
 STRIP_MENU_NAMES = ["_post_window_menu", "_post_bookmarks_menu",
                     "_post_history_menu", "_post_strip_menu",
                     "_bookmark_owner", "showing_text"]
-STRIP_MENU_NS = _load("_FloatingPdfWindow", STRIP_MENU_NAMES,
+STRIP_MENU_NS = _load("FloatingPdfWindow", STRIP_MENU_NAMES,
                       {"tk": _StripTk})
 
 

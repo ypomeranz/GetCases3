@@ -22,6 +22,8 @@ from unittest import mock
 os.environ["GETCASES_SKIP_DEPENDENCY_PROMPT"] = "1"
 
 import courtlistener_gui as gui
+import floating_pdf
+import load_window
 from courtlistener_gui import CourtListenerGUI
 
 
@@ -76,13 +78,13 @@ class WindowsOpenInPlaceTests(unittest.TestCase):
         self.assertTrue(win.winfo_ismapped())      # and it does go up
 
     def test_a_case_opens_in_its_place(self):
-        viewer = gui._FloatingPdfWindow(self.root, None, "", "Roe v. Wade",
+        viewer = floating_pdf.FloatingPdfWindow(self.root, None, "", "Roe v. Wade",
                                         anchor=self.reader)
         self.assertOpensInPlace(viewer._win)
         viewer.close()
 
     def test_and_where_a_slow_documents_window_stood(self):
-        viewer = gui._FloatingPdfWindow(self.root, None, "", "Roe v. Wade",
+        viewer = floating_pdf.FloatingPdfWindow(self.root, None, "", "Roe v. Wade",
                                         anchor=self.reader,
                                         geometry="700x800+123+45")
         self.assertOpensInPlace(viewer._win)
@@ -91,7 +93,7 @@ class WindowsOpenInPlaceTests(unittest.TestCase):
     def test_a_slow_documents_window_opens_in_its_place(self):
         app = SimpleNamespace(root=self.root, _load_watches=[],
                               _load_watch_ended=lambda w: None)
-        watch = gui._LoadWatch(app, self.reader, "Roe v. Wade, 410 U.S. 113")
+        watch = load_window.LoadWatch(app, self.reader, "Roe v. Wade, 410 U.S. 113")
         watch._show()
         self.assertOpensInPlace(watch._win)
         watch.finish()

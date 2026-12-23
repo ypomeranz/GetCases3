@@ -290,7 +290,7 @@ class ExportMenuTests(_Fixture):
 
 class ViewerPrintTests(unittest.TestCase):
     def test_print_on_the_text_is_the_opinion_s_own_print(self):
-        src = _class_methods("_FloatingPdfWindow", ["_print"])["_print"]
+        src = _class_methods("FloatingPdfWindow", ["_print"])["_print"]
         self.assertIn("self._reader._print_text()", src)
 
 
@@ -342,12 +342,12 @@ class HotkeyTipTests(unittest.TestCase):
                          "Looking for the scanned pages…")
 
     def test_the_strip_s_tips_go_through_it(self):
-        src = _class_methods("_FloatingPdfWindow", ["_build_bar"])["_build_bar"]
+        src = _class_methods("FloatingPdfWindow", ["_build_bar"])["_build_bar"]
         for label in ("_details_label", "_save_label", "_print_label"):
             self.assertIn(f"hotkey_tip(self.{label}())", src)
 
     def test_while_the_right_click_menu_keeps_its_accelerator_column(self):
-        src = _class_methods("_FloatingPdfWindow",
+        src = _class_methods("FloatingPdfWindow",
                              ["_post_bar_menu"])["_post_bar_menu"]
         self.assertIn('self._save_label().replace("   ", "\\t")', src)
         self.assertNotIn("hotkey_tip", src)

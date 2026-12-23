@@ -21,6 +21,7 @@ try:  # the app itself needs tkinter, which a headless run may not have
     import tkinter as tk
     from tkinter import ttk
     import courtlistener_gui as gui
+    import eng_rep_window
     import load_watch
 except Exception:  # pragma: no cover - depends on the machine
     gui = None
@@ -313,8 +314,9 @@ class BrowserProcessTests(unittest.TestCase):
 class SettingsTests(unittest.TestCase):
 
     def _settings(self, cfg):
-        with mock.patch.object(gui, "load_config", return_value=cfg):
-            return gui._eng_rep_route_settings(), gui._eng_rep_routes()
+        with mock.patch.object(eng_rep_window, "load_config",
+                               return_value=cfg):
+            return eng_rep_window.eng_rep_route_settings(), eng_rep_window.eng_rep_routes()
 
     def test_by_default_every_browser_in_the_default_order(self):
         (order, off), routes = self._settings({})
@@ -343,6 +345,8 @@ class SettingsTests(unittest.TestCase):
         app._show_route_order_dialog = mock.Mock()
         cfg = {"theme": "kept"}
         with mock.patch.object(gui, "load_config", side_effect=lambda: cfg), \
+                mock.patch.object(eng_rep_window, "load_config",
+                                  side_effect=lambda: cfg), \
                 mock.patch.object(gui, "save_config") as save, \
                 mock.patch.object(eng_rep_pdf, "builtin_available",
                                   return_value=True):
@@ -370,7 +374,7 @@ class WindowFetchTests(unittest.TestCase):
     """The scan window fetches through the reader's browsers."""
 
     def _window(self):
-        win = object.__new__(gui._EngRepPdfWindow)
+        win = object.__new__(eng_rep_window.EngRepPdfWindow)
         win._case = mock.Mock(year=1854, num=296, web_url=WEB)
         win._status_var, win._watch = mock.Mock(), None
         win._post = lambda fn, *args: fn(*args)
@@ -393,7 +397,7 @@ class WindowFetchTests(unittest.TestCase):
 
     def test_in_the_reader_s_order(self):
         win = self._window()
-        with mock.patch.object(gui, "_eng_rep_routes",
+        with mock.patch.object(eng_rep_window, "eng_rep_routes",
                                return_value=("firefox", "builtin")):
             fetch = self._fetch(win)
         args, kwargs = fetch.call_args
@@ -438,7 +442,7 @@ class PanelTests(unittest.TestCase):
         self.root = tk.Tk()
         self.root.withdraw()
         self.addCleanup(self.root.destroy)
-        win = object.__new__(gui._EngRepPdfWindow)
+        win = object.__new__(eng_rep_window.EngRepPdfWindow)
         win._case = mock.Mock(web_url=WEB)
         win._body = ttk.Frame(self.root)
         win._win, win._status_var = mock.Mock(), mock.Mock()
@@ -454,7 +458,7 @@ class PanelTests(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def _panel(self, routes):
-        with mock.patch.object(gui, "_eng_rep_routes", return_value=routes):
+        with mock.patch.object(eng_rep_window, "eng_rep_routes", return_value=routes):
             self.win._need_clearance(WEB)
         return _buttons(self.win._body), _labels(self.win._body)[0]
 
@@ -467,7 +471,7 @@ class PanelTests(unittest.TestCase):
                       "Firefox”)", text)
 
     def test_its_button_opens_the_page_there_in_sight(self):
-        with mock.patch.object(gui, "_eng_rep_routes",
+        with mock.patch.object(eng_rep_window, "eng_rep_routes",
                                return_value=eng_rep_pdf.ROUTES):
             self.win._need_clearance(WEB)
             button = next(b for b in _all_buttons(self.win._body)

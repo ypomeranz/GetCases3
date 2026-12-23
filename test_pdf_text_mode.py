@@ -326,7 +326,7 @@ class _FakeReader:
 
 
 class _FakeHostFrame:
-    """The _EmbeddedCaseHost the opinion is built into."""
+    """The EmbeddedCaseHost the opinion is built into."""
 
     made = []
 
@@ -363,8 +363,8 @@ VIEWER_NAMES = [
 ]
 
 VIEWER_NS = _load(
-    "_FloatingPdfWindow", VIEWER_NAMES,
-    {"_EmbeddedCaseHost": _FakeHostFrame,
+    "FloatingPdfWindow", VIEWER_NAMES,
+    {"EmbeddedCaseHost": _FakeHostFrame,
      "build_copy_menu": lambda master, reader: (
          None if reader is None else _FakeMenu()),
      "widget_accepts_typing": _load_function("widget_accepts_typing"),
@@ -569,7 +569,7 @@ class ModeKeyTests(unittest.TestCase):
         self.assertFalse(viewer.showing_text())
 
     def test_the_window_binds_both_cases_of_both_letters(self):
-        src = _source_of("_FloatingPdfWindow", "__init__")
+        src = _source_of("FloatingPdfWindow", "__init__")
         self.assertIn('for key in ("t", "T"):', src)
         self.assertIn('for key in ("p", "P"):', src)
         self.assertIn('f"<KeyPress-{key}>"', src)
@@ -694,7 +694,7 @@ class CopyMenuTests(unittest.TestCase):
     def test_it_is_the_menu_the_case_window_carries(self):
         # One builder, so the styles offered here are the styles offered there.
         self.assertIn("build_copy_menu",
-                      _source_of("_FloatingPdfWindow", "_post_copy_menu"))
+                      _source_of("FloatingPdfWindow", "_post_copy_menu"))
         built_by = next(app_source.segment(n) for n in TREE.body
                         if isinstance(n, ast.FunctionDef)
                         and n.name == "add_copy_cascade")
@@ -849,11 +849,11 @@ class ScrollAndFindTests(unittest.TestCase):
     def test_the_pane_no_longer_grabs_the_find_keys_for_itself(self):
         # Two find bars on one window otherwise, once the text is embedded.
         self.assertIn("bind_keys=False",
-                      _source_of("_FloatingPdfWindow", "apply_analysis"))
+                      _source_of("FloatingPdfWindow", "apply_analysis"))
 
     def test_the_window_binds_them_instead(self):
         self.assertIn("bind_find_keys(self._win, self._find_open",
-                      _source_of("_FloatingPdfWindow", "__init__"))
+                      _source_of("FloatingPdfWindow", "__init__"))
 
 
 # ---------------------------------------------------------------------------
@@ -917,7 +917,7 @@ class LifetimeTests(unittest.TestCase):
 
     def test_replacing_the_document_does_exactly_that(self):
         self.assertIn("self._drop_reader()",
-                      _source_of("_FloatingPdfWindow", "set_pdf"))
+                      _source_of("FloatingPdfWindow", "set_pdf"))
 
     def test_closing_the_window_lets_go_of_it_too(self):
         viewer = _in_text_mode()
@@ -951,7 +951,7 @@ class ChromelessReaderTests(unittest.TestCase):
         src = _source_of("_ScholarTextWindow", "__init__")
         self.assertIn(
             "self._win = parent if self._chromeless else "
-            "_case_view_host(parent, app)", src)
+            "case_view_host(parent, app)", src)
 
     def test_its_own_button_bar_is_never_packed(self):
         src = _source_of("_ScholarTextWindow", "_build_ui")
@@ -989,7 +989,7 @@ class ChromelessReaderTests(unittest.TestCase):
 
     def test_it_never_widens_the_window_for_the_side_panel(self):
         src = _source_of("_ScholarTextWindow", "_can_resize_for_details")
-        self.assertIn("_EmbeddedCaseHost", src)
+        self.assertIn("EmbeddedCaseHost", src)
 
     def test_and_does_not_open_that_panel_on_its_own(self):
         src = _source_of("_ScholarTextWindow", "_build_ui")
@@ -1260,7 +1260,7 @@ class OneColumnGutterTests(unittest.TestCase):
 
 
 PLACE_NS = _load(
-    "_FloatingPdfWindow", ["_beside"],
+    "FloatingPdfWindow", ["_beside"],
     {"work_area": lambda _w: (0, 0, 1600, 900),
      # The arithmetic itself, shared with a slow document's status window so
      # that the document opens where that window stood.
@@ -1290,10 +1290,10 @@ class _Anchor:
 
 
 class _Placed:
-    _W = _class_attr("_FloatingPdfWindow", "_W")
-    _H = _class_attr("_FloatingPdfWindow", "_H")
-    _MIN_W = _class_attr("_FloatingPdfWindow", "_MIN_W")
-    _MIN_H = _class_attr("_FloatingPdfWindow", "_MIN_H")
+    _W = _class_attr("FloatingPdfWindow", "_W")
+    _H = _class_attr("FloatingPdfWindow", "_H")
+    _MIN_W = _class_attr("FloatingPdfWindow", "_MIN_W")
+    _MIN_H = _class_attr("FloatingPdfWindow", "_MIN_H")
 
     def __init__(self):
         self.spec = None
@@ -1901,7 +1901,7 @@ class KeepsThePlaceTests(unittest.TestCase):
 
     def test_the_viewport_is_read_before_the_pages_are_hidden(self):
         # Unpacking first would leave nothing to measure.
-        src = _source_of("_FloatingPdfWindow", "_show_text")
+        src = _source_of("FloatingPdfWindow", "_show_text")
         self.assertLess(src.index("viewport_anchor()"),
                         src.index("pack_forget()"))
 
@@ -1913,7 +1913,7 @@ class KeepsThePlaceTests(unittest.TestCase):
         self.assertEqual(viewer.scrolled, [(4, 288.0)])
 
     def test_the_reading_position_is_taken_before_the_text_is_hidden(self):
-        src = _source_of("_FloatingPdfWindow", "_show_scan")
+        src = _source_of("FloatingPdfWindow", "_show_scan")
         self.assertLess(src.index("_consume_pdf_switch_target"),
                         src.index("pack_forget()"))
 
@@ -2037,7 +2037,7 @@ class LateAlignmentTests(unittest.TestCase):
 
     def test_the_viewer_drops_it_when_the_scan_comes_back(self):
         self.assertIn("_forget_pdf_viewport_request()",
-                      _source_of("_FloatingPdfWindow", "_show_scan"))
+                      _source_of("FloatingPdfWindow", "_show_scan"))
 
     def test_the_alignment_landing_is_what_wakes_it(self):
         self.assertIn("self._retry_pdf_viewport_request()",
@@ -2059,29 +2059,29 @@ class LateAlignmentTests(unittest.TestCase):
 class EmbeddedHostTests(unittest.TestCase):
     def test_it_answers_the_toplevel_api_a_reader_expects(self):
         body = next(n for n in TREE.body if isinstance(n, ast.ClassDef)
-                    and n.name == "_EmbeddedCaseHost")
+                    and n.name == "EmbeddedCaseHost")
         names = {n.name for n in body.body if isinstance(n, ast.FunctionDef)}
         self.assertTrue(
             {"title", "geometry", "minsize", "config", "protocol", "transient",
              "bind"} <= names)
 
     def test_geometry_requests_are_ignored(self):
-        src = _source_of("_EmbeddedCaseHost", "geometry")
+        src = _source_of("EmbeddedCaseHost", "geometry")
         self.assertIn('return "" if spec is None else None', src)
 
     def test_the_menu_bar_is_dropped(self):
         self.assertIn('options.pop("menu", None)',
-                      _source_of("_EmbeddedCaseHost", "config"))
+                      _source_of("EmbeddedCaseHost", "config"))
 
     def test_window_keys_go_to_the_window_the_keys_arrive_at(self):
-        src = _source_of("_EmbeddedCaseHost", "bind")
+        src = _source_of("EmbeddedCaseHost", "bind")
         self.assertIn("self.winfo_toplevel().bind(sequence, func", src)
 
     def test_it_renames_the_viewer_only_when_asked_to(self):
         # Beside a scan it must not: the viewer names itself after the case as
         # the reporter on screen cites it, which is more particular.  In a
         # window holding only the text there is no such name to keep.
-        src = _source_of("_EmbeddedCaseHost", "title")
+        src = _source_of("EmbeddedCaseHost", "title")
         self.assertIn("if self._retitles:", src)
         self.assertLess(src.index("if self._retitles:"),
                         src.index("set_title"))
@@ -2124,7 +2124,7 @@ class ReloadWithScholarTests(unittest.TestCase):
         self.assertIs(packed["before"], viewer._copy_btn)
         self.assertIs(viewer._mode_btn.pack_calls[-1]["before"],
                       viewer._copy_btn)
-        src = _source_of("_FloatingPdfWindow", "_sync_bar")
+        src = _source_of("FloatingPdfWindow", "_sync_bar")
         self.assertLess(src.index("self._mode_btn.pack("),
                         src.index("self._reload_btn.pack("))
 
@@ -2177,7 +2177,7 @@ class ReloadWithScholarTests(unittest.TestCase):
         self.assertIn('getattr(self._win, "scholar_text_arrived", None)',
                       attach)
         self.assertIn('getattr(self._window, "scholar_text_arrived", None)',
-                      _source_of("_EmbeddedCaseHost", "scholar_text_arrived"))
+                      _source_of("EmbeddedCaseHost", "scholar_text_arrived"))
 
 
 if __name__ == "__main__":

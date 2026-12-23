@@ -26,6 +26,8 @@ from unittest.mock import Mock, patch
 os.environ["GETCASES_SKIP_DEPENDENCY_PROMPT"] = "1"
 
 import courtlistener_gui as g
+import floating_pdf
+import view_hosts
 import court_hints
 import cite_forms
 import source_texts
@@ -197,7 +199,7 @@ class TellingTheWindowTests(unittest.TestCase):
         return win
 
     def test_the_viewer_beside_the_scan_is_told(self):
-        host = Mock(spec=g._EmbeddedCaseHost)
+        host = Mock(spec=view_hosts.EmbeddedCaseHost)
         win = self.enriched(host)
         self.assertEqual((win._bb["court"], win._bb["court_id"]),
                          ("Ct. Cl.", "cc"))
@@ -205,27 +207,27 @@ class TellingTheWindowTests(unittest.TestCase):
         win._retitle_pdf_float.assert_called_once()   # and its own scan
 
     def test_a_host_beside_a_scan_renames_its_window(self):
-        host = object.__new__(g._EmbeddedCaseHost)
+        host = object.__new__(view_hosts.EmbeddedCaseHost)
         host._window = Mock()
         host._retitles = False
         host.citation_changed()
         host._window.citation_edited.assert_called_once()
 
     def test_a_host_holding_only_the_text_takes_the_reader_s_title(self):
-        host = object.__new__(g._EmbeddedCaseHost)
+        host = object.__new__(view_hosts.EmbeddedCaseHost)
         host._window = Mock()
         host._retitles = True
         host.citation_changed()
         host._window.citation_edited.assert_not_called()
 
     def test_building_the_opinion_beside_the_scan_retitles_it(self):
-        viewer = object.__new__(g._FloatingPdfWindow)
+        viewer = object.__new__(floating_pdf.FloatingPdfWindow)
         viewer._reader = None
         viewer._body = Mock()
         built = Mock()
         viewer._on_build_text = Mock(return_value=built)
         viewer._on_citation_edited = Mock()
-        with patch.object(g, "_EmbeddedCaseHost"):
+        with patch.object(floating_pdf, "EmbeddedCaseHost"):
             self.assertIs(viewer._build_reader(), built)
         viewer._on_citation_edited.assert_called_once()
 

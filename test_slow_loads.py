@@ -2,7 +2,7 @@
 else up.
 
 A load that takes more than a moment gets a window of its own
-(``_LoadWatch``), standing where the document will open: what is being tried
+(``LoadWatch``), standing where the document will open: what is being tried
 and what has been, how much of the file has come in, how long it has taken,
 and — when nothing can be found — that it failed, and why.  The document
 opens in that window's place.  Reports reach it from the load's own thread
@@ -24,6 +24,7 @@ from unittest import mock
 
 import app_source
 import courtlistener_gui as gui
+import load_window
 import pdf_pane
 import pdf_fetch
 import load_watch
@@ -31,7 +32,8 @@ import leghist_fetch
 import legislative_history as lh
 import us_reports_pdf
 from load_watch import load_bytes, load_step, load_watched, reporting_to
-from courtlistener_gui import CourtListenerGUI, _LoadWatch, _ScholarTextWindow
+from load_window import LoadWatch
+from courtlistener_gui import CourtListenerGUI, _ScholarTextWindow
 
 try:
     import pypdfium2  # noqa: F401
@@ -90,7 +92,7 @@ class FakeApp:
 
 def watch(app=None, **kw):
     app = app or FakeApp()
-    w = _LoadWatch(app, None, "Roe v. Wade, 410 U.S. 113",
+    w = LoadWatch(app, None, "Roe v. Wade, 410 U.S. 113",
                    cite="410 U.S. 113", **kw)
     app._load_watches.append(w)
     return w
@@ -106,7 +108,7 @@ class WatchTests(unittest.TestCase):
         self.assertTrue(w.done)
         # The pending "show the window" is cancelled, and running the clock
         # on shows nothing.
-        with mock.patch.object(_LoadWatch, "_build") as build:
+        with mock.patch.object(LoadWatch, "_build") as build:
             app.root.run(upto_ms=10 ** 6)
         build.assert_not_called()
         self.assertEqual(app._load_watches, [])
@@ -114,7 +116,7 @@ class WatchTests(unittest.TestCase):
     def test_a_slow_one_shows_after_the_threshold(self):
         app = FakeApp()
         w = watch(app)
-        self.assertEqual(app.root.queue[0][0], _LoadWatch.SLOW_MS)
+        self.assertEqual(app.root.queue[0][0], LoadWatch.SLOW_MS)
         self.assertEqual(app.root.queue[0][1], w._show)
 
     def test_steps_from_the_load_s_thread_arrive_through_the_event_loop(self):
@@ -254,7 +256,7 @@ class WatchWindowTests(unittest.TestCase):
         self.root.destroy()
 
     def shown(self):
-        w = _LoadWatch(self.app, None, "Roe v. Wade, 410 U.S. 113",
+        w = LoadWatch(self.app, None, "Roe v. Wade, 410 U.S. 113",
                        cite="410 U.S. 113")
         w._show()
         self.root.update_idletasks()
@@ -414,9 +416,9 @@ class DownloadProgressTests(unittest.TestCase):
             "Checking the court's own copy (ca9.uscourts.gov)…")
 
     def test_sizes(self):
-        self.assertEqual(gui._size_label(840_000), "840 KB")
-        self.assertEqual(gui._size_label(3_400_000), "3.4 MB")
-        self.assertEqual(gui._size_label(10), "1 KB")
+        self.assertEqual(load_window.size_label(840_000), "840 KB")
+        self.assertEqual(load_window.size_label(3_400_000), "3.4 MB")
+        self.assertEqual(load_window.size_label(10), "1 KB")
 
 
 @unittest.skipUnless(HAVE_PDFIUM, "pypdfium2 and Pillow not installed")

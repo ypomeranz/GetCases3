@@ -148,136 +148,6 @@ def _forget_bookmark_copy(entry: dict) -> None:
         bookmark_pdf_delete(str(payload.get("url") or ""))
 
 
-class _EmbeddedCaseHost(ttk.Frame):
-    """A frame that can host an opinion reader inside another window.
-
-    Supplies the small Toplevel API opinion viewers expect of their host, for
-    a reader built into the floating PDF viewer's body: its geometry requests
-    are the viewer's to ignore, its menubar is dropped (the viewer has none),
-    and its keyboard shortcuts are bound on the viewer's toplevel where the
-    keys actually arrive.
-
-    ``retitles`` says whether the reader's own title should reach the window.
-    Beside a scan it should not — the viewer names itself after the case as
-    the reporter on screen cites it, which is more particular, and flipping to
-    the text is no reason to rename the window.  In a window that holds *only*
-    the text there is no such name, so the reader's is the one to use.
-
-    ``standalone`` says whether this is the case's own window rather than a
-    second view of a case the window is already showing.  A standalone one
-    goes into History and answers "bring the open text forward"; the other
-    must not, or it would be found in place of the real reader.
-    """
-
-    def __init__(self, master: tk.Misc, window, retitles: bool = False,
-                 standalone: bool = False) -> None:
-        super().__init__(master)
-        self._window = window
-        self._case_title = ""
-        self._retitles = bool(retitles)
-        self._standalone = bool(standalone)
-        self._reader = None
-
-    def attach_reader(self, reader) -> None:
-        """Tell the window around us which opinion was built in here."""
-        self._reader = reader
-        adopt = getattr(self._window, "adopt_reader", None)
-        if adopt is not None:
-            adopt(reader)
-
-    def surface(self) -> None:
-        """Bring the window holding this frame forward."""
-        raiser = getattr(self._window, "surface", None)
-        if raiser is not None:
-            raiser()
-
-    def citation_edited(self) -> None:
-        """Pass a citation edit on to the window that names itself."""
-        notify = getattr(self._window, "citation_edited", None)
-        if callable(notify):
-            notify()
-
-    def scholar_text_arrived(self) -> None:
-        """The reader built in here has been handed Google Scholar's copy of
-        a case it shows from another source: the window around it offers it
-        (see _FloatingPdfWindow._reload_text)."""
-        notify = getattr(self._window, "scholar_text_arrived", None)
-        if callable(notify):
-            notify()
-
-    def citation_changed(self) -> None:
-        """The reader built in here has worked out more of its citation — the
-        court, or the year — since it was built.  A window that names itself
-        after the scan beside it restates its name from it; one that takes
-        the reader's own title (``retitles``) has had it already."""
-        if not self._retitles:
-            self.citation_edited()
-
-    def title(self, value=None):
-        if value is None:
-            return self._case_title
-        self._case_title = str(value)
-        if self._retitles:
-            setter = getattr(self._window, "set_title", None)
-            if setter is not None:
-                setter(self._case_title)
-        return None
-
-    def geometry(self, spec=None):
-        return "" if spec is None else None
-
-    wm_geometry = geometry
-
-    def minsize(self, width=None, height=None):
-        return None
-
-    def config(self, cnf=None, **kw):
-        options = dict(cnf) if isinstance(cnf, dict) else {}
-        options.update(kw)
-        options.pop("menu", None)       # the viewer carries no menubar
-        if options:
-            return super().config(**options)
-        return None
-
-    configure = config
-
-    def protocol(self, name=None, func=None):
-        return None
-
-    def transient(self, master=None):
-        return None
-
-    def bind(self, sequence=None, func=None, add=None):
-        # A frame is not in its descendants' bindtags, so window-level
-        # accelerators go to the toplevel, where the keys actually arrive.
-        if sequence and (
-            str(sequence).startswith("<Control-")
-            or str(sequence).startswith("<Command-")
-            or str(sequence).startswith("<KeyPress")
-            or str(sequence) in ("<F3>", "<Shift-F3>", "<Escape>")
-        ):
-            try:
-                return self.winfo_toplevel().bind(sequence, func, add="+")
-            except tk.TclError:
-                return ""
-        return super().bind(sequence, func, add)
-
-
-def _case_view_host(parent: tk.Misc, app):
-    """Where a new opinion's text goes: the text side of a floating reporter
-    viewer, or a plain Toplevel when there is no app to ask."""
-    if app is not None and hasattr(app, "new_case_view_host"):
-        return app.new_case_view_host(parent)
-    return ui_toplevel(parent)
-
-
-def _secondary_view_host(parent: tk.Misc, app):
-    """Host any non-modal document/tool view in a window of its own."""
-    if app is not None and hasattr(app, "new_secondary_view_host"):
-        return app.new_secondary_view_host(parent)
-    return ui_toplevel(parent)
-
-
 from bluebook_names import (
     apply_caption_case_reference,
     abbreviate_case_name,
@@ -340,6 +210,43 @@ import scholar_window
 import us_reports_pdf
 import brief_reader
 import browser_links
+import eng_rep_window
+import open_links
+import pdf_window
+from eng_rep_window import (
+    eng_rep_name_search,
+    eng_rep_route_settings,
+    open_eng_rep,
+    open_eng_rep_case,
+)
+from floating_pdf import (
+    DETAILS_PANEL_W,
+    FloatingPdfWindow,
+)
+from leghist_window import (
+    LegHistPdfWindow,
+    open_leghist,
+)
+from load_window import (
+    LoadWatch,
+)
+from open_links import (
+    open_citation_in_browser,
+)
+from pdf_window import (
+    choose_case_law_page_opinion,
+    client_for_window,
+    open_case_law_pdf,
+    stat_cite_from_url,
+)
+from print_dialog import (
+    print_pdf_file,
+)
+from view_hosts import (
+    case_view_host,
+    EmbeddedCaseHost,
+    secondary_view_host,
+)
 import pdf_pane
 import widgets
 import window_menus
@@ -368,22 +275,17 @@ from reader_keys import (
     forward_wheel,
     widget_accepts_typing,
 )
-from strip_icons import (
-    folder_icon,
-    pdf_strip_icons,
-)
+from strip_icons import folder_icon
 from text_find import (
     TextFinder,
 )
 from widgets import (
     ACCEL,
-    beside_geometry,
     bind_recursive,
     ctk,
     ensure_modern_theme,
     ensure_modern_ttk_styles,
     fit_toplevel_geometry,
-    hotkey_tip,
     HoverTip,
     install_status_label,
     set_ui_button_width,
@@ -399,14 +301,11 @@ from widgets import (
     ui_label,
     ui_mini_button,
     ui_toplevel,
-    window_zoomed,
-    WM_GEOMETRY_RE,
     work_area,
 )
 from window_menus import (
     add_bookmarks_cascade,
     add_window_cascade,
-    build_copy_menu,
     history_button,
     install_history_menubar,
     install_window_menubar,
@@ -416,15 +315,6 @@ from window_menus import (
     window_menu_label,
 )
 import pdf_printing
-from pdf_printing import (
-    macos_print_dialog,
-    open_pdf_externally,
-    open_printer_settings,
-    PrintCancelled,
-    send_pdf_to_printer,
-    system_printers,
-    two_sided_supported,
-)
 import case_records
 import print_citation
 import source_texts
@@ -440,7 +330,6 @@ from scan_names import (
     build_default_filename,
     case_law_reporter_cite,
     is_redacted_case_pdf,
-    is_statutes_at_large_pdf,
     is_us_reports_pdf,
     named_temp_pdf_path,
     scan_citation_item,
@@ -463,7 +352,6 @@ from scholar_cases import (
     take_page_mates,
 )
 from source_texts import (
-    case_pdf_text_source,
     CasePdfTextSource,
     cl_text_record,
     decided_before_1900,
@@ -556,9 +444,7 @@ from case_law_files import (
     case_law_case_containing_page,
     case_law_json_case,
     case_law_json_for_pdf_url,
-    CASE_LAW_NUMBERED_PDF_RE,
     case_law_pdf_for_json_url,
-    CaseLawPageOpinion,
     CaseLawPdfChoice,
     cites_led_by,
     match_page_opinion,
@@ -594,8 +480,6 @@ from case_matching import (
     match_tier,
     NAME_MATCH_MIN,
     name_match_score,
-    NAME_PARTY_SPLIT_RE,
-    name_tokens,
     same_case,
     scholar_result_identity,
     state_court_cite,
@@ -1016,27 +900,6 @@ def _scholar_route_settings() -> tuple[list, set]:
         off = ({"builtin"} if cfg.get("scholar_background_browser") is False
                else set())
     return order, off
-
-
-def _eng_rep_route_settings() -> tuple[list, set]:
-    """The reader's order of the browsers English Reports scans are fetched
-    through (Settings ▸ English Reports Browsers…), and those turned off."""
-    cfg = load_config()
-    saved = cfg.get("engrep_route_order")
-    order = [r for r in (saved if isinstance(saved, list) else ())
-             if r in eng_rep_pdf.ROUTES]
-    order += [r for r in eng_rep_pdf.ROUTES if r not in order]
-    off = cfg.get("engrep_routes_off")
-    off = ({r for r in off if r in eng_rep_pdf.ROUTES}
-           if isinstance(off, list) else set())
-    return order, off
-
-
-def _eng_rep_routes() -> tuple:
-    """The browsers an English Reports scan is fetched through, in the
-    reader's order: those turned on (see eng_rep_pdf.fetch_pdf)."""
-    order, off = _eng_rep_route_settings()
-    return tuple(r for r in order if r not in off)
 
 
 def _warm_spotlight_indexes() -> None:
@@ -1616,7 +1479,7 @@ class _CaseOpenRace:
 
     def _open_text(self, lane: str) -> None:
         """Open the case on *lane*'s text, in the window the load's status
-        window stood in (see _LoadWatch.to_text) — the scan, if it is still
+        window stood in (see LoadWatch.to_text) — the scan, if it is still
         coming, to follow behind its P."""
         self.view = lane
         value = self._value[lane]
@@ -2298,7 +2161,7 @@ class CourtListenerGUI:
         self._recent_scotus_at = 0.0
         self._recent_scotus_loading = False
         # Documents the reader asked for that are still on their way, oldest
-        # first (see watch_load and _LoadWatch).
+        # first (see watch_load and LoadWatch).
         self._load_watches: list = []
 
         # Bookmarked cases/statutes/rules, for the "Bookmarks" menu and the
@@ -2405,13 +2268,14 @@ class CourtListenerGUI:
             spec = str(payload.get("spec") or "")
             if not spec:
                 return None
-            return lambda: _LegHistPdfWindow(self.root, spec, app=self)
+            return lambda: LegHistPdfWindow(self.root, spec, app=self)
         if kind == "sec":
             spec = str(payload.get("spec") or "")
             if not spec:
                 return None
-            return lambda: _open_sec(self.root, spec, self._status_var.set,
-                                     app=self)
+            return lambda: open_links.open_sec(
+                self.root, spec, self._status_var.set,
+                app=self)
         return None
 
     def _open_history_cl(
@@ -2488,7 +2352,7 @@ class CourtListenerGUI:
 
     def _open_history_pdf(self, url: str, title: str) -> None:
         self._status_var.set(f"Opening {title} from history...")
-        _open_case_law_pdf(
+        open_case_law_pdf(
             self.root, url, title, self._status_var.set, app=self,
         )
 
@@ -3062,7 +2926,7 @@ class CourtListenerGUI:
             url = str(payload.get("url") or "")
             title = str(payload.get("title") or label or url)
             is_case = payload.get("is_case", True) is not False
-            return lambda: _PdfWindow(
+            return lambda: pdf_window.PdfWindow(
                 self.root, url, title, self._status_var.set, app=self,
                 is_case=is_case, local_pdf=str(bookmark_pdf_path(url)))
         if kind == "cited":
@@ -3090,13 +2954,13 @@ class CourtListenerGUI:
             except Exception:
                 return None
             # Reopens through eng_rep_pdf's own on-disk scan cache (offline).
-            return lambda: _EngRepPdfWindow(self.root, case, app=self)
+            return lambda: eng_rep_window.EngRepPdfWindow(self.root, case, app=self)
         if kind == "leghist":
             spec = str(payload.get("spec") or "")
             if not spec:
                 return None
             # Reopens through leghist_fetch's own on-disk cache (offline).
-            return lambda: _LegHistPdfWindow(self.root, spec, app=self)
+            return lambda: LegHistPdfWindow(self.root, spec, app=self)
         if kind == "slip":
             url = str(payload.get("url") or "")
             title = str(payload.get("title") or label or url)
@@ -3391,6 +3255,16 @@ class CourtListenerGUI:
         if sys.platform == "win32":
             self._win_force_foreground(win)
 
+    def open_text_reader(self, host: tk.Misc, **source) -> "_ScholarTextWindow":
+        """Open the reader, on *host*, for a case's text already in hand —
+        what a window showing the case's scan found (see pdf_window)."""
+        return _ScholarTextWindow(host, self, "", "", **source)
+
+    def follow_citation(self, parent: tk.Misc, action: tuple,
+                        status=lambda _s: None, snippet: str = "") -> None:
+        """Open what a citation clicked in a PDF names."""
+        _follow_brief_action(self, parent, action, status, snippet=snippet)
+
     def new_case_view_host(self, parent: tk.Misc):
         """Where a new opinion's text goes: a floating viewer of its own, on
         the text side — the same window, in the same place and at the same
@@ -3410,7 +3284,7 @@ class CourtListenerGUI:
         watch = self._take_text_watch(parent)
         geometry = (watch.hand_off() if watch is not None else None) or ""
         try:
-            viewer = _FloatingPdfWindow(
+            viewer = FloatingPdfWindow(
                 self.root, None, "", "", app=self,
                 on_close=self._cited_pdf_window_closed,
                 anchor=parent if parent is not self.root else None,
@@ -3422,14 +3296,14 @@ class CourtListenerGUI:
         return viewer.text_host()
 
     # ------------------------------------------------------------------
-    # Documents on their way (see _LoadWatch)
+    # Documents on their way (see LoadWatch)
     # ------------------------------------------------------------------
 
-    def watch_load(self, parent, label: str, *, cite: str = "") -> "_LoadWatch":
+    def watch_load(self, parent, label: str, *, cite: str = "") -> LoadWatch:
         """Start watching a document the reader asked for from *parent*'s
         window — one that is slow to come gets a window of its own, saying
         what is being tried, where the document will open."""
-        watch = _LoadWatch(self, parent, label, cite=cite)
+        watch = LoadWatch(self, parent, label, cite=cite)
         self._load_watches.append(watch)
         return watch
 
@@ -3440,9 +3314,9 @@ class CourtListenerGUI:
         except ValueError:
             pass
 
-    def claim_text_load(self, parent, cite: str) -> "Optional[_LoadWatch]":
+    def claim_text_load(self, parent, cite: str) -> "Optional[LoadWatch]":
         """The load from *parent*'s window waiting on the text of *cite* —
-        its scan could not be found (see _LoadWatch.to_text) — taken up by
+        its scan could not be found (see LoadWatch.to_text) — taken up by
         the lookup now starting to find that text, which says how it ends
         (end_text_load).  None when no load is waiting on it."""
         path = toplevel_path(parent)
@@ -3466,7 +3340,7 @@ class CourtListenerGUI:
         else:
             watch.finish()
 
-    def _take_text_watch(self, parent) -> "Optional[_LoadWatch]":
+    def _take_text_watch(self, parent) -> "Optional[LoadWatch]":
         """The load a text window now opening from *parent*'s window answers:
         the oldest of those from there still waiting on text."""
         path = toplevel_path(parent)
@@ -4355,7 +4229,7 @@ class CourtListenerGUI:
         """Settings ▸ English Reports Browsers…: the browsers an English
         Reports scan is fetched through from CommonLII, the order they are
         tried in, and which are used at all (see eng_rep_pdf.fetch_pdf)."""
-        order, off = _eng_rep_route_settings()
+        order, off = eng_rep_route_settings()
 
         def saved(order: list, off: list) -> None:
             cfg = load_config()
@@ -4364,7 +4238,7 @@ class CourtListenerGUI:
             save_config(cfg)
             self._status_var.set(
                 "English Reports: " + ", then ".join(
-                    eng_rep_pdf.ROUTE_NAMES[r] for r in _eng_rep_routes()))
+                    eng_rep_pdf.ROUTE_NAMES[r] for r in eng_rep_window.eng_rep_routes()))
 
         self._show_route_order_dialog(
             "English Reports Browsers", "Browsers for English Reports scans",
@@ -5125,8 +4999,8 @@ class CourtListenerGUI:
         leg_action = legislative_history.parse_query(query)
         if leg_action:
             before_open()
-            _open_leghist(self.root, leg_action[1], self._status_var.set,
-                          app=self)
+            open_leghist(self.root, leg_action[1], self._status_var.set,
+                         app=self)
             return True
 
         # 1c. The SEC's Decisions and Reports: "8 S.E.C. 893, 915" —
@@ -5135,8 +5009,8 @@ class CourtListenerGUI:
         sec_action = sec_decisions.parse_query(query)
         if sec_action:
             before_open()
-            _open_sec(self.root, sec_action[1], self._status_var.set,
-                      app=self)
+            open_links.open_sec(self.root, sec_action[1], self._status_var.set,
+                                app=self)
             return True
 
         # 1a. Statute / regulation / federal rule: "42 USC 1983(b)",
@@ -5152,7 +5026,7 @@ class CourtListenerGUI:
             return True
 
         # 1b. English Reports citation ("156 Eng. Rep. 145", "95 E.R. 807"):
-        # handle it as an E.R. cite end-to-end.  _open_eng_rep opens the
+        # handle it as an E.R. cite end-to-end.  open_eng_rep opens the
         # CommonLII scan when the cite is in our index, and otherwise falls
         # back to a CommonLII search (in the browser) with a status note.
         # Either way it must NOT fall through to the Google Scholar /
@@ -5162,8 +5036,8 @@ class CourtListenerGUI:
         er_m = eng_rep.ER_CITE_RE.search(query)
         if er_m:
             before_open()
-            _open_eng_rep(self.root, eng_rep.cite_spec(er_m),
-                          self._status_var.set, app=self)
+            open_eng_rep(self.root, eng_rep.cite_spec(er_m),
+                         self._status_var.set, app=self)
             return True
         # ... or its original nominate-report form ("9 Exch. 341",
         # "Cro. Jac. 489").  Resolution-gated in eng_rep, so a U.S. cite
@@ -5171,8 +5045,8 @@ class CourtListenerGUI:
         nom = eng_rep.iter_nominate_cites(query)
         if nom:
             before_open()
-            _open_eng_rep(self.root, nom[0][2], self._status_var.set,
-                          app=self)
+            open_eng_rep(self.root, nom[0][2], self._status_var.set,
+                         app=self)
             return True
 
         # The opinion/brief readers recognize several case-citation forms
@@ -6190,7 +6064,7 @@ class CourtListenerGUI:
             cite_label = re.sub(r"\s+", " ", cite_m.group(0)).strip()
 
             def _open_appx(u=appx_url, t=cite_label):
-                _open_case_law_pdf(
+                open_case_law_pdf(
                     self.root, u, t, self._status_var.set, app=self,
                 )
 
@@ -6627,7 +6501,7 @@ class CourtListenerGUI:
             for case in cases:
                 def make_opener(c=case):
                     def open_it():
-                        _open_eng_rep_case(
+                        open_eng_rep_case(
                             self.root, c, self._status_var.set, app=self,
                         )
                     return open_it
@@ -6778,7 +6652,7 @@ class CourtListenerGUI:
 
         def open_pdf() -> None:
             self._status_var.set(f"Opening {cite or name} (case.law PDF)…")
-            _open_case_law_pdf(
+            open_case_law_pdf(
                 view_parent, url, title, self._status_var.set, app=self,
                 expected_name=expected_name,
             )
@@ -6918,7 +6792,7 @@ class CourtListenerGUI:
 
         label = name or cite
         # Slow to come, the case gets a window of its own saying what is
-        # being tried, where it will open (see _LoadWatch); the lookup runs on
+        # being tried, where it will open (see LoadWatch); the lookup runs on
         # a thread of its own, so the window it was clicked in goes on
         # answering meanwhile.
         watch = self.watch_load(
@@ -7025,7 +6899,7 @@ class CourtListenerGUI:
                         lanes["race"].scan_refused(message)
                         return
                     # The load's window says it, or the reader is told
-                    # (see _LoadWatch.fail).
+                    # (see LoadWatch.fail).
                     safe_status(message)
                     watch.fail(message)
 
@@ -7106,7 +6980,7 @@ class CourtListenerGUI:
                 host = parent if parent.winfo_exists() else self.root
             except (AttributeError, tk.TclError):
                 host = self.root
-            chosen = _choose_case_law_page_opinion(
+            chosen = choose_case_law_page_opinion(
                 host, [c.opinion for c in mates], cite,
                 bring_to_front=self._bring_to_front)
             if chosen is None:
@@ -7329,7 +7203,7 @@ class CourtListenerGUI:
                              decided: str = "",
                              writing: str = "merits",
                              start_page: "Optional[int]" = None,
-                             watch: "Optional[_LoadWatch]" = None,
+                             watch: "Optional[LoadWatch]" = None,
                              page_meta: "Optional[list]" = None,
                              race: "Optional[_CaseOpenRace]" = None) -> None:
         """Put a cited case's scan on screen, with its text warming behind it.
@@ -7341,7 +7215,7 @@ class CourtListenerGUI:
         rather than its citation (see _warm_case_text).  ``start_page`` is a
         page of the file to open at, 0-based, where the link named one
         itself rather than a pin cite.  ``watch`` is the load that brought
-        the scan (see _LoadWatch): a case the reader stopped waiting for is
+        the scan (see LoadWatch): a case the reader stopped waiting for is
         let go, and one slow enough to have had a status window opens in its
         place.  ``page_meta``, the pages' measurements taken on the worker
         thread (see pdf_pane.measure_pdf_pages).  ``race``: the opening the scan won
@@ -7455,13 +7329,13 @@ class CourtListenerGUI:
                                  **({"race": race} if race is not None
                                     else {}))
         try:
-            window = _FloatingPdfWindow(
+            window = FloatingPdfWindow(
                 self.root, data, url, title, margin=margin, app=self,
                 anchor=anchor,
                 on_save=lambda pane: self._save_cited_pdf(named, pane, status),
                 on_print=lambda pane: self._print_cited_pdf(named, pane, status),
                 on_cite=cite_clicked,
-                on_cite_browser=_open_citation_in_browser,
+                on_cite_browser=open_citation_in_browser,
                 on_build_text=None if named["orders_page"] else (
                     lambda body: self._embed_cited_case_text(body, named)),
                 on_close=self._cited_pdf_window_closed,
@@ -7672,7 +7546,7 @@ class CourtListenerGUI:
         """Google Scholar's page for a cited case has come after the T button
         built its text from another source (CourtListener's, static.case.law's,
         shown while Scholar was slow): hand it to that text, whose window's
-        reload button then offers it (see _FloatingPdfWindow._reload_text)."""
+        reload button then offers it (see FloatingPdfWindow._reload_text)."""
         window = named.get("window")
         page = named.get("page")
         reader = getattr(window, "_reader", None)
@@ -8108,7 +7982,7 @@ class CourtListenerGUI:
         pdf_printing.write_output_pdf(
             path, data, pane, whiten=whiten, header=header,
             clean_borders=not is_us_reports_pdf(url))
-        _print_pdf_file(self.root, path, status)
+        print_pdf_file(self.root, path, status)
 
     def _request_cited_pdf_analysis(self, window, data: bytes, url: str,
                                     named: Optional[dict] = None,
@@ -8234,7 +8108,7 @@ class CourtListenerGUI:
             if url:
                 title = f"{name} — {cite}" if name else cite
                 self._post_root(
-                    lambda u=url, t=title: _open_case_law_pdf(
+                    lambda u=url, t=title: open_case_law_pdf(
                         target_parent, u, t, self._status_var.set, app=self,
                     )
                 )
@@ -8718,7 +8592,7 @@ class CourtListenerGUI:
                                 f"{vol} Eng. Rep. {page} isn't in the index.")
                     else:
                         cap = 250
-                        cases = _eng_rep_name_search(q, cap)
+                        cases = eng_rep_name_search(q, cap)
                         if not cases:
                             note = ("No matching English Reports case."
                                     if eng_rep.is_available() else
@@ -8748,8 +8622,8 @@ class CourtListenerGUI:
             sel = lb.curselection()
             if sel and results:
                 # Parent on the root so the viewer outlives this box.
-                _open_eng_rep_case(self.root, results[sel[0]],
-                                   self._status_var.set, app=self)
+                open_eng_rep_case(self.root, results[sel[0]],
+                                  self._status_var.set, app=self)
 
         search_btn.configure(command=search)
         open_btn.configure(command=open_selected)
@@ -11184,7 +11058,7 @@ class CourtListenerGUI:
             ).strip()
             title = f"{name} — {cite}" if name else cite
             self._status_var.set(f"Opening {cite} (case.law)…")
-            _open_case_law_pdf(
+            open_case_law_pdf(
                 self.root, url, title, self._status_var.set, app=self,
                 expected_name=name,
             )
@@ -12571,12 +12445,6 @@ def _scaled_panel_font_size(widget: tk.Misc, base_size: int) -> int:
                               int(round(base_size * _screen_text_scale(widget)))))
 
 
-# ---------------------------------------------------------------------------
-# A document on its way: what it is doing — and, when it is slow, a window of
-# its own saying so, standing where the document will open
-# ---------------------------------------------------------------------------
-
-
 # The volume downloads and the legislative-history fetches say what they are
 # doing through hooks of their own (they know nothing of the GUI); these read
 # the calling thread's watch, so a download reports to the load it is part
@@ -12584,1988 +12452,12 @@ def _scaled_panel_font_size(widget: tk.Misc, base_size: int) -> int:
 us_reports_pdf.on_step = leghist_fetch.on_step = load_step
 scholar_browser.on_step = load_step
 us_reports_pdf.on_bytes = leghist_fetch.on_bytes = load_bytes
-
-
 leghist_fetch.stopped = load_given_up
 # The English Reports scans' built-in browser says so too when its window
 # comes forward for CloudFlare's check, and closes it when the reader stops
 # waiting (see eng_rep_pdf.fetch_builtin).
 eng_rep_pdf.on_step = load_step
 eng_rep_pdf.stopped = load_given_up
-
-
-def _size_label(n: int) -> str:
-    """"840 KB", "3.4 MB": a byte count as a reader reads one."""
-    if n < 1_000_000:
-        return f"{max(1, round(n / 1000))} KB"
-    return f"{n / 1_000_000:.1f} MB"
-
-
-class _LoadWatch:
-    """One document the reader asked for, on its way.
-
-    Most arrive in a moment, and nothing of this is ever seen.  One still on
-    its way after SLOW_MS gets a window of its own, standing where the
-    document will open: what is being tried now and what has been tried
-    already, how much of the file has come in and how long it has all taken.
-    When the document arrives it opens in that window's place — at the size
-    and spot the window has then, moved or not (see hand_off).  When nothing
-    can be found the window says so, and why, so the reader knows to stop
-    waiting; and "Stop waiting" gives the document up, letting go of
-    anything that arrives for it afterwards.
-
-    A load runs on a thread of its own, so a slow one holds nothing else up:
-    the window it was asked for from goes on answering, and a link followed
-    from there meanwhile gets a watch — and, if it is slow too, a window — of
-    its own.  The window takes no focus from the one the reader is working
-    in.
-
-    Two phases.  First the pages ("scan"); a case with no scan anywhere then
-    falls back to its text (see to_text), which a text window opening from
-    the same window picks up (CourtListenerGUI.new_case_view_host) and a text
-    lookup coming to nothing reports (CourtListenerGUI.end_text_load).
-
-    ``step`` and ``received`` may be called from any thread (load_step,
-    load_bytes); everything else belongs to the Tk thread.
-    """
-
-    # How long a load may take before its window shows: past what most cases
-    # take to open (a second or two), so it does not flash up in front of
-    # them, but soon enough that a slow one does not seem to have done nothing.
-    SLOW_MS = 4000
-    TEXT_PATIENCE_S = 90    # how long the text is waited for before saying so
-    _SHOWN_STEPS = 6        # how many of the steps already taken are listed
-    _BYTES_EVERY = 0.2      # seconds between updates of the byte count
-    _CASCADE = 26           # px between the windows of loads under way at once
-    _WRAP = 400             # px the window's lines wrap at
-
-    def __init__(self, app, parent, label: str, *, cite: str = "") -> None:
-        self._app = app
-        self._root = app.root
-        self.label = re.sub(r"\s+", " ", label or "").strip() or "the document"
-        self.cite = cite
-        # The window it was asked for from: where this one stands beside, and
-        # how a text window opening from there is known to be this load's.
-        self._parent = parent
-        self.anchor_path = toplevel_path(parent)
-        self.phase = "scan"
-        self.done = False
-        self.cancelled = False
-        self.failed = False
-        # Taken up by the text lookup it fell back to, which will say how
-        # that ends (CourtListenerGUI.claim_text_load).
-        self.claimed = False
-        self._now = ""
-        self._steps: list[str] = []
-        self._bytes: "Optional[tuple[int, int]]" = None
-        self._bytes_at = 0.0
-        self._started = time.monotonic()
-        self._text_since = 0.0
-        self._win = None
-        self._vars: dict = {}
-        self._bar = None
-        self._button = None
-        self._tick_after = None
-        self._timer = None
-        try:
-            self._timer = self._root.after(self.SLOW_MS, self._show)
-        except (tk.TclError, RuntimeError):
-            pass
-
-    # --- reports from the load's own thread ---------------------------------
-
-    def step(self, text: str) -> None:
-        """What the load is trying now.  Any thread."""
-        self._post(self._set_step, str(text))
-
-    def received(self, done: int, total: int) -> None:
-        """How much of the file has come in.  Any thread; at most a few
-        updates a second go to the window, and always the last one."""
-        now = time.monotonic()
-        if not (total and done >= total) and now - self._bytes_at < self._BYTES_EVERY:
-            return
-        self._bytes_at = now
-        self._post(self._set_bytes, int(done), int(total or 0))
-
-    def _post(self, fn, *args) -> None:
-        try:
-            self._root.after(0, fn, *args)
-        except (tk.TclError, RuntimeError):
-            pass
-
-    # --- the load's end, told on the Tk thread --------------------------------
-
-    def to_text(self, reason: str) -> None:
-        """No scan of the case could be found: the text is looked for instead,
-        and this waits for that — for the text window it will open in this
-        one's place, or the word that there is none."""
-        if self.done:
-            return
-        self.phase = "text"
-        self._text_since = time.monotonic()
-        self._set_step(reason)
-
-    def hand_off(self) -> "Optional[str]":
-        """The document is opening: where it should open — this window's own
-        geometry, when it is showing (None when it never was) — and this
-        window goes."""
-        geometry = None
-        win = self._win
-        if win is not None and not self.cancelled:
-            try:
-                if win.winfo_exists():
-                    geometry = str(win.wm_geometry())
-            except tk.TclError:
-                geometry = None
-        self._end()
-        return geometry
-
-    def finish(self) -> None:
-        """The load is over, and has nothing to say."""
-        self._end()
-
-    def fail(self, message: str) -> None:
-        """Nothing could be opened.  A window showing says so, and why, until
-        the reader closes it.  One that never showed stays unshown, and the
-        reader is told all the same (CourtListenerGUI._notify_lookup_miss):
-        the status line of the window the load was asked for from was all
-        that ever said it, and a citation clicked to nothing — tried on Google
-        Scholar, static.case.law and CourtListener in turn — looked like a
-        click that did nothing."""
-        if self.done:
-            return
-        if self._win is None:
-            self._end()
-            notify = getattr(self._app, "_notify_lookup_miss", None)
-            if notify is not None:
-                text = f"Couldn't open {self.label}."
-                if message:
-                    text += f" {message}"
-                try:
-                    notify(text, self._parent)
-                except tk.TclError:
-                    pass
-            return
-        self.done = self.failed = True
-        self._cancel_timers()
-        self._unregister()
-        if self._now and (not self._steps or self._steps[-1] != self._now):
-            self._steps.append(self._now)
-        self._now = message or f"{self.label} could not be found."
-        self._bytes = None
-        self._refresh()
-        try:
-            self._vars["elapsed"].set(f"Stopped after {self._spent()}.")
-        except (KeyError, tk.TclError):
-            pass
-
-    # --- the window -----------------------------------------------------------
-
-    def _geometry(self) -> str:
-        """Where the document will open (see _FloatingPdfWindow._beside),
-        stepped down and across from any other load's window already there.
-        Asked before the window is made (see beside_geometry)."""
-        # Beside the window it was asked for from — the main window included,
-        # as a viewer with no other anchor stands beside the application's
-        # root — or, that window gone, beside the root.
-        anchor = self._root
-        try:
-            parent = self._parent
-            if parent is not None and parent.winfo_exists():
-                anchor = parent.winfo_toplevel()
-        except (AttributeError, tk.TclError):
-            anchor = self._root
-        spec = beside_geometry(
-            self._root, anchor, _FloatingPdfWindow._W, _FloatingPdfWindow._H,
-            _FloatingPdfWindow._MIN_W, _FloatingPdfWindow._MIN_H)
-        showing = sum(1 for w in getattr(self._app, "_load_watches", ())
-                      if w is not self and w._win is not None and not w.done)
-        match = WM_GEOMETRY_RE.match(spec)
-        if showing and match is not None:
-            step = self._CASCADE * min(showing, 6)
-            x = int(match.group(3).lstrip("+")) + step
-            y = int(match.group(4).lstrip("+")) + step
-            spec = f"{match.group(1)}x{match.group(2)}+{x}+{y}"
-        return spec
-
-    def _show(self) -> None:
-        """The load has taken a while: give it a window, where the document
-        will open — without taking the reader's focus from the window they
-        are working in."""
-        self._timer = None
-        if self.done or self._win is not None:
-            return
-        try:
-            had_focus = self._root.focus_get()
-        except (KeyError, tk.TclError):
-            had_focus = None
-        try:
-            # Placed before it is made: made first, it flashed up empty at
-            # the system's default spot while its place was being found.
-            spec = self._geometry()
-            win = ui_toplevel(self._root)
-            ensure_modern_ttk_styles(win)
-            win.title(f"Opening {self.label}")
-            win.geometry(spec)
-            win.minsize(_FloatingPdfWindow._MIN_W, _FloatingPdfWindow._MIN_H)
-            self._win = win
-            self._build(win)
-        except Exception as exc:      # no display, a theme that will not load
-            print(f"[load] the status window could not open: {exc}")
-            self._destroy_window()
-            return
-        try:
-            win.protocol("WM_DELETE_WINDOW", self._stop_clicked)
-            win.bind("<Escape>", lambda _e: self._stop_clicked())
-        except tk.TclError:
-            pass
-        self._refresh()
-        self._tick()
-        if had_focus is not None:
-            try:
-                self._root.after(60, lambda: self._give_back_focus(had_focus))
-            except tk.TclError:
-                pass
-
-    @staticmethod
-    def _give_back_focus(widget) -> None:
-        try:
-            if widget.winfo_exists():
-                widget.focus_force()
-        except (AttributeError, tk.TclError):
-            pass
-
-    def _build(self, win) -> None:
-        """What the window holds: the document's name, a progress bar, the
-        step under way and those already taken, and one button."""
-        for key in ("heading", "now", "bytes", "tried_head", "tried",
-                    "footer", "elapsed"):
-            self._vars[key] = tk.StringVar(master=win, value="")
-        card = ui_frame(win)
-        card.pack(fill="both", expand=True, padx=28, pady=(28, 16))
-
-        def label(key, *, size=12, weight="normal", muted=True, pady=(0, 0)):
-            lbl = ui_label(card, size=size, weight=weight, muted=muted,
-                           anchor="w", textvariable=self._vars[key])
-            try:
-                lbl.configure(wraplength=self._WRAP, justify="left")
-            except (tk.TclError, ValueError):
-                pass
-            lbl.pack(fill="x", pady=pady)
-            return lbl
-
-        label("heading")
-        title = ui_label(card, text=self.label, size=15, weight="bold",
-                         anchor="w")
-        try:
-            title.configure(wraplength=self._WRAP, justify="left")
-        except (tk.TclError, ValueError):
-            pass
-        title.pack(fill="x", pady=(2, 16))
-        self._bar = ttk.Progressbar(card, mode="indeterminate")
-        self._bar.pack(fill="x", pady=(0, 10))
-        self._bar.start(12)
-        label("now", size=13, muted=False)
-        label("bytes", pady=(2, 0))
-        label("tried_head", pady=(16, 2))
-        label("tried")
-        label("footer", pady=(16, 0))
-        label("elapsed", pady=(4, 0))
-        row = ui_frame(win)
-        row.pack(fill="x", side="bottom", padx=28, pady=(0, 20))
-        self._button = ui_button(row, "Stop waiting",
-                                 command=self._stop_clicked, width=130)
-        self._button.pack(side="right")
-
-    def _refresh(self) -> None:
-        """Bring the window up to what is known."""
-        if self._win is None:
-            return
-        v = self._vars
-        try:
-            if self.failed:
-                v["heading"].set("Couldn't open")
-                v["footer"].set("")
-            elif self.phase == "text":
-                v["heading"].set("Opening the text of")
-                v["footer"].set("It will open here when it arrives.")
-            else:
-                v["heading"].set("Opening")
-                v["footer"].set("It will open in this window as soon as it "
-                                "arrives. Other links can be followed "
-                                "meanwhile.")
-            v["now"].set(self._now or "Getting started…")
-            v["bytes"].set(self._bytes_text())
-            tried = self._steps[-self._SHOWN_STEPS:]
-            v["tried_head"].set("Tried so far" if tried else "")
-            v["tried"].set("\n".join(f"•  {s}" for s in tried))
-            self._sync_bar()
-            if self._button is not None:
-                self._button.configure(
-                    text="Stop waiting" if self.phase == "scan"
-                    and not self.done else "Close")
-        except tk.TclError:
-            pass
-
-    def _bytes_text(self) -> str:
-        if not self._bytes:
-            return ""
-        done, total = self._bytes
-        if total > 0:
-            pct = min(100, int(done * 100 / total))
-            return f"{_size_label(done)} of {_size_label(total)} ({pct}%)"
-        return f"{_size_label(done)} so far"
-
-    def _sync_bar(self) -> None:
-        """Measured while a file of known size comes in; a busy bar while
-        things are being looked for; none once there is nothing to wait
-        for."""
-        bar = self._bar
-        if bar is None:
-            return
-        if self.failed:
-            bar.stop()
-            bar.pack_forget()
-            return
-        done, total = self._bytes or (0, 0)
-        if total > 0:
-            if str(bar.cget("mode")) != "determinate":
-                bar.stop()
-                bar.configure(mode="determinate", maximum=100)
-            bar.configure(value=min(100, done * 100 / total))
-        elif str(bar.cget("mode")) != "indeterminate":
-            bar.configure(mode="indeterminate", value=0)
-            bar.start(12)
-
-    def _tick(self) -> None:
-        """Once a second: how long it has been — and, a while into waiting
-        for text, that it may not come."""
-        self._tick_after = None
-        if self._win is None or self.done:
-            return
-        try:
-            self._vars["elapsed"].set(f"Working on it for {self._spent()}.")
-        except tk.TclError:
-            return
-        if (self.phase == "text" and self._text_since
-                and time.monotonic() - self._text_since > self.TEXT_PATIENCE_S
-                and not self._now.startswith("Still waiting")):
-            self._set_step("Still waiting — the text may not be available "
-                           "anywhere.")
-        try:
-            # On the root, like every timer here: Tkinter keeps an after()
-            # callback's name on the widget that set it, and one cancelled
-            # through another widget is left there, to fail that widget's
-            # destroy() — and the app's, quitting with the window up.
-            self._tick_after = self._root.after(1000, self._tick)
-        except tk.TclError:
-            pass
-
-    def _spent(self) -> str:
-        """How long the load has taken: "12 s", "1 min 5 s"."""
-        mins, secs = divmod(int(time.monotonic() - self._started), 60)
-        return f"{mins} min {secs} s" if mins else f"{secs} s"
-
-    def _set_step(self, text: str) -> None:
-        if self.done or not text or text == self._now:
-            return
-        if self._now and (not self._steps or self._steps[-1] != self._now):
-            self._steps.append(self._now)
-        self._now = text
-        self._bytes = None
-        self._refresh()
-
-    def _set_bytes(self, done: int, total: int) -> None:
-        if self.done:
-            return
-        self._bytes = (done, total)
-        if self._win is not None:
-            try:
-                self._vars["bytes"].set(self._bytes_text())
-                self._sync_bar()
-            except tk.TclError:
-                pass
-
-    def _stop_clicked(self) -> None:
-        """"Stop waiting" — the document is given up, and anything arriving
-        for it let go — or, once there is nothing left to wait for (a
-        failure, or a text that opens in a window of its own either way),
-        "Close"."""
-        if self.phase == "scan" and not self.done:
-            self.cancelled = True
-        self._end()
-
-    # --- bookkeeping ----------------------------------------------------------
-
-    def _end(self) -> None:
-        self.done = True
-        self._cancel_timers()
-        self._destroy_window()
-        self._unregister()
-
-    def _cancel_timers(self) -> None:
-        for name in ("_timer", "_tick_after"):
-            after_id = getattr(self, name)
-            setattr(self, name, None)
-            if after_id is None:
-                continue
-            try:
-                self._root.after_cancel(after_id)
-            except (tk.TclError, ValueError):
-                pass
-
-    def _destroy_window(self) -> None:
-        win, self._win = self._win, None
-        self._bar = self._button = None
-        if win is not None:
-            try:
-                win.destroy()
-            except tk.TclError:
-                pass
-
-    def _unregister(self) -> None:
-        ended = getattr(self._app, "_load_watch_ended", None)
-        if ended is not None:
-            ended(self)
-
-
-class _FloatingPdfWindow:
-    """A small, Preview-style window showing nothing but the PDF.
-
-    This is what an opinion's "PDF" button opens once Window ▸ *View PDF in
-    Separate Window* is ticked: rather than the scan taking the reader's place
-    behind a full window of chrome, the page gets a window of its own — one
-    quiet strip along the top carrying the zoom controls and the document's
-    name, and the page under it on a small margin.  Nothing else: no button
-    bar, no status line — and the case's details only when asked for, in a
-    column the window grows to hold (the "s" key).  Save and Print stay
-    reachable from the strip's context menu and the usual accelerators, and
-    Ctrl/Cmd-F searches the page whenever the PDF has a text layer.
-
-    Always a real top-level window, never a page in the shared tabbed case
-    window — floating clear of the reader is the whole point of the mode.
-    """
-
-    _W = 720     # preferred size, clamped to the usable desktop in _beside
-    _H = 880
-    # Wide enough for the whole strip: its controls on the left, the History,
-    # Bookmarks and Window icons and the side panel's switch on the right.
-    _MIN_W = 440
-    _MIN_H = 280
-    _BAR_H = 30  # the top strip: one 22px button row plus its padding
-
-    def __init__(self, parent: tk.Misc, data: bytes, url: str, title: str,
-                 *, margin: Optional[int] = None, app=None,
-                 on_save=None, on_print=None, on_close=None,
-                 on_cite=None, on_cite_browser=None,
-                 on_build_text=None, bookmarks=None,
-                 anchor: "Optional[tk.Misc]" = None,
-                 on_citation_edited=None, geometry: str = "",
-                 page_meta: "Optional[list]" = None) -> None:
-        # Background reading of PDFs waits while this goes up (ui_first).
-        ui_first(load_watch.UI_FIRST_MAX_S)
-        self._app = app
-        # Whoever names this window, told when the reader edits the case's
-        # citation beside the pages (see citation_edited).
-        self._on_citation_edited = on_citation_edited
-        # Whoever can say what this document is for the bookmarks list, and
-        # put it on or take it off: a window with no menu bar of its own keeps
-        # that on the strip's menu instead.
-        self._bookmarks = bookmarks
-        self._on_save = on_save
-        self._on_print = on_print
-        self._on_close = on_close
-        self._on_cite = on_cite
-        self._on_cite_browser = on_cite_browser
-        # Builds the opinion *inside* this window, in place of the scan: the T
-        # button.  Given the frame to fill, it returns a chromeless reader, or
-        # None while the text is still being fetched in the background.
-        self._on_build_text = on_build_text
-        self._url = url
-        self._bytes = data
-        self._pane: Optional[PdfPane] = None
-        self._analysed_url = ""   # the URL whose links/text layer are attached
-        self._closing = False
-        # "pdf" or "text".  Switching hides one surface and shows the other;
-        # both are kept, so switching back costs nothing.
-        self._mode = "pdf"
-        self._text_host: "Optional[_EmbeddedCaseHost]" = None
-        self._reader = None
-        self._flash_after = None
-        # A window that opened with no scan has one looked for behind it, by
-        # every route the PDF button uses (see _offer_scan_to_host): None
-        # while that is running, False once it has come back empty, True as
-        # soon as pages are in hand.  P is on the strip throughout, greyed
-        # until there is something for it to show.
-        self._scan_search: "Optional[bool]" = True if data is not None else None
-        # The case-details panel (the "s" key), in a column along this
-        # window's right-hand side.  Kept once built and unpacked rather than
-        # destroyed, so opening it again costs neither a rebuild nor a second
-        # lookup.  What the window grew by to hold it — the width, and how far
-        # it stepped left to keep the panel in view — is given back when it
-        # goes; the width asked for is what _when_resized waits to land.
-        self._details_side: "Optional[tk.Misc]" = None
-        self._details_open = False
-        self._details_grew: "Optional[tuple]" = None
-        self._details_resize_target: "Optional[int]" = None
-
-        # ``parent`` owns this window's lifetime — Tk destroys a toplevel with
-        # its master, so a viewer meant to outlive the reader that opened it is
-        # given the application's own root instead.  ``anchor`` is only where to
-        # put it on screen.
-        #
-        # Where a slow document's status window stood, the document opens in
-        # its place (see _LoadWatch); anywhere else, beside the reader.  That
-        # is settled before the window is made: made first, it went up empty
-        # at the system's default spot while the reader was measured, and
-        # stayed there, small, while it was built (see beside_geometry).
-        if not WM_GEOMETRY_RE.match(geometry or ""):
-            geometry = self._beside(
-                parent, anchor if anchor is not None else parent)
-        self._win = ui_toplevel(parent)
-        ensure_modern_ttk_styles(self._win)
-        self._win.title(title or "PDF")
-        try:
-            self._win.geometry(geometry)
-        except tk.TclError:
-            pass
-        self._win.minsize(self._MIN_W, self._MIN_H)
-
-        self._zoom_var = tk.StringVar(master=self._win, value="100%")
-        # The menus the strip's Window and Bookmarks icons drop, made on
-        # first use and refilled on every one after.
-        self._strip_menus: dict = {}
-        self._build_bar()
-        # Packed from the left, so the case's details can stand to its right
-        # in a column of their own, and its width can be held while the
-        # window grows to make room for them (see _open_details).
-        self._body = ttk.Frame(self._win)
-        self._body.pack(side="left", fill="both", expand=True)
-        # A window of its own, so the other windows' Window menus list it.
-        list_in_window_menu(app, self._win)
-
-        # Cmd and Control are separate modifiers in Tk, so a Mac keyboard needs
-        # its own bindings for the same accelerators — and only a Mac keyboard
-        # may have them: off macOS a Cmd pattern would swallow the bare "s"
-        # bound further down (see accel_sequences).
-        # The same keys serve both surfaces: on the scan they zoom the page, on
-        # the opinion they size the type, exactly as the −/+ buttons do.
-        for seq in accel_sequences("plus", "equal", "KP_Add"):
-            self._win.bind(seq, lambda _e: self._bigger())
-        for seq in accel_sequences("minus", "KP_Subtract"):
-            self._win.bind(seq, lambda _e: self._smaller())
-        for seq in accel_sequences("0"):
-            self._win.bind(seq, lambda _e: self._reset_scale())
-        for seq in accel_sequences("w"):
-            self._win.bind(seq, lambda _e: self.close())
-        for seq in accel_sequences("s"):
-            self._win.bind(seq, lambda _e: self._save())
-        for seq in accel_sequences("p"):
-            self._win.bind(seq, lambda _e: self._print())
-        bind_reader_scroll_keys(self._win, self._scroll_key)
-        bind_reader_page_keys(self._win, self._page_key)
-        # Find belongs to the window, not to either surface: whichever is
-        # showing is what Ctrl/Cmd-F searches.
-        bind_find_keys(self._win, self._find_open,
-                       lambda: self._find_step(+1),
-                       lambda: self._find_step(-1))
-        # Bare "s" opens the case's details beside the pages — over the pages
-        # as much as over the text, since it is the same case either way.
-        self._win.bind("<KeyPress-s>", self._details_shortcut)
-        # Bare "t" and "p" press the strip's T and P: the opinion's text, the
-        # scanned pages.  Caps Lock or Shift gives the capital, so both are
-        # bound.
-        for key in ("t", "T"):
-            self._win.bind(f"<KeyPress-{key}>",
-                           lambda e: self._mode_shortcut(True, e))
-        for key in ("p", "P"):
-            self._win.bind(f"<KeyPress-{key}>",
-                           lambda e: self._mode_shortcut(False, e))
-        self._win.bind("<Destroy>", self._on_destroy, add="+")
-        if data is None:
-            # A window with no scan to show — a case the reporter interface
-            # could find no PDF of, or a source that has none.  It opens on
-            # the text side and stays there; there is nothing to flip to.
-            self._sync_bar()
-            return
-        try:
-            self.set_pdf(data, url, title, margin=margin, page_meta=page_meta)
-        except Exception:
-            self.close()
-            raise
-        # Up: a moment more for its first pages to be drawn.
-        ui_first(0.5)
-
-    # ------------------------------------------------------------------
-    # Geometry and the top strip
-    # ------------------------------------------------------------------
-
-    def _beside(self, master: tk.Misc, anchor: "Optional[tk.Misc]") -> str:
-        """Where to open: next to the reader rather than over it — keeping the
-        page from covering the text is the point of the mode.  The left of the
-        desktop is where it goes: to the reader's left when there is room
-        there, to its right when there is not, and against the left edge when
-        neither side of the reader can hold it (see beside_geometry, which a
-        slow document's status window uses too, so that the document opens
-        where it stood).  Asked before the window is made, so *master* — the
-        window it will belong to — says which desktop is meant."""
-        return beside_geometry(
-            master, anchor, self._W, self._H, self._MIN_W, self._MIN_H)
-
-    def _build_bar(self) -> None:
-        """The one piece of chrome: save and print, then the zoom controls,
-        the History, Bookmarks and Window menus and the side panel's switch at
-        the right, a hairline under it and nothing else."""
-        if widgets.CTK_AVAILABLE:
-            bar = ctk.CTkFrame(self._win, fg_color=UI["surface"],
-                               corner_radius=0, height=self._BAR_H)
-            bar.pack(side="top", fill="x")
-            bar.pack_propagate(False)   # a strip of fixed, minimal height
-        else:
-            # Plain ttk buttons are taller; let the strip size to them.
-            bar = tk.Frame(self._win, bg=UI["surface"])
-            bar.pack(side="top", fill="x")
-        self._bar = bar
-        # Tk drops an image nothing refers to, so the strip's artwork is kept
-        # on the window.
-        self._strip_icons = pdf_strip_icons(bar)
-        # The case's details stand against the window's right-hand edge, so
-        # the icon that brings them takes the strip's last place, over where
-        # they appear — set a little apart from the menus, being a switch
-        # rather than one of them.  The same switch as the "s" key, and on the
-        # strip only where there is a case to have details of (see
-        # _place_details_btn, which _sync_bar asks again as that changes).
-        self._details_btn = ui_mini_button(
-            bar, "", self.toggle_details, width=30,
-            image=self._strip_icons["panel"])
-        HoverTip(self._details_btn,
-                 lambda: hotkey_tip(self._details_label()), delay=450)
-        self._place_details_btn()
-        # The menus a document window carries on its menu bar and this one
-        # has no bar for, as icons at the strip's far end — words would crowd
-        # a strip this narrow — in the order a menu bar has them: History,
-        # Bookmarks, and Window last, where every other window keeps it.
-        # (Packed from the right, so the last is packed first.)  Window's 8px
-        # on its right is the strip's margin where the panel's switch is not
-        # there, and with the switch's own 4px the gap setting it apart where
-        # it is.  Like the switch, these are packed before anything on the
-        # left, so they get their room first: a window too narrow for the
-        # whole strip squeezes the scale readout, not these.
-        self._window_btn = self._strip_menu_button(
-            bar, "windows", "Windows", self._post_window_menu,
-            "populate_window_menu", padx=(4, 8))
-        self._bookmarks_btn = self._strip_menu_button(
-            bar, "bookmarks", "Bookmarks", self._post_bookmarks_menu,
-            "populate_bookmarks_menu", padx=(4, 0))
-        self._history_btn = self._strip_menu_button(
-            bar, "history", "History", self._post_history_menu,
-            "populate_history_menu", padx=(4, 0))
-        # Save and print lead the strip, as icons: the two things a reader does
-        # with a scan besides look at it.
-        save_btn = ui_mini_button(bar, "", self._save, width=30,
-                                  image=self._strip_icons["save"])
-        save_btn.pack(side="left", padx=(8, 0), pady=4)
-        HoverTip(save_btn, lambda: hotkey_tip(self._save_label()),
-                 delay=450)
-        print_btn = ui_mini_button(bar, "", self._print, width=30,
-                                   image=self._strip_icons["print"])
-        print_btn.pack(side="left", padx=(4, 0), pady=4)
-        HoverTip(print_btn, lambda: hotkey_tip(self._print_label()),
-                 delay=450)
-        ui_mini_button(bar, "−", self._smaller).pack(
-            side="left", padx=(12, 0), pady=4)
-        ui_mini_button(bar, "+", self._bigger).pack(
-            side="left", padx=(4, 0), pady=4)
-        # T shows the opinion's text in place of the scan; P puts the scan
-        # back.  One button, because it is one switch.
-        self._mode_btn = ui_mini_button(bar, "T", self._toggle_mode, width=30)
-        self._mode_btn.pack(side="left", padx=(6, 0), pady=4)
-        HoverTip(self._mode_btn, self._mode_button_tip, delay=450)
-        # Beside P, on the text side only: Google Scholar's copy in place of
-        # another source's, once it has come (see _reload_text).  Greyed
-        # until then (_sync_reload_btn).
-        self._reload_btn = ui_mini_button(
-            bar, "", self._reload_text, width=30,
-            image=self._strip_icons["reload_off"])
-        HoverTip(self._reload_btn, self._reload_button_tip, delay=450)
-        # Fit belongs to the page; the Copy styles belong to the text.  Whichever
-        # is on screen takes this slot.
-        self._fit_btn = ui_mini_button(bar, "Fit", lambda: self.zoom(0),
-                                       width=38)
-        self._copy_btn = ui_mini_button(bar, "Copy ▾", self._post_copy_menu,
-                                        width=60)
-        self._fit_btn.pack(side="left", padx=(6, 0), pady=4)
-        zoom_lbl = ui_label(bar, size=11, muted=True, anchor="w",
-                            textvariable=self._zoom_var)
-        zoom_lbl.pack(side="left", padx=(8, 0))
-        self._zoom_label = zoom_lbl
-        if not widgets.CTK_AVAILABLE:
-            zoom_lbl.configure(bg=UI["surface"])  # match the strip, not a card
-        # The case is named in the window's own title bar, in the reporter
-        # these pages print — there is nothing for the strip to repeat.
-        if widgets.CTK_AVAILABLE:
-            rule = ctk.CTkFrame(self._win, fg_color=UI["border"],
-                                corner_radius=0, height=1)
-        else:
-            rule = tk.Frame(self._win, bg=UI["border"], height=1)
-        rule.pack(side="top", fill="x")
-        # The strip's own actions, also on a right-click.  This window carries
-        # no menu bar, so what a document window keeps up there — History and
-        # Bookmarks — is here instead.
-        menu = tk.Menu(self._win, tearoff=0)
-        menu.add_command(label=f"Save As…\t{ACCEL}+S", command=self._save)
-        menu.add_command(label=f"Print…\t{ACCEL}+P", command=self._print)
-        self._bar_menu = menu
-        # Everything past here is rebuilt each time the menu is posted; the
-        # submenu is made once and re-attached, since deleting a cascade
-        # entry leaves the menu it points at alone.
-        self._bar_menu_fixed = menu.index("end")
-        self._recent_menu = self._bar_submenu("populate_history_menu")
-        for seq in ("<Button-3>", "<Button-2>"):  # Button-2 is the Mac right-click
-            bind_recursive(bar, seq, self._post_bar_menu)
-
-    def _strip_menu_button(self, bar, icon: str, tip: str, command,
-                           filler: str, padx):
-        """An icon at the strip's right-hand end that drops one of the app's
-        menus — or nothing, where there is no app to fill it."""
-        app = self._app
-        if app is None or not hasattr(app, filler):
-            return None
-        btn = ui_mini_button(bar, "", command, width=30,
-                             image=self._strip_icons[icon])
-        btn.pack(side="right", padx=padx, pady=4)
-        HoverTip(btn, lambda: tip, delay=450)
-        return btn
-
-    def _post_window_menu(self) -> None:
-        """Every window open, to go to — the Window menu a document window
-        carries on its menu bar."""
-        self._post_strip_menu(
-            self._window_btn, "window",
-            lambda menu: self._app.populate_window_menu(menu, self._win))
-
-    def _post_history_menu(self) -> None:
-        """The cases viewed last, most recent first — the History menu every
-        other window carries (and the "Recent" the strip's right-click menu
-        keeps)."""
-        self._post_strip_menu(
-            self._history_btn, "history",
-            lambda menu: self._app.populate_history_menu(menu))
-
-    def _post_bookmarks_menu(self) -> None:
-        """The Bookmarks menu, its first entries for whatever is showing: the
-        opinion when the text is up, the document behind the pages when it
-        is not (the same owner the strip's right-click menu asks)."""
-        self._post_strip_menu(
-            self._bookmarks_btn, "bookmarks",
-            lambda menu: self._app.populate_bookmarks_menu(
-                menu, self._win, owner=self._bookmark_owner()))
-
-    def _post_strip_menu(self, button, name: str, fill) -> None:
-        """Fill the menu *name* afresh and drop it under *button*, its right
-        edge on the button's — these sit at the window's right-hand edge,
-        and a menu hanging off to the right of one would leave the window.
-        One menu per button, refilled on every click, as a menu bar's
-        cascade is."""
-        if button is None:
-            return
-        menu = self._strip_menus.get(name)
-        if menu is None:
-            menu = self._strip_menus[name] = tk.Menu(self._win, tearoff=0)
-        try:
-            fill(menu)
-        except Exception as exc:
-            print(f"[pdf-window] filling the {name} menu failed: {exc}")
-            return
-        try:
-            menu.update_idletasks()
-            x = (button.winfo_rootx() + button.winfo_width()
-                 - menu.winfo_reqwidth())
-            menu.tk_popup(max(0, x), button.winfo_rooty()
-                          + button.winfo_height())
-        except tk.TclError:
-            pass
-        finally:
-            try:
-                menu.grab_release()
-            except tk.TclError:
-                pass
-
-    def _bar_submenu(self, filler: str, *args):
-        """A submenu of the strip's menu that the app fills when it opens, or
-        None when this app cannot fill it."""
-        app = self._app
-        if app is None or not hasattr(app, filler):
-            return None
-        sub = tk.Menu(self._bar_menu, tearoff=0)
-        fill = getattr(app, filler)
-        try:
-            sub.configure(postcommand=lambda m=sub: fill(m, *args))
-        except tk.TclError:
-            pass
-        try:
-            fill(sub, *args)
-        except Exception as exc:
-            print(f"[pdf-window] filling the {filler} menu failed: {exc}")
-            return None
-        return sub
-
-    def _bookmark_owner(self):
-        """Whatever can bookmark what this window is showing: the opinion when
-        the text is up, the document behind the pages when it is not.  With
-        no one named for the pages, it is what the window was built around:
-        the opinion a text-only window later found a scan for, or a document
-        built into its text side that is not an opinion (a slip opinion)."""
-        reader = (self._reader
-                  if hasattr(self._reader, "_bookmark_descriptor") else None)
-        if self.showing_text() and reader is not None:
-            return reader
-        if self._bookmarks is not None:
-            return self._bookmarks
-        if reader is not None:
-            return reader
-        app, host = self._app, self._text_host
-        if host is not None and hasattr(app, "_viewer_for_host"):
-            try:
-                owner = app._viewer_for_host(host)
-            except Exception:
-                owner = None
-            if hasattr(owner, "_bookmark_descriptor"):
-                return owner
-        return None
-
-    def _sync_bar_menu(self) -> None:
-        """Rebuild the strip menu below Save and Print.
-
-        This window has no menu bar, so bookmarking and History live here.
-        Both are rebuilt on every posting: which document is showing and
-        whether it is already bookmarked are answers that change."""
-        menu = self._bar_menu
-        try:
-            last = menu.index("end")
-            if last is not None and last > self._bar_menu_fixed:
-                menu.delete(self._bar_menu_fixed + 1, last)
-            menu.add_separator()
-        except tk.TclError:
-            return
-        self._add_bar_menu_bookmark()
-        if self.has_text_side():
-            try:
-                menu.add_command(
-                    label=self._details_label().replace("   ", "\t"),
-                    command=self.toggle_details,
-                )
-            except tk.TclError:
-                pass
-        if self._recent_menu is not None:
-            try:
-                menu.add_cascade(label="Recent", menu=self._recent_menu)
-            except tk.TclError:
-                pass
-        try:
-            menu.add_separator()
-            menu.add_command(label=f"Close\t{ACCEL}+W", command=self.close)
-        except tk.TclError:
-            pass
-
-    def _add_bar_menu_bookmark(self) -> None:
-        """The Bookmark entry, named for what the document is and reading
-        *Remove* once it is already on the list."""
-        owner, app = self._bookmark_owner(), self._app
-        if owner is None or app is None or not hasattr(app, "is_bookmarked"):
-            return
-        try:
-            desc = owner._bookmark_descriptor()
-        except Exception as exc:
-            print(f"[pdf-window] describing the bookmark failed: {exc}")
-            return
-        if not desc:
-            return
-        noun = str(desc.get("noun") or "case").title()
-        label = (f"Remove Bookmark for This {noun}"
-                 if app.is_bookmarked(desc.get("key"))
-                 else f"Bookmark This {noun}")
-        try:
-            self._bar_menu.add_command(label=label,
-                                       command=owner._toggle_bookmark)
-        except tk.TclError:
-            pass
-
-    def _post_bar_menu(self, event) -> None:
-        menu = self._bar_menu
-        try:
-            # Same two actions, named for the surface they would act on.
-            menu.entryconfigure(0, label=self._save_label().replace("   ", "\t"))
-            menu.entryconfigure(1, label=self._print_label().replace("   ", "\t"))
-        except tk.TclError:
-            pass
-        self._sync_bar_menu()
-        try:
-            menu.tk_popup(event.x_root, event.y_root)
-        finally:
-            menu.grab_release()
-
-    # ------------------------------------------------------------------
-    # Contents
-    # ------------------------------------------------------------------
-
-    def citation_edited(self) -> None:
-        """The case's citation was edited in the text side, or the opinion
-        there has worked more of it out (the court, the year): the window is
-        named anew — by the edit, or, with none, by the citation as it now
-        stands."""
-        if self._on_citation_edited is not None:
-            try:
-                self._on_citation_edited()
-            except Exception as exc:
-                print(f"[pdf-window] renaming after a citation edit "
-                      f"failed: {exc}")
-
-    def set_title(self, title: str) -> None:
-        """Rename the window — what the opinion text, once it has loaded in the
-        background, is able to say properly: the case in Bluebook form, cited
-        to the reporter these pages print."""
-        title = re.sub(r"\s+", " ", title or "").strip()
-        if not title:
-            return
-        try:
-            self._win.title(title)
-        except tk.TclError:
-            pass
-
-    def current_title(self) -> str:
-        """What the window is called now."""
-        try:
-            return str(self._win.title())
-        except tk.TclError:
-            return ""
-
-    def set_pdf(self, data: bytes, url: str, title: str = "",
-                *, margin: Optional[int] = None,
-                page_meta: "Optional[list]" = None) -> None:
-        """Show *data* here, replacing whatever was on screen — a second click
-        on the PDF button (or another reporter's scan) reuses this window
-        instead of stacking another one on top of it.  ``page_meta`` is the
-        pages' measurements taken off the Tk thread (see pdf_pane.measure_pdf_pages),
-        when the caller has them."""
-        old, self._pane = self._pane, None
-        if old is not None:
-            old.destroy()
-        # A different document is a different case: the opinion rendered for the
-        # last one goes with it, and the window comes back to the scan.
-        self._drop_reader()
-        self._bytes = data
-        self._url = url
-        self._analysed_url = ""   # the new pane has no links or text layer yet
-        if title:
-            self._win.title(title)
-        try:
-            self._win.update_idletasks()
-        except tk.TclError:
-            pass
-        try:
-            avail = self._win.winfo_width()
-        except tk.TclError:
-            avail = 0
-        # A first estimate of the fit-to-window width, so the pages are close to
-        # right on the very first render; ``autofit`` then keeps them fitted to
-        # the room they really have — the window this one actually got, and
-        # every resize of it afterwards.  Being one page, sized to its window,
-        # is what this viewer is for.
-        width = max((avail or self._W) - 30, self._MIN_W - 40)
-        pane = PdfPane(self._body, data, width=width, margin=margin,
-                       link_style="recolor", uniform_crop=True, autofit=True,
-                       on_zoom=self._show_zoom, meta=page_meta)
-        pane.pack(fill="both", expand=True)
-        pane.take_focus()   # the page is all there is here: the keys are its own
-        self._pane = pane
-        self._sync_bar()
-
-    def _drop_reader(self) -> None:
-        """Let go of the embedded opinion — the case it renders is no longer
-        the one this window is showing."""
-        host, self._text_host, self._reader = self._text_host, None, None
-        self._mode = "pdf"
-        if host is not None:
-            try:
-                host.destroy()
-            except tk.TclError:
-                pass
-
-    def showing(self, url: str) -> bool:
-        """True when *url* is already the document on screen here."""
-        return bool(self._pane is not None and url and self._url == url)
-
-    #: Part kinds that make a document worth mapping on the scrollbar rail —
-    #: a writing other than the Court's own.  A PDF holding only a syllabus and
-    #: one majority has nothing a reader needs to hunt for.
-    _SEPARATE_KINDS = frozenset({"concurrence", "dissent", "separate"})
-
-    def apply_analysis(self, result: dict) -> None:
-        """Wire the owner's cached analysis of this PDF into the pane: blue
-        clickable citations, Ctrl/Cmd-F search plus drag-select over the text
-        layer, and — for an opinion that carries separate writings — the rail
-        beside the scrollbar marking where each part begins.  Ignored once the
-        window has moved on to another scan."""
-        pane = self._pane
-        if pane is None or not self.alive():
-            return
-        analysed = result.get("url") or ""
-        if analysed and analysed != self._url:
-            return
-        if self._analysed_url == self._url:
-            return  # already attached; re-linking would re-render every page
-        self._analysed_url = self._url
-        pages = result.get("pages", [])
-        if not any(pages or []):
-            return  # a scan with no text layer: nothing to attach
-        links = result.get("links", {})
-        if links:
-            pane.set_citation_links(
-                links, self._on_cite, self._on_cite_browser,
-                quiet_pages=result.get("quiet", set()),
-            )
-        # The window routes the find keys itself (it has the opinion text to
-        # search as well), so the pane takes selection only.
-        pane.enable_find(pages, bind_keys=False)
-        sections = result.get("sections", []) or []
-        if any(getattr(sec, "kind", "") in self._SEPARATE_KINDS
-               for sec in sections):
-            pane.set_section_marks(sections)
-
-    def viewport_page(self) -> "Optional[int]":
-        """Which page of the scan is at the top of the view, or None when
-        there are no pages to be on."""
-        pane = self._pane
-        if pane is None:
-            return None
-        try:
-            anchor = pane.viewport_anchor()
-        except tk.TclError:
-            return None
-        return anchor[0] if anchor else None
-
-    def scroll_to_page(self, page: int, y_pt: Optional[float] = None) -> None:
-        """Open on the page the reader was on in the text, once laid out."""
-        def go(pane=self._pane) -> None:
-            if self._pane is pane and pane is not None:
-                pane.scroll_to_page(page, y_pt)
-
-        try:
-            self._win.after_idle(go)
-        except tk.TclError:
-            pass
-
-    # ------------------------------------------------------------------
-    # The two surfaces: the scan, and the opinion text
-    # ------------------------------------------------------------------
-
-    def showing_text(self) -> bool:
-        """True while the opinion, not the scan, is the surface on screen."""
-        return self._mode == "text" and self._reader is not None
-
-    def has_scan(self) -> bool:
-        """Whether this window holds pages at all.  One that does not is text
-        and only text: no T, no P, nothing to fit."""
-        return self._pane is not None or bool(self._bytes)
-
-    def text_host(self, standalone: bool = True):
-        """The frame to build an opinion into, for a window with no scan.
-
-        The reporter interface opens a case it could find no PDF of right
-        here, in the same window at the same size, on the text side — so the
-        reader hands this back as the parent and builds itself into it."""
-        if self._text_host is None:
-            self._text_host = _EmbeddedCaseHost(
-                self._body, self, retitles=True, standalone=standalone)
-            self._text_host.pack(fill="both", expand=True)
-        return self._text_host
-
-    def adopt_reader(self, reader) -> None:
-        """Take charge of an opinion built into :meth:`text_host`.
-
-        Where there are no pages the opinion *is* the surface, so the window
-        goes to the text side as it arrives.  Where there are, the opinion was
-        built behind them — for the T button, or for the details panel — and
-        building it must not change what is on screen; T says when to show
-        it."""
-        self._reader = reader
-        if not self.has_scan():
-            self._mode = "text"
-        self._sync_bar()
-
-    def has_text_side(self) -> bool:
-        """Whether an opinion can be shown here at all.
-
-        Statutes at Large, the English Reports, a docket entry — sources that
-        exist only as pages — have no text to flip to, so the switch comes off
-        the strip rather than sitting there refusing to work."""
-        return self._reader is not None or self._on_build_text is not None
-
-    def set_text_side(self, available: bool) -> None:
-        """Say whether this window's text side exists after all — the answer
-        to a lookup that was still running when the pages arrived."""
-        if available or not self.has_scan():
-            return
-        self._on_build_text = None
-        if self._reader is None:
-            self._sync_bar()
-
-    def _mode_button_tip(self) -> str:
-        if not self.has_scan():
-            return ("No scan of this case could be found"
-                    if self._scan_search is False
-                    else "Looking for the scanned pages…")
-        return hotkey_tip("Show the scanned pages   p" if self.showing_text()
-                           else "Show the opinion text   t")
-
-    def attach_scan(self, data: bytes, url: str, title: str = "",
-                    *, margin: Optional[int] = None,
-                    on_save=None, on_print=None,
-                    on_cite=None, on_cite_browser=None,
-                    page_meta: "Optional[list]" = None) -> bool:
-        """Take pages that arrived after this window opened.
-
-        A case the reporter interface could find no scan of from its citation
-        alone opens on the text and keeps looking; this is what a scan turning
-        up does.  The opinion on screen is left exactly as it is — all this
-        does is give the window a P to press.  Returns whether the pages were
-        taken (a window already showing some keeps those).
-
-        The handlers come with them.  A window built around no scan was built
-        with none of them — there was nothing for them to act on — so without
-        this a citation on the page would click into nothing, and save and
-        print would have no document to work from."""
-        if self._pane is not None or self._bytes or not data:
-            return False
-        self._on_save = on_save if on_save is not None else self._on_save
-        self._on_print = on_print if on_print is not None else self._on_print
-        self._on_cite = on_cite if on_cite is not None else self._on_cite
-        if on_cite_browser is not None:
-            self._on_cite_browser = on_cite_browser
-        self._bytes = data
-        self._url = url
-        self._analysed_url = ""
-        self._scan_search = True
-        if title:
-            self.set_title(title)
-        try:
-            avail = self._win.winfo_width()
-        except tk.TclError:
-            avail = 0
-        width = max((avail or self._W) - 30, self._MIN_W - 40)
-        try:
-            # Built, but not packed: the opinion is what is on screen, and
-            # stays there until the reader presses P.
-            self._pane = PdfPane(self._body, data, width=width, margin=margin,
-                                 link_style="recolor", uniform_crop=True,
-                                 autofit=True, on_zoom=self._show_zoom,
-                                 meta=page_meta)
-        except Exception as exc:
-            print(f"[pdf-window] the scan that arrived could not be shown: {exc}")
-            self._bytes = None
-            self._scan_search = False
-            self._sync_bar()
-            return False
-        self._sync_bar()
-        return True
-
-    def no_scan_to_find(self) -> None:
-        """The background search came back empty: P stays, and stays grey."""
-        if self._scan_search is None:
-            self._scan_search = False
-            self._sync_bar()
-
-    def _toggle_mode(self) -> None:
-        """T / P: swap the scan for the opinion text and back."""
-        if not self.has_scan():
-            return          # text is all there is here
-        if not self.has_text_side():
-            return          # pages are all there is here
-        if self.showing_text():
-            self._show_scan()
-        else:
-            self._show_text()
-
-    def _mode_shortcut(self, text: bool, event=None):
-        """The bare "t" and "p" keys: press the strip's T (*text*) or its P.
-        Each does what its button does, and only where its button is — "t"
-        over the opinion text, or "p" over the pages, leaves the window as it
-        is.  Left to the keyboard while a field that takes typing has it."""
-        try:
-            focused = self._win.focus_get()
-        except (KeyError, tk.TclError):
-            focused = None
-        if widget_accepts_typing(focused):
-            return None
-        if self.showing_text() != text:
-            self._toggle_mode()
-        return "break"
-
-    def _build_reader(self):
-        """The opinion, rendered into a frame of this window's own — built the
-        first time the reader asks for it and kept afterwards."""
-        if self._reader is not None:
-            return self._reader
-        if self._on_build_text is None:
-            return None
-        host = _EmbeddedCaseHost(self._body, self)
-        try:
-            reader = self._on_build_text(host)
-        except Exception as exc:
-            print(f"[pdf-window] building the case text failed: {exc}")
-            reader = None
-        if reader is None:
-            host.destroy()
-            return None
-        self._text_host, self._reader = host, reader
-        # The opinion reads its own citation off the page as it is built — a
-        # court, a year the record behind the title lacked: the title follows
-        # it, as it follows what the opinion looks up later.
-        self.citation_edited()
-        return reader
-
-    def _show_text(self) -> None:
-        pane = self._pane
-        # Where the pages are open, read before anything moves — the opinion is
-        # then scrolled to the same passage, so the switch keeps the reader's
-        # place rather than dropping them at the top of the case.
-        viewport = None
-        if pane is not None:
-            try:
-                viewport = pane.viewport_anchor()
-            except tk.TclError:
-                viewport = None
-        if self._build_reader() is None:
-            # The background fetch has not finished (or found nothing): stay on
-            # the scan and say why, on the strip itself.
-            self._flash("Text not ready")
-            return
-        if pane is not None:
-            try:
-                pane.pack_forget()
-            except tk.TclError:
-                pass
-        self._text_host.pack(fill="both", expand=True)
-        self._mode = "text"
-        self._sync_bar()
-        try:
-            self._reader._show_text_at_pdf_viewport(self._url, viewport)
-        except (AttributeError, tk.TclError) as exc:
-            print(f"[pdf-window] matching the text to the page failed: {exc}")
-        try:
-            self._reader._text.focus_set()
-        except (AttributeError, tk.TclError):
-            pass
-
-    def _show_scan(self) -> None:
-        # The mirror of the above: the passage being read decides which page
-        # the scan opens on.
-        target = None
-        if self._reader is not None:
-            try:
-                self._reader._forget_pdf_viewport_request()
-                target = self._reader._consume_pdf_switch_target(self._url)
-            except (AttributeError, tk.TclError):
-                target = None
-        if self._text_host is not None:
-            try:
-                self._text_host.pack_forget()
-            except tk.TclError:
-                pass
-        self._mode = "pdf"
-        pane = self._pane
-        if pane is not None:
-            try:
-                pane.pack(fill="both", expand=True)
-                pane.take_focus()
-            except tk.TclError:
-                pass
-        self._sync_bar()
-        if target is not None:
-            page, y_pt = target
-            self.scroll_to_page(page, y_pt)
-
-    # ------------------------------------------------------------------
-    # The case's details, in a column along the window's right-hand side
-    # ------------------------------------------------------------------
-
-    _DETAILS_RULE_W = 1   # the hairline between the pages and the panel
-    # How far left of the desktop's left-hand edge a window's inside may start
-    # and still count as on that desktop — the frame of a window pushed
-    # against the edge, as the case window allows for it.
-    _DETAILS_SLACK = 16
-
-    def _details_shortcut(self, event=None):
-        """The bare "s" key, over the pages as much as over the text: show
-        this case's details beside them, or put them away again.  Left to the
-        keyboard while a field that takes typing has it."""
-        try:
-            focused = self._win.focus_get()
-        except (KeyError, tk.TclError):
-            focused = None
-        if widget_accepts_typing(focused):
-            return None
-        self.toggle_details()
-        return "break"
-
-    def details_showing(self) -> bool:
-        """Whether the details panel is open in this window."""
-        return self._details_open and self._details_side is not None
-
-    def toggle_details(self) -> None:
-        """The panel's switch — the "s" key, the strip's panel icon, and Case
-        Details on the strip's right-click menu."""
-        if self.details_showing():
-            self._hide_details()
-        else:
-            self._open_details()
-
-    def _details_label(self) -> str:
-        """What the switch does now — the icon's tip and, with a tab for the
-        spaces, the right-click menu's entry."""
-        return ("Hide Case Details   s" if self.details_showing()
-                else "Case Details   s")
-
-    def _mark_details_btn(self, showing: bool) -> None:
-        """Fill in the panel icon's column while the panel is up, and empty it
-        again as the panel goes, whichever way it went — so the icon says
-        which a click will do."""
-        try:
-            self._details_btn.configure(image=self._strip_icons[
-                "panel_showing" if showing else "panel"])
-        except tk.TclError:
-            pass
-
-    def _place_details_btn(self) -> None:
-        """Put the panel icon on the strip only where there is a case to have
-        details of — like T, it comes off rather than sit there refusing to
-        work — and back in the strip's last place when there is one again."""
-        btn = self._details_btn
-        try:
-            if not self.has_text_side():
-                btn.pack_forget()
-            elif not btn.winfo_manager():
-                # Ahead of everything else on the strip: the first packed from
-                # the right is the one at the very end.
-                packed = self._bar.pack_slaves()
-                ahead = {"before": packed[0]} if packed else {}
-                btn.pack(side="right", padx=(4, 8), pady=4, **ahead)
-        except tk.TclError:
-            pass
-
-    def _open_details(self) -> None:
-        """Show the panel, building it the first time it is asked for.
-
-        The details are the opinion's to give, so the reader is built for them
-        — the same one the T button shows, and by then usually already
-        fetched.  A case whose text has not arrived says so on the strip and
-        leaves the key to be pressed again; a document with no text side at
-        all (the Statutes at Large, an English report) has no case details to
-        show and stays as it is.
-
-        The panel opens inside this window, in a column along its right-hand
-        side, and the window grows by that column's width to hold it: the
-        pages — or the text — keep exactly the room they had, so nothing on
-        them is re-fitted, re-wrapped or re-rendered.  Their width is held
-        while the window grows and the column is packed into the room it
-        made, since Tk lays the two changes out in separate passes and the
-        window manager answers a resize in its own time.  Only a window with
-        no room to grow — maximized, or as wide as the desktop already —
-        gives the panel its width out of the pages instead."""
-        if self.details_showing():
-            return
-        side = self._details_side
-        if side is None:
-            if not self.has_text_side():
-                return
-            reader = self._build_reader()
-            if reader is None:
-                self._flash("Case details not ready")
-                return
-            try:
-                side = self._details_column(reader)
-            except Exception as exc:
-                print(f"[pdf-window] the details panel could not open: {exc}")
-                return
-            self._details_side = side
-        self._details_open = True
-        self._mark_details_btn(True)
-        try:
-            self._win.update_idletasks()
-        except tk.TclError:
-            pass
-        width = self._details_width() + self._DETAILS_RULE_W
-        grow = self._details_growth(width)
-        if grow is not None and self._pin_body_width():
-            spec, shift = grow
-            try:
-                self._win.geometry(spec)
-            except tk.TclError:
-                self._unpin_body_width()
-                grow = None
-        else:
-            grow = None
-        if grow is None:
-            # Nowhere to grow (or pages not laid out yet, with no width to
-            # keep): the panel takes its width from the pages.
-            self._pack_details(True)
-            return
-        self._details_grew = (width, shift, spec)
-        self._details_resize_target = int(spec.split("x", 1)[0])
-
-        def made_room() -> None:
-            if self._details_open:     # not put away again meanwhile
-                self._pack_details(True)
-            self._unpin_body_width()
-
-        self._when_resized(made_room)
-
-    def _hide_details(self) -> None:
-        """Put the panel away — unpacked, not destroyed, so bringing it back
-        costs neither a rebuild nor a second lookup — and give back what the
-        window grew by to hold it: the column's width, and the step left it
-        took to keep the panel in view, unless it has been moved since.  The
-        pages' width is held across it, as it was on the way in."""
-        was_open = self._details_open
-        self._details_open = False
-        self._mark_details_btn(False)
-        if not was_open:
-            return None
-        grew, self._details_grew = self._details_grew, None
-        try:
-            self._win.update_idletasks()
-        except tk.TclError:
-            pass
-        spec = self._details_shrink(grew) if grew is not None else None
-        held = spec is not None and self._pin_body_width()
-        # Unpacked before the window shrinks: the other way round the pages
-        # would be squeezed into what is left beside the panel.
-        self._pack_details(False)
-        if spec is not None:
-            try:
-                self._win.geometry(spec)
-            except tk.TclError:
-                spec = None
-        if spec is None:
-            if held:
-                self._unpin_body_width()
-            return None
-        self._details_resize_target = int(spec.split("x", 1)[0])
-        self._when_resized(self._unpin_body_width)
-        return None
-
-    def _details_column(self, reader):
-        """The column holding this case's details panel, along the window's
-        right-hand side behind a hairline, built by the opinion that owns
-        them: it opens on the case's own details and, for a Supreme Court
-        case, offers the docket behind them (see
-        ``_ScholarTextWindow._details_panel``).  Built once, and not packed
-        here — _open_details says when it stands in the window."""
-        side = ttk.Frame(self._win)
-        rule = tk.Frame(side, width=self._DETAILS_RULE_W, bg=UI["border"])
-        rule.pack(side="left", fill="y")
-        host = ttk.Frame(side)
-        host.pack(side="left", fill="both", expand=True)
-        # A chromeless reader builds no panel of its own — it has neither the
-        # checkbox nor the key for one — so this is the panel, and it is built
-        # here, in this window.
-        reader._details_host = host
-        reader._details_views = _ScholarTextWindow._SCAN_DETAILS_VIEWS
-        reader._details_panel().pack(fill="both", expand=True)
-        reader._details_on = True
-        try:
-            reader._details_var.set(True)
-        except (AttributeError, tk.TclError):
-            pass
-        reader._refresh_details_view()
-        # Esc with the panel in hand puts it away, as it did the window the
-        # panel used to stand in; "s" and the close keys are the window's.
-        bind_recursive(side, "<Escape>",
-                       lambda _e: self._hide_details() or "break")
-        return side
-
-    def _pack_details(self, on: bool) -> None:
-        """Stand the details column against the window's right-hand edge,
-        beside the pages, or take it out again.  While it is in, the window
-        will not be made narrower than the pages' least width beside it."""
-        side = self._details_side
-        if side is None:
-            return
-        try:
-            if on:
-                side.pack(side="right", fill="y", before=self._body)
-                self._win.minsize(self._MIN_W + self._details_width()
-                                  + self._DETAILS_RULE_W, self._MIN_H)
-            else:
-                side.pack_forget()
-                self._win.minsize(self._MIN_W, self._MIN_H)
-        except tk.TclError:
-            pass
-
-    def _details_width(self) -> int:
-        """The panel's own width — the column it is given in a case window."""
-        width = getattr(self._reader, "_details_panel_w", 0)
-        return int(width) if width else _ScholarTextWindow._DETAILS_PANEL_W
-
-    def _pin_body_width(self) -> bool:
-        """Hold the pages at the width they have now, so the two-step layout
-        of opening or closing the panel cannot re-fit them in between.  False
-        where they are not laid out yet, with nothing to hold."""
-        body = self._body
-        try:
-            width = body.winfo_width()
-            if width <= 1:
-                return False
-            body.configure(width=width)
-            body.pack_propagate(False)
-            body.pack_configure(expand=False)
-        except tk.TclError:
-            return False
-        return True
-
-    def _unpin_body_width(self) -> None:
-        """Let the pages follow the window's width again.  Their share is what
-        they were held at — the window changed by exactly the panel's column
-        — so this changes nothing on screen."""
-        body = self._body
-        try:
-            body.pack_propagate(True)
-            body.pack_configure(expand=True)
-            body.configure(width=0)    # back to taking what pack gives it
-        except tk.TclError:
-            pass
-
-    def _details_growth(self, width: int) -> "Optional[tuple[str, int]]":
-        """The geometry giving this window *width* more on its right, and how
-        far it stepped left for it — or None where there is no room to grow:
-        a maximized window, or one the desktop could not hold with the panel
-        beside it.
-
-        The window grows to the right.  Where that would run past the
-        desktop's right-hand edge — the panel opening out of sight — the
-        window steps left, just far enough to keep it in view; the pages move
-        with it, whole and unchanged.  A window on a screen work_area does
-        not describe (a second monitor it cannot see) simply grows.  The
-        window manager's own geometry string is kept to, as the case window
-        keeps to it: one rebuilt from winfo_x/y drifts by the title bar."""
-        win = self._win
-        if window_zoomed(win):
-            return None
-        try:
-            spec = str(win.wm_geometry())
-            current = win.winfo_width()
-            rootx = win.winfo_rootx()
-        except (AttributeError, tk.TclError):
-            return None
-        match = WM_GEOMETRY_RE.match(spec)
-        if not match or current <= 1:
-            return None
-        new_width = current + width
-        x, y = match.group(3), match.group(4)
-        shift = 0
-        left, _top, work_w, _work_h = work_area(win)
-        if left - self._DETAILS_SLACK <= rootx < left + work_w:
-            if new_width > work_w:
-                return None
-            shift = max(0, rootx + new_width - (left + work_w))
-            if shift and x.startswith("+"):
-                x = f"+{int(x[1:]) - shift}"
-            else:
-                shift = 0
-        return f"{new_width}x{match.group(2)}{x}{y}", shift
-
-    def _details_shrink(self, grew: tuple) -> "Optional[str]":
-        """The geometry giving back what _details_growth gave: the column's
-        width and, where the window stepped left for it and is still where it
-        was put, the step.  None for a window maximized since, which has
-        nothing to give back until it is restored."""
-        width, shift, put = grew
-        win = self._win
-        if window_zoomed(win):
-            return None
-        try:
-            spec = str(win.wm_geometry())
-            current = win.winfo_width()
-        except (AttributeError, tk.TclError):
-            return None
-        match = WM_GEOMETRY_RE.match(spec)
-        if not match or current <= 1:
-            return None
-        x, y = match.group(3), match.group(4)
-        placed = WM_GEOMETRY_RE.match(put)
-        if (shift and placed is not None and x.startswith("+")
-                and (x, y) == (placed.group(3), placed.group(4))):
-            x = f"+{int(x[1:]) + shift}"
-        return f"{max(self._MIN_W, current - width)}x{match.group(2)}{x}{y}"
-
-    def _when_resized(self, done, tries: int = 20, step_ms: int = 15) -> None:
-        """Run *done* once the window has taken the width last asked for — or
-        after a moment, should the window manager decline to give it.
-
-        A new window size is recorded before its children are laid out again,
-        and the re-layout is only queued; packing the panel in between would
-        have it share out the *old* width.  So the pending layout is flushed
-        first — safe here, because the pages' width is held across it."""
-        target = self._details_resize_target
-
-        def finish() -> None:
-            try:
-                self._win.update_idletasks()
-            except tk.TclError:
-                pass
-            done()
-
-        def check(n: int = 0) -> None:
-            try:
-                landed = (target is None
-                          or abs(self._win.winfo_width() - target) <= 2)
-            except tk.TclError:
-                return
-            if landed or n >= tries:
-                finish()
-                return
-            try:
-                self._win.after(step_ms, check, n + 1)
-            except tk.TclError:
-                pass
-
-        try:
-            self._win.after(1, check)
-        except tk.TclError:
-            finish()
-
-    def _sync_bar(self) -> None:
-        """Point the strip at whichever surface is showing: T becomes P, Fit
-        gives its place to the Copy styles, and the scale reads out in the
-        units the surface uses — a zoom percentage, or a type size.
-
-        A scan with no text behind it loses the switch itself: there is
-        nothing for it to switch to — nor a case to have details of, so the
-        side panel's switch goes too.  A case whose scan is still being looked
-        for keeps its switch, greyed, so the reader can see that the pages are
-        coming (or that there are none) rather than wondering where the button
-        went."""
-        text = self.showing_text() or not self.has_scan()
-        going, coming = ((self._fit_btn, self._copy_btn) if text
-                         else (self._copy_btn, self._fit_btn))
-        try:
-            going.pack_forget()
-            coming.pack(side="left", padx=(6, 0), pady=4,
-                        before=self._zoom_label)
-            if self.has_text_side():
-                self._mode_btn.configure(
-                    text="P" if text else "T",
-                    state="normal" if self.has_scan() else "disabled")
-                self._mode_btn.pack(side="left", padx=(6, 0), pady=4,
-                                    before=coming)
-            else:
-                self._mode_btn.pack_forget()
-            if text and self.has_text_side():
-                self._reload_btn.pack(side="left", padx=(4, 0), pady=4,
-                                      before=coming)
-            else:
-                self._reload_btn.pack_forget()
-        except tk.TclError:
-            pass
-        self._sync_reload_btn()
-        self._place_details_btn()
-        self._refresh_scale()
-
-    def _scholar_text_waiting(self) -> bool:
-        """Whether the opinion on screen is another source's while Google
-        Scholar's copy of it has come since — what the reload button is for."""
-        reader = self._reader
-        return bool(self.showing_text() and reader is not None
-                    and getattr(reader, "_mode", "") == "courtlistener"
-                    and getattr(reader, "_scholar_url", "")
-                    and getattr(reader, "_scholar_text", ""))
-
-    def _sync_reload_btn(self) -> None:
-        ready = self._scholar_text_waiting()
-        try:
-            self._reload_btn.configure(
-                state="normal" if ready else "disabled",
-                image=self._strip_icons["reload" if ready else "reload_off"])
-        except tk.TclError:
-            pass
-
-    def _reload_button_tip(self) -> str:
-        if self._scholar_text_waiting():
-            return "Reload with Google Scholar's text, at the same place"
-        if getattr(self._reader, "_mode", "") == "scholar":
-            return "Showing Google Scholar's text"
-        return "Google Scholar's text has not arrived"
-
-    def scholar_text_arrived(self) -> None:
-        """Google Scholar's copy of the opinion has been handed to the reader
-        here, which shows another source's: the reload button lights up."""
-        if self.alive():
-            self._sync_reload_btn()
-
-    def _reload_text(self) -> None:
-        """The reload button: Google Scholar's text in place of the other
-        source's, scrolled to the passage that was being read."""
-        if not self._scholar_text_waiting():
-            return
-        try:
-            shown = self._reader.show_scholar_in_place()
-        except (AttributeError, tk.TclError) as exc:
-            print(f"[pdf-window] reloading with Scholar's text failed: {exc}")
-            shown = False
-        self._sync_reload_btn()
-        if shown:
-            self._flash("Google Scholar's text")
-
-    def _refresh_scale(self) -> None:
-        """Restate the strip's scale readout for the surface now showing."""
-        if self._flash_after is not None:
-            return          # a message is on the label; it restores this itself
-        if self.showing_text():
-            size = getattr(self._reader, "_base_size", 0)
-            self._zoom_var.set(f"{int(size)} pt" if size else "")
-            return
-        pane = self._pane
-        if pane is not None:
-            try:
-                self._zoom_var.set(f"{pane.zoom_percent()}%")
-            except tk.TclError:
-                pass
-
-    def _flash(self, message: str, ms: int = 2500) -> None:
-        """Say something on the strip where the scale is, then put it back.
-        The window has no status line, and does not want one for this."""
-        self._zoom_var.set(message)
-        if self._flash_after is not None:
-            try:
-                self._win.after_cancel(self._flash_after)
-            except (tk.TclError, ValueError):
-                pass
-            self._flash_after = None
-
-        def restore() -> None:
-            self._flash_after = None
-            if self.alive():
-                self._refresh_scale()
-
-        try:
-            self._flash_after = self._win.after(ms, restore)
-        except tk.TclError:
-            self._flash_after = None
-
-    def _post_copy_menu(self) -> None:
-        """The Copy styles, under the button that replaces Fit in text mode —
-        the same menu the case window carries on its menu bar."""
-        reader = self._reader
-        menu = build_copy_menu(self._win, reader)
-        if menu is None:
-            return
-        btn = self._copy_btn
-        try:
-            menu.tk_popup(btn.winfo_rootx(),
-                          btn.winfo_rooty() + btn.winfo_height())
-        finally:
-            menu.grab_release()
-
-    # ------------------------------------------------------------------
-    # Scale, find, scrolling — routed to whichever surface is showing
-    # ------------------------------------------------------------------
-
-    def _bigger(self) -> None:
-        self._rescale(+1)
-
-    def _smaller(self) -> None:
-        self._rescale(-1)
-
-    def _reset_scale(self) -> None:
-        self._rescale(0)
-
-    def _rescale(self, delta: int) -> None:
-        """−/+ (and Ctrl-−/+/0): the page's zoom on the scan, the opinion's
-        type size on the text.  0 fits the page / restores the default size."""
-        if self.showing_text():
-            try:
-                self._reader._zoom(delta)
-            except (AttributeError, tk.TclError):
-                return
-            self._refresh_scale()
-            return
-        self.zoom(delta)
-
-    def _scroll_key(self, direction: int):
-        surface = self._reader if self.showing_text() else self._pane
-        if surface is None:
-            return False
-        try:
-            if self.showing_text():
-                return surface._scroll_reader(direction)
-            return surface.scroll_key(direction)
-        except (AttributeError, tk.TclError):
-            return False
-
-    def _page_key(self, direction: int):
-        """Left and Right turn the pages of the scan.  On the opinion text
-        they are nobody's but the reader's."""
-        if self.showing_text():
-            return False
-        pane = self._pane
-        if pane is None:
-            return False
-        try:
-            return pane.turn_page(direction)
-        except (AttributeError, tk.TclError):
-            return False
-
-    def _find_open(self):
-        """The find key, on whichever surface is showing — and pressed again
-        on an open find bar, it puts it away."""
-        if self.showing_text():
-            try:
-                return self._reader._find_open()
-            except (AttributeError, tk.TclError):
-                return None
-        pane = self._pane
-        if pane is None or not pane.has_find():
-            return None
-        return pane._toggle_find()
-
-    def _find_step(self, direction: int):
-        surface = self._reader if self.showing_text() else self._pane
-        if surface is None:
-            return None
-        try:
-            return surface._find_step(direction)
-        except (AttributeError, tk.TclError):
-            return None
-
-    # ------------------------------------------------------------------
-    # Zoom, focus, lifecycle
-    # ------------------------------------------------------------------
-
-    def _show_zoom(self, percent: int) -> None:
-        """Keep the strip's percentage current — the pane reports every change,
-        so Ctrl-wheel over the page shows up here as well as the buttons do."""
-        if self.showing_text() or self._flash_after is not None:
-            return      # the strip is saying something else just now
-        self._zoom_var.set(f"{int(percent)}%")
-
-    def zoom(self, delta: int) -> None:
-        """Zoom in (+1), out (-1), or back to fit-to-window (0)."""
-        pane = self._pane
-        if pane is None:
-            return
-        try:
-            pane.zoom(delta)
-        except tk.TclError:
-            pass
-
-    def alive(self) -> bool:
-        try:
-            return bool(self._win.winfo_exists())
-        except (AttributeError, tk.TclError):
-            return False
-
-    def surface(self) -> None:
-        """Bring the viewer forward — a re-click on PDF should show the page
-        even when the window is behind the reader or minimized."""
-        if not self.alive():
-            return
-        try:
-            self._win.deiconify()
-            self._win.lift()
-            self._win.focus_force()
-        except tk.TclError:
-            return
-        if sys.platform == "win32" and self._app is not None:
-            forcer = getattr(self._app, "_win_force_foreground", None)
-            if forcer is not None:
-                forcer(self._win)
-
-    def close(self) -> None:
-        if self._closing:
-            return
-        self._closing = True
-        try:
-            self._win.destroy()
-        except tk.TclError:
-            pass
-
-    def _on_destroy(self, event) -> None:
-        # Toplevel bindings fire for descendants too; only the window closing
-        # means the viewer is gone.
-        if getattr(event, "widget", None) is not self._win:
-            return
-        self._closing = True
-        self._pane = None
-        self._text_host = self._reader = None
-        self._details_side = None   # a child of this window; already gone
-        self._details_open = False
-        self._flash_after = None
-        if self._on_close is not None:
-            try:
-                self._on_close(self)
-            except Exception as exc:
-                print(f"[pdf-window] close handler failed: {exc}")
-
-    # ------------------------------------------------------------------
-    # Save / Print — delegated to the reader that opened this window, which
-    # knows the Bluebook filename and the redaction handling for the scan.
-    # On the opinion text the same two buttons do what the case window's own
-    # Export menu does with it: save as RTF, print by typesetting with LaTeX.
-    # ------------------------------------------------------------------
-
-    def _save_label(self) -> str:
-        return (f"Save as Rich Text…   {ACCEL}+S" if self.showing_text()
-                else f"Save PDF As…   {ACCEL}+S")
-
-    def _print_label(self) -> str:
-        return (f"Print — typeset with LaTeX…   {ACCEL}+P"
-                if self.showing_text() else f"Print…   {ACCEL}+P")
-
-    def _save(self) -> None:
-        if self.showing_text():
-            try:
-                self._reader._export_rtf()
-            except (AttributeError, tk.TclError) as exc:
-                print(f"[pdf-window] exporting the text failed: {exc}")
-            return
-        if self._on_save is not None:
-            # Its own pane, as with printing: what is saved is the rendering
-            # this window is showing, not the scan as it arrived.
-            self._on_save(self._pane)
-
-    def _print(self) -> None:
-        if self.showing_text():
-            try:
-                self._reader._print_text()
-            except (AttributeError, tk.TclError) as exc:
-                print(f"[pdf-window] typesetting the text failed: {exc}")
-            return
-        if self._on_print is not None:
-            self._on_print(self._pane)
-
-
-# ---------------------------------------------------------------------------
-# Printed running head for redacted case.law scans
-# ---------------------------------------------------------------------------
-# The header redaction takes the reporter's running head — and with it the
-# citation — off every page, so the print export re-letters that line with
-# the Bluebook citation for *this* reporter.  The pieces come from the PDF
-# itself (its first-page caption prints the parties, court, and decision
-# date), from the static.case.law URL (which encodes reporter, volume, and
-# first page), and from whatever richer metadata the calling window has.
-
-
-def _client_for_window(app) -> "Optional[object]":
-    """The window's CourtListener client for the running-head lookup, or
-    None when the app (or its token) isn't available.  Main thread only —
-    the token lives in a tk variable."""
-    try:
-        if app is not None and app._token_var.get().strip():
-            return app._get_client()
-    except Exception:
-        pass
-    return None
 
 
 class _ReaderText(tk.Text):
@@ -14802,7 +12694,7 @@ class _ScholarTextWindow:
     # plus its scrollbar and padding).  Used to widen the window for SCOTUS
     # cases, where the panel opens by default, so the opinion text keeps its
     # full width instead of shrinking to make room.
-    _DETAILS_PANEL_W = 300
+    _DETAILS_PANEL_W = DETAILS_PANEL_W
     #: Every view the side panel's "Show" selector can offer, in the order it
     #: offers them.  "Docket" is a Supreme Court view and is dropped for any
     #: other court (see _details_panel).
@@ -14919,7 +12811,7 @@ class _ScholarTextWindow:
         self._mode = "courtlistener" if self._cl_primary else "scholar"
         # The minimal floating viewer this window's PDFs go to; reused for
         # every scan.
-        self._pdf_float_win: "Optional[_FloatingPdfWindow]" = None
+        self._pdf_float_win: "Optional[FloatingPdfWindow]" = None
         # Footnote extents are bracketed by Tk marks (see _fn_region_mark);
         # this keeps their names unique across re-renders.
         self._fn_mark_seq = 0
@@ -15066,8 +12958,8 @@ class _ScholarTextWindow:
         # fill; anywhere else the app decides between a window, a tab, and —
         # in the reporter interface — the body of a floating viewer, which is
         # a frame too, and makes this reader chromeless in its turn.
-        self._win = parent if self._chromeless else _case_view_host(parent, app)
-        if isinstance(self._win, _EmbeddedCaseHost):
+        self._win = parent if self._chromeless else case_view_host(parent, app)
+        if isinstance(self._win, EmbeddedCaseHost):
             self._chromeless = True
             # A reader that is its window's whole reason for existing is the
             # case's own view, not a second rendering of one already showing.
@@ -15137,7 +13029,7 @@ class _ScholarTextWindow:
         self._enrich_citation()
         self._record_history()
         # Tell the window around us it now has an opinion, so its strip can
-        # offer the things an opinion has (see _EmbeddedCaseHost.attach_reader).
+        # offer the things an opinion has (see EmbeddedCaseHost.attach_reader).
         attach = getattr(self._win, "attach_reader", None)
         if attach is not None:
             attach(self)
@@ -15451,7 +13343,7 @@ class _ScholarTextWindow:
         # In a case window it is a column of the window itself, and its "Show"
         # selector offers every view.  The reporter interface sets both — the
         # panel is built into a window of its own standing beside the scan,
-        # and offers the shorter list (see _FloatingPdfWindow._open_details).
+        # and offers the shorter list (see FloatingPdfWindow._open_details).
         self._details_host: Optional[tk.Misc] = None
         self._details_views = self._DETAILS_VIEWS
         self._details_loaded = False
@@ -15612,7 +13504,7 @@ class _ScholarTextWindow:
             # Ctrl/Cmd+S saves the case, as it does over a scan — here that is
             # the opinion written out as Rich Text, the first thing the Export
             # menu offers.  Chromeless, the key is the viewer's, whose own save
-            # already comes here (see _FloatingPdfWindow._save).
+            # already comes here (see FloatingPdfWindow._save).
             for seq in accel_sequences("s"):
                 try:
                     win.bind(seq, lambda _e: self._export_rtf() or "break")
@@ -15621,7 +13513,7 @@ class _ScholarTextWindow:
         # Bare "s" toggles whichever side panel the current view has, except
         # while a text field has focus.  Chromeless, the key is the viewer's:
         # it owns a side panel that stands beside the whole window, and serves
-        # the scan as well as the opinion (see _FloatingPdfWindow._open_details).
+        # the scan as well as the opinion (see FloatingPdfWindow._open_details).
         if not self._chromeless:
             win.bind("<KeyPress-s>", self._toggle_details_shortcut)
         # Bare "x" cycles the persistent Ctrl-C style. Like the side-panel
@@ -15657,7 +13549,7 @@ class _ScholarTextWindow:
         # (the checkbox above defaults on and the window is sized to fit it).
         # Not in the floating viewer, which opens on the page alone — "s"
         # opens the panel there, the window growing to hold it (see
-        # _FloatingPdfWindow._open_details).
+        # FloatingPdfWindow._open_details).
         if self._is_scotus and not self._chromeless:
             self._toggle_details()
 
@@ -19989,7 +17881,7 @@ class _ScholarTextWindow:
         citation Copy with citation gives (see _with_citation_facts)."""
         self._retitle_pdf_float()
         host = self._win
-        if isinstance(host, _EmbeddedCaseHost):
+        if isinstance(host, EmbeddedCaseHost):
             host.citation_changed()
 
     def _citation_name(self) -> str:
@@ -21520,7 +19412,7 @@ class _ScholarTextWindow:
 
     def _can_resize_for_details(self) -> bool:
         """Whether this window has room to widen for the panel at all."""
-        return not (isinstance(self._win, _EmbeddedCaseHost)
+        return not (isinstance(self._win, EmbeddedCaseHost)
                     or self._window_is_maximized())
 
     def _window_is_maximized(self) -> bool:
@@ -23167,20 +21059,20 @@ class _ScholarTextWindow:
             self._status_var.set("Opened in your browser.")
             return
         if kind in ("statpdf", "frpdf"):
-            _open_statute_pdf(
+            pdf_window.open_statute_pdf(
                 self._win, value, self._status_var.set, app=self._app
             )
             return
         if kind == "leghist":
-            _open_leghist(self._win, value, self._status_var.set,
-                          app=self._app)
+            open_leghist(self._win, value, self._status_var.set,
+                         app=self._app)
             return
         if kind == "sec":
-            _open_sec(self._win, value, self._status_var.set, app=self._app)
+            open_links.open_sec(self._win, value, self._status_var.set, app=self._app)
             return
         if kind == "engrep":
-            _open_eng_rep(self._win, value, self._status_var.set,
-                          app=self._app)
+            open_eng_rep(self._win, value, self._status_var.set,
+                         app=self._app)
             return
         if kind == "recap":
             _open_recap_citation(
@@ -23270,7 +21162,7 @@ class _ScholarTextWindow:
             except Exception as exc:
                 print(f"[reporter] following {cite!r} to its scan failed: {exc}")
         # A case whose scan could not be found: its load waits on the text
-        # this finds (see _LoadWatch.to_text), and hears how the lookup ends.
+        # this finds (see LoadWatch.to_text), and hears how the lookup ends.
         if self._following_as_text and cite:
             self._claim_text_load(cite)
         # CourtListener opinion URL: fetch structured text from CL directly
@@ -23285,7 +21177,7 @@ class _ScholarTextWindow:
             appx = static_case_law_url(cite)
             if appx:
                 self._status_var.set(f"Opening {cite} (case.law)…")
-                _open_case_law_pdf(
+                open_case_law_pdf(
                     self._win, appx,
                     cite + (f" at {_pin_display(pin)}" if pin else ""),
                     self._status_var.set, app=self._app,
@@ -23391,7 +21283,7 @@ class _ScholarTextWindow:
         """The text lookup for *cite* is over: it opened, or — *failure*
         says why — it found nothing.  Told to the load waiting on it, if one
         is (see _claim_text_load); a failure no load waits on is told the
-        reader directly, as a load's own would be (see _LoadWatch.fail)."""
+        reader directly, as a load's own would be (see LoadWatch.fail)."""
         loads = getattr(self, "_text_loads", None)
         watch = loads.pop(cite, None) if loads and cite else None
         if watch is not None:
@@ -23685,7 +21577,7 @@ class _ScholarTextWindow:
         Google Scholar nor CourtListener has the opinion)."""
         self._end_text_load(cite)
         self._status_var.set(f"Opening {cite} (case.law PDF)…")
-        _open_case_law_pdf(
+        open_case_law_pdf(
             self._win, url, cite + (f" at {_pin_display(pin)}" if pin else ""),
             self._status_var.set, app=self._app,
             expected_name=expected_name,
@@ -25382,7 +23274,7 @@ class _ScholarTextWindow:
                 # text must leave the scan on screen (the case name on its
                 # strip opens the text again).  The reader is only where to
                 # put the window.
-                win = _FloatingPdfWindow(
+                win = FloatingPdfWindow(
                     self._float_pdf_master(), data, url, title,
                     anchor=self._float_pdf_anchor(),
                     margin=margin, app=self._app,
@@ -25550,7 +23442,7 @@ class _ScholarTextWindow:
         try:
             return True, print_citation.case_law_print_citation(
                 data, self._pdf_url, item=getattr(self, "_item", None),
-                cite_hint=cite_hint, client=_client_for_window(self._app))
+                cite_hint=cite_hint, client=client_for_window(self._app))
         except Exception as exc:
             print(f"[pdf] header citation failed: {exc}")
         return True, ""
@@ -25604,7 +23496,7 @@ class _ScholarTextWindow:
         pdf_printing.write_output_pdf(
             path, data, pane, whiten=whiten, header=header,
             clean_borders=not is_us_reports_pdf(self._pdf_url))
-        _print_pdf_file(self._live_parent(), path, self._safe_status)
+        print_pdf_file(self._live_parent(), path, self._safe_status)
 
     def _open_pdf_cite(self, action: tuple, snippet: str) -> None:
         """Follow a citation clicked on a page of the PDF.  A reader working
@@ -25612,7 +23504,7 @@ class _ScholarTextWindow:
         PDF is looked for first and opened in a viewer of its own; a citation
         with no scan anywhere falls back to the text, as before."""
         if self._app is None:
-            _open_citation_in_browser(action, snippet)
+            open_citation_in_browser(action, snippet)
             return
         parent = self._live_parent()
         # A reporter's name the opinion's own year says which series it is:
@@ -25637,7 +23529,7 @@ class _ScholarTextWindow:
                                  self._safe_status, snippet=snippet)
 
     def _open_pdf_cite_browser(self, action: tuple, snippet: str) -> None:
-        _open_citation_in_browser(action, snippet)
+        open_citation_in_browser(action, snippet)
 
     def _on_pdf_error(self, msg: str) -> None:
         if self._mode == "courtlistener":
@@ -25830,10 +23722,10 @@ def _open_statute_action(parent: tk.Misc, action: tuple[str, str],
         status("Opened in your browser.")
         return
     if kind in ("statpdf", "frpdf"):
-        _open_statute_pdf(parent, value, status, app=app)
+        pdf_window.open_statute_pdf(parent, value, status, app=app)
         return
     if kind == "leghist":
-        _open_leghist(parent, value, status, app=app)
+        open_leghist(parent, value, status, app=app)
         return
     extra = ({} if on_unreachable is None
              else {"on_unreachable": on_unreachable})
@@ -25841,1990 +23733,11 @@ def _open_statute_action(parent: tk.Misc, action: tuple[str, str],
                           on_missing=on_missing, **extra)
 
 
-def _stat_cite_from_url(url: str) -> str:
-    """Bluebook label for a GovInfo Statutes at Large/Federal Register URL."""
-    m = re.search(r"/statute/(\d+)/(\d+)", url or "")
-    if m:
-        return f"{m.group(1)} Stat. {m.group(2)}"
-    m = re.search(r"/fr/(\d+)/(\d+)", url or "")
-    if m:
-        return f"{m.group(1)} Fed. Reg. {int(m.group(2)):,}"
-    return "Official publication"
-
-
-def _choose_case_law_page_opinion(
-    parent: tk.Misc, opinions: list[CaseLawPageOpinion], title: str,
-    bring_to_front=None,
-) -> Optional[CaseLawPageOpinion]:
-    """Ask which CAP case to open when several begin on one reporter page.
-    *bring_to_front* puts the dialog before whatever is in front — a
-    citation clicked in Chrome leaves the app behind the browser."""
-    dlg = ui_toplevel(parent)
-    ensure_modern_ttk_styles(dlg)
-    dlg.title("Choose Case")
-    dlg.geometry("640x330")
-    if parent.winfo_viewable():
-        dlg.transient(parent)
-    ui_label(
-        dlg,
-        f"{len(opinions)} cases begin at {title}. Pick the case to open:",
-        size=13, weight="bold", anchor="w",
-    ).pack(anchor="w", fill="x", padx=14, pady=(12, 0))
-    box = ui_frame(dlg, card=True)
-    box.pack(fill="both", expand=True, padx=12, pady=(8, 8))
-    lb_kw = dict(activestyle="dotbox", borderwidth=0, highlightthickness=0)
-    if widgets.CTK_AVAILABLE:
-        lb_kw.update(
-            bg=UI["window"], fg=UI["text"],
-            selectbackground=UI["selection"],
-            selectforeground=UI["text"], font=("TkDefaultFont", 11),
-        )
-    lb = tk.Listbox(box, **lb_kw)
-    sb = ttk.Scrollbar(box, orient="vertical", command=lb.yview)
-    lb.configure(yscrollcommand=sb.set)
-    pad = 8 if widgets.CTK_AVAILABLE else 0
-    sb.pack(side="right", fill="y", pady=pad, padx=(0, pad))
-    lb.pack(side="left", fill="both", expand=True, padx=(pad, 0), pady=pad)
-    for i, opinion in enumerate(opinions, 1):
-        label = case_law_files.case_law_opinion_name(opinion) or f"Opinion {i}"
-        # Cases in different books (see readings_to_ask): which book each
-        # is in, and when and where it was decided.
-        if getattr(opinion, "cite", ""):
-            paren = getattr(opinion, "paren", "")
-            label += f", {opinion.cite}" + (f" ({paren})" if paren else "")
-        lb.insert("end", label)
-    lb.selection_set(0)
-    chosen: dict[str, Optional[CaseLawPageOpinion]] = {"opinion": None}
-
-    def finish(accept: bool) -> None:
-        selected = lb.curselection()
-        chosen["opinion"] = (
-            opinions[selected[0]] if accept and selected else None
-        )
-        dlg.destroy()
-
-    lb.bind("<Double-Button-1>", lambda _e: finish(True))
-    buttons = ui_frame(dlg)
-    buttons.pack(fill="x", padx=14, pady=(0, 12))
-    ui_button(
-        buttons, "Open", command=lambda: finish(True), primary=True, width=92,
-    ).pack(side="right")
-    ui_button(
-        buttons, "Cancel", command=lambda: finish(False), width=88,
-    ).pack(side="right", padx=8)
-    dlg.bind("<Return>", lambda _e: finish(True))
-    dlg.bind("<Escape>", lambda _e: finish(False))
-    dlg.update_idletasks()
-    dlg.deiconify()
-    dlg.lift()
-    if bring_to_front is not None:
-        bring_to_front(dlg)
-    lb.focus_set()
-    try:
-        dlg.grab_set()
-    except tk.TclError:
-        pass
-    parent.wait_window(dlg)
-    return chosen["opinion"]
-
-
-def _open_case_law_pdf(
-    parent: tk.Misc, url: str, title: str, status=lambda _s: None, *,
-    app=None, expected_name: str = "",
-) -> None:
-    """Open a CAP PDF after resolving rare same-page multiple opinions.
-
-    ``expected_name`` is supplied only by a CourtListener/Scholar-backed view.
-    It is matched against CAP's JSON names automatically.  Direct citation/PDF
-    paths deliberately leave it empty, so a multi-opinion page asks the user.
-    """
-    m = CASE_LAW_NUMBERED_PDF_RE.match((url or "").strip())
-    if not m or int(m.group(2)) != 1:
-        _PdfWindow(parent, url, title, status, app=app, is_case=True)
-        return
-
-    try:
-        status("Checking for other cases on this reporter page…")
-    except tk.TclError:
-        pass
-
-    def post(fn, *args) -> None:
-        try:
-            parent.after(0, fn, *args)
-        except tk.TclError:
-            pass
-
-    def ready(opinions: list[CaseLawPageOpinion]) -> None:
-        chosen = (
-            match_page_opinion(opinions, expected_name)
-            if opinions and expected_name else None
-        )
-        if opinions and chosen is None:
-            chosen = _choose_case_law_page_opinion(parent, opinions, title)
-            if chosen is None:
-                try:
-                    status("Case selection cancelled.")
-                except tk.TclError:
-                    pass
-                return
-        final_url = chosen.url if chosen is not None else url
-        final_title = title
-        picked_name = case_law_files.case_law_opinion_name(chosen) if chosen else ""
-        if picked_name and picked_name.lower() not in title.lower():
-            final_title = f"{picked_name} — {title}"
-        _PdfWindow(
-            parent, final_url, final_title, status, app=app, is_case=True,
-        )
-
-    def run() -> None:
-        opinions = case_law_files.case_law_page_opinions(url)
-        post(ready, opinions)
-
-    threading.Thread(target=run, daemon=True).start()
-
-
-class _PdfWindow:
-    """A standalone in-app PDF viewer (e.g. a Statutes at Large scan).  Reuses
-    the centered, zoomable pane from the opinion window and adds a Download
-    button; the citation is shown at the top.  Falls back to opening the PDF in
-    the browser when the PDF libraries are missing or the fetch fails."""
-
-    def __init__(self, parent: tk.Misc, url: str, title: str,
-                 status=lambda _s: None, *, app=None,
-                 is_case: bool = False, local_pdf: Optional[str] = None) -> None:
-        self._url = url
-        self._title = title
-        self._ext_status = status
-        self._app = app          # for the History dropdown (may be None)
-        self._is_case = is_case  # case scan (case.law) vs statute scan
-        # A bookmarked case scan reopens from this saved copy (no refetch).
-        self._local_pdf = local_pdf
-        self._bytes: Optional[bytes] = None
-        self._pane: Optional[PdfPane] = None
-        self._text_source: Optional[CasePdfTextSource] = None
-        self._pdf_text_pages: Optional[list] = None
-        self._pdf_text_italics: list = []
-        self._pdf_text_links: dict = {}
-        self._pdf_quiet_pages: set = set()
-        self._pdf_sections: list = []
-        self._location_map = None
-        self._location_map_running = False
-        self._can_discover_text = bool(
-            self._is_case and case_law_json_for_pdf_url(self._url)
-        )
-        self._text_lookup_empty = False
-
-        # A scan is shown in the small floating viewer, not in a window of
-        # chrome.  Everything about *getting* the PDF stays here — the fetch,
-        # the CloudFlare hand-off, the error and link-out panels — so this
-        # window simply keeps out of sight until one of those needs it, and
-        # hands the pages over when they arrive.
-        self._reporter = app is not None
-        self._reporter_anchor = parent
-        self._float = None
-
-        # Owned by the application, like the viewer it hands the pages to:
-        # closing the window this scan was opened from must not take the
-        # scan with it.
-        self._win = ui_toplevel(getattr(app, "root", parent))
-        self._win.title(title)
-        if self._reporter:
-            try:
-                self._win.withdraw()
-            except (AttributeError, tk.TclError):
-                self._reporter = False
-        # Hidden while the pages are on their way, this window says nothing
-        # of a slow fetch — so the load is watched, and one slow to come gets
-        # a window of its own saying what it is doing, where the pages will
-        # open (see _LoadWatch).
-        self._watch = (app.watch_load(parent, title)
-                       if self._reporter and hasattr(app, "watch_load")
-                       else None)
-        # What the menu bar's Bookmarks cascade bookmarks, should this window
-        # show the pages itself (see CourtListenerGUI._viewer_for_host).
-        self._win._secondary_owner = self
-        self._history_menubar = (
-            install_history_menubar(self._app, self._win)
-            if self._is_case else
-            install_window_menubar(self._app, self._win)
-        )
-        self._win.geometry(
-            fit_toplevel_geometry(
-                self._win, 820, 900, min_width=500, min_height=320,
-                bottom_gap=72,
-            )
-        )
-        self._win.minsize(500, 320)
-
-        top = ui_frame(self._win)
-        top.pack(fill="x", padx=12, pady=(12, 4))
-        ui_label(top, title, size=14, weight="bold", anchor="w").pack(side="left")
-
-        btns = ui_frame(self._win)
-        btns.pack(fill="x", side="bottom", padx=12, pady=(0, 10))
-        ui_button(btns, "Download PDF", primary=True, width=124,
-                  command=self._download).pack(side="right")
-        ui_button(btns, "Print…", width=96,
-                  command=self._print).pack(side="right", padx=(0, 6))
-        self._text_btn = None
-        if self._can_discover_text:
-            self._text_btn = ui_button(
-                btns, "Finding Text...", width=142,
-                command=self._open_discovered_text,
-            )
-            self._text_btn.configure(state="disabled")
-            self._text_btn.pack(side="right", padx=(0, 6))
-        ui_button(btns, "−", width=42,
-                  command=lambda: self._zoom(-1)).pack(side="left")
-        ui_button(
-            btns, "+", width=42,
-            command=lambda: self._zoom(+1)).pack(side="left", padx=(6, 10))
-        self._status_var = tk.StringVar(value="Loading PDF…")
-        install_status_label(btns, self._status_var)
-
-        self._body = ui_frame(self._win)
-        self._body.pack(fill="both", expand=True)
-
-        for seq in ("<Control-plus>", "<Control-equal>", "<Control-KP_Add>"):
-            self._win.bind(seq, lambda _e: self._zoom(+1))
-        for seq in ("<Control-minus>", "<Control-KP_Subtract>"):
-            self._win.bind(seq, lambda _e: self._zoom(-1))
-        self._win.bind("<Control-0>", lambda _e: self._zoom(0))
-        # Ctrl/Cmd+S saves the scan, as it does in the floating viewer —
-        # this window shows the pages itself whenever it is not handing
-        # them over.
-        for seq in accel_sequences("s"):
-            try:
-                self._win.bind(seq, lambda _e: self._download() or "break")
-            except tk.TclError:
-                pass    # modifier not supported on this platform
-        bind_reader_scroll_keys(
-            self._win,
-            lambda direction: (
-                self._pane.scroll_key(direction)
-                if self._pane is not None else False
-            ),
-        )
-        bind_reader_page_keys(
-            self._win,
-            lambda direction: (
-                self._pane.turn_page(direction)
-                if self._pane is not None else False
-            ),
-        )
-
-        # This window is only a courier: the floating viewer is what the
-        # reader sees, and floating viewers are not in the window registry.
-        # The History entry still is.
-        entry = self._history_entry()
-        if entry is not None and self._app is not None and hasattr(
-                self._app, "record_case_view"):
-            self._app.record_case_view(*entry)
-
-        self._fetch()
-        if self._can_discover_text:
-            self._discover_text()
-
-    def _history_entry(self) -> "Optional[tuple[str, str, object]]":
-        """(key, label, reopen) for the History dropdown, or None when this
-        PDF isn't a case (a statute scan).  Subclasses override."""
-        if not (self._is_case and self._app is not None):
-            return None
-        app, url, title = self._app, self._url, self._title
-        payload = {"type": "pdf", "url": url, "title": title}
-        return (f"pdf:{url}", title,
-                lambda parent=None: _open_case_law_pdf(
-                    app.root if parent is None else parent,
-                    url, title, app=app,
-                ),
-                payload)
-
-    def _bookmark_descriptor(self) -> Optional[dict]:
-        if self._app is None:
-            return None
-        payload = {"type": "pdf", "url": self._url, "title": self._title}
-        if not self._is_case:
-            # A Statutes at Large or Federal Register page: reopened as one,
-            # with no case text to look for behind it.
-            payload["is_case"] = False
-        return {
-            "key": f"pdf:{self._url}",
-            "label": self._title,
-            "noun": "case" if self._is_case else "source",
-            "payload": payload,
-        }
-
-    def _toggle_bookmark(self) -> None:
-        app = self._app
-        if app is None or not hasattr(app, "is_bookmarked"):
-            return
-        desc = self._bookmark_descriptor()
-        if not desc:
-            return
-        if app.is_bookmarked(desc["key"]):
-            app.remove_bookmark(desc["key"])
-            bookmark_pdf_delete(self._url)   # drop the saved local copy
-        else:
-            bookmark_pdf_save(self._url, self._bytes)  # save a local copy
-            app.add_bookmark(desc)
-
-    def _post(self, fn, *args) -> None:
-        try:
-            self._win.after(0, fn, *args)
-        except tk.TclError:
-            pass
-
-    def _zoom(self, delta: int) -> None:
-        if self._pane is not None:
-            self._pane.zoom(delta)
-            self._status_var.set(f"Zoom: {self._pane.zoom_percent()}%")
-
-    def _discover_text(self) -> None:
-        """Find the best text version without delaying the PDF viewer."""
-        client = _client_for_window(self._app)
-        url, title = self._url, self._title
-
-        def run() -> None:
-            source = case_pdf_text_source(url, title, client=client)
-            self._post(self._on_text_discovered, source)
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _on_text_discovered(
-        self, source: "Optional[CasePdfTextSource]",
-    ) -> None:
-        self._text_source = source
-        self._text_lookup_empty = source is None
-        self._maybe_start_location_map()
-        self._retitle_from_text(source)
-        if source is None and self._float is not None:
-            # Nothing to flip to after all: take T off the viewer's strip.
-            try:
-                self._float.set_text_side(False)
-            except Exception as exc:
-                print(f"[reporter] hiding the text switch failed: {exc}")
-        btn = self._text_btn
-        if btn is None:
-            return
-        try:
-            if source is None:
-                btn.configure(text="No Text", state="disabled")
-            else:
-                btn.configure(
-                    text=source.button_label, state="normal",
-                    command=self._open_discovered_text,
-                )
-        except tk.TclError:
-            pass
-
-    def _retitle_from_text(self, source) -> None:
-        """Name the viewer for the case now that the opinion has said what it
-        is called.
-
-        A scan reached by citation is opened under whatever the link said; the
-        text found for it behind the scenes — CAP's own metadata, or
-        CourtListener's — carries the caption, the parallel citations, the
-        court and the date a Bluebook citation is made of.  Cited to the
-        reporter *these* pages print, so the title describes what is on
-        screen."""
-        if source is None or self._float is None:
-            return
-        try:
-            item = dict(source.item or {})
-            # The opinion's own caption over the docket caption its metadata
-            # carries — the reports print "Manuel v. City of Joliet" where the
-            # court filed "Manuel v. City of Joliet, Illinois".
-            caption = _scholar_caption_name(list(source.blocks or ()))
-            if caption:
-                item["caseName"] = caption
-                item.pop("case_name", None)
-            title = bluebook_display_name(
-                scan_citation_item(item, self._url))
-        except Exception as exc:
-            print(f"[reporter] naming the case from its text failed: {exc}")
-            return
-        if title:
-            self._float.set_title(title)
-
-    def _maybe_start_location_map(self) -> None:
-        """Align a PDF-first case once both its text and text layer exist."""
-        source = self._text_source
-        pages = self._pdf_text_pages
-        if (
-            source is None
-            or pages is None
-            or self._location_map is not None
-            or self._location_map_running
-        ):
-            return
-        pdf_cite = case_law_reporter_cite(self._url)
-        if not pdf_cite:
-            return
-        native_cite = ""
-        parsed_pdf = opinion_location.parse_reporter_cite(pdf_cite)
-        observed_pages: list[int] = []
-        for part in source.parts:
-            for block in (
-                list(getattr(part, "blocks", ()) or ())
-                + list(getattr(part, "footnotes", ()) or ())
-            ):
-                for span in getattr(block, "spans", ()) or ():
-                    if getattr(span, "pagenum", False):
-                        marker = re.search(
-                            r"\d+", str(getattr(span, "text", "") or "")
-                        )
-                        if marker:
-                            observed_pages.append(int(marker.group(0)))
-        if not observed_pages and not source.parts:
-            try:
-                observed_pages.extend(
-                    anchor.page
-                    for anchor in opinion_location.build_plain_text_source(
-                        source.text
-                    ).native_pages
-                    if anchor.explicit
-                )
-            except Exception:
-                pass
-        candidates = []
-        for candidate in cluster_citations_to_strings(
-            source.item.get("citation", [])
-        ):
-            parsed = opinion_location.parse_reporter_cite(candidate)
-            if parsed is not None:
-                candidates.append((candidate, parsed))
-        if observed_pages and candidates:
-            first_observed = min(observed_pages)
-            candidate, parsed = min(
-                candidates,
-                key=lambda item: abs(item[1].page - first_observed),
-            )
-            if abs(parsed.page - first_observed) <= max(10, len(pages) * 2):
-                native_cite = candidate
-        # CAP's own JSON text belongs to this exact reporter file even when
-        # its sparse metadata omitted the citations list.  CourtListener text
-        # gets exact-star treatment only when its visible star numbers identify
-        # a reporter; otherwise the safer fuzzy matcher handles parallel pages.
-        if not native_cite and source.kind == "case_law":
-            native_cite = pdf_cite
-        try:
-            if source.parts:
-                text_source = opinion_location.build_text_source(
-                    source.parts, native_cite=native_cite
-                )
-            else:
-                text_source = opinion_location.build_plain_text_source(
-                    source.text, native_cite=native_cite
-                )
-        except Exception as exc:
-            print(f"[pdf-location] PDF-first source failed: {exc}")
-            return
-        self._location_map_running = True
-
-        def run() -> None:
-            try:
-                location_map = opinion_location.align_opinion_locations(
-                    text_source,
-                    pages,
-                    pdf_cite=pdf_cite,
-                    native_cite=native_cite,
-                    us_cite=(
-                        pdf_cite
-                        if (
-                            parsed_pdf is not None
-                            and parsed_pdf.reporter_key == "us"
-                        )
-                        else ""
-                    ),
-                    between_pages=yield_to_ui,
-                )
-            except Exception as exc:
-                print(f"[pdf-location] PDF-first alignment failed: {exc}")
-                location_map = None
-            self._post(
-                self._finish_location_map,
-                source, pages, location_map,
-            )
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _finish_location_map(
-        self, source: CasePdfTextSource, pages: list, location_map,
-    ) -> None:
-        self._location_map_running = False
-        if source is self._text_source and pages is self._pdf_text_pages:
-            self._location_map = location_map
-
-    def _discovered_text_target(self):
-        """Text address matching the standalone PDF's current viewport."""
-        location_map = self._location_map
-        # In the reporter interface the pages are the floating viewer's, not
-        # this window's — the reader's place is wherever they are showing.
-        pane = self._pane
-        if pane is None:
-            pane = getattr(self._float, "_pane", None)
-        if (
-            pane is None
-            or location_map is None
-            or not getattr(location_map, "navigation_ready", False)
-        ):
-            return None
-        viewport = pane.viewport_anchor()
-        if viewport is None:
-            return None
-        try:
-            matched = location_map.text_location(*viewport)
-        except Exception:
-            return None
-        return getattr(matched, "address", None) if matched else None
-
-    def _initial_pdf_analysis(self) -> "Optional[dict]":
-        """Reusable extraction/map data for the text reader replacing us."""
-        pages = self._pdf_text_pages
-        if pages is None:
-            return None
-        maps = {}
-        if self._location_map is not None:
-            maps["courtlistener"] = self._location_map
-        return {
-            "pages": pages,
-            "italics": self._pdf_text_italics,
-            "links": self._pdf_text_links,
-            "quiet": self._pdf_quiet_pages,
-            "sections": self._pdf_sections,
-            "maps": maps,
-            "pdf_cite": case_law_reporter_cite(self._url),
-            "url": self._url,
-        }
-
-    def _open_discovered_text(self) -> None:
-        source = self._text_source
-        if source is None or self._app is None:
-            return
-        text_target = self._discovered_text_target()
-        initial_analysis = self._initial_pdf_analysis()
-        initial_pdf = (
-            (self._bytes, self._url) if self._bytes is not None else None
-        )
-        try:
-            _ScholarTextWindow(
-                self._app.root, self._app, "", "",
-                item=dict(source.item), cl_text=source.text,
-                cl_parts=list(source.parts), cl_blocks=list(source.blocks),
-                prefetch_pdf=False,
-                primary_source_label=source.source_label,
-                primary_source_url=source.source_url,
-                primary_source_kind=source.kind,
-                history_pdf_url=self._url,
-                initial_pdf=initial_pdf,
-                initial_text_target=text_target,
-                initial_pdf_analysis=initial_analysis,
-            )
-        except Exception as exc:
-            self._status_var.set(f"Could not open the text view: {exc}")
-            return
-        self._win.destroy()
-
-    def _fetch(self) -> None:
-        try:
-            import pypdfium2  # noqa: F401
-            from PIL import ImageTk  # noqa: F401
-        except ImportError:
-            self._reveal()
-            if messagebox.askyesno(
-                "PDF viewer not installed",
-                "Viewing PDFs inside the app needs two Python packages:\n\n"
-                "    pip install pypdfium2 Pillow\n\n"
-                "Open the PDF in your web browser instead?",
-                parent=self._dialog_parent(),
-            ):
-                webbrowser.open(self._url)
-            self._win.destroy()
-            return
-
-        def fetch() -> None:
-            try:
-                # Reopened from a bookmark: use the saved local copy, no refetch.
-                if self._local_pdf:
-                    try:
-                        saved = Path(self._local_pdf).read_bytes()
-                    except OSError:
-                        saved = b""
-                    if saved.startswith(b"%PDF"):
-                        self._post(self._show, saved,
-                                   pdf_pane.measure_pdf_pages(saved))
-                        return
-                client = (
-                    getattr(self._app, "_client", None)
-                    if self._app is not None and is_courtlistener_url(self._url)
-                    else None
-                )
-                fetched = pdf_fetch.fetch_pdf_bytes(self._url, client=client, timeout=30)
-                if fetched is None:
-                    raise ValueError("the source returned something that "
-                                     "isn't a PDF")
-                data, final_url = fetched
-                self._url = final_url
-                # Measured here, off the Tk thread (see pdf_pane.measure_pdf_pages).
-                self._post(self._show, data, pdf_pane.measure_pdf_pages(data))
-            except Exception as exc:
-                self._post(self._error, str(exc))
-
-        def run() -> None:
-            with reporting_to(self._watch):
-                fetch()
-
-        threading.Thread(target=run, daemon=True).start()
-
-    # ------------------------------------------------------------------
-    # The reporter interface: this window fetches, the floating viewer shows
-    # ------------------------------------------------------------------
-
-    def _dialog_parent(self) -> tk.Misc:
-        """Where a file dialog or a message box belongs — the viewer showing
-        the pages, when there is one, rather than this hidden courier."""
-        win = getattr(self._float, "_win", None)
-        try:
-            if win is not None and win.winfo_exists():
-                return win
-        except tk.TclError:
-            pass
-        return self._win
-
-    def _say(self, message: str) -> None:
-        """Status, said where the reader is looking."""
-        try:
-            self._status_var.set(message)
-        except tk.TclError:
-            pass
-        if self._float is not None:
-            try:
-                self._float._flash(message)
-            except Exception:
-                pass
-
-    def _reveal(self) -> None:
-        """Show this window after all.  The reporter interface keeps it hidden
-        while the scan is on its way, but a CloudFlare hand-off panel or a
-        fetch error has to be seen."""
-        self._end_watch()
-        if not self._reporter or self._float is not None:
-            return
-        try:
-            self._win.deiconify()
-        except (AttributeError, tk.TclError):
-            pass
-
-    def _end_watch(self) -> None:
-        """The load is over one way or another, and this window (or the
-        viewer it hands to) says so itself: its status window goes."""
-        watch, self._watch = getattr(self, "_watch", None), None
-        if watch is not None:
-            watch.finish()
-
-    def _hand_to_viewer(self, data: bytes, meta=None) -> bool:
-        """Put the pages in the floating viewer and step aside.
-
-        A source printed only as pages — Statutes at Large, the English
-        Reports — arrives with no text side at all, so the viewer's T button
-        is left off; a case scan whose text this window is out finding keeps
-        it.  Returns False when the viewer could not be opened, in which case
-        this window shows the scan itself as it always has."""
-        app = self._app
-        anchor = self._reporter_anchor
-        try:
-            if (anchor is None or anchor is getattr(app, "root", None)
-                    or not anchor.winfo_exists()):
-                anchor = None       # nothing to sit beside: the desktop's left
-        except (AttributeError, tk.TclError):
-            anchor = None
-        wants_text = self._can_discover_text and not self._text_lookup_empty
-        watch, self._watch = getattr(self, "_watch", None), None
-        geometry = (watch.hand_off() if watch is not None else None) or ""
-        # This window on screen — it showed a CloudFlare panel, and the check
-        # has since been passed — is where the reader is looking: the pages
-        # open in its place, and it steps aside again.
-        try:
-            shown = bool(self._win.winfo_viewable())
-            if shown and not geometry:
-                geometry = str(self._win.wm_geometry())
-        except (AttributeError, tk.TclError):
-            shown = False
-        try:
-            viewer = _FloatingPdfWindow(
-                app.root if app is not None else self._win,
-                data, self._url, self._title, app=app, anchor=anchor,
-                on_save=lambda pane: self._download(pane),
-                on_print=lambda pane: self._print(pane),
-                on_cite=self._open_cite,
-                on_cite_browser=self._open_cite_browser,
-                on_build_text=(self._embed_discovered_text
-                               if wants_text else None),
-                # The Bookmarks cascade went with this window's menu bar; the
-                # strip's own menu carries it instead.
-                bookmarks=self,
-                on_close=lambda _w: self._viewer_closed(),
-                geometry=geometry, page_meta=meta,
-            )
-        except Exception as exc:
-            print(f"[reporter] the scan viewer could not open: {exc}")
-            return False
-        self._bytes = data
-        self._float = viewer
-        if app is not None and hasattr(app, "_cited_pdf_windows"):
-            app._cited_pdf_windows.add(viewer)
-        if shown:
-            try:
-                self._win.withdraw()
-            except (AttributeError, tk.TclError):
-                pass
-        viewer.surface()
-        self._reporter_analysis(viewer, data)
-        return True
-
-    def _viewer_closed(self) -> None:
-        """The floating viewer is gone; so is this window's reason to exist."""
-        self._float = None
-        try:
-            self._win.destroy()
-        except (AttributeError, tk.TclError):
-            pass
-
-    def _is_state_case(self) -> bool:
-        """Whether the scan is of a state court's reports — read from the
-        citation the window is titled with ("Johnson v. X — 5 Mass. 100") —
-        where a Constitution citation not naming the United States is as
-        likely the state's (see federal_constitution_only)."""
-        if not self._is_case:
-            return False
-        try:
-            cite = next((action[1].split("@")[0]
-                         for _s, _e, action in detect_brief_links(
-                             self._title or "")
-                         if action[0] == "cite"), "")
-        except Exception:
-            cite = ""
-        return bool(cite) and state_court_cite(cite)
-
-    def _reporter_analysis(self, viewer, data: bytes) -> None:
-        """Read the scan's text layer once, for both sides: the viewer gets
-        clickable citations, find and the section rail; this window keeps the
-        pages the T button's opinion aligns itself against."""
-        url = self._url
-        state_court = self._is_state_case()
-
-        def run() -> None:
-            pages: list = []
-            italics: list = []
-            links: dict = {}
-            quiet: set = set()
-            sections: list = []
-            try:
-                pages, italics = extract_pdf_text_and_style(data)
-            except Exception as exc:
-                print(f"[reporter] text extraction failed: {exc}")
-            if any(pages or []) and self._is_case:
-                try:
-                    links, quiet = citation_links_from_visible_pdf_text(
-                        data, pages, italics)
-                    if state_court:
-                        # A state court's "Article I, § 7": its own.
-                        links = federal_constitution_only_pages(links)
-                except Exception as exc:
-                    print(f"[reporter] citation scan failed: {exc}")
-                try:
-                    sections = slip_opinion.detect_sections(pages)
-                except Exception as exc:
-                    print(f"[reporter] section detection failed: {exc}")
-
-            def apply() -> None:
-                self._pdf_text_pages = pages
-                self._pdf_text_italics = italics
-                self._pdf_text_links = links
-                self._pdf_quiet_pages = quiet
-                self._pdf_sections = sections
-                self._maybe_start_location_map()
-                try:
-                    viewer.apply_analysis({
-                        "url": url, "pages": pages, "links": links,
-                        "quiet": quiet, "sections": sections,
-                    })
-                except Exception as exc:
-                    print(f"[reporter] attaching the text layer failed: {exc}")
-
-            self._post(apply)
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _embed_discovered_text(self, host):
-        """The T button on a case scan in the reporter interface: the text this
-        window went and found, rendered inside the viewer in place of the
-        pages.  None while the lookup is still running."""
-        source = self._text_source
-        if source is None or self._app is None:
-            return None
-        return _ScholarTextWindow(
-            host, self._app, "", "",
-            item=dict(source.item), cl_text=source.text,
-            cl_parts=list(source.parts), cl_blocks=list(source.blocks),
-            prefetch_pdf=False, chromeless=True,
-            primary_source_label=source.source_label,
-            primary_source_url=source.source_url,
-            primary_source_kind=source.kind,
-            history_pdf_url=self._url,
-            initial_pdf=(
-                (self._bytes, self._url) if self._bytes is not None else None
-            ),
-            initial_text_target=self._discovered_text_target(),
-            initial_pdf_analysis=self._initial_pdf_analysis(),
-        )
-
-    def _show(self, data: bytes, meta=None) -> None:
-        watch = getattr(self, "_watch", None)
-        if watch is not None and watch.cancelled:
-            # The reader stopped waiting for it.
-            self._watch = None
-            try:
-                self._win.destroy()
-            except tk.TclError:
-                pass
-            return
-        if self._reporter and self._hand_to_viewer(data, meta):
-            return
-        self._end_watch()
-        try:
-            pane = PdfPane(
-                self._body, data, width=760,
-                link_style="recolor" if self._is_case else "tint",
-                uniform_crop=self._is_case, meta=meta,
-            )
-        except Exception as exc:  # pragma: no cover - render/lib failure
-            self._error(str(exc))
-            return
-        pane.pack(fill="both", expand=True, padx=8, pady=4)
-        self._pane = pane
-        self._bytes = data
-        self._status_var.set(self._title)
-
-        # Background text-layer extraction: enables Ctrl-F search and mouse
-        # text selection (Ctrl-C copies) when the PDF carries text.
-        state_court = self._is_state_case()
-
-        def extract_text(d=data, p=pane) -> None:
-            try:
-                pages, italics = extract_pdf_text_and_style(d)
-            except Exception as exc:
-                print(f"[pdf-text] extraction failed: {exc}")
-                return
-            links: dict = {}
-            quiet: set = set()
-            sections: list = []
-            if not any(pages or []):
-                return
-            if self._is_case:
-                try:
-                    links, quiet = citation_links_from_visible_pdf_text(
-                        d, pages, italics)
-                    if state_court:
-                        # A state court's "Article I, § 7": its own.
-                        links = federal_constitution_only_pages(links)
-                except Exception as exc:
-                    print(f"[pdf-links] citation scan failed: {exc}")
-                try:
-                    sections = slip_opinion.detect_sections(pages)
-                except Exception as exc:
-                    print(f"[pdf-parts] section detection failed: {exc}")
-
-            def apply() -> None:
-                try:
-                    if p.winfo_exists() and self._pane is p:
-                        self._pdf_text_pages = pages
-                        self._pdf_text_italics = italics
-                        self._pdf_text_links = links
-                        self._pdf_quiet_pages = quiet
-                        self._pdf_sections = sections
-                        self._maybe_start_location_map()
-                        if links:
-                            p.set_citation_links(
-                                links,
-                                self._open_cite,
-                                self._open_cite_browser,
-                                quiet_pages=quiet,
-                            )
-                        p.enable_find(pages)
-                        n = sum(len(v) for v in links.values())
-                        nq = sum(len(v) for pg, v in links.items()
-                                 if pg in quiet)
-                        if n:
-                            self._status_var.set(
-                                f"{n} citation link{'' if n == 1 else 's'} "
-                                + ("clickable (not colored on scanned "
-                                   "pages); " if nq else "shown in blue; ")
-                                + "drag to select text."
-                            )
-                except tk.TclError:
-                    pass
-
-            self._post(apply)
-
-        threading.Thread(target=extract_text, daemon=True).start()
-
-    def _error(self, msg: str) -> None:
-        self._reveal()      # ends the load's status window too
-        self._status_var.set(f"PDF: {msg}")
-        if messagebox.askyesno(
-            "PDF", f"{msg}\n\nOpen the PDF in your web browser instead?",
-            parent=self._dialog_parent(),
-        ):
-            webbrowser.open(self._url)
-        self._win.destroy()
-
-    def _print(self, pane=None) -> None:
-        # A redacted case.law scan gets its black redaction boxes whitened
-        # for paper — and its running-head line re-lettered with the Bluebook
-        # citation the redaction took away; other sources print exactly
-        # what's shown.
-        data = self._bytes
-        if not data:
-            return
-        whiten = is_redacted_case_pdf(self._url)
-        header = ""
-        if whiten:
-            try:
-                header = print_citation.case_law_print_citation(
-                    data, self._url, title=self._title,
-                    client=_client_for_window(self._app))
-            except Exception as exc:
-                print(f"[pdf] header citation failed: {exc}")
-        # Same file name "Download PDF" would offer, so a Save-As from the
-        # viewer already carries the proper name.
-        stem = re.sub(r"[^\w.-]+", "_", self._title).strip("_") or "statute"
-        path = named_temp_pdf_path(stem)
-        pdf_printing.write_output_pdf(
-            path, data, pane if pane is not None else self._pane,
-            whiten=whiten, header=header,
-            clean_borders=not is_us_reports_pdf(self._url))
-        _print_pdf_file(self._dialog_parent(), path, self._say)
-
-    def _download(self, pane=None) -> None:
-        """Save the pages as this window shows them — the same file Print
-        produces, rather than the document as it was fetched.  A volume of
-        the Statutes at Large may be saved in black and white: its yellowed
-        paper white, its print black (see :func:`ink_on_white`)."""
-        data = self._bytes
-        if not data:
-            return
-        black_and_white = False
-        if is_statutes_at_large_pdf(self._url):
-            answer = messagebox.askyesnocancel(
-                "Download PDF",
-                "Save these Statutes at Large pages in black and white?\n\n"
-                "The yellowed paper is made white and the print black, "
-                "which reads and prints more cleanly.  The text stays "
-                "searchable.",
-                parent=self._dialog_parent())
-            if answer is None:
-                return
-            black_and_white = answer
-        safe = re.sub(r"[^\w.-]+", "_", self._title).strip("_") or "statute"
-        path = filedialog.asksaveasfilename(
-            defaultextension=".pdf",
-            filetypes=[("PDF files", "*.pdf"), ("All files", "*.*")],
-            initialfile=f"{safe}.pdf",
-            title="Download PDF",
-            parent=self._dialog_parent(),
-        )
-        if not path:
-            return
-        whiten = is_redacted_case_pdf(self._url)
-        header = ""
-        if whiten:
-            try:
-                header = print_citation.case_law_print_citation(
-                    data, self._url, title=self._title,
-                    client=_client_for_window(self._app))
-            except Exception as exc:
-                print(f"[pdf] header citation failed: {exc}")
-        try:
-            pdf_printing.write_output_pdf(
-                path, data, pane if pane is not None else self._pane,
-                whiten=whiten, header=header,
-                clean_borders=not is_us_reports_pdf(self._url),
-                black_and_white=black_and_white)
-        except Exception as exc:
-            messagebox.showerror("Download PDF", str(exc),
-                                 parent=self._dialog_parent())
-            return
-        self._say(f"Saved PDF to {path}")
-
-    def _open_cite(self, action: tuple, snippet: str) -> None:
-        if self._app is not None:
-            _follow_brief_action(self._app, self._dialog_parent(), action,
-                                 self._say, snippet=snippet)
-        else:
-            _open_citation_in_browser(action, snippet)
-
-    def _open_cite_browser(self, action: tuple, snippet: str) -> None:
-        _open_citation_in_browser(action, snippet)
-
-
-# ---------------------------------------------------------------------------
-# Printing a PDF: choosing a printer
-# ---------------------------------------------------------------------------
-# Finding the printers and sending a document to one is pdf_printing.py's; this is
-# the dialog that offers them, where the system has none of its own to show.
-
-
-def _dialog_owner(parent: tk.Misc) -> "Optional[tk.Misc]":
-    """The window a dialog opened for *parent* should stand over: the one the
-    reader is working in — where the keyboard focus is — or else *parent*'s
-    own, whichever is on screen; None when neither is.
-
-    Tk keeps a transient window in step with its master, withdrawn while the
-    master is, and the window a viewer's Print reaches back to is often
-    hidden: the main window sits in the tray while GetCases runs in the
-    background, and a reader that fetched a scan for a floating viewer hides
-    itself.  A dialog made transient to either never appears."""
-    candidates = []
-    try:
-        focus = parent.focus_get()
-    except (tk.TclError, KeyError):     # focus in a window Tk has no name for
-        focus = None
-    if focus is not None:
-        candidates.append(focus)
-    candidates.append(parent)
-    for widget in candidates:
-        try:
-            top = widget.winfo_toplevel()
-            if top.winfo_viewable():
-                return top
-        except (AttributeError, tk.TclError):
-            continue
-    return None
-
-
-class _PrintDialog:
-    """Choose a printer for a document, where the OS will not choose one for us.
-
-    Deliberately small: the printers this machine knows about, a way into the
-    selected printer's *own* settings — duplex, paper, quality, all of which
-    belong to the printer and not to us — and, where we can honour it
-    ourselves, double-sided as a checkbox so the common case needs no detour.
-    """
-
-    def __init__(self, parent: tk.Misc, path: str, printers: list[str],
-                 default: str, status=lambda _s: None) -> None:
-        self._path = path
-        self._status = status
-        owner = _dialog_owner(parent)
-        win = ui_toplevel(owner if owner is not None else parent)
-        self._win = win
-        win.title("Print")
-        win.minsize(360, 200)
-        ensure_modern_ttk_styles(win)
-        if owner is not None:
-            try:
-                win.transient(owner)
-            except tk.TclError:
-                pass
-        frame = ui_frame(win)
-        frame.pack(fill="both", expand=True, padx=16, pady=14)
-        ui_label(frame, "Print", size=14, weight="bold",
-                 anchor="w").pack(anchor="w", fill="x")
-        ui_label(frame, os.path.basename(path), muted=True, anchor="w").pack(
-            anchor="w", fill="x", pady=(0, 10))
-        ui_label(frame, "Printer", anchor="w").pack(anchor="w", fill="x")
-        self._printer_var = tk.StringVar(
-            master=win, value=default or (printers[0] if printers else ""))
-        combo = ttk.Combobox(
-            frame, textvariable=self._printer_var, values=printers,
-            state="readonly",
-            style="Modern.TCombobox" if widgets.CTK_AVAILABLE else "TCombobox",
-        )
-        combo.pack(fill="x", pady=(2, 10))
-        self._two_sided = tk.BooleanVar(master=win, value=False)
-        if two_sided_supported():
-            ui_checkbox(frame, "Print on both sides",
-                        self._two_sided).pack(anchor="w", pady=(0, 6))
-        self._status_var = tk.StringVar(master=win, value="")
-        ui_label(frame, muted=True, anchor="w",
-                 textvariable=self._status_var).pack(fill="x", pady=(0, 8))
-        btns = ui_frame(frame)
-        btns.pack(fill="x")
-        ui_button(btns, "Print", command=self._print, primary=True,
-                  width=92).pack(side="right")
-        ui_button(btns, "Cancel", command=win.destroy, width=88).pack(
-            side="right", padx=(0, 8))
-        ui_button(btns, "Printer Settings…",
-                  command=self._settings, width=148).pack(side="left")
-        ui_button(btns, "Open in Viewer", command=self._open_viewer,
-                  width=124).pack(side="left", padx=(8, 0))
-        combo.focus_set()
-        win.bind("<Return>", lambda _e: self._print())
-        win.bind("<Escape>", lambda _e: win.destroy())
-        # In front, where the reader will look for it.
-        try:
-            win.lift()
-            win.focus_force()
-        except tk.TclError:
-            pass
-
-    def _settings(self) -> None:
-        if not open_printer_settings(self._printer_var.get()):
-            self._status_var.set("Could not open the printer's settings.")
-
-    def _open_viewer(self) -> None:
-        if open_pdf_externally(self._path):
-            self._status("Opened the PDF — print it with Ctrl/Cmd-P.")
-            self._close()
-        else:
-            self._status_var.set("Could not open the PDF.")
-
-    def _print(self) -> None:
-        printer = self._printer_var.get().strip()
-        if not printer:
-            self._status_var.set("Choose a printer first.")
-            return
-        if getattr(self, "_sending", False):
-            return
-        self._sending = True
-        self._status_var.set(f"Sending to {printer}…")
-        two_sided = self._two_sided.get()
-        result: list = []
-
-        # Off the Tk thread: drawing the pages takes a moment, and a printer
-        # that writes a file ("Microsoft Print to PDF") takes its time
-        # finishing it — seconds a page — before the document is done.
-        def send() -> None:
-            try:
-                result.append(
-                    send_pdf_to_printer(self._path, printer, two_sided))
-            except PrintCancelled:
-                result.append(None)
-            except Exception as exc:
-                print(f"[print] sending to {printer!r} failed: {exc}")
-                result.append(False)
-
-        threading.Thread(target=send, daemon=True,
-                         name="getcases-print").start()
-        self._await_print(result, printer)
-
-    def _await_print(self, result: list, printer: str) -> None:
-        """Wait, on the Tk thread, for the send :meth:`_print` started."""
-        try:
-            if not self._win.winfo_exists():
-                return
-        except tk.TclError:
-            return
-        if not result:
-            self._win.after(150, lambda: self._await_print(result, printer))
-            return
-        self._sending = False
-        if result[0]:
-            self._status(f"Sent to {printer}.")
-            self._close()
-        elif result[0] is None:
-            self._status_var.set("Printing was cancelled.")
-        else:
-            # It could not be sent — say so, and leave the reader somewhere
-            # they can act, rather than at a dead end.
-            self._status_var.set(
-                f"{printer} would not take the document. "
-                "Try Open in Viewer and print from there.")
-
-    def _close(self) -> None:
-        try:
-            self._win.destroy()
-        except tk.TclError:
-            pass
-
-
-def _print_pdf_file(parent: tk.Misc, path: str,
-                    status=lambda _s: None) -> None:
-    """Print *path*, letting the reader choose a printer.
-
-    macOS is asked for its own print dialog.  Everywhere else the printers are
-    listed and offered in :class:`_PrintDialog`, which also opens the chosen
-    printer's settings.  When neither can be done the document opens in the
-    system's PDF viewer — the reader can print from there, which is what this
-    always used to do."""
-    if sys.platform == "darwin" and macos_print_dialog(path):
-        status("Choose your printer in the print dialog.")
-        return
-    printers, default = system_printers()
-    if printers:
-        try:
-            _PrintDialog(parent, path, printers, default, status)
-            return
-        except tk.TclError as exc:
-            print(f"[print] the print dialog could not open: {exc}")
-    if open_pdf_externally(path):
-        status("Opened the PDF — print it (Ctrl/Cmd-P) and choose your printer.")
-        return
-    messagebox.showerror("Print", "Could not open the PDF for printing.",
-                         parent=_dialog_owner(parent) or parent)
-
-
-def _open_statute_pdf(parent: tk.Misc, url: str,
-                      status=lambda _s: None, *, app=None) -> None:
-    """Open a paginated GovInfo publication in the in-app PDF viewer."""
-    cite = _stat_cite_from_url(url)
-    status(f"Opening {cite}…")
-    _PdfWindow(parent, url, cite, status, app=app)
-
-
-# ---------------------------------------------------------------------------
-# Legislative history — the Congressional Record and its predecessors,
-# committee reports and documents (see legislative_history, leghist_fetch)
-# ---------------------------------------------------------------------------
-
-class _LegHistPdfWindow(_PdfWindow):
-    """The pages a legislative-history citation names, in the viewer the
-    Statutes at Large use: found and fetched by :mod:`leghist_fetch` —
-    usually a few pages cut out of a large scan — and opened at the cited
-    page.  Where no free copy can be fetched, says so and offers what the
-    browser can reach (a HathiTrust volume, a search)."""
-
-    def __init__(self, parent: tk.Misc, spec: str,
-                 status=lambda _s: None, *, app=None) -> None:
-        self._spec = spec
-        self._open_index = 0
-        self._note = ""
-        title = legislative_history.spec_label(spec) or "Legislative history"
-        super().__init__(parent, leghist_fetch.browser_url(spec) or "",
-                         title, status, app=app)
-
-    def _history_entry(self):  # overrides _PdfWindow
-        app, spec = self._app, self._spec
-        if app is None:
-            return None
-        label = legislative_history.spec_label(spec)
-        return (f"leghist:{spec}", label,
-                lambda parent=None: _LegHistPdfWindow(
-                    app.root if parent is None else parent, spec, app=app),
-                {"type": "leghist", "spec": spec, "title": label})
-
-    def _bookmark_descriptor(self):  # overrides _PdfWindow
-        if self._app is None:
-            return None
-        label = self._title or legislative_history.spec_label(self._spec)
-        return {"key": f"leghist:{self._spec}", "label": label,
-                "noun": "source",
-                "payload": {"type": "leghist", "spec": self._spec,
-                            "title": label}}
-
-    def _toggle_bookmark(self):  # overrides _PdfWindow
-        # Pages once fetched stay in leghist_fetch's own disk cache, so there
-        # is no separate copy to save alongside the bookmark.
-        app = self._app
-        if app is None or not hasattr(app, "is_bookmarked"):
-            return
-        desc = self._bookmark_descriptor()
-        if not desc:
-            return
-        if app.is_bookmarked(desc["key"]):
-            app.remove_bookmark(desc["key"])
-        else:
-            app.add_bookmark(desc)
-
-    def _fetch(self) -> None:  # overrides _PdfWindow._fetch
-        try:
-            import pypdfium2  # noqa: F401
-            from PIL import ImageTk  # noqa: F401
-        except ImportError:
-            url = self._url
-            self._reveal()
-            if url and messagebox.askyesno(
-                "PDF viewer not installed",
-                "Viewing PDFs inside the app needs two Python packages:\n\n"
-                "    pip install pypdfium2 Pillow\n\n"
-                "Open it in your web browser instead?",
-                parent=self._dialog_parent(),
-            ):
-                webbrowser.open(url)
-            self._win.destroy()
-            return
-        self._status_var.set(f"Finding {self._title}…")
-        spec = self._spec
-
-        def run() -> None:
-            try:
-                with reporting_to(self._watch):
-                    pages = leghist_fetch.fetch(spec)
-                    # Measured here, off the Tk thread.
-                    meta = pdf_pane.measure_pdf_pages(pages.data)
-            except leghist_fetch.Unavailable as exc:
-                self._post(self._unavailable, str(exc), exc.browser_url)
-                return
-            except Exception as exc:  # the network, a malformed file
-                self._post(self._error, str(exc))
-                return
-            self._post(self._arrived, pages, meta)
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _arrived(self, pages, meta=None) -> None:
-        self._url = pages.source_url or self._url
-        self._title = pages.title or self._title
-        self._open_index = pages.index
-        self._note = pages.note
-        try:
-            self._win.title(self._title)
-        except tk.TclError:
-            pass
-        self._show(pages.data, meta)
-
-    def _show(self, data: bytes, meta=None) -> None:  # overrides _PdfWindow._show
-        super()._show(data, meta)
-        target = self._float if self._float is not None else self._pane
-        if target is not None and self._open_index:
-            index = self._open_index
-            try:
-                # After the pages are laid out: a pane scrolled before its
-                # first layout has nowhere to go.
-                self._win.after(150, lambda: target.scroll_to_page(index))
-            except tk.TclError:
-                pass
-        if self._note:
-            note = self._note
-            try:
-                self._win.after(400, lambda: self._say(note))
-            except tk.TclError:
-                pass
-
-    def _unavailable(self, message: str, browser_url: str) -> None:
-        self._reveal()
-        self._status_var.set(message)
-        parent = self._dialog_parent()
-        if browser_url:
-            if messagebox.askyesno(
-                    self._title, f"{message}\n\nLook for it in your web browser?",
-                    parent=parent):
-                webbrowser.open(browser_url)
-        else:
-            messagebox.showinfo(self._title, message, parent=parent)
-        try:
-            self._ext_status(message)
-        except tk.TclError:
-            pass
-        self._win.destroy()
-
-
-def _open_leghist(parent: tk.Misc, spec: str,
-                  status=lambda _s: None, *, app=None) -> None:
-    """Open a legislative-history citation (a ``("leghist", spec)`` action)
-    at the page it names."""
-    label = legislative_history.spec_label(spec) or "legislative history"
-    try:
-        status(f"Opening {label}…")
-    except tk.TclError:
-        pass
-    _LegHistPdfWindow(parent, spec, status, app=app)
-
-
-# ---------------------------------------------------------------------------
-# The SEC's Decisions and Reports — the cited page of HathiTrust's scan
-# ---------------------------------------------------------------------------
-
-def _open_sec(parent: tk.Misc, spec: str,
-              status=lambda _s: None, *, app=None) -> None:
-    """Open a citation to the SEC's Decisions and Reports (a ``("sec",
-    spec)`` action) at the cited page of HathiTrust's scan, in the web
-    browser.  HathiTrust's terms allow reading its scans in a web browser
-    and forbid automated downloading, and its page service turns programs
-    away, so the pages can't be fetched into a viewer of the app's own;
-    HathiTrust's viewer, in the browser, turns them.
-
-    Kept in History like a document opened here, one entry a decision:
-    reopening it goes back to the page last opened."""
-    label = sec_decisions.spec_label(spec) or "the SEC decision"
-    webbrowser.open(sec_decisions.page_url(spec))
-    try:
-        status(f"Opened {label} at HathiTrust, in your web browser.")
-    except tk.TclError:
-        pass
-    if app is not None and hasattr(app, "record_case_view"):
-        root = getattr(app, "root", parent)
-        app.record_case_view(
-            f"sec:{sec_decisions.base_spec(spec)}", label,
-            lambda: _open_sec(root, spec, app=app),
-            {"type": "sec", "spec": spec})
-
-
-# ---------------------------------------------------------------------------
-# Pages behind a CloudFlare check: fetched with a browser's clearance, or not
-# ---------------------------------------------------------------------------
-
-class _CloudflarePdfWindow(_PdfWindow):
-    """A viewer for pages kept behind a CloudFlare check that admits people,
-    not scripts — the English Reports on CommonLII.  The pages are fetched
-    by the app's built-in browser, which puts the check to the reader in a
-    window of its own, or with the clearance the reader obtained by passing
-    the check in a browser: Firefox, whose cookies the app reads itself, or
-    Chrome or Edge with the GetCases extension, which hands the browser's to
-    the app (see eng_rep_pdf).  When none of them gets the pages, the window
-    asks: open the page in one of them and pass the check there — the pages
-    then load here by themselves — or open it in the browser instead.  A
-    subclass names its site, says where its page is, says which browsers it
-    fetches through, and words the panels."""
-
-    #: The site, as the reader knows it: "CommonLII".
-    _SITE_NAME = ""
-    #: The built-in browser, as the panel's button names it.
-    _BUILTIN_NAME = "GetCases Browser"
-
-    def _routes(self) -> tuple:
-        """The browsers the pages are fetched through, in the order they
-        are offered (see eng_rep_pdf.ROUTES).  The built-in browser only
-        where the subclass fetches through it (_fetch_in_builtin)."""
-        return ("extension", "firefox")
-
-    def _fetch_in_builtin(self) -> None:
-        """Fetch the pages in the built-in browser, its window in sight
-        from the start: the reader asked for it."""
-        self._fetch()
-
-    def _site_url(self) -> str:
-        """The page to open outside the app — in a browser the app can get
-        a clearance from, to pass the check, or in the browser instead."""
-        return self._url
-
-    def _clearance_mark(self) -> tuple:
-        """What changes when the reader passes the site's check in Firefox,
-        or in Chrome or Edge with the extension (see
-        eng_rep_pdf.clearance_mark)."""
-        return eng_rep_pdf.clearance_mark()
-
-    def _handoff_text(self, browsers=("Firefox",)) -> str:
-        """The CloudFlare panel's explanation; *browsers* are the ones it
-        offers to open the page in, by name."""
-        return ""
-
-    def _handoff_waiting_text(self, browser: str = "Firefox") -> str:
-        """The status once *browser* is open on the check."""
-        return f"Pass the check in {browser} — the scan loads here then."
-
-    def _link_out_text(self, has_ff: bool) -> str:
-        """The explanation when the pages can't be fetched here at all."""
-        return ""
-
-    def _clear_body(self) -> None:
-        for child in self._body.winfo_children():
-            child.destroy()
-
-    def _extension_listening(self) -> bool:
-        """Whether the GetCases extension can hand a clearance to this app
-        now: the app has the port it knocks on (browser_bridge)."""
-        bridge = getattr(getattr(self, "_app", None), "_browser_bridge", None)
-        return bool(getattr(bridge, "bound", False))
-
-    def _extension_browsers(self) -> "list[eng_rep_pdf.ExtensionBrowser]":
-        """The browsers with the GetCases extension that can hand this app a
-        clearance — one profile of each, the one used last — or none while
-        the app isn't listening for the extension."""
-        if not self._extension_listening():
-            return []
-        out, seen = [], set()
-        for browser in eng_rep_pdf.extension_browsers():
-            if browser.name not in seen:
-                seen.add(browser.name)
-                out.append(browser)
-        return out
-
-    def _need_clearance(self, web_url: str, refused_ua: str = "",
-                        refused_by: str = "") -> None:
-        """Show the CloudFlare hand-off panel — open the page in the
-        reader's browsers, in their order: the built-in one (where the
-        subclass fetches through it), Chrome or Edge (where the GetCases
-        extension is), Firefox; then Retry — and try again by itself the
-        moment the app holds a new clearance.
-        *refused_ua*, *refused_by*: see eng_rep_pdf.CloudflareChallenge."""
-        self._reveal()
-        self._clear_body()
-        self._status_var.set(f"{self._SITE_NAME} needs a CloudFlare check.")
-        frame = ttk.Frame(self._body)
-        frame.pack(fill="both", expand=True, padx=24, pady=24)
-        # The browsers the reader has turned on, in their order.
-        routes = self._routes()
-        builtin = "builtin" in routes and eng_rep_pdf.builtin_available()
-        extension = (self._extension_browsers() if "extension" in routes
-                     else [])
-        has_ff = "firefox" in routes and eng_rep_pdf.firefox_available()
-        names = []
-        for route in routes:
-            if route == "builtin" and builtin:
-                names.append(self._BUILTIN_NAME)
-            elif route == "extension":
-                names += [b.name for b in extension]
-            elif route == "firefox" and has_ff:
-                names.append("Firefox")
-        text = self._handoff_text(names)
-        if refused_ua:
-            # CloudFlare stops honouring a clearance long before its cookie
-            # says it expires.
-            by = refused_by or "Firefox"
-            if by == "Firefox":
-                text += ("\n\nFirefox holds a clearance from an earlier check, "
-                         "but CloudFlare no longer accepts it from the app: "
-                         "pass the check again in Firefox.")
-            else:
-                text += (f"\n\nCloudFlare no longer accepts the clearance "
-                         f"{by} handed over from an earlier check: pass the "
-                         f"check again in {by}"
-                         + (", or in Firefox." if has_ff else "."))
-        if ("extension" in routes and not extension
-                and eng_rep_pdf.extension_browsers()):
-            # The extension is there, but the app isn't listening for it.
-            text += ("\n\nThe GetCases extension in your browser can pass the "
-                     "check to the app too: turn on Settings ▸ Open Citations "
-                     "Clicked in Chrome Here.")
-        ttk.Label(
-            frame, wraplength=560, justify="left", text=text,
-        ).pack(anchor="w", pady=(0, 16))
-        row = ttk.Frame(frame)
-        row.pack(anchor="w")
-
-        def opener(name: str, launch, waiting: str = ""):
-            def go() -> None:
-                if launch(web_url):
-                    self._status_var.set(
-                        waiting or self._handoff_waiting_text(name))
-                else:
-                    eng_rep_pdf.open_in_browser(web_url)
-            return go
-
-        def retry() -> None:
-            self._clearance_watch = None
-            self._clear_body()
-            self._fetch()
-
-        self._watch_for_clearance(retry)
-
-        # In Chrome or Edge the page opens out of sight, and comes to the
-        # front only if the check wants the reader (eng_rep_pdf's errands).
-        bridge = getattr(getattr(self, "_app", None), "_browser_bridge", None)
-
-        def errand_said(name: str):
-            def said(state: str) -> None:           # off the Tk thread
-                text = {
-                    "shown": self._handoff_waiting_text(name),
-                    "fallback": self._handoff_waiting_text(name),
-                    "closed": f"The page in {name} was closed before the "
-                              "check was passed.",
-                }.get(state)
-                if text:
-                    self._post(self._status_var.set, text)
-            return said
-
-        def in_builtin() -> None:
-            self._clearance_watch = None
-            self._clear_body()
-            self._status_var.set(
-                f"Opening the page in the {self._BUILTIN_NAME} — pass the "
-                "check there, and the scan loads here then.")
-            self._fetch_in_builtin()
-
-        for route in routes:
-            if route == "builtin" and builtin:
-                ttk.Button(row, text=f"Open in {self._BUILTIN_NAME}",
-                           command=in_builtin,
-                           ).pack(side="left", padx=(0, 8))
-            elif route == "extension":
-                for browser in extension:
-                    ttk.Button(
-                        row, text=f"Open in {browser.name}",
-                        command=opener(
-                            browser.name,
-                            lambda url, b=browser:
-                            eng_rep_pdf.open_in_extension_browser(
-                                url, b, bridge, errand_said(b.name)),
-                            f"Passing the check in {browser.name}, out of "
-                            f"sight — the scan loads here then (if the check "
-                            f"wants you, {browser.name} comes to the front)."),
-                    ).pack(side="left", padx=(0, 8))
-            elif route == "firefox" and has_ff:
-                ttk.Button(row, text="Open in Firefox",
-                           command=opener("Firefox", lambda url:
-                                          eng_rep_pdf.open_in_firefox(url)),
-                           ).pack(side="left", padx=(0, 8))
-        ttk.Button(row, text="Retry", command=retry).pack(side="left",
-                                                          padx=(0, 8))
-        ttk.Button(row, text="Open in browser instead",
-                   command=lambda: (eng_rep_pdf.open_in_browser(self._site_url()),
-                                    self._win.destroy())).pack(side="left")
-
-    #: How long the hand-off panel waits for a new clearance before leaving it
-    #: to the Retry button, and how often it looks.
-    _CLEARANCE_WAIT = 600.0
-    _CLEARANCE_POLL = 3.0
-
-    def _watch_for_clearance(self, retry) -> None:
-        """Call *retry* once the app holds a clearance for the site it did
-        not hold when the panel went up — the reader has passed the check,
-        in Firefox or in a browser with the extension — for as long as the
-        panel is showing (up to ten minutes).  Only the clearance the reader
-        obtains is used; nothing here answers the check."""
-        token = object()
-        self._clearance_watch = token
-
-        def watching() -> bool:
-            return getattr(self, "_clearance_watch", None) is token
-
-        def stop(event) -> None:
-            if event.widget is self._win:
-                self._clearance_watch = None
-
-        try:
-            self._win.bind("<Destroy>", stop, add="+")
-        except tk.TclError:
-            return
-
-        def load() -> None:
-            if watching():
-                self._say("CloudFlare check passed — loading the scan…")
-                retry()
-
-        def run() -> None:
-            try:
-                mark = self._clearance_mark()
-            except Exception as exc:
-                print(f"[cloudflare] can't watch for a clearance: {exc}")
-                return
-            deadline = time.monotonic() + self._CLEARANCE_WAIT
-            while watching() and time.monotonic() < deadline:
-                time.sleep(self._CLEARANCE_POLL)
-                try:
-                    changed = self._clearance_mark() != mark
-                except Exception:
-                    return
-                if changed:
-                    self._post(load)
-                    return
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _link_out(self) -> None:
-        """In-app fetch isn't possible here (no browser to get a clearance
-        from, or a dependency missing).  Offer the page on the site instead
-        — in Firefox, when it's installed, or the browser."""
-        self._reveal()
-        self._clear_body()
-        web_url = self._site_url()
-        has_ff = eng_rep_pdf.firefox_available()
-        frame = ttk.Frame(self._body)
-        frame.pack(fill="both", expand=True, padx=24, pady=24)
-        ttk.Label(frame, wraplength=560, justify="left",
-                  text=self._link_out_text(has_ff)).pack(
-            anchor="w", pady=(0, 16))
-        row = ttk.Frame(frame)
-        row.pack(anchor="w")
-        if has_ff:
-            ttk.Button(
-                row, text="Open in Firefox",
-                command=lambda: (eng_rep_pdf.open_in_firefox(web_url),
-                                 self._status_var.set("Opened in Firefox.")),
-            ).pack(side="left")
-        ttk.Button(
-            row, text="Open in browser",
-            command=lambda: (eng_rep_pdf.open_in_browser(web_url),
-                             self._status_var.set("Opened in your browser.")),
-        ).pack(side="left", padx=8)
-        self._status_var.set(
-            f"In-app viewing unavailable — open on {self._SITE_NAME}.")
-
-
-# ---------------------------------------------------------------------------
-# English Reports — open the CommonLII scan (cached; CloudFlare hand-off)
-# ---------------------------------------------------------------------------
-
-class _EngRepPdfWindow(_CloudflarePdfWindow):
-    """The in-app viewer for an English Reports scan from CommonLII.  Reuses the
-    Statutes-at-Large PDF pane (centered, zoomable, Download/Print) but fetches
-    through :mod:`eng_rep_pdf` — disk cache first, then the browsers of
-    Settings ▸ English Reports Browsers…, in the reader's order: the app's
-    built-in browser, which fetches the scan itself and comes forward when
-    CloudFlare's check wants the reader, and a ``curl_cffi`` fetch using a
-    browser's CloudFlare clearance (what the GetCases extension hands over
-    from Chrome or Edge, or Firefox's).  When none gets the scan it shows a
-    hand-off panel that opens the case in one of those browsers and offers
-    Retry."""
-
-    _SITE_NAME = "CommonLII"
-
-    def __init__(self, parent: tk.Misc, case: "eng_rep.ERCase",
-                 status=lambda _s: None, *, app=None, pin: str = "",
-                 nominate: bool = False) -> None:
-        self._case = case
-        # The page a pin cite named — of the reprint, or (*nominate*) of the
-        # original report the reprint marks in its margins.
-        self._pin = pin
-        self._pin_nominate = nominate
-        name = case.name if len(case.name) <= 60 else case.name[:57] + "…"
-        super().__init__(parent, case.pdf_url, f"{name} — {case.er_cite}",
-                         status, app=app, is_case=True)
-
-    def _history_entry(self):  # overrides _PdfWindow
-        app, case = self._app, self._case
-        if app is None:
-            return None
-        return (f"engrep:{case.year}:{case.num}",
-                f"{case.name} — {case.er_cite}",
-                lambda parent=None: _EngRepPdfWindow(
-                    app.root if parent is None else parent, case, app=app,
-                ))
-
-    def _bookmark_descriptor(self):  # overrides _PdfWindow
-        if self._app is None:
-            return None
-        c = self._case
-        return {
-            "key": f"engrep:{c.year}:{c.num}",
-            "label": f"{c.name} — {c.er_cite}",
-            "noun": "case",
-            "payload": {
-                "type": "engrep",
-                "case": {
-                    "vol": c.vol, "page": c.page, "letter": c.letter,
-                    "year": c.year, "num": c.num, "name": c.name,
-                },
-            },
-        }
-
-    def _toggle_bookmark(self):  # overrides _PdfWindow
-        # The English Reports scan is kept by eng_rep_pdf's own on-disk cache,
-        # so (unlike a generic case scan) there is no separate PDF copy to
-        # save or delete here.
-        app = self._app
-        if app is None or not hasattr(app, "is_bookmarked"):
-            return
-        desc = self._bookmark_descriptor()
-        if not desc:
-            return
-        if app.is_bookmarked(desc["key"]):
-            app.remove_bookmark(desc["key"])
-        else:
-            app.add_bookmark(desc)
-
-    def _routes(self) -> tuple:  # overrides _CloudflarePdfWindow
-        return _eng_rep_routes()
-
-    def _fetch_in_builtin(self) -> None:  # overrides _CloudflarePdfWindow
-        self._fetch(routes=("builtin",), show=True)
-
-    def _fetch(self, routes=None, show: bool = False) -> None:  # overrides _PdfWindow._fetch
-        """Fetch the scan through *routes* (the reader's browsers, in their
-        order, unless given); *show*: the built-in browser's window in sight
-        from the start."""
-        try:
-            import pypdfium2  # noqa: F401
-            from PIL import ImageTk  # noqa: F401
-        except ImportError:
-            self._reveal()
-            if messagebox.askyesno(
-                "PDF viewer not installed",
-                "Viewing PDFs inside the app needs two Python packages:\n\n"
-                "    pip install pypdfium2 Pillow\n\n"
-                "Open this English Reports case on CommonLII instead?",
-                parent=self._dialog_parent(),
-            ):
-                eng_rep_pdf.open_in_browser(self._case.web_url)
-            self._win.destroy()
-            return
-        self._status_var.set("Loading the English Reports scan…")
-        case = self._case
-        if routes is None:
-            routes = self._routes()
-
-        def say(text: str) -> None:             # off the Tk thread
-            self._post(self._status_var.set, text)
-
-        def run() -> None:
-            try:
-                with reporting_to(self._watch):
-                    data = eng_rep_pdf.fetch_pdf(case.year, case.num,
-                                                 case.web_url, routes=routes,
-                                                 show=show, say=say)
-                    meta = pdf_pane.measure_pdf_pages(data)
-                self._post(self._show, data, meta)
-            except eng_rep_pdf.CloudflareChallenge as exc:
-                self._post(self._need_clearance, exc.web_url, exc.refused_ua,
-                           exc.refused_by)
-            except eng_rep_pdf.FetchUnavailable:
-                self._post(self._link_out)
-            except eng_rep_pdf.OriginError as exc:
-                self._post(self._error,
-                           f"CommonLII returned an error (HTTP {exc.status}).")
-            except Exception as exc:  # pragma: no cover - defensive
-                self._post(self._error, str(exc))
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _show(self, data: bytes, meta=None) -> None:  # overrides _PdfWindow._show
-        super()._show(data, meta)
-        # Not for pages the reader stopped waiting for: none went on screen.
-        if self._pin and (self._float is not None or self._pane is not None):
-            self._open_at_pin(data)
-
-    def _open_at_pin(self, data: bytes) -> None:
-        """Turn to the page the pin cite names: straight away for a page of
-        the reprint, after reading the scan's margin marks for a page of the
-        original report (see :func:`eng_rep_pdf.pin_page`)."""
-        case, pin, nominate = self._case, self._pin, self._pin_nominate
-
-        def run() -> None:
-            page = eng_rep_pdf.pin_page(data, case.page, pin, nominate)
-            self._post(self._turn_to_pin, page)
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _turn_to_pin(self, page: "Optional[int]") -> None:
-        pin = self._pin
-        if page is None:
-            self._say(f"Page {pin} isn't marked in this scan — it opens at "
-                      "the start of the case.")
-            return
-        target = self._float if self._float is not None else self._pane
-        if target is None:
-            return
-        try:
-            # After the pages are laid out: a pane scrolled before its first
-            # layout has nowhere to go.
-            self._win.after(150, lambda: target.scroll_to_page(page))
-        except tk.TclError:
-            return
-        self._say(f"Opened at page {pin}.")
-
-    def _site_url(self) -> str:  # overrides _CloudflarePdfWindow
-        # The *case page*, not the hotlink-blocked .pdf: the scan loads when
-        # it is clicked from there.
-        return self._case.web_url
-
-    def _handoff_text(self, browsers=("Firefox",)) -> str:  # overrides _CloudflarePdfWindow
-        if browsers:
-            first, *others = browsers
-            how = f"click “Open in {first}”"
-            if others:
-                how += (" (or " + " or ".join(f"“Open in {b}”" for b in others)
-                        + ")")
-            how += " and pass the “Just a moment…” check there"
-        else:
-            how = ("pass the “Just a moment…” check in Firefox, or in Chrome "
-                   "or Edge with the GetCases extension")
-        return ("CommonLII is behind a CloudFlare check.\n\n"
-                f"To view this scan in the app, {how} — the scan loads here "
-                "as soon as you have (or click “Retry”).  Once cleared, this "
-                "and other English Reports cases load straight in the app "
-                "(and are cached so you won't be asked again).")
-
-    def _link_out_text(self, has_ff: bool) -> str:  # overrides _CloudflarePdfWindow
-        msg = ("This English Reports scan can't be fetched inside the app "
-               "here.\n\nOpen the case on CommonLII and click through to the "
-               "scan there: the site only serves the PDF when you arrive from "
-               "a link on its own pages, so opening the case page first gets "
-               "you past that block.")
-        if not eng_rep_pdf.deps_present():
-            msg += ("\n\nFor in-app viewing (cached, no repeat checks), "
-                    "run:\n\n    pip install curl_cffi")
-        elif not has_ff:
-            msg += ("\n\nFor in-app viewing (cached, no repeat checks), "
-                    "install Firefox, or the GetCases extension in Chrome or "
-                    "Edge.")
-        if "builtin" not in self._routes():
-            msg += ("\n\nOr turn the GetCases built-in browser on in "
-                    "Settings ▸ English Reports Browsers….")
-        elif not eng_rep_pdf.builtin_available():
-            msg += ("\n\nOr install Qt WebEngine for the GetCases built-in "
-                    "browser:\n\n    pip install PySide6")
-        return msg
-
-    def _error(self, msg: str) -> None:  # overrides _PdfWindow._error
-        """Origin error fallback — open the CommonLII *case page* (not the
-        hotlink-blocked .pdf), so the scan loads when clicked from there."""
-        self._end_watch()
-        self._status_var.set(f"English Reports: {msg}")
-        if messagebox.askyesno(
-            "English Reports",
-            f"{msg}\n\nOpen this case on CommonLII instead?",
-            parent=self._win,
-        ):
-            eng_rep_pdf.open_in_browser(self._case.web_url)
-        self._win.destroy()
-
-
-def _choose_eng_rep_case(parent: tk.Misc,
-                         cases: "list[eng_rep.ERCase]") -> "eng_rep.ERCase | None":
-    """Several cases share one E.R. page — let the user pick.  Returns the chosen
-    case, or None if cancelled."""
-    dlg = ui_toplevel(parent)
-    ensure_modern_ttk_styles(dlg)
-    dlg.title(f"{cases[0].er_cite} — {len(cases)} cases")
-    dlg.geometry("640x380")
-    # Only tie the dialog to the parent when the parent is actually on screen.
-    # Invoked from the spotlight the main window is withdrawn, and making a modal
-    # dialog transient to (or grabbing against) a hidden window leaves it
-    # invisible / raises "grab failed: window not viewable".
-    if parent.winfo_viewable():
-        dlg.transient(parent)
-    ui_label(dlg, f"{len(cases)} cases are reported at {cases[0].er_cite}. "
-                   "Pick one:", size=13, weight="bold", anchor="w").pack(
-        anchor="w", fill="x", padx=14, pady=(12, 0))
-    box = ui_frame(dlg, card=True)
-    box.pack(fill="both", expand=True, padx=12, pady=(8, 8))
-    sb_style = "Modern.Vertical.TScrollbar" if widgets.CTK_AVAILABLE else "Vertical.TScrollbar"
-    lb_kw = dict(activestyle="dotbox", borderwidth=0, highlightthickness=0)
-    if widgets.CTK_AVAILABLE:
-        lb_kw.update(bg=UI["window"], fg=UI["text"],
-                     selectbackground=UI["selection"],
-                     selectforeground=UI["text"], font=("TkDefaultFont", 11))
-    lb = tk.Listbox(box, **lb_kw)
-    sb = ttk.Scrollbar(box, orient="vertical", command=lb.yview, style=sb_style)
-    lb.configure(yscrollcommand=sb.set)
-    pad = 8 if widgets.CTK_AVAILABLE else 0
-    sb.pack(side="right", fill="y", pady=pad, padx=(0, pad))
-    lb.pack(side="left", fill="both", expand=True, padx=(pad, 0), pady=pad)
-    for c in cases:
-        tag = f"({c.letter}) " if c.letter else ""
-        lb.insert("end", f"{tag}{c.name}  ·  {c.neutral}")
-    lb.selection_set(0)
-    chosen: dict[str, "eng_rep.ERCase | None"] = {"case": None}
-
-    def ok() -> None:
-        sel = lb.curselection()
-        chosen["case"] = cases[sel[0]] if sel else None
-        dlg.destroy()
-
-    def cancel() -> None:
-        chosen["case"] = None
-        dlg.destroy()
-
-    lb.bind("<Double-Button-1>", lambda _e: ok())
-    btns = ui_frame(dlg)
-    btns.pack(fill="x", padx=14, pady=(0, 12))
-    ui_button(btns, "Open", command=ok, primary=True, width=92).pack(side="right")
-    ui_button(btns, "Cancel", command=cancel, width=88).pack(side="right", padx=8)
-    dlg.bind("<Return>", lambda _e: ok())
-    dlg.bind("<Escape>", lambda _e: cancel())
-    # Make sure the dialog is mapped and focused before grabbing — with the main
-    # window hidden it must stand on its own — and never let a failed grab abort
-    # the caller (it just means the dialog isn't modal).
-    dlg.update_idletasks()
-    dlg.deiconify()
-    dlg.lift()
-    dlg.focus_force()
-    lb.focus_set()
-    try:
-        dlg.grab_set()
-    except tk.TclError:
-        pass
-    parent.wait_window(dlg)
-    return chosen["case"]
-
-
 def _choose_cited_case(parent: tk.Misc, cite: str,
                        cases: "list[dict]",
                        bring_to_front=None, name: str = "") -> "Optional[dict]":
     """Several cases bear one citation and nothing typed says which — let the
-    reader pick, as :func:`_choose_eng_rep_case` does for an E.R. page.
+    reader pick, as :func:`choose_eng_rep_case` does for an E.R. page.
     *cases* are ``{"name", "year"}`` (see :func:`cases_bearing_citation`).
     *bring_to_front* puts the dialog in front of whatever the reader went to
     while the lookup ran: it comes up seconds after Spotlight closed, and
@@ -27931,7 +23844,7 @@ class _SlipTextWindow:
         # The slip opinion this is the text of: bookmarking the text
         # bookmarks it.
         self._bookmarks = bookmarks
-        win = _secondary_view_host(parent, app)
+        win = secondary_view_host(parent, app)
         ensure_modern_ttk_styles(win)
         win.title(f"{title} — Text")
         win.geometry(fit_toplevel_geometry(win, 760, 680,
@@ -28049,7 +23962,7 @@ class _SlipOpinionWindow:
         self._clean_text: Optional[str] = None
         self._pane: Optional[PdfPane] = None
 
-        win = _case_view_host(parent, app)
+        win = case_view_host(parent, app)
         ensure_modern_ttk_styles(win)
         win.title(f"{title} — Slip Opinion")
         win.geometry(fit_toplevel_geometry(win, 980, 900,
@@ -28190,7 +24103,7 @@ class _SlipOpinionWindow:
         stem = re.sub(r"[^\w.-]+", "_", self._title).strip("_") or "slip_opinion"
         path = named_temp_pdf_path(stem)
         pdf_printing.write_output_pdf(path, self._bytes, self._pane)
-        _print_pdf_file(self._win, path, self._status_var.set)
+        print_pdf_file(self._win, path, self._status_var.set)
 
     # -- load / analyze ------------------------------------------------------
 
@@ -28337,10 +24250,10 @@ class _SlipOpinionWindow:
             _follow_brief_action(self._app, self._win, action,
                                  self._status_var.set, snippet=snippet)
         else:
-            _open_citation_in_browser(action, snippet)
+            open_citation_in_browser(action, snippet)
 
     def _open_cite_browser(self, action: tuple, snippet: str) -> None:
-        _open_citation_in_browser(action, snippet)
+        open_citation_in_browser(action, snippet)
 
     # -- text view -------------------------------------------------------------
 
@@ -28380,131 +24293,12 @@ class _SlipOpinionWindow:
             )
 
 
-_ER_CAPTION_VS_RE = re.compile(r"\s+(?:against|versus)\s+", re.IGNORECASE)
-
-
-def _er_caption_to_modern(name: str) -> str:
-    """Fold an English Reports caption to the modern "A v B" shape the
-    spotlight's name matcher splits on: "against"/"versus" become "v"
-    ("John Entick, Clerk, versus Nathan Carrington…"), and failing those the
-    semicolon dividing an Appellant; Respondent caption does ("George
-    Booth,-Appellant; George, Earl of Warrington,-Respondent")."""
-    s = _ER_CAPTION_VS_RE.sub(" v ", name)
-    if ";" in s and not NAME_PARTY_SPLIT_RE.search(s):
-        s = s.replace(";", " v ", 1)
-    return s
-
-
-def _eng_rep_name_search(query: str, cap: int = 250) -> "list[eng_rep.ERCase]":
-    """English Reports cases matching a typed case name, best first — the
-    many-results counterpart of ``eng_rep.search_by_name``'s single strict
-    spotlight hit.
-
-    Candidates (any indexed case sharing an identifying word with the query)
-    are ranked the way the spotlight ranks CourtListener name results: each is
-    tiered by :func:`match_tier` and only the best tier present survives (the
-    case as captioned beats a swapped caption beats a one-party match — see
-    :func:`filter_to_best_tier`), ordered within the tier by
-    :func:`name_match_score`, then exact-word hits before prefix/fuzzy ones,
-    then the shorter (more precise) name."""
-    query = _er_caption_to_modern(query)
-    qtokens = name_tokens(query)
-    if not qtokens:
-        return []
-
-    def shares_a_word(nset: frozenset) -> bool:
-        # Cheap necessary condition before the real scoring: some query word
-        # appears in the name — equal, or a ≥4-letter prefix either way as in
-        # token_close (whose fuzzy tail is left to match_tier).
-        return any(
-            qt in nset or (len(qt) >= 4 and any(
-                nt.startswith(qt) or (len(nt) >= 4 and qt.startswith(nt))
-                for nt in nset))
-            for qt in qtokens
-        )
-
-    scored: list[tuple[int, float, float, "eng_rep.ERCase"]] = []
-    for _nn, nset, case in eng_rep.named_cases():
-        if not shares_a_word(nset):
-            continue
-        name = _er_caption_to_modern(case.name)
-        tier = match_tier(query, name)
-        if tier < 0:
-            continue
-        exact = sum(1 for qt in qtokens if qt in nset) / len(qtokens)
-        scored.append((tier, name_match_score(query, name), exact, case))
-    if not scored:
-        return []
-    best = max(t for t, _s, _e, _c in scored)
-    kept = [(s, e, c) for t, s, e, c in scored if t == best]
-    kept.sort(key=lambda t: (-t[0], -t[1], len(t[2].name), t[2].year, t[2].num))
-    return [c for _s, _e, c in kept[:cap]]
-
-
-def _open_eng_rep(parent: tk.Misc, spec: str,
-                  status=lambda _s: None, app=None) -> None:
-    """Open an English Reports citation ("<vol>:<page>" spec, or a nominate
-    one, either with the "@<pin>" a pin cite adds): resolve it to the
-    CommonLII case(s), let the user pick when a page holds several, and show
-    the scan in-app (cached, with the CloudFlare hand-off), open at the pin
-    page — or, when in-app fetching isn't available and it isn't cached, open
-    it in the browser.  ``app`` (when the caller has one) enables the History
-    dropdown on the viewer."""
-    base, pin = eng_rep.split_pin(spec)
-    cases = eng_rep.resolve(base)
-    if not cases:
-        vp = eng_rep.parse_spec(base)
-        if vp:
-            status(f"{vp[0]} Eng. Rep. {vp[1]} isn't in the index — "
-                   "searching CommonLII…")
-            eng_rep_pdf.open_in_browser(eng_rep.search_url(*vp))
-        else:
-            status("Couldn't parse that English Reports citation.")
-        return
-    case = cases[0] if len(cases) == 1 else _choose_eng_rep_case(parent, cases)
-    if case is None:
-        return
-    _open_eng_rep_case(parent, case, status, app=app, pin=pin,
-                       nominate=base.startswith("n:"))
-
-
-def _open_eng_rep_case(parent: tk.Misc, case: "eng_rep.ERCase",
-                       status=lambda _s: None, app=None, pin: str = "",
-                       nominate: bool = False) -> None:
-    """Show one already-resolved English Reports case in the in-app scan viewer.
-    Used when the exact case is known (a name-search hit from the spotlight, or
-    a citation link), so it skips the same-page chooser :func:`_open_eng_rep`
-    runs.  The viewer handles every outcome itself — disk cache, the in-app
-    fetch, the CloudFlare/Firefox hand-off, and the browser fall-back — so the
-    spotlight and a clicked link reach English Reports exactly the same way.
-    ``pin`` is the page to open at, of the reprint or (``nominate``) of the
-    original report."""
-    status(f"Opening {case.name[:40]} ({case.er_cite})…")
-    _EngRepPdfWindow(parent, case, status, app=app, pin=pin, nominate=nominate)
-
-
 # ---------------------------------------------------------------------------
 # Open Brief — follow a highlighted citation to its source
 # ---------------------------------------------------------------------------
 # These mirror _ScholarTextWindow._follow_link but stand alone so the brief
 # viewer (text or PDF) can open the same statute/regulation/rule/constitution
 # viewers and the same case reader.
-
-
-def _open_citation_in_browser(action: tuple[str, str], text: str = "") -> None:
-    """Open a brief citation in the user's web browser — a guaranteed-reliable
-    fallback (right-click) that never touches the in-app window machinery.
-    Which page opens is :func:`browser_links.browser_url`'s choice, shared
-    with the browser extension: a Supreme Court case to its official scan,
-    other cases to Google Scholar's case-law search, statutes and rules to
-    their official pages, link-out actions to their URL."""
-    url = browser_links.browser_url(action, text)
-    if not url:
-        return
-    try:
-        webbrowser.open(url)
-    except Exception:
-        pass
 
 
 def _recap_opinion_is_cited(html: str, court: str, date: str) -> bool:
@@ -28578,8 +24372,8 @@ def _open_recap_citation(app: "CourtListenerGUI", parent: tk.Misc,
             print(f"[recap] lookup failed for {label!r}: {exc}")
         if info and info.get("pdf_url"):
             def open_pdf(url=info["pdf_url"], t=title):
-                _PdfWindow(parent, url, t, safe_status, app=app,
-                           is_case=True)
+                pdf_window.PdfWindow(parent, url, t, safe_status, app=app,
+                                     is_case=True)
             app._post_root(open_pdf)
             app._post_root(lambda: safe_status(
                 f"Opened {label} from RECAP ({info.get('description') or 'document'})."))
@@ -28860,10 +24654,10 @@ def _follow_brief_action(app: "CourtListenerGUI", parent: tk.Misc,
         _open_statute_action(parent, action, status, app=app)
         return
     if kind == "sec":
-        _open_sec(parent, value, status, app=app)
+        open_links.open_sec(parent, value, status, app=app)
         return
     if kind == "engrep":
-        _open_eng_rep(parent, value, status, app=app)
+        open_eng_rep(parent, value, status, app=app)
         return
     if kind == "recap":
         _open_recap_citation(app, parent, value, status)
@@ -28901,7 +24695,7 @@ def _follow_brief_action(app: "CourtListenerGUI", parent: tk.Misc,
     cite, _, pin = value.partition("@")
     name = citation_link_name(snippet, cite)
     # A case whose scan could not be found: its load waits on the text this
-    # finds (see _LoadWatch.to_text), and hears how the lookup ends.
+    # finds (see LoadWatch.to_text), and hears how the lookup ends.
     watch = None
     claim = getattr(app, "claim_text_load", None)
     if claim is not None and getattr(app, "_following_as_text", False):
@@ -28930,7 +24724,7 @@ def _follow_brief_action(app: "CourtListenerGUI", parent: tk.Misc,
                               "Neither its scan nor its text could be "
                               "found.")
         elif not ok:
-            # No load to tell (see _LoadWatch.fail): tell the reader.
+            # No load to tell (see LoadWatch.fail): tell the reader.
             label = f"{name}, {cite}" if name else cite
             app._notify_lookup_miss(f"No case found for {label}.", parent)
 
@@ -28961,7 +24755,7 @@ class _BriefTextWindow:
         self._link_actions: dict[str, tuple[str, str]] = {}
         self._link_n = 0
 
-        self._win = _secondary_view_host(parent, app)
+        self._win = secondary_view_host(parent, app)
         self._win.title(f"Brief — {name}")
         self._win.geometry("860x720")
         self._win.minsize(500, 320)
@@ -29061,7 +24855,7 @@ class _BriefTextWindow:
     def _follow_browser(self, tag: str):
         entry = self._link_actions.get(tag)
         if entry:
-            _open_citation_in_browser(entry[0], entry[1])
+            open_citation_in_browser(entry[0], entry[1])
         return "break"
 
     # ------------------------------------------------------------------
@@ -29343,7 +25137,7 @@ class _BriefCompileResolver:
 
     def authority_label(self, kind: str, value: str) -> str:
         if kind in ("statpdf", "frpdf"):
-            return _stat_cite_from_url(value)
+            return stat_cite_from_url(value)
         if kind == "leghist":
             return legislative_history.spec_label(value, with_pin=False)
         if kind == "sec":
@@ -29536,7 +25330,7 @@ class _LinkedPdfWindow:
         self._pane: Optional[PdfPane] = None
         self._closed = False
 
-        self._win = _secondary_view_host(parent, app)
+        self._win = secondary_view_host(parent, app)
         self._win.title(f"PDF citations — {name}")
         self._win.geometry(
             fit_toplevel_geometry(
@@ -29691,7 +25485,7 @@ class _LinkedPdfWindow:
                              prefetch_pdf=False, snippet=snippet)
 
     def _open_cite_browser(self, action: tuple, snippet: str) -> None:
-        _open_citation_in_browser(action, snippet)
+        open_citation_in_browser(action, snippet)
 
     def _safe_status(self, s: str) -> None:
         try:
@@ -29822,7 +25616,7 @@ class _StatuteWindow:
         # (us_code.UscUnit), and the section it was reached from.
         self._unit = None
         self._unit_from = ""
-        self._win = _secondary_view_host(parent, app)
+        self._win = secondary_view_host(parent, app)
         ensure_modern_ttk_styles(self._win)
         self._win.title(f"{doc.label} — {doc.source_name}")
         self._win.geometry("760x640")
@@ -30612,16 +26406,16 @@ class _StatuteWindow:
             self._status_var.set("Opened in your browser.")
             return
         if kind in ("statpdf", "frpdf"):
-            _open_statute_pdf(
+            pdf_window.open_statute_pdf(
                 self._win, value, self._status_var.set, app=self._app
             )
             return
         if kind == "leghist":
-            _open_leghist(self._win, value, self._status_var.set,
-                          app=self._app)
+            open_leghist(self._win, value, self._status_var.set,
+                         app=self._app)
             return
         if kind == "sec":
-            _open_sec(self._win, value, self._status_var.set, app=self._app)
+            open_links.open_sec(self._win, value, self._status_var.set, app=self._app)
             return
         _fetch_statute_window(
             self._win, kind, value, self._status_var.set, app=self._app

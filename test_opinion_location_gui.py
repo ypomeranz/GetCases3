@@ -408,7 +408,7 @@ class PdfFirstSwitchTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         ns = _load_methods(
-            "_PdfWindow",
+            "PdfWindow",
             ("_discovered_text_target", "_open_discovered_text"),
         )
         cls.created = []
@@ -416,7 +416,7 @@ class PdfFirstSwitchTests(unittest.TestCase):
         def make_text_window(*args, **kwargs):
             cls.created.append((args, kwargs))
 
-        ns["_ScholarTextWindow"] = make_text_window
+        cls.open_text_reader = staticmethod(make_text_window)
         cls.Reader = type("Reader", (), {
             "_discovered_text_target": ns["_discovered_text_target"],
             "_open_discovered_text": ns["_open_discovered_text"],
@@ -437,7 +437,8 @@ class PdfFirstSwitchTests(unittest.TestCase):
             source_url="https://static.case.law/example.json",
             kind="case_law",
         )
-        reader._app = types.SimpleNamespace(root=object())
+        reader._app = types.SimpleNamespace(
+            root=object(), open_text_reader=self.open_text_reader)
         reader._bytes = b"%PDF"
         reader._url = (
             "https://static.case.law/f2d/754/case-pdfs/0000898-01.pdf"

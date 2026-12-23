@@ -427,7 +427,7 @@ class SupremeCourtDocketDispatchTests(unittest.TestCase):
 
     def test_right_click_opens_the_docket_page(self):
         with patch.object(self.gui.webbrowser, "open") as browse:
-            self.gui._open_citation_in_browser(("scotus", self.SPEC))
+            self.gui.open_citation_in_browser(("scotus", self.SPEC))
         browse.assert_called_once_with(
             "https://www.supremecourt.gov/docket/docketfiles/html/public/"
             "26A139.html")

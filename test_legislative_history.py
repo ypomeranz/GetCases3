@@ -6,15 +6,13 @@ those, the Internet Archive (with HathiTrust left to the browser).
 The citations below are taken from opinions in the database.
 """
 
-import ast
-import io
-import json
 import pathlib
 import unittest
 import urllib.parse
 from unittest.mock import Mock, patch
 
 import citations
+import app_source
 import courtlistener_gui
 import legislative_history as lh
 import leghist_fetch
@@ -480,7 +478,7 @@ class DetectLinksTests(unittest.TestCase):
         self.assertEqual([a[0] for _h, a in got], ["recap"])
 
 
-SRC = pathlib.Path(courtlistener_gui.__file__).read_text(encoding="utf-8")
+SRC = app_source.SRC
 LINKS_SRC = (pathlib.Path(courtlistener_gui.__file__).with_name("browser_links.py")
              .read_text(encoding="utf-8"))
 
@@ -489,7 +487,7 @@ class GuiWiringTests(unittest.TestCase):
     def test_every_dispatch_opens_legislative_history(self):
         # The text window, briefs and scans (via the statute dispatcher), the
         # statute viewer's cross-references, the browser fallback, Spotlight.
-        self.assertGreaterEqual(SRC.count("_open_leghist("), 5)
+        self.assertGreaterEqual(SRC.count("open_leghist("), 5)
         # The browser fallback is browser_links', shared with the extension.
         self.assertIn("url = browser_links.browser_url(action, text)", SRC)
         self.assertIn('if kind == "leghist":\n        return leghist_fetch.browser_url(value)',

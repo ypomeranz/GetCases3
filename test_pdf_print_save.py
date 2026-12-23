@@ -395,7 +395,7 @@ class WindowsPrintFallbackTests(unittest.TestCase):
         self.assertEqual(_FakeOS.startfiles, [])
 
     def test_the_dialog_says_what_stands_in_the_way(self):
-        src = _source_of("_PrintDialog", "_await_print")
+        src = _source_of("PrintDialog", "_await_print")
         self.assertIn("would not take the document", src)
         self.assertIn("Open in Viewer", src)
         self.assertIn("Printing was cancelled", src)
@@ -446,7 +446,7 @@ class WindowsDirectPrintTests(unittest.TestCase):
                          ("C:/a.pdf", "printto", '"Office"'))
 
     def test_the_dialog_sends_off_the_tk_thread(self):
-        src = _source_of("_PrintDialog", "_print")
+        src = _source_of("PrintDialog", "_print")
         self.assertIn("threading.Thread(", src)
         # The checkbox is read on the Tk thread, before the send starts.
         self.assertLess(src.index("two_sided = self._two_sided.get()"),
@@ -581,13 +581,13 @@ class ViewerFallbackTests(unittest.TestCase):
 
 
 class PrintRoutingTests(unittest.TestCase):
-    """Which of the three paths _print_pdf_file takes."""
+    """Which of the three paths print_pdf_file takes."""
 
     def setUp(self):
         self.src = _source_of.__globals__["SRC"]
         self.body = next(
             app_source.segment(n) for n in TREE.body
-            if isinstance(n, ast.FunctionDef) and n.name == "_print_pdf_file")
+            if isinstance(n, ast.FunctionDef) and n.name == "print_pdf_file")
 
     def test_macos_is_asked_for_its_own_dialog_first(self):
         self.assertIn('sys.platform == "darwin" and macos_print_dialog(path)',
@@ -595,7 +595,7 @@ class PrintRoutingTests(unittest.TestCase):
 
     def test_everywhere_else_lists_the_printers_and_asks(self):
         self.assertIn("printers, default = system_printers()", self.body)
-        self.assertIn("_PrintDialog(parent, path, printers, default, status)",
+        self.assertIn("PrintDialog(parent, path, printers, default, status)",
                       self.body)
 
     def test_a_machine_with_no_printers_opens_the_viewer_as_before(self):
@@ -604,7 +604,7 @@ class PrintRoutingTests(unittest.TestCase):
         self.assertIn("Ctrl/Cmd-P", self.body)
 
     def test_the_dialog_offers_the_viewer_too(self):
-        dialog = _source_of("_PrintDialog", "_open_viewer")
+        dialog = _source_of("PrintDialog", "_open_viewer")
         self.assertIn("open_pdf_externally(self._path)", dialog)
 
     def test_the_dialog_stands_over_a_window_on_screen(self):
@@ -612,7 +612,7 @@ class PrintRoutingTests(unittest.TestCase):
         # reaches back to it (or to a reader that hid itself once a floating
         # viewer took its scan).  Tk withdraws a transient window with its
         # master, so a dialog tied to either never appeared.
-        ns = _load_functions(["_dialog_owner"])
+        ns = _load_functions(["dialog_owner"])
 
         class Window:
             def __init__(self, shown, focus=None):
@@ -629,21 +629,21 @@ class PrintRoutingTests(unittest.TestCase):
 
         viewer = Window(True)
         hidden_root = Window(False, focus=viewer)
-        self.assertIs(ns["_dialog_owner"](hidden_root), viewer)
+        self.assertIs(ns["dialog_owner"](hidden_root), viewer)
         # The window the reader is in, before the one Print was handed.
         reader = Window(True, focus=viewer)
-        self.assertIs(ns["_dialog_owner"](reader), viewer)
-        self.assertIs(ns["_dialog_owner"](Window(True)).shown, True)
+        self.assertIs(ns["dialog_owner"](reader), viewer)
+        self.assertIs(ns["dialog_owner"](Window(True)).shown, True)
         # Nothing on screen: tied to nothing, so it still appears.
-        self.assertIsNone(ns["_dialog_owner"](Window(False, focus=Window(False))))
-        dialog = _source_of("_PrintDialog", "__init__")
-        self.assertIn("owner = _dialog_owner(parent)", dialog)
+        self.assertIsNone(ns["dialog_owner"](Window(False, focus=Window(False))))
+        dialog = _source_of("PrintDialog", "__init__")
+        self.assertIn("owner = dialog_owner(parent)", dialog)
         self.assertNotIn("transient(parent", dialog)
 
     def test_a_queue_that_refuses_does_not_close_the_dialog(self):
         # The reader is left somewhere they can act, not with a vanished
         # dialog and nothing printed.
-        waiting = _source_of("_PrintDialog", "_await_print")
+        waiting = _source_of("PrintDialog", "_await_print")
         self.assertIn("would not take the document", waiting)
         self.assertLess(waiting.index("if result[0]:"),
                         waiting.index("would not take the document"))
@@ -731,7 +731,7 @@ class SaveMatchesPrintTests(unittest.TestCase):
     def test_the_floating_viewer_saves_the_page_it_is_showing(self):
         # Its pane, not the reader's — the two can be showing different scans.
         self.assertIn("self._on_save(self._pane)",
-                      _source_of("_FloatingPdfWindow", "_save"))
+                      _source_of("FloatingPdfWindow", "_save"))
 
     def test_a_cited_case_is_saved_the_same_way(self):
         src = _source_of("CourtListenerGUI", "_save_cited_pdf")
@@ -739,7 +739,7 @@ class SaveMatchesPrintTests(unittest.TestCase):
         self.assertIn("is_redacted_case_pdf(url)", src)
 
     def test_the_statute_viewer_too(self):
-        src = _source_of("_PdfWindow", "_download")
+        src = _source_of("PdfWindow", "_download")
         self.assertIn("write_output_pdf(", src)
 
     def test_and_the_slip_opinion_viewer(self):

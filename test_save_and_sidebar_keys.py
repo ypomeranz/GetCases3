@@ -113,13 +113,13 @@ class SaveKeyTests(unittest.TestCase):
     """Every window showing a case saves on Ctrl/Cmd+S."""
 
     def test_the_reporter_viewer_saves_what_it_is_showing(self):
-        src = _method_source("_FloatingPdfWindow", "__init__")
+        src = _method_source("FloatingPdfWindow", "__init__")
         self.assertIn("<Control-s>", _bound_sequences(src))
         self.assertIn("self._save()", src)
 
     def test_and_its_save_follows_the_surface_on_screen(self):
         # Pages → the scan; text → the opinion as Rich Text.
-        src = _method_source("_FloatingPdfWindow", "_save")
+        src = _method_source("FloatingPdfWindow", "_save")
         self.assertIn("if self.showing_text():", src)
         self.assertIn("self._reader._export_rtf()", src)
         self.assertIn("self._on_save(self._pane)", src)
@@ -141,7 +141,7 @@ class SaveKeyTests(unittest.TestCase):
         self.assertIn("{ACCEL}+S", src)
 
     def test_a_standalone_scan_saves_the_pdf(self):
-        src = _method_source("_PdfWindow", "__init__")
+        src = _method_source("PdfWindow", "__init__")
         self.assertIn("<Control-s>", _bound_sequences(src))
         self.assertIn("self._download()", src)
 
@@ -223,7 +223,7 @@ class SidePanelKeyTests(unittest.TestCase):
     """Bare "s" opens the panel, on the case's own details."""
 
     def test_the_reporter_viewer_opens_it_over_pages_or_text(self):
-        src = _method_source("_FloatingPdfWindow", "__init__")
+        src = _method_source("FloatingPdfWindow", "__init__")
         self.assertIn("<KeyPress-s>", _bound_sequences(src))
         self.assertIn("self._details_shortcut", src)
 
@@ -235,15 +235,15 @@ class SidePanelKeyTests(unittest.TestCase):
     def test_the_save_key_cannot_swallow_it_off_a_mac(self):
         # The bug this pins: <Command-s> next to <KeyPress-s> on the same
         # window took every bare "s" on a Num Lock keyboard.
-        for cls, name in (("_FloatingPdfWindow", "__init__"),
+        for cls, name in (("FloatingPdfWindow", "__init__"),
                           ("_ScholarTextWindow", "_build_ui"),
-                          ("_PdfWindow", "__init__")):
+                          ("PdfWindow", "__init__")):
             src = _method_source(cls, name)
             self.assertNotIn("<Command-s>", src, f"{cls}.{name}")
             self.assertIn("accel_sequences(\"s\")", src, f"{cls}.{name}")
 
     def test_the_key_yields_to_a_field_being_typed_in(self):
-        for cls, name in (("_FloatingPdfWindow", "_details_shortcut"),
+        for cls, name in (("FloatingPdfWindow", "_details_shortcut"),
                           ("_ScholarTextWindow", "_toggle_details_shortcut")):
             self.assertIn("widget_accepts_typing", _method_source(cls, name))
 
@@ -259,9 +259,8 @@ class SidePanelKeyTests(unittest.TestCase):
         src = _method_source("_ScholarTextWindow", "_details_view_names")
         self.assertIn("for name in self._details_views", src)
         self.assertIn('if name != "Docket" or self._is_scotus', src)
-        self.assertIn("reader._details_views = _ScholarTextWindow."
-                      "_SCAN_DETAILS_VIEWS",
-                      _method_source("_FloatingPdfWindow", "_details_column"))
+        self.assertIn("reader._details_views = reader._SCAN_DETAILS_VIEWS",
+                      _method_source("FloatingPdfWindow", "_details_column"))
 
     def test_the_docket_comes_from_the_court_and_scotusblog(self):
         src = _method_source("_ScholarTextWindow", "_load_scotus_docket")

@@ -309,7 +309,7 @@ class WhereItIsAskedTests(unittest.TestCase):
 HOST_NS = _load(
     "CourtListenerGUI", ["new_case_view_host", "_reporter_text_host",
                          "_take_text_watch"],
-    {"_FloatingPdfWindow": lambda *a, **kw: _StubViewer(*a, **kw),
+    {"FloatingPdfWindow": lambda *a, **kw: _StubViewer(*a, **kw),
      "toplevel_path": _load_functions(["toplevel_path"])["toplevel_path"]},
 )
 
@@ -391,7 +391,7 @@ class TextOnlyCaseTests(unittest.TestCase):
     def test_a_viewer_that_will_not_open_is_not_fatal(self):
         ns = _load(
             "CourtListenerGUI", ["new_case_view_host", "_reporter_text_host"],
-            {"_FloatingPdfWindow": _raise},
+            {"FloatingPdfWindow": _raise},
         )
         app = _HostApp()
         for name in ("new_case_view_host", "_reporter_text_host"):
@@ -426,7 +426,7 @@ class _StubPane:
         self.packed = True
 
 
-VIEWER_NS = _load("_FloatingPdfWindow", VIEWER_NAMES,
+VIEWER_NS = _load("FloatingPdfWindow", VIEWER_NAMES,
                   {"PdfPane": _StubPane})
 
 
@@ -725,19 +725,19 @@ class ScanTitleTests(unittest.TestCase):
                       src)
 
     def test_and_so_is_one_the_courier_went_looking_for(self):
-        src = _source_of("_PdfWindow", "_retitle_from_text")
+        src = _source_of("PdfWindow", "_retitle_from_text")
         self.assertIn("scan_citation_item(item, self._url)", src)
         self.assertIn("self._float.set_title(title)", src)
-        discovered = _source_of("_PdfWindow", "_on_text_discovered")
+        discovered = _source_of("PdfWindow", "_on_text_discovered")
         self.assertIn("self._retitle_from_text(source)", discovered)
 
     def test_named_from_the_opinion_s_caption_not_its_docket_one(self):
-        for cls, name in (("_PdfWindow", "_retitle_from_text"),
+        for cls, name in (("PdfWindow", "_retitle_from_text"),
                           ("_ScholarTextWindow", "_filename_item")):
             src = _source_of(cls, name)
             self.assertIn('item.pop("case_name", None)', src)
-        self.assertIn("_scholar_caption_name(list(source.blocks or ()))",
-                      _source_of("_PdfWindow", "_retitle_from_text"))
+        self.assertIn("scholar_caption_name(list(source.blocks or ()))",
+                      _source_of("PdfWindow", "_retitle_from_text"))
         self.assertIn('name = bb.get("name") or ""',
                       _source_of("_ScholarTextWindow", "_filename_item"))
 
@@ -779,8 +779,8 @@ class _HandoffViewer:
 
 def _pdfwin_ns(pages=(("some text",),)):
     return _load(
-        "_PdfWindow", PDFWIN_NAMES,
-        {"_FloatingPdfWindow": _HandoffViewer,
+        "PdfWindow", PDFWIN_NAMES,
+        {"FloatingPdfWindow": _HandoffViewer,
          "PdfPane": _raise,
          "extract_pdf_text_and_style": lambda data: (list(pages), []),
          "citation_links_from_visible_pdf_text":
@@ -910,7 +910,7 @@ class ScanHandoffTests(unittest.TestCase):
 
     def test_a_viewer_that_will_not_open_leaves_the_window_to_show_it(self):
         ns = _pdfwin_ns()
-        ns["_FloatingPdfWindow"] = _raise
+        ns["FloatingPdfWindow"] = _raise
         win = _ScanWindow(ns=ns)
         # _show falls through to its own pane, which this stub refuses to build
         with self.assertRaises(Exception):
@@ -980,7 +980,7 @@ class ScanWindowChromeTests(unittest.TestCase):
 
 
 class _FakeWatch:
-    """A slow document's status window (``_LoadWatch``), as far as the window
+    """A slow document's status window (``LoadWatch``), as far as the window
     that finally shows the document asks it anything."""
 
     def __init__(self, anchor_path="", phase="text", cancelled=False,
@@ -1125,7 +1125,7 @@ class WindowIndependenceTests(unittest.TestCase):
             "_follow_brief_action(self, onward(), a, status, snippet=s)", src)
 
     def test_the_hidden_courier_is_owned_by_the_app_too(self):
-        src = _source_of("_PdfWindow", "__init__")
+        src = _source_of("PdfWindow", "__init__")
         self.assertIn('ui_toplevel(getattr(app, "root", parent))', src)
 
 
@@ -1180,7 +1180,7 @@ class _BookmarkApp:
 STRIP_NAMES = ["_sync_bar_menu", "_add_bar_menu_bookmark", "_bookmark_owner",
                "showing_text", "has_text_side", "details_showing",
                "_details_label"]
-STRIP_NS = _load("_FloatingPdfWindow", STRIP_NAMES, {"ACCEL": "Ctrl"})
+STRIP_NS = _load("FloatingPdfWindow", STRIP_NAMES, {"ACCEL": "Ctrl"})
 
 
 class _StripViewer:
@@ -1252,14 +1252,14 @@ class StripMenuTests(unittest.TestCase):
         self.assertEqual(viewer._bar_menu.labels(), first)
 
     def test_the_menu_is_rebuilt_whenever_it_is_posted(self):
-        src = _source_of("_FloatingPdfWindow", "_post_bar_menu")
+        src = _source_of("FloatingPdfWindow", "_post_bar_menu")
         self.assertIn("self._sync_bar_menu()", src)
 
     def test_the_submenu_is_made_once_and_re_attached(self):
-        src = _source_of("_FloatingPdfWindow", "_build_bar")
+        src = _source_of("FloatingPdfWindow", "_build_bar")
         self.assertIn('self._recent_menu = self._bar_submenu('
                       '"populate_history_menu")', src)
-        sub = _source_of("_FloatingPdfWindow", "_bar_submenu")
+        sub = _source_of("FloatingPdfWindow", "_bar_submenu")
         self.assertIn("postcommand=lambda m=sub: fill(m, *args)", sub)
 
 
@@ -1333,25 +1333,25 @@ class ScanWindowSourceTests(unittest.TestCase):
     """The pieces that are easier to read off the source than to drive."""
 
     def test_the_hidden_courier_is_not_in_the_window_registry(self):
-        src = _source_of("_PdfWindow", "__init__")
+        src = _source_of("PdfWindow", "__init__")
         self.assertIn("self._win.withdraw()", src)
         self.assertNotIn("register_secondary_window", src)
 
     def test_saving_and_printing_use_the_rendering_on_screen(self):
-        src = _source_of("_PdfWindow", "_hand_to_viewer")
+        src = _source_of("PdfWindow", "_hand_to_viewer")
         self.assertIn("on_save=lambda pane: self._download(pane)", src)
         self.assertIn("on_print=lambda pane: self._print(pane)", src)
 
     def test_the_place_the_reader_is_comes_from_the_viewer_s_pages(self):
-        src = _source_of("_PdfWindow", "_discovered_text_target")
+        src = _source_of("PdfWindow", "_discovered_text_target")
         self.assertIn('getattr(self._float, "_pane", None)', src)
 
     def test_an_empty_lookup_takes_the_switch_off_the_strip(self):
-        src = _source_of("_PdfWindow", "_on_text_discovered")
+        src = _source_of("PdfWindow", "_on_text_discovered")
         self.assertIn("self._float.set_text_side(False)", src)
 
     def test_the_switch_builds_the_discovered_text_in_place(self):
-        src = _source_of("_PdfWindow", "_embed_discovered_text")
+        src = _source_of("PdfWindow", "_embed_discovered_text")
         self.assertIn("chromeless=True", src)
         self.assertIn("initial_pdf_analysis=self._initial_pdf_analysis()", src)
 
@@ -1511,6 +1511,9 @@ def _no_window_of_its_own(*_a, **_kw):
 class _DetailsReader:
     """The chromeless opinion the details panel is built by."""
 
+    _SCAN_DETAILS_VIEWS = _class_value(
+        "_ScholarTextWindow", "_SCAN_DETAILS_VIEWS")
+
     def __init__(self):
         self._details_panel_w = 300
         self._details_host = None
@@ -1565,7 +1568,7 @@ def _module_regex(name: str):
 DETAILS_WORK_AREA = (0, 0, 1600, 1000)
 
 DETAILS_NS = _load(
-    "_FloatingPdfWindow", DETAILS_NAMES,
+    "FloatingPdfWindow", DETAILS_NAMES,
     {"tk": type("tk", (), {"TclError": Exception, "Frame": _Frame}),
      "ttk": type("ttk", (), {"Frame": _Frame}),
      "ui_toplevel": _no_window_of_its_own,
@@ -1577,24 +1580,20 @@ DETAILS_NS = _load(
      "WM_GEOMETRY_RE": _module_regex("WM_GEOMETRY_RE"),
      "widget_accepts_typing": _load_functions(
          ["widget_accepts_typing"])["widget_accepts_typing"],
-     "_EmbeddedCaseHost": lambda body, window: _Packable(body),
-     "_ScholarTextWindow": type(
-         "_ScholarTextWindow", (),
-         {"_DETAILS_PANEL_W": 300,
-          "_SCAN_DETAILS_VIEWS": _class_value(
-              "_ScholarTextWindow", "_SCAN_DETAILS_VIEWS")}),
+     "EmbeddedCaseHost": lambda body, window: _Packable(body),
+     "DETAILS_PANEL_W": 300,
      },
 )
 
 #: The column the window grows by: the panel and the hairline before it.
-COLUMN_W = 300 + _class_value("_FloatingPdfWindow", "_DETAILS_RULE_W")
+COLUMN_W = 300 + _class_value("FloatingPdfWindow", "_DETAILS_RULE_W")
 
 
 class _DetailsViewer:
     _MIN_H = 280
-    _MIN_W = _class_value("_FloatingPdfWindow", "_MIN_W")
-    _DETAILS_RULE_W = _class_value("_FloatingPdfWindow", "_DETAILS_RULE_W")
-    _DETAILS_SLACK = _class_value("_FloatingPdfWindow", "_DETAILS_SLACK")
+    _MIN_W = _class_value("FloatingPdfWindow", "_MIN_W")
+    _DETAILS_RULE_W = _class_value("FloatingPdfWindow", "_DETAILS_RULE_W")
+    _DETAILS_SLACK = _class_value("FloatingPdfWindow", "_DETAILS_SLACK")
 
     def __init__(self, scan=True, reader="build", x=100, y=80, w=720, h=880):
         self._pane = object() if scan else None

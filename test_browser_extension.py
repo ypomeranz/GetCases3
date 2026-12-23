@@ -568,8 +568,9 @@ class BrowserUrlTests(unittest.TestCase):
     @unittest.skipUnless(HAVE_TK, "tkinter not installed")
     def test_the_apps_right_click_opens_the_same_page(self):
         import courtlistener_gui
+        import open_links
         with patch.object(courtlistener_gui.webbrowser, "open") as browse:
-            courtlistener_gui._open_citation_in_browser(("usc", "42:1983:"))
+            open_links.open_citation_in_browser(("usc", "42:1983:"))
         browse.assert_called_once_with(self.url("usc", "42:1983:"))
 
 

@@ -536,7 +536,7 @@ class FindKeyTogglesTests(unittest.TestCase):
         self.assertEqual(pane.calls, ["close", "open"])
 
     def test_the_floating_viewer_routes_the_key_to_the_toggle(self):
-        src = _source_of("_FloatingPdfWindow", "_find_open")
+        src = _source_of("FloatingPdfWindow", "_find_open")
         self.assertIn("pane._toggle_find()", src)
 
     def test_and_so_does_the_reader(self):

@@ -7,15 +7,15 @@ The citations are from SEC v. Chenery Corp., 332 U.S. 194, 197-98 (1947),
 and from decisions whose citations and years are well known.
 """
 
-import json
-import pathlib
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import brief_compiler
 import citations
+import app_source
 import courtlistener_gui
+import open_links
 import pdf_pane
 import sec_decisions as sec
 
@@ -203,13 +203,13 @@ class GuiTests(unittest.TestCase):
 
     def test_a_citation_opens_the_cited_page_in_the_browser(self):
         status = Mock()
-        courtlistener_gui._open_sec(None, sec.make_spec(8, 893, 915), status, app=self.app)
+        open_links.open_sec(None, sec.make_spec(8, 893, 915), status, app=self.app)
         self.assertEqual(self.opened,
                          ["https://babel.hathitrust.org/cgi/pt?id=osu.32435025999830&seq=935"])
         self.assertIn("8 S.E.C. 893, 915 (1941)", status.call_args[0][0])
 
     def test_history_keeps_one_entry_a_decision(self):
-        courtlistener_gui._open_sec(None, sec.make_spec(8, 893, 915), app=self.app)
+        open_links.open_sec(None, sec.make_spec(8, 893, 915), app=self.app)
         key, label, reopen, payload = self.app.record_case_view.call_args[0]
         self.assertEqual(key, f"sec:{sec.make_spec(8, 893)}")
         self.assertEqual(label, "8 S.E.C. 893, 915 (1941)")
@@ -221,7 +221,7 @@ class GuiTests(unittest.TestCase):
         fake = SimpleNamespace(root=object(), _status_var=Mock())
         opener = courtlistener_gui.CourtListenerGUI._history_opener_from_payload(
             fake, {"type": "sec", "spec": sec.make_spec(10, 200)}, "10 S.E.C. 200 (1941)")
-        with patch.object(courtlistener_gui, "_open_sec") as open_sec:
+        with patch.object(open_links, "open_sec") as open_sec:
             opener()
         self.assertEqual(open_sec.call_args[0][1], sec.make_spec(10, 200))
 
@@ -235,7 +235,7 @@ class GuiTests(unittest.TestCase):
         self.assertIn("sec", courtlistener_gui._SPOTLIGHT_CASE_ACTIONS)
 
     def test_right_click_opens_the_page_in_the_browser(self):
-        courtlistener_gui._open_citation_in_browser(("sec", sec.make_spec(10, 200)))
+        open_links.open_citation_in_browser(("sec", sec.make_spec(10, 200)))
         self.assertEqual(self.opened,
                          ["https://babel.hathitrust.org/cgi/pt?id=osu.32435056042609&seq=218"])
 
@@ -291,14 +291,14 @@ class TextWindowLinkerTests(unittest.TestCase):
         ])
 
 
-SRC = pathlib.Path(courtlistener_gui.__file__).read_text(encoding="utf-8")
+SRC = app_source.SRC
 
 
 class GuiWiringTests(unittest.TestCase):
     def test_every_window_opens_it(self):
         # The text window, the statute viewer's cross-references, briefs and
         # scans (via _follow_brief_action), Spotlight, History.
-        self.assertGreaterEqual(SRC.count("_open_sec("), 6)
+        self.assertGreaterEqual(SRC.count("open_sec("), 6)
         self.assertIn("sec_decisions.parse_query(query)", SRC)
 
     def test_the_text_windows_own_linker_knows_it(self):

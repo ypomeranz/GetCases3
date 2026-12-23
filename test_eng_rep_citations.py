@@ -26,6 +26,7 @@ try:  # the app itself needs tkinter, which a headless run may not have
     import tkinter as tk
     from tkinter import ttk
     import courtlistener_gui as gui
+    import eng_rep_window
 except Exception:  # pragma: no cover - depends on the machine
     gui = None
 
@@ -422,15 +423,15 @@ class ScanPageTests(unittest.TestCase):
 class ViewerTests(unittest.TestCase):
 
     def test_a_pinned_citation_opens_at_its_page(self):
-        with mock.patch.object(gui, "_EngRepPdfWindow") as window:
-            gui._open_eng_rep(None, "n:exch:9:341@354")
+        with mock.patch.object(eng_rep_window, "EngRepPdfWindow") as window:
+            eng_rep_window.open_eng_rep(None, "n:exch:9:341@354")
         case = window.call_args.args[1]
         self.assertIn("Baxendale", case.name)
         self.assertEqual(window.call_args.kwargs["pin"], "354")
         self.assertTrue(window.call_args.kwargs["nominate"])
 
     def test_the_viewer_turns_to_it(self):
-        win = object.__new__(gui._EngRepPdfWindow)
+        win = object.__new__(eng_rep_window.EngRepPdfWindow)
         win._pin, win._float, win._pane = "151", mock.Mock(), None
         win._win = mock.Mock()
         win._win.after.side_effect = lambda _ms, fn: fn()
@@ -441,7 +442,7 @@ class ViewerTests(unittest.TestCase):
         self.assertIn("isn't marked", win._say.call_args.args[0])
 
     def test_a_refused_clearance_reaches_the_panel(self):
-        win = object.__new__(gui._EngRepPdfWindow)
+        win = object.__new__(eng_rep_window.EngRepPdfWindow)
         win._case = mock.Mock(year=1854, num=296, web_url="https://c/296.html")
         win._status_var, win._watch = mock.Mock(), None
         win._post = lambda fn, *args: fn(*args)
@@ -464,7 +465,7 @@ class ViewerTests(unittest.TestCase):
             "https://c/296.html", ua, "Firefox")
 
     def test_passing_the_check_in_firefox_loads_the_scan(self):
-        win = object.__new__(gui._EngRepPdfWindow)
+        win = object.__new__(eng_rep_window.EngRepPdfWindow)
         win._win = mock.Mock()
         win._post = lambda fn, *args: fn(*args)
         win._say = mock.Mock()
@@ -486,7 +487,7 @@ class ViewerTests(unittest.TestCase):
         retry.assert_called_once_with()
 
     def test_but_not_once_the_panel_is_gone(self):
-        win = object.__new__(gui._EngRepPdfWindow)
+        win = object.__new__(eng_rep_window.EngRepPdfWindow)
         win._win = mock.Mock()
         win._post = lambda fn, *args: fn(*args)
         win._say = mock.Mock()
@@ -536,7 +537,7 @@ class PanelTests(unittest.TestCase):
         self.root = tk.Tk()
         self.root.withdraw()
         self.addCleanup(self.root.destroy)
-        win = object.__new__(gui._EngRepPdfWindow)
+        win = object.__new__(eng_rep_window.EngRepPdfWindow)
         win._case = mock.Mock(web_url=self.WEB)
         win._body = ttk.Frame(self.root)
         win._win, win._status_var = mock.Mock(), mock.Mock()
@@ -552,7 +553,7 @@ class PanelTests(unittest.TestCase):
             p = mock.patch.object(eng_rep_pdf, name, return_value=value)
             p.start()
             self.addCleanup(p.stop)
-        p = mock.patch.object(gui, "_eng_rep_routes",
+        p = mock.patch.object(eng_rep_window, "eng_rep_routes",
                               return_value=eng_rep_pdf.ROUTES)
         p.start()
         self.addCleanup(p.stop)
