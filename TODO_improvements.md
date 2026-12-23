@@ -43,7 +43,7 @@ Supreme Court cases saved in `data/opinions.jsonl` that it lists singly:
 - A keystroke takes 16 ms in the median and under 40 ms nine times in ten.
   Drawing the rows is a small part of it, so they are not reused.
 
-## Stage 3: break up `courtlistener_gui.py` (begun: 48,200 lines, now 35,400)
+## Stage 3: break up `courtlistener_gui.py` (begun: 48,200 lines, now 34,800)
 
 27 of the 115 test files read this file's source, so each move changes tests
 as well. Move code without changing it, one commit each, in this order:
@@ -67,10 +67,13 @@ as well. Move code without changing it, one commit each, in this order:
    citation as typed), `source_texts.py` (a case's text from anywhere but
    Google Scholar), `scholar_cases.py` (whether Scholar's case is the one
    asked for), `case_records.py` (a case's court, docket and other
-   citations) and `print_citation.py` (the citation printed on a scan whose
-   heading was blacked out). To do, about 1,000 lines: printing a PDF, and
-   small helpers that go with the windows below;
-2. the PDF panes and windows (`_PdfPane`, `_FloatingPdfWindow`, `_PdfWindow`);
+   citations), `print_citation.py` (the citation printed on a scan whose
+   heading was blacked out), `running_head.py` (lettering it there) and
+   `pdf_printing.py` (writing the file and sending it to a printer; the Print
+   dialog stays with the windows). What is left, about 700 lines, is small
+   helpers that go with the windows below;
+2. the PDF panes and windows (`_PdfPane`, `_FloatingPdfWindow`, `_PdfWindow`),
+   first the shared buttons, labels and frames they are built from (`_ui_…`);
 3. Spotlight, splitting the 1,255-line `_show_spotlight_dropdown` into the
    searches, the ordering of results, and the display;
 4. the reader, `_ScholarTextWindow` (11,000 lines), by feature: side panel,

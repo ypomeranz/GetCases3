@@ -220,8 +220,8 @@ def spotlight_query_kind(query: str) -> str:
 
 
 def spotlight_phrase_page(scholar_page: list, rows_shown: int,
-                           is_reporter_cite: bool,
-                           top_listed: bool = False) -> list:
+                          is_reporter_cite: bool,
+                          top_listed: bool = False) -> list:
     """Google Scholar's first results page, to be shown as a subject search —
     or nothing, when the dropdown should be left as it is.
 
@@ -476,7 +476,7 @@ def scotus_merits_first(rows: list) -> list:
 
 
 def supreme_court_writing_urls(results: list, name: str, decided: str,
-                                writing: str = "merits") -> list:
+                               writing: str = "merits") -> list:
     """The Google Scholar pages that may be one Supreme Court writing — the
     one decided *decided* (an ISO date) — from a search for its case's name,
     likeliest first.

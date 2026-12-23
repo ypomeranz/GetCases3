@@ -284,8 +284,8 @@ SLIP_PDF_URL_RE = re.compile(r"supremecourt\.gov/opinions/\d{2}pdf/",
 
 
 def slip_text_source(data: bytes, url: str,
-                      item: "Optional[dict]" = None,
-                      ) -> "Optional[CasePdfTextSource]":
+                     item: "Optional[dict]" = None,
+                     ) -> "Optional[CasePdfTextSource]":
     """A Supreme Court slip opinion's text read off its own pages: the running
     heads, page numbers and divider rules taken out and the paragraphs put
     back together (:func:`slip_opinion.to_clean_text`), as the slip-opinion
@@ -311,7 +311,7 @@ def slip_text_source(data: bytes, url: str,
 
 
 def scholar_decision_year(fetcher, cites, name: str = "",
-                           scholar_url: str = "") -> str:
+                          scholar_url: str = "") -> str:
     """The year Google Scholar's results give the case (see
     GoogleScholarFetcher.decision_year), trying its first two citations.
     Worker thread; "" when Scholar gives none."""
@@ -353,8 +353,8 @@ def plain_cites(cites) -> list[str]:
 
 
 def cl_court_and_year(client, cite: str, item: dict,
-                       name: str = "", exact_year: bool = False
-                       ) -> tuple[str, str]:
+                      name: str = "", exact_year: bool = False
+                      ) -> tuple[str, str]:
     """(court_id, year) for the case from CourtListener — the cluster's
     date and its docket's court — locating the cluster by id or, failing
     that, by the reporter citation (disambiguated by ``name`` when the
@@ -389,8 +389,8 @@ def cl_court_and_year(client, cite: str, item: dict,
 
 
 def fallback_decision_year(cites, name: str = "", scholar_url: str = "",
-                            fetcher=None, client=None,
-                            item: "Optional[dict]" = None) -> str:
+                           fetcher=None, client=None,
+                           item: "Optional[dict]" = None) -> str:
     """The year a case was decided, from outside its opinion — for one whose
     own page prints none, as the early U.S. Reports do ("71 U.S. 2 (____)"
     is Ex parte Milligan, 1866).  Google Scholar's results first, the byline
@@ -496,7 +496,7 @@ def case_pdf_text_source(
 
 
 def scan_urls_for_cite(cite: str, name: str = "",
-                        year: str = "") -> list:
+                       year: str = "") -> list:
     """The scans *cite* names on its face, the one that would be taken
     first: the Library of Congress's copy of a U.S. Reports page through
     LOC_PREFERRED_MAX and GovInfo's after (its stable link, then the file
@@ -517,7 +517,7 @@ def scan_urls_for_cite(cite: str, name: str = "",
 
 
 def download_scan_ahead(cite: str, name: str = "", year: str = "",
-                         client=None, stop=None) -> str:
+                        client=None, stop=None) -> str:
     """Download the scan *cite* names (see scan_urls_for_cite) before
     anyone asks for it — shared, and kept (see shared_pdf_bytes) — and say
     which it was ("" when none).  *stop()* says to give up between tries

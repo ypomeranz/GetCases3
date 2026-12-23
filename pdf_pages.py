@@ -319,7 +319,7 @@ def page_has_scan_background(page) -> bool:
 
 
 def page_content_box_pts(page, visible: Optional[tuple] = None
-                          ) -> Optional[tuple]:
+                         ) -> Optional[tuple]:
     """The bounding box of a page's actual content in PDF points
     ``(left, bottom, right, top)``, or ``None`` when it can't be determined
     (e.g. a bare scanned image with no text or vector objects).
@@ -452,8 +452,8 @@ def pdf_new_text(doc, text: str, size: float = 10.0):
 
 
 def paint_out_pdf_redactions(pdf_bytes: bytes, plan: list,
-                              frac_boxes: Optional[list] = None,
-                              header_text: str = "") -> tuple:
+                             frac_boxes: Optional[list] = None,
+                             header_text: str = "") -> tuple:
     """Erase a redacted scan's black bars by *drawing on the page* rather than
     by repainting a picture of it, and letter the running head back on.
 
@@ -961,10 +961,10 @@ def head_line_room(page, head: tuple, block: tuple) -> tuple:
 
 
 def lay_out_scan_pages(pdf_bytes: bytes, blocks: list, heads: list = (),
-                        header_text: str = "", margin_pt: float = 7.0,
-                        margin_ratio: Optional[float] = None,
-                        side_scale: float = 1.0,
-                        end_scale: float = 1.0) -> bytes:
+                       header_text: str = "", margin_pt: float = 7.0,
+                       margin_ratio: Optional[float] = None,
+                       side_scale: float = 1.0,
+                       end_scale: float = 1.0) -> bytes:
     """Each scanned page cut down to its block of print and set, with every
     other, on a page of one size: the block centered across it and at one
     top margin, so the margins are even however the volume lay on the
@@ -977,7 +977,8 @@ def lay_out_scan_pages(pdf_bytes: bytes, blocks: list, heads: list = (),
     :func:`output_margins`).
 
     *heads* are the whitened boxes of the running heads a redaction took
-    the reporter's citation from (see :func:`_header_redaction_box`), and
+    the reporter's citation from (see
+    :func:`running_head.header_redaction_box`), and
     *header_text* the citation lettered back.  Where its box holds it at a
     reading size (:data:`HEAD_CITE_PT`) it goes there, as it always has;
     where the box would hold it only small, it goes on the running-head

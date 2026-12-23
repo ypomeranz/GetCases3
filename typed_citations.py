@@ -77,7 +77,7 @@ def citation_link_name(snippet: str, cite: str = "") -> str:
 
 
 def case_name_and_year(item: "Optional[dict]",
-                        name: str = "") -> tuple[str, str]:
+                       name: str = "") -> tuple[str, str]:
     """What a Google Scholar lookup by citation can tell apart the cases that
     begin on one reporter page by: the case's name — *name* when the caller
     has one (the caption a link or a typed citation came with), else the

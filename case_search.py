@@ -125,7 +125,7 @@ def named_otherwise(name: str, held: str) -> bool:
 
 
 def cases_by_another_name(name: str, cases: list, year: str = "",
-                           latest: str = "") -> bool:
+                          latest: str = "") -> bool:
     """Whether to offer the reader *cases* — those beginning at a citation
     (see _cases_beginning_at) — because none answers to *name*, the name the
     citation came with, yet one may be its case by another name (see
@@ -157,7 +157,7 @@ PIN_AS_CITE_SPAN = 250
 
 
 def cl_case_containing_page(client, cite: str,
-                             name: str) -> Optional[dict]:
+                            name: str) -> Optional[dict]:
     """The case *name* names, found in *cite*'s volume beginning a little
     before the page cited — the cluster as a search-result item, or None.
 
@@ -230,7 +230,7 @@ def cl_case_containing_page(client, cite: str,
 
 
 def cl_item_for_citation(client, cite: str, name: str = "",
-                          year: str = "") -> Optional[dict]:
+                         year: str = "") -> Optional[dict]:
     """Resolve a reporter citation to the CourtListener cluster that actually
     bears it, as a search-result-shaped item (or ``None``).
 
@@ -426,7 +426,7 @@ CL_UNREPORTED_YEARS = 3
 
 
 def cl_unreported_case(client, cite: str, name: str,
-                        year: str = "") -> Optional[dict]:
+                       year: str = "") -> Optional[dict]:
     """The recent decision a citation CourtListener knows nothing of names,
     found by its parties' names — or None.
 
@@ -508,7 +508,7 @@ def cl_unreported_case(client, cite: str, name: str,
 
 
 def cl_item_for_name(client, name: str,
-                      cited_by_year: str = "") -> Optional[dict]:
+                     cited_by_year: str = "") -> Optional[dict]:
     """Resolve a case *name* to the best-matching CourtListener cluster as a
     search-result-shaped item (or None).  The fallback for locating a cited case
     when its citation can't be parsed or resolved — e.g. a Scholar hyperlink
@@ -595,10 +595,10 @@ def cl_casename_query(name: str, *, strict: bool = False) -> str:
 
 
 def cl_name_search(client, name: str, court_ids: Optional[str], *,
-                    page_size: int = 20, limit: int = 3, spare: int = 0,
-                    drop_scotus_orders: bool = False,
-                    order_by_citecount: bool = False,
-                    strict: bool = False) -> list[dict]:
+                   page_size: int = 20, limit: int = 3, spare: int = 0,
+                   drop_scotus_orders: bool = False,
+                   order_by_citecount: bool = False,
+                   strict: bool = False) -> list[dict]:
     """Search a (set of) court(s) for a case *name*, restricting the query to
     the caseName field (matching either party — see :func:`cl_casename_query`),
     then return the items whose names are reasonably close to *name*, best
@@ -664,7 +664,7 @@ def cl_name_search(client, name: str, court_ids: Optional[str], *,
 
 
 def cl_name_ranked_search(client, query: str,
-                           on_pass=None) -> list[tuple[str, dict]]:
+                          on_pass=None) -> list[tuple[str, dict]]:
     """Name-ranked CourtListener results for a quick-search *query* that is a
     case name (not a reporter citation), as ``(bucket, item)`` pairs whose
     bucket carries each result's display cap (see ``BUCKET_CAPS``).

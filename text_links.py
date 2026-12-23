@@ -196,7 +196,7 @@ LINKS_LATER_CHARS = 30_000
 
 
 def detected_text_links(text: str, italic: list,
-                         cached_only: bool = False) -> "Optional[list]":
+                        cached_only: bool = False) -> "Optional[list]":
     """:func:`detect_links` over a whole opinion's text, remembered for
     the next asking: the T view of a scan, the window it opens into, a part
     shown on its own all scan the same text.  A copy of the list, each time,
@@ -266,8 +266,8 @@ def scan_opinion_links_ahead(html: str) -> None:
 
 
 def text_opinion_link_ranges(parts, state_court: bool = False,
-                              defer_long: bool = False
-                              ) -> "Optional[dict[int, list]]":
+                             defer_long: bool = False
+                             ) -> "Optional[dict[int, list]]":
     """Whole-opinion citation links mapped back to each rendered block.
 
     PDF opinions already run :func:`citations.detect_links` over the complete

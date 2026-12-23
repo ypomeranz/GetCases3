@@ -410,7 +410,7 @@ def scan_cache_trim() -> None:
 
 
 def shared_pdf_bytes(url: str, *, client=None, timeout: int = 30,
-                      probe: bool = False) -> "Optional[tuple[bytes, str]]":
+                     probe: bool = False) -> "Optional[tuple[bytes, str]]":
     """:func:`fetch_pdf_bytes`, shared (see SharedFetches): the scan one of
     a case's lookups is downloading is the one another is about to ask for.
     A scan of the official reports or static.case.law's is kept on disk

@@ -548,7 +548,7 @@ def extract_pdf_text_and_style(
 
 
 def citation_links_from_pages(pages: list, italics: "Optional[list]" = None,
-                               between_pages=None) -> dict:
+                              between_pages=None) -> dict:
     """Build the per-page clickable-citation rectangles from extracted page char
     data (see :func:`extract_pdf_text_pages`).  Pure — no PDFium, no tk — so it
     is cheap to run on the worker right after extraction:

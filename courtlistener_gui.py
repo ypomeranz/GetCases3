@@ -57,11 +57,6 @@ from pathlib import Path
 from tkinter import filedialog, font as tkfont, messagebox, ttk
 from typing import Optional
 
-try:
-    import winreg
-except ImportError:          # not Windows
-    winreg = None
-
 
 def _ensure_dependencies() -> None:
     """
@@ -1317,6 +1312,23 @@ import scholar_window
 import us_reports_pdf
 import brief_reader
 import browser_links
+import pdf_printing
+from pdf_printing import (
+    macos_print_dialog,
+    open_pdf_externally,
+    open_printer_settings,
+    PrintCancelled,
+    send_pdf_to_printer,
+    system_printers,
+    two_sided_supported,
+)
+from running_head import (
+    box_at_edge,
+    draw_header_citation,
+    header_citation_fit,
+    header_redaction_box,
+    print_header_font,
+)
 import case_records
 import print_citation
 import source_texts
@@ -8975,8 +8987,9 @@ class CourtListenerGUI:
             except Exception as exc:
                 print(f"[cite-pdf] header citation failed: {exc}")
         try:
-            _write_output_pdf(path, data, pane, whiten=whiten, header=header,
-                              clean_borders=not is_us_reports_pdf(url))
+            pdf_printing.write_output_pdf(
+                path, data, pane, whiten=whiten, header=header,
+                clean_borders=not is_us_reports_pdf(url))
         except Exception as exc:
             messagebox.showerror("Download PDF", str(exc), parent=self.root)
             return
@@ -9010,8 +9023,9 @@ class CourtListenerGUI:
         path = named_temp_pdf_path(
             (named.get("cite") or "orders") if named.get("orders_page")
             else build_default_filename(item))
-        _write_output_pdf(path, data, pane, whiten=whiten, header=header,
-                          clean_borders=not is_us_reports_pdf(url))
+        pdf_printing.write_output_pdf(
+            path, data, pane, whiten=whiten, header=header,
+            clean_borders=not is_us_reports_pdf(url))
         _print_pdf_file(self.root, path, status)
 
     def _request_cited_pdf_analysis(self, window, data: bytes, url: str,
@@ -15995,19 +16009,19 @@ class _PdfPane(ttk.Frame):
                         omitted += 1
                         continue
                     if header_cite:
-                        hbox = _header_redaction_box(boxes, full.size)
+                        hbox = header_redaction_box(boxes, full.size)
                 rendered.append((full, frac, hbox))
             # One size fits all: the largest (fullest text on ties) any
             # page's own line would choose.
             if header_cite:
-                fits = [_header_citation_fit(header_cite, hbox)
+                fits = [header_citation_fit(header_cite, hbox)
                         for _full, _frac, hbox in rendered if hbox]
                 if fits:
                     text, size = max(fits, key=lambda fs: (fs[1], len(fs[0])))
-                    font = _print_header_font(size)
+                    font = print_header_font(size)
                     for full, _frac, hbox in rendered:
                         if hbox:
-                            _draw_header_citation(full, hbox, text, font)
+                            draw_header_citation(full, hbox, text, font)
             # Pass 2 — crop each page to its content box and mount it.
             for idx in range(len(rendered)):
                 full, frac, _hbox = rendered[idx]
@@ -16107,7 +16121,7 @@ class _PdfPane(ttk.Frame):
                 entry["drop"] = True
                 plan.append(entry)
                 continue
-            head = _header_redaction_box(boxes, size) if header_cite else None
+            head = header_redaction_box(boxes, size) if header_cite else None
             entry["boxes"] = tuple(
                 (l / W, t / H, r / W, b / H) for l, t, r, b in boxes)
             if head:
@@ -16216,7 +16230,7 @@ class _PdfPane(ttk.Frame):
                     scan["frac"], (-0.01, -0.01, 0.01, 0.01)))
                 for l, t, r, b in plan[i]["boxes"] if scan["block"] else ():
                     if (fl <= l and ft <= t and r <= fr and b <= fb
-                            and not _box_at_edge((l, t, r, b), (1, 1))):
+                            and not box_at_edge((l, t, r, b), (1, 1))):
                         bl, bt, br, bb = scan["block"]
                         scan["block"] = (min(bl, l), min(bt, t),
                                          max(br, r), max(bb, b))
@@ -18335,83 +18349,6 @@ def _client_for_window(app) -> "Optional[object]":
     except Exception:
         pass
     return None
-
-
-def _print_header_font(px: int):
-    """A serif font at `px` pixels for the re-lettered running head, from
-    the usual system font homes; Pillow's scalable built-in is the floor."""
-    from PIL import ImageFont
-    for cand in ("/System/Library/Fonts/Supplemental/Times New Roman.ttf",
-                 "/Library/Fonts/Times New Roman.ttf",
-                 "times.ttf",
-                 "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
-                 "DejaVuSerif.ttf", "DejaVuSans.ttf"):
-        try:
-            return ImageFont.truetype(cand, px)
-        except Exception:
-            continue
-    try:
-        return ImageFont.load_default(px)
-    except TypeError:            # Pillow < 10.1: fixed-size bitmap font
-        return ImageFont.load_default()
-
-
-def _box_at_edge(box: tuple, size: tuple, share: float = 0.01) -> bool:
-    """Whether *box* (``(l, t, r, b)`` on a page of *size*) runs to within
-    *share* of the page's edge — a blot of the scan's border, not a bar
-    over print, which stops short of the margin."""
-    W, H = size
-    l, t, r, b = box
-    return (l <= share * W or t <= share * H
-            or r >= (1 - share) * W or b >= (1 - share) * H)
-
-
-def _header_redaction_box(boxes: list, size: tuple) -> "Optional[tuple]":
-    """The page's whitened running-head line: the topmost erased box that is
-    header-shaped (in the top 12% of the page and at least 15% of its
-    width) and clear of the page's edge — on Palsgraf v. Long Island R.R.
-    Co., 248 N.Y. 339, a blot of the border along the top was taken for
-    one; None when the page has no such box."""
-    W, H = size
-    heads = [b for b in boxes
-             if b[1] < 0.12 * H and (b[2] - b[0]) >= 0.15 * W
-             and not _box_at_edge(b, size)]
-    return min(heads, key=lambda bx: bx[1]) if heads else None
-
-
-def _header_citation_fit(citation: str, box: tuple) -> tuple:
-    """The ``(text, font size)`` this page's running-head line would get on
-    its own: the fullest form that fits the box — the whole citation, else
-    the bare reporter cite — at the largest size that fits, floored at 9 px.
-    The caller compares fits across pages and letters every page alike."""
-    l, t, r, b = box
-    box_w, box_h = r - l, b - t
-    forms = [citation]
-    m = re.search(r"\b\d{1,4}\s+[A-Z]\S*", citation)
-    if m and m.start() > 0:
-        forms.append(citation[m.start():])      # "855 N.E.2d 286 (… 2006)"
-    for fi, form in enumerate(forms):
-        size = max(9, int(box_h * 0.72))
-        while size > 9 and _print_header_font(size).getlength(
-                form) > box_w * 1.04:
-            size -= 1
-        if (_print_header_font(size).getlength(form) <= box_w * 1.04
-                or fi == len(forms) - 1):
-            return form, size
-    return citation, 9
-
-
-def _draw_header_citation(img, box: tuple, text: str, font) -> None:
-    """Draw `text` centered on the whitened running-head line, nudged
-    inward when a size chosen from a wider page's line would run off this
-    page's edge."""
-    from PIL import ImageDraw
-    l, t, r, b = box
-    draw = ImageDraw.Draw(img)
-    half = draw.textlength(text, font=font) / 2
-    cx = max(int(half) + 8, min(img.width - int(half) - 8, (l + r) // 2))
-    draw.text((cx, (t + b) // 2), text, font=font, fill=(0, 0, 0),
-              anchor="mm")
 
 
 class _ReaderText(tk.Text):
@@ -29421,7 +29358,7 @@ class _ScholarTextWindow:
             return
         whiten, header = self._pdf_print_header(data)
         try:
-            _write_output_pdf(
+            pdf_printing.write_output_pdf(
                 path, data, pane, whiten=whiten, header=header,
                 clean_borders=not is_us_reports_pdf(self._pdf_url))
         except Exception as exc:
@@ -29446,8 +29383,9 @@ class _ScholarTextWindow:
         # from the viewer already carries the Bluebook citation.
         path = named_temp_pdf_path(
             build_default_filename(self._pdf_filename_item()))
-        _write_output_pdf(path, data, pane, whiten=whiten, header=header,
-                          clean_borders=not is_us_reports_pdf(self._pdf_url))
+        pdf_printing.write_output_pdf(
+            path, data, pane, whiten=whiten, header=header,
+            clean_borders=not is_us_reports_pdf(self._pdf_url))
         _print_pdf_file(self._live_parent(), path, self._safe_status)
 
     def _open_pdf_cite(self, action: tuple, snippet: str) -> None:
@@ -30643,9 +30581,10 @@ class _PdfWindow:
         # viewer already carries the proper name.
         stem = re.sub(r"[^\w.-]+", "_", self._title).strip("_") or "statute"
         path = named_temp_pdf_path(stem)
-        _write_output_pdf(path, data, pane if pane is not None else self._pane,
-                          whiten=whiten, header=header,
-                          clean_borders=not is_us_reports_pdf(self._url))
+        pdf_printing.write_output_pdf(
+            path, data, pane if pane is not None else self._pane,
+            whiten=whiten, header=header,
+            clean_borders=not is_us_reports_pdf(self._url))
         _print_pdf_file(self._dialog_parent(), path, self._say)
 
     def _download(self, pane=None) -> None:
@@ -30688,10 +30627,11 @@ class _PdfWindow:
             except Exception as exc:
                 print(f"[pdf] header citation failed: {exc}")
         try:
-            _write_output_pdf(path, data, pane if pane is not None
-                              else self._pane, whiten=whiten, header=header,
-                              clean_borders=not is_us_reports_pdf(self._url),
-                              black_and_white=black_and_white)
+            pdf_printing.write_output_pdf(
+                path, data, pane if pane is not None else self._pane,
+                whiten=whiten, header=header,
+                clean_borders=not is_us_reports_pdf(self._url),
+                black_and_white=black_and_white)
         except Exception as exc:
             messagebox.showerror("Download PDF", str(exc),
                                  parent=self._dialog_parent())
@@ -30712,524 +30652,8 @@ class _PdfWindow:
 # ---------------------------------------------------------------------------
 # Printing a PDF: choosing a printer
 # ---------------------------------------------------------------------------
-# There is no one way to raise the operating system's own print dialog for a
-# file.  macOS has one and will show it on request; Windows' shell "print" verb
-# goes straight to the default printer with no chooser; Linux has no external
-# hook into a print dialog at all.  So the printer is chosen where the OS lets
-# us — Preview's real dialog on a Mac — and in a small dialog of our own where
-# it does not, which offers the printer's *own* settings (where duplex, paper
-# and quality live) alongside the choice.  If none of that works the document
-# opens in the system viewer, which is what this used to do and always leaves
-# the reader a way to print.
-
-def _write_output_pdf(path: str, data: bytes, pane, *,
-                      whiten: bool = False, header: str = "",
-                      clean_borders: bool = False,
-                      black_and_white: bool = False) -> bool:
-    """Write the document cropped to its content the way the viewer shows it.
-
-    Two ways of doing that, and the first is much the better one.  Tightening
-    the page boxes crops *losslessly*: the pages keep their own resolution and,
-    crucially, their text — a scan's OCR layer included.  That matters beyond
-    being able to search the file afterwards: handed a PDF with no text in it
-    at all, a reader is entitled to conclude there is text to be recovered, and
-    older Acrobat duly runs its own OCR over the pages and then prints the
-    "suspect word" highlighting it produces, all over the opinion.
-
-    The second way re-renders the pages as images, which is needed only when
-    the pixels themselves must change: erasing a redacted case.law scan's black
-    bars and re-lettering the running head they took the citation from.
-
-    Both saving and printing come through here, so the file that comes off Save
-    is the file that would come off the printer.  Returns whether the document
-    was written from the pane at all; the original bytes are written when there
-    is no pane, or when both routes fail.
-
-    ``clean_borders``: a scan's black border painted out (see
-    :func:`scan_border_mask`) — every scan but the U.S. Reports', which are
-    clean.  ``black_and_white``: its paper made white and its print black
-    (see :func:`ink_on_white`)."""
-    if pane is not None:
-        try:
-            pane.export_cropped_pdf(path, whiten_redactions=whiten,
-                                    header_cite=header,
-                                    clean_borders=clean_borders,
-                                    black_and_white=black_and_white)
-            return True
-        except Exception as exc:
-            print(f"[pdf] the lossless crop failed ({exc}); rendering instead")
-    try:
-        if pane is not None:
-            pane.export_pdf(path, whiten_redactions=whiten,
-                            header_cite=header, clean_borders=clean_borders,
-                            black_and_white=black_and_white)
-            return True
-    except Exception as exc:
-        print(f"[pdf] rendering the page for output failed: {exc}")
-    with open(path, "wb") as fh:
-        fh.write(data)
-    return False
-
-
-# ---------------------------------------------------------------------------
-# Printing a PDF: choosing a printer
-# ---------------------------------------------------------------------------
-
-_PRINT_TIMEOUT = 8      # seconds to wait on a printer-listing command
-
-
-def _run_text(cmd: list[str], timeout: int = _PRINT_TIMEOUT) -> str:
-    """*cmd*'s standard output, or "" if it cannot be run."""
-    try:
-        done = subprocess.run(cmd, capture_output=True, text=True,
-                              timeout=timeout, check=False)
-    except Exception:
-        return ""
-    return done.stdout or ""
-
-
-def _first_line(text: str) -> str:
-    """The first non-blank line of *text* — a printer name is one line, and a
-    command that answers with more than that has told us something else."""
-    for line in (text or "").splitlines():
-        if line.strip():
-            return line.strip()
-    return ""
-
-
-def _system_printers() -> tuple[list[str], str]:
-    """(printer names this machine knows about, the default one).
-
-    Best effort: an empty list means we could not find out, and the caller
-    falls back to opening the document in the system viewer."""
-    names: list[str] = []
-    default = ""
-    if sys.platform.startswith("win"):
-        out = _run_text([
-            "powershell", "-NoProfile", "-NonInteractive", "-Command",
-            "Get-Printer | Select-Object -ExpandProperty Name",
-        ])
-        names = [line.strip() for line in out.splitlines() if line.strip()]
-        if not names:       # older Windows without the Get-Printer cmdlet
-            out = _run_text(["wmic", "printer", "get", "name"])
-            names = [line.strip() for line in out.splitlines()[1:]
-                     if line.strip()]
-        default = _first_line(_run_text([
-            "powershell", "-NoProfile", "-NonInteractive", "-Command",
-            "(Get-CimInstance Win32_Printer -Filter 'Default=True')"
-            ".Name",
-        ]))
-    else:
-        # CUPS: "printer NAME is idle.  enabled since …"
-        for line in _run_text(["lpstat", "-a"]).splitlines():
-            first = line.split()
-            if first:
-                names.append(first[0])
-        if not names:
-            for line in _run_text(["lpstat", "-p"]).splitlines():
-                parts = line.split()
-                if len(parts) >= 2 and parts[0] == "printer":
-                    names.append(parts[1])
-        shown = _first_line(_run_text(["lpstat", "-d"]))
-        match = re.search(r":\s*(\S+)$", shown)
-        if match:
-            default = match.group(1)
-    seen: set[str] = set()
-    ordered = [n for n in names if not (n in seen or seen.add(n))]
-    if default and default not in ordered:
-        ordered.insert(0, default)
-    return ordered, (default or (ordered[0] if ordered else ""))
-
-
-def _open_printer_settings(printer: str) -> bool:
-    """Open *printer*'s own settings — the dialog carrying duplex, paper size
-    and quality, which is the OS's to draw, not ours."""
-    if not printer:
-        return False
-    try:
-        if sys.platform.startswith("win"):
-            # Printing Preferences for this queue.
-            subprocess.Popen(["rundll32", "printui.dll,PrintUIEntry",
-                              "/e", "/n", printer])
-            return True
-        if sys.platform == "darwin":
-            subprocess.Popen(["open", "/System/Library/PreferencePanes/"
-                                      "PrintAndScan.prefPane"])
-            return True
-        # Linux: the desktop's printer tool if it is installed, else the CUPS
-        # page for this queue, which is the same settings by another door.
-        if shutil.which("system-config-printer"):
-            subprocess.Popen(["system-config-printer",
-                              "--show-printer", printer])
-            return True
-        from urllib.parse import quote
-        return bool(webbrowser.open(
-            f"http://localhost:631/printers/{quote(printer)}"))
-    except Exception as exc:
-        print(f"[print] opening printer settings failed: {exc}")
-        return False
-
-
-def _two_sided_supported() -> bool:
-    """Whether we can ask for double-sided ourselves.
-
-    Through CUPS we can (``-o sides=…``), and on Windows when GetCases prints
-    the pages itself (:func:`_windows_print_pdf`), which asks the printer for
-    duplex with the rest of its settings.  Elsewhere duplex is set in the
-    printer's own settings, which the dialog links to."""
-    if sys.platform.startswith("win"):
-        return _windows_pdf_printing_available()
-    return bool(shutil.which("lp"))
-
-
-#: PDF readers that will print to a named printer from the command line, and
-#: how each wants to be asked.  Windows has no general way to do this — the
-#: shell's "printto" verb only works if the program that owns PDFs registers
-#: it, and the one that owns them by default (Edge) does not — so a reader
-#: that does is worth looking for.
-_WINDOWS_PDF_PRINTERS: tuple = (
-    ("SumatraPDF.exe",
-     lambda exe, path, printer: [exe, "-print-to", printer, "-silent", path]),
-    ("AcroRd32.exe",
-     lambda exe, path, printer: [exe, "/n", "/t", path, printer]),
-    ("Acrobat.exe",
-     lambda exe, path, printer: [exe, "/n", "/t", path, printer]),
-    ("FoxitPDFReader.exe",
-     lambda exe, path, printer: [exe, "/t", path, printer]),
-    ("FoxitReader.exe",
-     lambda exe, path, printer: [exe, "/t", path, printer]),
-    ("PDFXEdit.exe",
-     lambda exe, path, printer: [exe, "/print", f"/printername:{printer}",
-                                 path]),
-)
-
-
-def _windows_program_path(exe: str) -> str:
-    """Where *exe* is installed, from PATH or the registry's App Paths — the
-    key a program registers so it can be launched by bare name."""
-    found = shutil.which(exe)
-    if found:
-        return found
-    if winreg is None:
-        return ""
-    for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
-        try:
-            with winreg.OpenKey(
-                root,
-                r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\\" + exe,
-            ) as key:
-                value = winreg.QueryValueEx(key, "")[0]
-        except OSError:
-            continue
-        if value and os.path.exists(value):
-            return str(value)
-    return ""
-
-
-class _PrintCancelled(Exception):
-    """The reader called printing off in a dialog the printer itself put up
-    (the Save As of "Microsoft Print to PDF"): nothing to report, and no
-    other way to be tried."""
-
-
-def _windows_pdf_printing_available() -> bool:
-    """Whether :func:`_windows_print_pdf` can run here: Windows, and a pdfium
-    that draws on a device context (FPDF_RenderPage is Windows-only)."""
-    if not sys.platform.startswith("win"):
-        return False
-    try:
-        import pypdfium2.raw as pdfium_c
-        return hasattr(pdfium_c, "FPDF_RenderPage")
-    except Exception:
-        return False
-
-
-def _windows_print_pdf(path: str, printer: str, two_sided: bool = False,
-                       output: str = "") -> bool:
-    """Print *path* to the Windows printer named *printer*, the pages drawn
-    by pdfium straight on to the printer — any printer, not just the default.
-
-    Windows has no command that prints a PDF to a chosen printer (the shell's
-    "printto" works only if the program owning PDFs registers it, and Edge
-    does not), but it opens any printer by name for a program to draw on, and
-    pdfium — Chrome's PDF engine, which prints the same way — draws a page on
-    it (FPDF_RenderPage) at the printer's own resolution, so text stays sharp.
-    The printer's own settings are the starting point (paper, quality, what
-    "Printer Settings…" set); *two_sided* asks for long-edge duplex on top.
-    Each page is fitted to the printable area and centred, a landscape page
-    turned to suit a portrait sheet.  *output* names a file for a printer
-    that writes one ("Microsoft Print to PDF"), in place of its Save dialog.
-
-    True when the document was handed to the spooler, False when it could
-    not be (the caller then tries the other ways); :class:`_PrintCancelled`
-    when the reader cancelled a dialog the printer put up."""
-    if not _windows_pdf_printing_available():
-        return False
-    import ctypes
-    from ctypes import wintypes
-
-    import pypdfium2 as pdfium
-    import pypdfium2.raw as pdfium_c
-
-    winspool = ctypes.WinDLL("winspool.drv", use_last_error=True)
-    gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
-
-    class _DevModeHead(ctypes.Structure):
-        # DEVMODEW as far as dmDuplex: the printer half of its union.
-        _fields_ = [
-            ("dmDeviceName", wintypes.WCHAR * 32),
-            ("dmSpecVersion", wintypes.WORD),
-            ("dmDriverVersion", wintypes.WORD),
-            ("dmSize", wintypes.WORD),
-            ("dmDriverExtra", wintypes.WORD),
-            ("dmFields", wintypes.DWORD),
-            ("dmOrientation", ctypes.c_short),
-            ("dmPaperSize", ctypes.c_short),
-            ("dmPaperLength", ctypes.c_short),
-            ("dmPaperWidth", ctypes.c_short),
-            ("dmScale", ctypes.c_short),
-            ("dmCopies", ctypes.c_short),
-            ("dmDefaultSource", ctypes.c_short),
-            ("dmPrintQuality", ctypes.c_short),
-            ("dmColor", ctypes.c_short),
-            ("dmDuplex", ctypes.c_short),
-        ]
-
-    class _DocInfo(ctypes.Structure):
-        _fields_ = [
-            ("cbSize", ctypes.c_int),
-            ("lpszDocName", wintypes.LPCWSTR),
-            ("lpszOutput", wintypes.LPCWSTR),
-            ("lpszDatatype", wintypes.LPCWSTR),
-            ("fwType", wintypes.DWORD),
-        ]
-
-    winspool.OpenPrinterW.argtypes = [wintypes.LPCWSTR,
-                                      ctypes.POINTER(wintypes.HANDLE),
-                                      ctypes.c_void_p]
-    winspool.DocumentPropertiesW.argtypes = [
-        wintypes.HWND, wintypes.HANDLE, wintypes.LPCWSTR,
-        ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD]
-    winspool.DocumentPropertiesW.restype = ctypes.c_long
-    winspool.ClosePrinter.argtypes = [wintypes.HANDLE]
-    gdi32.CreateDCW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR,
-                                wintypes.LPCWSTR, ctypes.c_void_p]
-    gdi32.CreateDCW.restype = wintypes.HDC
-    gdi32.GetDeviceCaps.argtypes = [wintypes.HDC, ctypes.c_int]
-    gdi32.StartDocW.argtypes = [wintypes.HDC, ctypes.POINTER(_DocInfo)]
-    for name in ("StartPage", "EndPage", "EndDoc", "AbortDoc", "DeleteDC"):
-        getattr(gdi32, name).argtypes = [wintypes.HDC]
-
-    DM_OUT_BUFFER, DM_IN_BUFFER = 2, 8
-    DM_DUPLEX, DMDUP_VERTICAL = 0x1000, 2       # long edge, portrait
-    HORZRES, VERTRES = 8, 10
-    PHYSICALWIDTH, PHYSICALHEIGHT = 110, 111
-    PHYSICALOFFSETX, PHYSICALOFFSETY = 112, 113
-    ERROR_CANCELLED = 1223
-
-    # The printer's own settings, with duplex asked for on top.
-    devmode = None
-    handle = wintypes.HANDLE()
-    if winspool.OpenPrinterW(printer, ctypes.byref(handle), None):
-        try:
-            size = winspool.DocumentPropertiesW(None, handle, printer,
-                                                None, None, 0)
-            if size > 0:
-                devmode = ctypes.create_string_buffer(size)
-                if winspool.DocumentPropertiesW(
-                        None, handle, printer, devmode, None,
-                        DM_OUT_BUFFER) < 0:
-                    devmode = None
-                elif two_sided:
-                    head = ctypes.cast(devmode,
-                                       ctypes.POINTER(_DevModeHead)).contents
-                    head.dmFields |= DM_DUPLEX
-                    head.dmDuplex = DMDUP_VERTICAL
-                    winspool.DocumentPropertiesW(
-                        None, handle, printer, devmode, devmode,
-                        DM_IN_BUFFER | DM_OUT_BUFFER)
-        finally:
-            winspool.ClosePrinter(handle)
-    else:
-        print(f"[print] Windows has no printer {printer!r}")
-        return False
-
-    hdc = gdi32.CreateDCW("WINSPOOL", printer, None, devmode)
-    if not hdc:
-        print(f"[print] could not open {printer!r} to draw on "
-              f"(error {ctypes.get_last_error()})")
-        return False
-    started = False
-    try:
-        paper_w = gdi32.GetDeviceCaps(hdc, PHYSICALWIDTH)
-        paper_h = gdi32.GetDeviceCaps(hdc, PHYSICALHEIGHT)
-        off_x = gdi32.GetDeviceCaps(hdc, PHYSICALOFFSETX)
-        off_y = gdi32.GetDeviceCaps(hdc, PHYSICALOFFSETY)
-        area_w = gdi32.GetDeviceCaps(hdc, HORZRES)
-        area_h = gdi32.GetDeviceCaps(hdc, VERTRES)
-        if area_w <= 0 or area_h <= 0:
-            return False
-        info = _DocInfo(ctypes.sizeof(_DocInfo), os.path.basename(path),
-                        output or None, None, 0)
-        if gdi32.StartDocW(hdc, ctypes.byref(info)) <= 0:
-            if ctypes.get_last_error() == ERROR_CANCELLED:
-                raise _PrintCancelled()
-            print(f"[print] {printer!r} would not start the document "
-                  f"(error {ctypes.get_last_error()})")
-            return False
-        started = True
-        with PDFIUM_LOCK:
-            doc = pdfium.PdfDocument(path)
-            try:
-                for i in range(len(doc)):
-                    page = doc[i]
-                    try:
-                        w_pt, h_pt = page.get_size()
-                        # A landscape page on a portrait sheet (or the other
-                        # way round) is turned a quarter to fit it.
-                        turn = (w_pt > h_pt) != (paper_w > paper_h)
-                        if turn:
-                            w_pt, h_pt = h_pt, w_pt
-                        scale = min(area_w / w_pt, area_h / h_pt)
-                        draw_w = int(w_pt * scale)
-                        draw_h = int(h_pt * scale)
-                        # Centred on the sheet, in the printable area's
-                        # coordinates (its origin is the printer's margin).
-                        x = max(0, (paper_w - draw_w) // 2 - off_x)
-                        y = max(0, (paper_h - draw_h) // 2 - off_y)
-                        x = min(x, max(0, area_w - draw_w))
-                        y = min(y, max(0, area_h - draw_h))
-                        if gdi32.StartPage(hdc) <= 0:
-                            raise OSError(f"page {i + 1} would not start")
-                        pdfium_c.FPDF_RenderPage(
-                            hdc, page.raw, x, y, draw_w, draw_h,
-                            1 if turn else 0,
-                            pdfium_c.FPDF_ANNOT | pdfium_c.FPDF_PRINTING)
-                        if gdi32.EndPage(hdc) <= 0:
-                            raise OSError(f"page {i + 1} would not finish")
-                    finally:
-                        page.close()
-            finally:
-                doc.close()
-        if gdi32.EndDoc(hdc) <= 0:
-            started = False
-            print(f"[print] {printer!r} would not finish the document")
-            return False
-        started = False
-        print(f"[print] printed {os.path.basename(path)} to {printer!r}")
-        return True
-    except _PrintCancelled:
-        raise
-    except Exception as exc:
-        print(f"[print] drawing on {printer!r} failed: {exc}")
-        return False
-    finally:
-        if started:
-            gdi32.AbortDoc(hdc)
-        gdi32.DeleteDC(hdc)
-
-
-def _windows_print_via_reader(path: str, printer: str) -> bool:
-    """Print through a PDF reader that takes a printer on its command line."""
-    for exe, build in _WINDOWS_PDF_PRINTERS:
-        program = _windows_program_path(exe)
-        if not program:
-            continue
-        try:
-            subprocess.Popen(build(program, path, printer))
-            print(f"[print] printed through {exe}")
-            return True
-        except Exception as exc:
-            print(f"[print] {exe} would not print: {exc}")
-    return False
-
-
-def _send_pdf_to_printer(path: str, printer: str,
-                         two_sided: bool = False) -> bool:
-    """Hand *path* to *printer*.  False when it could not be done.
-
-    Unix hands it to CUPS, which takes both the queue and the options.
-    Windows has no equivalent, so GetCases prints the pages itself — pdfium
-    drawing them on the printer chosen, double-sided if asked (see
-    :func:`_windows_print_pdf`).  Should that fail, three things are tried in
-    turn: the shell's "printto" verb, which works when the program owning
-    PDFs registers it; a PDF reader that prints to a named printer from the
-    command line; and finally the plain "print" verb, which prints to the
-    *default* printer and so is only used when that is the printer asked for.
-    :class:`_PrintCancelled` passes through: the reader called it off."""
-    if not sys.platform.startswith("win"):
-        try:
-            cmd = ["lp", "-d", printer]
-            if two_sided:
-                cmd += ["-o", "sides=two-sided-long-edge"]
-            done = subprocess.run(cmd + [path], capture_output=True, text=True,
-                                  timeout=_PRINT_TIMEOUT, check=False)
-            return done.returncode == 0
-        except Exception as exc:
-            print(f"[print] sending to {printer!r} failed: {exc}")
-            return False
-    if _windows_print_pdf(path, printer, two_sided):
-        return True
-    try:
-        os.startfile(path, "printto", f'"{printer}"')  # type: ignore[attr-defined]
-        return True
-    except OSError as exc:
-        # 1155 is "no application is associated with this file for this
-        # operation" — the PDF handler has no printto verb, not a missing file.
-        print(f"[print] the PDF app does not print to a named printer "
-              f"({exc}); looking for one that does")
-    if _windows_print_via_reader(path, printer):
-        return True
-    # Last resort: the ordinary Print verb, which goes to whatever printer is
-    # the default.  Only honest when that is the one that was asked for.
-    _names, default = _system_printers()
-    if default and default.strip().lower() != printer.strip().lower():
-        print(f"[print] cannot target {printer!r} from here; "
-              f"{default!r} is the default")
-        return False
-    try:
-        os.startfile(path, "print")  # type: ignore[attr-defined]
-        return True
-    except OSError as exc:
-        print(f"[print] the PDF app will not print at all ({exc})")
-        return False
-
-
-def _macos_print_dialog(path: str) -> bool:
-    """Show the system print dialog for *path* — the real one, which macOS
-    will raise on request through Preview."""
-    script = (
-        'tell application "Preview"\n'
-        ' activate\n'
-        f' open POSIX file {json.dumps(path)}\n'
-        ' print document 1 with print dialog\n'
-        'end tell'
-    )
-    try:
-        done = subprocess.run(["osascript", "-e", script],
-                              capture_output=True, text=True,
-                              timeout=30, check=False)
-        return done.returncode == 0
-    except Exception as exc:
-        print(f"[print] the system print dialog failed: {exc}")
-        return False
-
-
-def _open_pdf_externally(path: str) -> bool:
-    """Open *path* in whatever the system uses for PDFs."""
-    try:
-        if sys.platform.startswith("win"):
-            os.startfile(path)  # type: ignore[attr-defined]
-        elif sys.platform == "darwin":
-            subprocess.Popen(["open", path])
-        else:
-            subprocess.Popen(["xdg-open", path])
-        return True
-    except Exception:
-        try:
-            return bool(webbrowser.open("file://" + path))
-        except Exception:
-            return False
+# Finding the printers and sending a document to one is pdf_printing.py's; this is
+# the dialog that offers them, where the system has none of its own to show.
 
 
 def _dialog_owner(parent: tk.Misc) -> "Optional[tk.Misc]":
@@ -31300,7 +30724,7 @@ class _PrintDialog:
         )
         combo.pack(fill="x", pady=(2, 10))
         self._two_sided = tk.BooleanVar(master=win, value=False)
-        if _two_sided_supported():
+        if two_sided_supported():
             _ui_checkbox(frame, "Print on both sides",
                          self._two_sided).pack(anchor="w", pady=(0, 6))
         self._status_var = tk.StringVar(master=win, value="")
@@ -31327,11 +30751,11 @@ class _PrintDialog:
             pass
 
     def _settings(self) -> None:
-        if not _open_printer_settings(self._printer_var.get()):
+        if not open_printer_settings(self._printer_var.get()):
             self._status_var.set("Could not open the printer's settings.")
 
     def _open_viewer(self) -> None:
-        if _open_pdf_externally(self._path):
+        if open_pdf_externally(self._path):
             self._status("Opened the PDF — print it with Ctrl/Cmd-P.")
             self._close()
         else:
@@ -31355,8 +30779,8 @@ class _PrintDialog:
         def send() -> None:
             try:
                 result.append(
-                    _send_pdf_to_printer(self._path, printer, two_sided))
-            except _PrintCancelled:
+                    send_pdf_to_printer(self._path, printer, two_sided))
+            except PrintCancelled:
                 result.append(None)
             except Exception as exc:
                 print(f"[print] sending to {printer!r} failed: {exc}")
@@ -31405,17 +30829,17 @@ def _print_pdf_file(parent: tk.Misc, path: str,
     printer's settings.  When neither can be done the document opens in the
     system's PDF viewer — the reader can print from there, which is what this
     always used to do."""
-    if sys.platform == "darwin" and _macos_print_dialog(path):
+    if sys.platform == "darwin" and macos_print_dialog(path):
         status("Choose your printer in the print dialog.")
         return
-    printers, default = _system_printers()
+    printers, default = system_printers()
     if printers:
         try:
             _PrintDialog(parent, path, printers, default, status)
             return
         except tk.TclError as exc:
             print(f"[print] the print dialog could not open: {exc}")
-    if _open_pdf_externally(path):
+    if open_pdf_externally(path):
         status("Opened the PDF — print it (Ctrl/Cmd-P) and choose your printer.")
         return
     messagebox.showerror("Print", "Could not open the PDF for printing.",
@@ -32547,7 +31971,7 @@ class _SlipOpinionWindow:
             return
         try:
             # The pages as this window shows them — the same file Print makes.
-            _write_output_pdf(path, self._bytes, self._pane)
+            pdf_printing.write_output_pdf(path, self._bytes, self._pane)
             self._status_var.set(f"Saved PDF to {path}")
         except Exception as exc:
             messagebox.showerror("Download PDF", str(exc), parent=self._win)
@@ -32558,7 +31982,7 @@ class _SlipOpinionWindow:
         # Same file name "Download PDF" would offer for this slip opinion.
         stem = re.sub(r"[^\w.-]+", "_", self._title).strip("_") or "slip_opinion"
         path = named_temp_pdf_path(stem)
-        _write_output_pdf(path, self._bytes, self._pane)
+        pdf_printing.write_output_pdf(path, self._bytes, self._pane)
         _print_pdf_file(self._win, path, self._status_var.set)
 
     # -- load / analyze ------------------------------------------------------

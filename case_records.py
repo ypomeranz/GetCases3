@@ -144,7 +144,7 @@ def docket_number_list(text: str) -> list[str]:
 
 
 def recap_docket_for_case(client, dockets: list, court: str, cite: str,
-                           name: str) -> Optional[dict]:
+                          name: str) -> Optional[dict]:
     """A lower federal court case's docket in CourtListener's RECAP archive
     (see courtlistener.find_recap_docket), with its newest filings — or None
     when the archive has none, or the case is no lower federal court's.

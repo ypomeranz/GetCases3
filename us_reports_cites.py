@@ -248,7 +248,7 @@ def cited_opinion_ids(
 
 
 def ejectment_usage_form(client, cite: str, item: dict, names,
-                          case_name: str) -> Optional[str]:
+                         case_name: str) -> Optional[str]:
     """The form of an ejectment party (see ejectment_case_names) the
     opinions citing the case use, or None to keep the caption's.  Asked of
     CourtListener once per case; the answer is kept (case_name_usage).  A
@@ -272,7 +272,7 @@ def ejectment_usage_form(client, cite: str, item: dict, names,
 
 
 def citing_decision_year(client, cite: str, item: dict, case_name: str,
-                          given: str, court: str) -> tuple[str, dict]:
+                         given: str, court: str) -> tuple[str, dict]:
     """``(year, counts)``: the decision year the opinions of *court* citing
     its case give it, where the year its source gives (*given*) may be its
     term's (see decision_year.citing_sample_year), and how many gave each

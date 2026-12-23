@@ -52,7 +52,7 @@ if TYPE_CHECKING:
 
 
 def readings_to_ask(cite: str, name: str = "", year: str = "",
-                     cited_in: str = "") -> list:
+                    cited_in: str = "") -> list:
     """The cases a citation may be, for the reader to choose among, when it
     names its reporter by a name two books share (see names_two_books) and
     a case begins at the page in more than one of them: "1 Charlton 13" is
@@ -160,7 +160,7 @@ def scholar_gave_up(fetcher) -> bool:
 
 
 def scholar_named_hit(fetcher, name: str, lookup_cite: str, year: str,
-                       case_facts) -> "Optional[tuple[str, str]]":
+                      case_facts) -> "Optional[tuple[str, str]]":
     """Google Scholar's copy of a case its citation alone did not find, by a
     search for its name and citation together: ``(url, html)``, or None.
 
@@ -209,7 +209,7 @@ def scholar_result_state(result) -> str:
 
 
 def named_hit_is_the_case(hit, name: str, case_cites: list, year: str,
-                           state: str) -> bool:
+                          state: str) -> bool:
     """Whether a search *hit* that does not bear the citation asked for is
     the case all the same, on its name: the caption must be the case's (see
     :func:`is_the_named_case`), and then it must bear one of the case's
@@ -376,7 +376,7 @@ def scholar_result_cite(r) -> str:
 
 
 def scholar_item_from_blocks(blocks, fallback_name: str = "",
-                              fallback_cite: str = "") -> dict:
+                             fallback_cite: str = "") -> dict:
     """A search-result-shaped item (caseName, citation, dateFiled, court_id)
     scraped from an opinion's own header blocks, so :func:`build_default_filename`
     can produce a Bluebook file name even when CourtListener has no record of

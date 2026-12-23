@@ -724,7 +724,7 @@ def case_law_pdf_choices_for_cites(
 
 
 def case_law_pdf_for_cite(cite: str, name: str = "",
-                           year: str = "") -> Optional[str]:
+                          year: str = "") -> Optional[str]:
     """A static.case.law PDF URL that actually exists (HEAD 200) for *cite* —
     canonicalizing reporter aliases (including Wn. → Wash.) and trying the
     modern U.S.-Reports form for an old nominative SCOTUS cite — or None when
@@ -957,7 +957,7 @@ def case_law_case_html(json_url: str) -> str:
 
 
 def case_law_case_parts(body, html: str = "",
-                         pages: "Optional[tuple]" = None) -> "tuple[list, list]":
+                        pages: "Optional[tuple]" = None) -> "tuple[list, list]":
     """``(parts, blocks)`` for a CAP case — its formatted HTML where there is
     any, its flattened JSON body where there is not.  *pages*: the original
     pages a case of a reprinted volume runs (see case_law_reprint_case),

@@ -12,14 +12,15 @@ Save now writes the same file: the pages as the viewer renders them — cropped,
 re-centred, a redacted case.law scan whitened and its running head
 re-lettered — rather than the document as it was fetched.
 
-Lifted out of ``courtlistener_gui`` with ``ast`` (importing it needs tkinter,
-absent on a headless run) and driven against stubs.
+The printing itself is a private copy of ``pdf_printing`` driven against a fake
+operating system; the dialog is read out of ``courtlistener_gui`` with ``ast``
+(importing it needs tkinter, absent on a headless run).
 """
 
 import ast
+import importlib.util
 import os
 import pathlib
-import re
 import sys
 import tempfile
 import time
@@ -43,28 +44,11 @@ def _load_functions(names, extra=None) -> dict:
     missing = [n for n in names if n not in found]
     if missing:
         raise AssertionError(f"module-level functions not found: {missing}")
-    ns = {"tk": _Tk, "re": re, "sys": sys, "os": _FakeOS,
-          "subprocess": _FakeSubprocess, "shutil": _FakeShutil,
-          "webbrowser": _FakeBrowser, "json": __import__("json"),
-          "winreg": None,   # registry lookups answer "not installed"
-          "Optional": typing.Optional}
+    ns = {"tk": _Tk, "Optional": typing.Optional}
     ns.update(extra or {})
     for name in names:
         exec(found[name], ns)
     return ns
-
-
-def _module_value(name: str):
-    """A module-level constant, evaluated from the source."""
-    for node in TREE.body:
-        targets = (
-            node.targets if isinstance(node, ast.Assign)
-            else [node.target] if isinstance(node, ast.AnnAssign) else []
-        )
-        if any(isinstance(t, ast.Name) and t.id == name for t in targets):
-            return eval(ast.get_source_segment(SRC, node.value),  # noqa: S307
-                        {"frozenset": frozenset})
-    raise AssertionError(f"module-level constant not found: {name}")
 
 
 def _source_of(cls: str, name: str) -> str:
@@ -160,12 +144,8 @@ class _FakeBrowser:
         return True
 
 
-class _PrintCancelled(Exception):
-    pass
-
-
 class _FakeDirectPrint:
-    """GetCases printing the pages itself on Windows (_windows_print_pdf):
+    """GetCases printing the pages itself on Windows (windows_print_pdf):
     declines unless a test says otherwise, so the other ways get their
     turn."""
 
@@ -185,16 +165,20 @@ class _FakeDirectPrint:
         return cls.answer
 
 
-NS = _load_functions([
-    "_run_text", "_first_line", "_system_printers", "_open_printer_settings",
-    "_two_sided_supported", "_send_pdf_to_printer", "_macos_print_dialog",
-    "_open_pdf_externally", "_write_output_pdf", "_windows_program_path",
-    "_windows_print_via_reader",
-], {"_PRINT_TIMEOUT": 8,
-    "_WINDOWS_PDF_PRINTERS": _module_value("_WINDOWS_PDF_PRINTERS"),
-    "_windows_print_pdf": _FakeDirectPrint.print_pdf,
-    "_windows_pdf_printing_available": lambda: _FakeDirectPrint.available,
-    "_PrintCancelled": _PrintCancelled})
+def _printing_on_a_fake_machine():
+    """A copy of ``pdf_printing`` of the tests' own, over the fakes above."""
+    spec = importlib.util.find_spec("pdf_printing")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.os, module.subprocess = _FakeOS, _FakeSubprocess
+    module.shutil, module.webbrowser = _FakeShutil, _FakeBrowser
+    module.winreg = None            # the registry answers "not installed"
+    module.windows_print_pdf = _FakeDirectPrint.print_pdf
+    module.windows_pdf_printing_available = lambda: _FakeDirectPrint.available
+    return module
+
+
+PRINTING = _printing_on_a_fake_machine()
 
 
 def _reset(platform="linux"):
@@ -204,8 +188,8 @@ def _reset(platform="linux"):
     _FakeShutil.present = set()
     _FakeBrowser.opened = []
     _FakeDirectPrint.reset()
-    NS["sys"] = mock.Mock(platform=platform)
-    return NS
+    PRINTING.sys = mock.Mock(platform=platform)
+    return PRINTING
 
 
 # ---------------------------------------------------------------------------
@@ -219,7 +203,7 @@ class PrinterListTests(unittest.TestCase):
         _FakeSubprocess.answering({"lpstat": _Done(
             "HP_LaserJet accepting requests since Mon\n"
             "Brother_DCP accepting requests since Tue\n")})
-        names, _default = ns["_system_printers"]()
+        names, _default = ns.system_printers()
         self.assertEqual(names[:2], ["HP_LaserJet", "Brother_DCP"])
 
     def test_the_default_printer_is_reported_with_them(self):
@@ -231,7 +215,7 @@ class PrinterListTests(unittest.TestCase):
             return _Done("HP_LaserJet accepting\nBrother_DCP accepting\n")
 
         _FakeSubprocess.answer = reply
-        names, default = ns["_system_printers"]()
+        names, default = ns.system_printers()
         self.assertEqual(default, "Brother_DCP")
         self.assertIn("Brother_DCP", names)
 
@@ -244,7 +228,7 @@ class PrinterListTests(unittest.TestCase):
             return _Done("Office\nBack Room\n")
 
         _FakeSubprocess.answer = reply
-        names, default = ns["_system_printers"]()
+        names, default = ns.system_printers()
         self.assertEqual(names[:2], ["Office", "Back Room"])
         self.assertEqual(default, "Office")
         self.assertTrue(any("powershell" in c[0]
@@ -252,7 +236,7 @@ class PrinterListTests(unittest.TestCase):
 
     def test_a_machine_with_no_printers_reports_none(self):
         ns = _reset("linux")
-        self.assertEqual(ns["_system_printers"](), ([], ""))
+        self.assertEqual(ns.system_printers(), ([], ""))
 
     def test_a_command_that_will_not_run_is_not_an_error(self):
         ns = _reset("linux")
@@ -261,7 +245,7 @@ class PrinterListTests(unittest.TestCase):
             raise OSError("nope")
 
         _FakeSubprocess.answer = boom
-        self.assertEqual(ns["_run_text"](["lpstat"]), "")
+        self.assertEqual(ns.run_text(["lpstat"]), "")
 
     def test_duplicates_are_dropped_and_the_default_leads(self):
         ns = _reset("linux")
@@ -272,7 +256,7 @@ class PrinterListTests(unittest.TestCase):
             return _Done("HP accepting\nHP accepting\n")
 
         _FakeSubprocess.answer = reply
-        names, default = ns["_system_printers"]()
+        names, default = ns.system_printers()
         self.assertEqual(names, ["Elsewhere", "HP"])
         self.assertEqual(default, "Elsewhere")
 
@@ -285,30 +269,30 @@ class PrinterListTests(unittest.TestCase):
 class SendToPrinterTests(unittest.TestCase):
     def test_cups_is_told_which_printer(self):
         ns = _reset("linux")
-        self.assertTrue(ns["_send_pdf_to_printer"]("/tmp/a.pdf", "HP"))
+        self.assertTrue(ns.send_pdf_to_printer("/tmp/a.pdf", "HP"))
         self.assertEqual(_FakeSubprocess.runs[-1],
                          ["lp", "-d", "HP", "/tmp/a.pdf"])
 
     def test_double_sided_is_a_cups_option(self):
         ns = _reset("linux")
-        ns["_send_pdf_to_printer"]("/tmp/a.pdf", "HP", True)
+        ns.send_pdf_to_printer("/tmp/a.pdf", "HP", True)
         self.assertIn("sides=two-sided-long-edge", _FakeSubprocess.runs[-1])
 
     def test_a_queue_that_refuses_reports_failure(self):
         ns = _reset("linux")
         _FakeSubprocess.answering({"lp": _Done("", returncode=1)})
-        self.assertFalse(ns["_send_pdf_to_printer"]("/tmp/a.pdf", "HP"))
+        self.assertFalse(ns.send_pdf_to_printer("/tmp/a.pdf", "HP"))
 
     def test_windows_prints_through_the_shell_verb(self):
         ns = _reset("win32")
-        self.assertTrue(ns["_send_pdf_to_printer"]("C:/a.pdf", "Office"))
+        self.assertTrue(ns.send_pdf_to_printer("C:/a.pdf", "Office"))
         self.assertEqual(_FakeOS.startfiles[-1],
                          ("C:/a.pdf", "printto", '"Office"'))
 
     def test_a_windows_handler_that_cannot_print_reports_failure(self):
         ns = _reset("win32")
         _FakeOS.fail_startfile = True
-        self.assertFalse(ns["_send_pdf_to_printer"]("C:/a.pdf", "Office"))
+        self.assertFalse(ns.send_pdf_to_printer("C:/a.pdf", "Office"))
 
 
 class WindowsPrintFallbackTests(unittest.TestCase):
@@ -341,7 +325,7 @@ class WindowsPrintFallbackTests(unittest.TestCase):
     def test_a_reader_that_can_target_a_printer_is_used(self):
         ns, refused = self._no_printto()
         _FakeShutil.present = {"SumatraPDF.exe"}
-        self.assertTrue(ns["_send_pdf_to_printer"]("C:/a.pdf", "Brother"))
+        self.assertTrue(ns.send_pdf_to_printer("C:/a.pdf", "Brother"))
         self.assertEqual(refused["n"], 1)
         self.assertEqual(_FakeSubprocess.popens[-1],
                          ["/usr/bin/SumatraPDF.exe", "-print-to", "Brother",
@@ -350,7 +334,7 @@ class WindowsPrintFallbackTests(unittest.TestCase):
     def test_adobe_is_asked_the_way_adobe_wants(self):
         ns, _refused = self._no_printto()
         _FakeShutil.present = {"AcroRd32.exe"}
-        self.assertTrue(ns["_send_pdf_to_printer"]("C:/a.pdf", "Brother"))
+        self.assertTrue(ns.send_pdf_to_printer("C:/a.pdf", "Brother"))
         self.assertEqual(_FakeSubprocess.popens[-1],
                          ["/usr/bin/AcroRd32.exe", "/n", "/t", "C:/a.pdf",
                           "Brother"])
@@ -360,53 +344,53 @@ class WindowsPrintFallbackTests(unittest.TestCase):
         # that is the printer that was asked for.
         ns, _refused = self._no_printto()
         _FakeSubprocess.answering({"powershell": _Done("Brother\n")})
-        self.assertTrue(ns["_send_pdf_to_printer"]("C:/a.pdf", "Brother"))
+        self.assertTrue(ns.send_pdf_to_printer("C:/a.pdf", "Brother"))
         self.assertEqual(_FakeOS.startfiles[-1], ("C:/a.pdf", "print", None))
 
     def test_but_never_to_a_different_printer_than_the_one_chosen(self):
         ns, _refused = self._no_printto()
         _FakeSubprocess.answering({"powershell": _Done("Office\n")})
-        self.assertFalse(ns["_send_pdf_to_printer"]("C:/a.pdf", "Brother"))
+        self.assertFalse(ns.send_pdf_to_printer("C:/a.pdf", "Brother"))
         self.assertEqual(_FakeOS.startfiles, [])
 
     def test_the_default_is_matched_without_fussing_over_case(self):
         ns, _refused = self._no_printto()
         _FakeSubprocess.answering({"powershell": _Done("  BROTHER \n")})
-        self.assertTrue(ns["_send_pdf_to_printer"]("C:/a.pdf", "brother"))
+        self.assertTrue(ns.send_pdf_to_printer("C:/a.pdf", "brother"))
 
     def test_a_machine_that_names_no_default_still_tries(self):
         ns, _refused = self._no_printto()
-        self.assertTrue(ns["_send_pdf_to_printer"]("C:/a.pdf", "Brother"))
+        self.assertTrue(ns.send_pdf_to_printer("C:/a.pdf", "Brother"))
         self.assertEqual(_FakeOS.startfiles[-1], ("C:/a.pdf", "print", None))
 
     def test_a_reader_on_the_path_is_found(self):
         _reset("win32")
         _FakeShutil.present = {"FoxitReader.exe"}
-        self.assertEqual(NS["_windows_program_path"]("FoxitReader.exe"),
+        self.assertEqual(PRINTING.windows_program_path("FoxitReader.exe"),
                          "/usr/bin/FoxitReader.exe")
 
     def test_one_that_is_not_installed_is_not(self):
         _reset("win32")
-        self.assertEqual(NS["_windows_program_path"]("SumatraPDF.exe"), "")
+        self.assertEqual(PRINTING.windows_program_path("SumatraPDF.exe"), "")
 
     def test_a_reader_that_will_not_start_is_passed_over(self):
         ns, _refused = self._no_printto()
         _FakeShutil.present = {"SumatraPDF.exe", "AcroRd32.exe"}
         _FakeSubprocess.fail = {"/usr/bin/SumatraPDF.exe"}
-        self.assertTrue(ns["_send_pdf_to_printer"]("C:/a.pdf", "Brother"))
+        self.assertTrue(ns.send_pdf_to_printer("C:/a.pdf", "Brother"))
         self.assertEqual(_FakeSubprocess.popens[-1][0],
                          "/usr/bin/AcroRd32.exe")
 
     def test_every_reader_offered_is_asked_for_a_named_printer(self):
         # A switch that only says "print" would silently use the default.
-        for exe, build in _module_value("_WINDOWS_PDF_PRINTERS"):
+        for exe, build in PRINTING.WINDOWS_PDF_PRINTERS:
             argv = build(f"C:/{exe}", "C:/doc.pdf", "Brother")
             self.assertTrue(any("Brother" in arg for arg in argv), exe)
             self.assertIn("C:/doc.pdf", argv, exe)
 
     def test_unix_is_untouched_by_any_of_it(self):
         ns = _reset("linux")
-        ns["_send_pdf_to_printer"]("/tmp/a.pdf", "HP")
+        ns.send_pdf_to_printer("/tmp/a.pdf", "HP")
         self.assertEqual(_FakeSubprocess.runs[-1][0], "lp")
         self.assertEqual(_FakeOS.startfiles, [])
 
@@ -423,15 +407,15 @@ class WindowsPrintFallbackTests(unittest.TestCase):
         # dialog links to instead.
         ns = _reset("linux")
         _FakeShutil.present = {"lp"}
-        self.assertTrue(ns["_two_sided_supported"]())
+        self.assertTrue(ns.two_sided_supported())
         ns = _reset("win32")
-        self.assertTrue(ns["_two_sided_supported"]())
+        self.assertTrue(ns.two_sided_supported())
         _FakeDirectPrint.available = False
-        self.assertFalse(ns["_two_sided_supported"]())
+        self.assertFalse(ns.two_sided_supported())
 
     def test_nor_without_cups(self):
         ns = _reset("linux")
-        self.assertFalse(ns["_two_sided_supported"]())
+        self.assertFalse(ns.two_sided_supported())
 
 
 class WindowsDirectPrintTests(unittest.TestCase):
@@ -440,7 +424,7 @@ class WindowsDirectPrintTests(unittest.TestCase):
     def test_it_is_tried_first_and_to_the_printer_chosen(self):
         ns = _reset("win32")
         _FakeDirectPrint.answer = True
-        self.assertTrue(ns["_send_pdf_to_printer"](
+        self.assertTrue(ns.send_pdf_to_printer(
             "C:/a.pdf", "Brother HL-L2340D", two_sided=True))
         self.assertEqual(_FakeDirectPrint.calls,
                          [("C:/a.pdf", "Brother HL-L2340D", True)])
@@ -450,14 +434,14 @@ class WindowsDirectPrintTests(unittest.TestCase):
 
     def test_a_print_called_off_goes_nowhere_else(self):
         ns = _reset("win32")
-        _FakeDirectPrint.answer = _PrintCancelled()
-        with self.assertRaises(_PrintCancelled):
-            ns["_send_pdf_to_printer"]("C:/a.pdf", "Microsoft Print to PDF")
+        _FakeDirectPrint.answer = PRINTING.PrintCancelled()
+        with self.assertRaises(PRINTING.PrintCancelled):
+            ns.send_pdf_to_printer("C:/a.pdf", "Microsoft Print to PDF")
         self.assertEqual(_FakeOS.startfiles, [])
 
     def test_when_it_cannot_the_other_ways_are_tried(self):
         ns = _reset("win32")
-        self.assertTrue(ns["_send_pdf_to_printer"]("C:/a.pdf", "Office"))
+        self.assertTrue(ns.send_pdf_to_printer("C:/a.pdf", "Office"))
         self.assertEqual(_FakeOS.startfiles[-1],
                          ("C:/a.pdf", "printto", '"Office"'))
 
@@ -478,15 +462,15 @@ class WindowsDirectPrintLiveTests(unittest.TestCase):
 
     def setUp(self):
         try:
-            import courtlistener_gui as gui
+            import pdf_printing
             import pypdfium2 as pdfium
         except Exception as exc:  # pragma: no cover - depends on the machine
             self.skipTest(f"needs the app's PDF libraries: {exc}")
-        printers, _default = gui._system_printers()
+        printers, _default = pdf_printing.system_printers()
         if self.PRINTER not in printers or \
-                not gui._windows_pdf_printing_available():
+                not pdf_printing.windows_pdf_printing_available():
             self.skipTest("no Microsoft Print to PDF here")
-        self.gui, self.pdfium = gui, pdfium
+        self.printing, self.pdfium = pdf_printing, pdfium
         self.dir = tempfile.mkdtemp()
         self.addCleanup(__import__("shutil").rmtree, self.dir, True)
 
@@ -501,7 +485,7 @@ class WindowsDirectPrintLiveTests(unittest.TestCase):
 
     def test_it_prints_every_page_to_a_printer_that_is_not_the_default(self):
         out = os.path.join(self.dir, "out.pdf")
-        self.assertTrue(self.gui._windows_print_pdf(
+        self.assertTrue(self.printing.windows_print_pdf(
             self._two_pages(), self.PRINTER, output=out))
         for _ in range(60):
             if os.path.exists(out) and os.path.getsize(out):
@@ -514,7 +498,7 @@ class WindowsDirectPrintLiveTests(unittest.TestCase):
             doc.close()
 
     def test_a_printer_windows_does_not_have(self):
-        self.assertFalse(self.gui._windows_print_pdf(
+        self.assertFalse(self.printing.windows_print_pdf(
             self._two_pages(), "No Such Printer 12345"))
 
 
@@ -523,7 +507,7 @@ class PrinterSettingsTests(unittest.TestCase):
 
     def test_windows_opens_the_printing_preferences_for_that_queue(self):
         ns = _reset("win32")
-        self.assertTrue(ns["_open_printer_settings"]("Office"))
+        self.assertTrue(ns.open_printer_settings("Office"))
         self.assertEqual(
             _FakeSubprocess.popens[-1],
             ["rundll32", "printui.dll,PrintUIEntry", "/e", "/n", "Office"])
@@ -531,35 +515,35 @@ class PrinterSettingsTests(unittest.TestCase):
     def test_linux_prefers_the_desktops_own_printer_tool(self):
         ns = _reset("linux")
         _FakeShutil.present = {"system-config-printer"}
-        self.assertTrue(ns["_open_printer_settings"]("HP"))
+        self.assertTrue(ns.open_printer_settings("HP"))
         self.assertEqual(_FakeSubprocess.popens[-1],
                          ["system-config-printer", "--show-printer", "HP"])
 
     def test_and_falls_back_to_the_cups_page_for_it(self):
         ns = _reset("linux")
-        self.assertTrue(ns["_open_printer_settings"]("HP LaserJet"))
+        self.assertTrue(ns.open_printer_settings("HP LaserJet"))
         self.assertEqual(_FakeBrowser.opened[-1],
                          "http://localhost:631/printers/HP%20LaserJet")
 
     def test_macos_opens_the_printers_preference_pane(self):
         ns = _reset("darwin")
-        self.assertTrue(ns["_open_printer_settings"]("Office"))
+        self.assertTrue(ns.open_printer_settings("Office"))
         self.assertIn("PrintAndScan.prefPane", _FakeSubprocess.popens[-1][-1])
 
     def test_no_printer_means_nothing_to_open(self):
         ns = _reset("linux")
-        self.assertFalse(ns["_open_printer_settings"](""))
+        self.assertFalse(ns.open_printer_settings(""))
 
     def test_a_tool_that_will_not_start_is_reported_not_raised(self):
         ns = _reset("win32")
         _FakeSubprocess.fail = {"rundll32"}
-        self.assertFalse(ns["_open_printer_settings"]("Office"))
+        self.assertFalse(ns.open_printer_settings("Office"))
 
 
 class MacDialogTests(unittest.TestCase):
     def test_it_asks_preview_for_the_system_print_dialog(self):
         ns = _reset("darwin")
-        self.assertTrue(ns["_macos_print_dialog"]("/tmp/Roe v. Wade.pdf"))
+        self.assertTrue(ns.macos_print_dialog("/tmp/Roe v. Wade.pdf"))
         script = _FakeSubprocess.runs[-1][-1]
         self.assertIn("with print dialog", script)
         self.assertIn("Roe v. Wade.pdf", script)
@@ -567,13 +551,13 @@ class MacDialogTests(unittest.TestCase):
     def test_the_path_is_quoted_into_the_script(self):
         # A case name carries quotes and backslashes often enough.
         ns = _reset("darwin")
-        ns["_macos_print_dialog"]('/tmp/O"Brien.pdf')
+        ns.macos_print_dialog('/tmp/O"Brien.pdf')
         self.assertIn(r'\"Brien', _FakeSubprocess.runs[-1][-1])
 
     def test_a_refusal_is_reported(self):
         ns = _reset("darwin")
         _FakeSubprocess.answering({"osascript": _Done("", returncode=1)})
-        self.assertFalse(ns["_macos_print_dialog"]("/tmp/a.pdf"))
+        self.assertFalse(ns.macos_print_dialog("/tmp/a.pdf"))
 
 
 class ViewerFallbackTests(unittest.TestCase):
@@ -581,18 +565,18 @@ class ViewerFallbackTests(unittest.TestCase):
 
     def test_linux_hands_the_file_to_the_desktop(self):
         ns = _reset("linux")
-        self.assertTrue(ns["_open_pdf_externally"]("/tmp/a.pdf"))
+        self.assertTrue(ns.open_pdf_externally("/tmp/a.pdf"))
         self.assertEqual(_FakeSubprocess.popens[-1], ["xdg-open", "/tmp/a.pdf"])
 
     def test_windows_uses_the_shell(self):
         ns = _reset("win32")
-        self.assertTrue(ns["_open_pdf_externally"]("C:/a.pdf"))
+        self.assertTrue(ns.open_pdf_externally("C:/a.pdf"))
         self.assertEqual(_FakeOS.startfiles[-1], ("C:/a.pdf", None, None))
 
     def test_a_desktop_with_no_opener_falls_through_to_the_browser(self):
         ns = _reset("linux")
         _FakeSubprocess.fail = {"xdg-open"}
-        self.assertTrue(ns["_open_pdf_externally"]("/tmp/a.pdf"))
+        self.assertTrue(ns.open_pdf_externally("/tmp/a.pdf"))
         self.assertEqual(_FakeBrowser.opened[-1], "file:///tmp/a.pdf")
 
 
@@ -606,22 +590,22 @@ class PrintRoutingTests(unittest.TestCase):
             if isinstance(n, ast.FunctionDef) and n.name == "_print_pdf_file")
 
     def test_macos_is_asked_for_its_own_dialog_first(self):
-        self.assertIn('sys.platform == "darwin" and _macos_print_dialog(path)',
+        self.assertIn('sys.platform == "darwin" and macos_print_dialog(path)',
                       self.body)
 
     def test_everywhere_else_lists_the_printers_and_asks(self):
-        self.assertIn("printers, default = _system_printers()", self.body)
+        self.assertIn("printers, default = system_printers()", self.body)
         self.assertIn("_PrintDialog(parent, path, printers, default, status)",
                       self.body)
 
     def test_a_machine_with_no_printers_opens_the_viewer_as_before(self):
         self.assertLess(self.body.index("if printers:"),
-                        self.body.index("_open_pdf_externally(path)"))
+                        self.body.index("open_pdf_externally(path)"))
         self.assertIn("Ctrl/Cmd-P", self.body)
 
     def test_the_dialog_offers_the_viewer_too(self):
         dialog = _source_of("_PrintDialog", "_open_viewer")
-        self.assertIn("_open_pdf_externally(self._path)", dialog)
+        self.assertIn("open_pdf_externally(self._path)", dialog)
 
     def test_the_dialog_stands_over_a_window_on_screen(self):
         # GetCases runs with its main window hidden in the tray, and Print
@@ -674,7 +658,7 @@ class PrintRoutingTests(unittest.TestCase):
 
 class WriteOutputTests(unittest.TestCase):
     def setUp(self):
-        self.write = NS["_write_output_pdf"]
+        self.write = PRINTING.write_output_pdf
         self.tmp = tempfile.NamedTemporaryFile(suffix=".pdf", delete=False)
         self.tmp.close()
         self.path = self.tmp.name
@@ -734,7 +718,7 @@ class SaveMatchesPrintTests(unittest.TestCase):
 
     def test_the_reader_saves_the_rendering(self):
         src = _source_of("_ScholarTextWindow", "_download_pdf")
-        self.assertIn("_write_output_pdf(", src)
+        self.assertIn("write_output_pdf(", src)
         self.assertNotIn('open(path, "wb")', src)
 
     def test_it_uses_the_same_redaction_treatment_printing_does(self):
@@ -751,16 +735,16 @@ class SaveMatchesPrintTests(unittest.TestCase):
 
     def test_a_cited_case_is_saved_the_same_way(self):
         src = _source_of("CourtListenerGUI", "_save_cited_pdf")
-        self.assertIn("_write_output_pdf(", src)
+        self.assertIn("write_output_pdf(", src)
         self.assertIn("is_redacted_case_pdf(url)", src)
 
     def test_the_statute_viewer_too(self):
         src = _source_of("_PdfWindow", "_download")
-        self.assertIn("_write_output_pdf(", src)
+        self.assertIn("write_output_pdf(", src)
 
     def test_and_the_slip_opinion_viewer(self):
         src = _source_of("_SlipOpinionWindow", "_download")
-        self.assertIn("_write_output_pdf(", src)
+        self.assertIn("write_output_pdf(", src)
         self.assertNotIn("the official file, unmodified", src)
 
 

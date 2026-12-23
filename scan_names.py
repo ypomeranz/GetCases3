@@ -224,7 +224,7 @@ def pin_page_number(pin: str) -> "Optional[int]":
 
 
 def scan_page_for_pin(scan_cite: str, pin: str, cite: str = "",
-                       pdf_pages=None, url: str = "") -> "Optional[int]":
+                      pdf_pages=None, url: str = "") -> "Optional[int]":
     """Which page of a scan prints the page a pin cite names — 0-based.
 
     Answered only when the pin belongs to the reporter the scan itself prints.

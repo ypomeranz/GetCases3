@@ -466,7 +466,7 @@ def state_court_cite(cite: str) -> bool:
 
 
 def filter_to_best_tier(query: str,
-                         tagged: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
+                        tagged: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
     """Across all sources, keep only the best match tier present (see
     :func:`match_tier`): the case as captioned if found, else the swapped
     caption, else distinctive one-party matches, else frequent-name ones.
@@ -512,8 +512,8 @@ def scholar_result_identity(url: str) -> str:
 
 
 def case_signature(name: str, cite: str, year: str, court: str = "",
-                    *, include_name: bool = True,
-                    opinion_id: str = "") -> dict:
+                   *, include_name: bool = True,
+                   opinion_id: str = "") -> dict:
     """Structured identity of a case for spotlight de-duplication:
 
     * ``cites``  — exact reporter citations as (series, volume, page) tuples;

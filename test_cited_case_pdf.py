@@ -36,6 +36,7 @@ from unittest import mock
 
 import citations
 import cite_forms
+import pdf_printing
 import source_texts
 import threading
 import time
@@ -150,11 +151,6 @@ def _load_function(name: str, extra=None):
     ns.update(extra or {})
     exec(src, ns)
     return ns[name]
-
-
-#: The real thing: what saving and printing both write, so a test that watches
-#: the pane sees exactly the calls the app makes.
-WRITE_OUTPUT_PDF = _load_function("_write_output_pdf")
 
 
 def _fake_static_case_law_url(cite: str):
@@ -436,7 +432,9 @@ APP_NS = _load(
      "build_default_filename": lambda item: FILENAMES.append(item) or "NAME",
      "named_temp_pdf_path": lambda stem: str(
          pathlib.Path(tempfile.gettempdir()) / f"{stem}.pdf"),
-     "_write_output_pdf": WRITE_OUTPUT_PDF,
+     # What saving and printing both write, the real thing, so a test that
+     # watches the pane sees exactly the calls the app makes.
+     "pdf_printing": pdf_printing,
      "_print_pdf_file": lambda parent, path, status: PRINTED.append(path),
      "case_law_print_citation": lambda *a, **kw: "HEADER",
      "filedialog": mock.Mock(),

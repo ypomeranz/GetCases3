@@ -35,6 +35,8 @@ except ImportError:  # pragma: no cover - exercised on a bare checkout
 try:  # the saved-margin tests need only pdfium (and the app's tkinter)
     import pypdfium2 as pdfium
     import courtlistener_gui as g
+    import pdf_printing
+    import running_head
     import print_citation
     import scan_names
     import app_settings
@@ -144,7 +146,8 @@ class LosslessOutputTests(unittest.TestCase):
             tp.close()
             boxes = pdf_pages.whiten_pdf_redactions(img)
             W, H = img.size
-            head = g._header_redaction_box(boxes, img.size) if header else None
+            head = (running_head.header_redaction_box(boxes, img.size)
+                    if header else None)
             plan.append({
                 "boxes": tuple((l / W, t / H, r / W, b / H)
                                for l, t, r, b in boxes),
@@ -625,7 +628,7 @@ class BlackAndWhiteTests(unittest.TestCase):
                                   return_value="out.pdf"), \
                 mock.patch.object(print_citation, "case_law_print_citation",
                                   return_value=""), \
-                mock.patch.object(g, "_write_output_pdf",
+                mock.patch.object(pdf_printing, "write_output_pdf",
                                   lambda *a, **kw: written.append(kw)):
             win._download()
         return asked.called, (written[0] if written else None)
@@ -1019,11 +1022,12 @@ class RedactedScanLayoutTests(unittest.TestCase):
 
     def test_a_blot_at_the_edge_is_no_running_head(self):
         size = (612, 792)
-        self.assertIsNone(g._header_redaction_box([(300, 0, 500, 12)], size))
-        self.assertEqual(g._header_redaction_box(
+        self.assertIsNone(
+            running_head.header_redaction_box([(300, 0, 500, 12)], size))
+        self.assertEqual(running_head.header_redaction_box(
             [(300, 0, 500, 12), (150, 40, 450, 60)], size), (150, 40, 450, 60))
-        self.assertTrue(g._box_at_edge((0, 300, 20, 330), size))
-        self.assertFalse(g._box_at_edge((60, 150, 290, 550), size))
+        self.assertTrue(running_head.box_at_edge((0, 300, 20, 330), size))
+        self.assertFalse(running_head.box_at_edge((60, 150, 290, 550), size))
 
 
 class RedactionBarTrimTests(unittest.TestCase):

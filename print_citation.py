@@ -184,8 +184,8 @@ def trim_geographic_tails(name: str) -> str:
 
 
 def case_law_print_citation(pdf_bytes: bytes, url: str, title: str = "",
-                             item: "Optional[dict]" = None,
-                             cite_hint: str = "", client=None) -> str:
+                            item: "Optional[dict]" = None,
+                            cite_hint: str = "", client=None) -> str:
     """The Bluebook citation for *this* reporter's scan, to re-letter the
     whitened running-head line: "Name, 855 N.E.2d 286 (Ind. Ct. App. 2006)".
 
