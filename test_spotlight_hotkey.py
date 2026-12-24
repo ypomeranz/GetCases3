@@ -17,20 +17,19 @@ import unittest
 from unittest.mock import Mock, patch
 
 from courtlistener_gui import CourtListenerGUI
+from spotlight_window import SpotlightWindow
 
 
 def app():
     win = object.__new__(CourtListenerGUI)
     win.root = Mock()
-    win._quick_popup = None
-    win._spotlight_toggle_at = 0.0
+    win.spotlight = SpotlightWindow(win, has_scholar=False)
     win._spotlight_toggle_done = 0.0
     win._hotkey_presses = queue.SimpleQueue()
     win._hotkey_poll_started = False
     win._hotkey_yielded = False
     win._step_back_requested = False
     win._hotkey_listener = Mock()
-    win._mac_return_focus = Mock()
     return win
 
 
@@ -54,8 +53,7 @@ class TakingUpPressesTests(unittest.TestCase):
     def drain(self, win, *presses):
         for t in presses:
             win._hotkey_presses.put(t)
-        with patch.object(CourtListenerGUI, "_toggle_quick_search_popup",
-                          autospec=True) as toggle:
+        with patch.object(win.spotlight, "toggle") as toggle:
             win._drain_hotkey_presses()
         return toggle
 
@@ -63,7 +61,7 @@ class TakingUpPressesTests(unittest.TestCase):
         win = app()
         now = time.monotonic()
         toggle = self.drain(win, now - 0.6, now - 0.1)
-        toggle.assert_called_once_with(win, pressed_at=now - 0.6)
+        toggle.assert_called_once_with(pressed_at=now - 0.6)
 
     def test_a_press_made_while_the_last_toggle_was_under_way_is_not_another(
             self):
@@ -90,18 +88,18 @@ class TakingUpPressesTests(unittest.TestCase):
     def test_closing_then_a_press_made_while_it_closed_leaves_it_closed(self):
         win = app()
         popup = Mock()
-        win._quick_popup = popup
+        win.spotlight.popup = popup
         pressed = time.monotonic()
         win._hotkey_presses.put(pressed)
         win._drain_hotkey_presses()                 # the press that closes it
-        self.assertIsNone(win._quick_popup)
+        self.assertIsNone(win.spotlight.popup)
         popup.destroy.assert_called_once()
         # The same reader, pressing again before the close had finished.
         win._hotkey_presses.put(win._spotlight_toggle_done - 0.01)
         with patch.object(tk, "Toplevel") as toplevel:
             win._drain_hotkey_presses()
         toplevel.assert_not_called()
-        self.assertIsNone(win._quick_popup)
+        self.assertIsNone(win.spotlight.popup)
 
 
 class SteppingBackTests(unittest.TestCase):
@@ -116,7 +114,7 @@ class SteppingBackTests(unittest.TestCase):
         win = app()
         listener = win._hotkey_listener
         popup = Mock()
-        win._quick_popup = popup
+        win.spotlight.popup = popup
         self.step_back(win, on_screen=False)
 
         listener.stop.assert_called_once()

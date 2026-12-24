@@ -1020,8 +1020,7 @@ class AppOpensWhatTheBrowserSendsTests(unittest.TestCase):
         win = object.__new__(self.gui.CourtListenerGUI)
         win.root = Mock()
         win._status_var = Mock()
-        win._quick_popup = None
-        win._spotlight_toggle_at = 0.0
+        win.spotlight = Mock(popup=None)
         return win
 
     def test_a_detected_link_opens_as_a_brief_link_does(self):
@@ -1048,21 +1047,17 @@ class AppOpensWhatTheBrowserSendsTests(unittest.TestCase):
     def test_a_citation_as_text_opens_as_typed_into_spotlight(self):
         win = self.app()
         with patch.object(self.gui.CourtListenerGUI, "_open_lookup_query",
-                          autospec=True, return_value=True) as lookup, \
-                patch.object(self.gui.CourtListenerGUI, "_spotlight_search",
-                             autospec=True) as search:
+                          autospec=True, return_value=True) as lookup:
             win._open_from_browser({"text": "42 U.S.C. § 1983"})
         lookup.assert_called_once_with(win, "42 U.S.C. § 1983")
-        search.assert_not_called()
+        win.spotlight.search.assert_not_called()
 
     def test_other_text_is_searched_for_in_spotlight(self):
         win = self.app()
         with patch.object(self.gui.CourtListenerGUI, "_open_lookup_query",
-                          autospec=True, return_value=False), \
-                patch.object(self.gui.CourtListenerGUI, "_spotlight_search",
-                             autospec=True) as search:
+                          autospec=True, return_value=False):
             win._open_from_browser({"text": "Roe v. Wade"})
-        search.assert_called_once_with(win, "Roe v. Wade")
+        win.spotlight.search.assert_called_once_with("Roe v. Wade")
 
     def test_the_lookup_reads_statutes_and_leaves_names(self):
         win = self.app()
@@ -1168,12 +1163,11 @@ class WindowComesForwardTests(unittest.TestCase):
     def app(self):
         win = object.__new__(self.gui.CourtListenerGUI)
         win.root = self.root
-        win._quick_popup = None
+        win.spotlight = Mock(popup=None)
         return win
 
     def mapped(self, win, top):
-        with patch.object(self.gui.CourtListenerGUI, "_bring_to_front",
-                          autospec=True) as front:
+        with patch.object(self.gui, "bring_to_front") as front:
             win._on_window_mapped(Mock(widget=top))
             self.root.update()
         return front
@@ -1184,7 +1178,7 @@ class WindowComesForwardTests(unittest.TestCase):
         top = tkinter.Toplevel(self.root)
         try:
             front = self.mapped(win, top)
-            front.assert_called_once_with(win, top)
+            front.assert_called_once_with(top)
             # Only the first: the next window the reader opens is theirs.
             front = self.mapped(win, tkinter.Toplevel(self.root))
             front.assert_not_called()

@@ -12,12 +12,12 @@ import ctypes
 import queue
 import sys
 import threading
-import time
 import unittest
 from unittest.mock import Mock, patch
 
 import tray_icon
 from courtlistener_gui import CourtListenerGUI
+from spotlight_window import SpotlightWindow
 
 on_windows = unittest.skipUnless(sys.platform == "win32", "Windows only")
 
@@ -147,7 +147,7 @@ class IconTests(unittest.TestCase):
 def app():
     win = object.__new__(CourtListenerGUI)
     win.root = Mock()
-    win._quick_popup = None
+    win.spotlight = SpotlightWindow(win, has_scholar=False)
     win._hotkey_listener = Mock()
     win._spotlight_hotkey = "<ctrl>+<space>"
     win._tray_requests = queue.SimpleQueue()
@@ -158,28 +158,26 @@ class AppTests(unittest.TestCase):
     def drain(self, win, *requests):
         for request in requests:
             win._tray_requests.put((request, 12.5))
-        with patch.object(CourtListenerGUI, "_toggle_quick_search_popup",
-                          autospec=True) as toggle, \
+        with patch.object(win.spotlight, "toggle") as toggle, \
                 patch.object(CourtListenerGUI, "_show_main_window",
                              autospec=True) as show, \
-                patch.object(CourtListenerGUI, "_bring_to_front",
-                             autospec=True) as front:
+                patch("courtlistener_gui.bring_to_front") as front:
             win._drain_tray_requests()
         return toggle, show, front
 
     def test_a_click_toggles_the_spotlight_like_the_hotkey(self):
         win = app()
         toggle, _show, _front = self.drain(win, "toggle")
-        toggle.assert_called_once_with(win, pressed_at=12.5)
+        toggle.assert_called_once_with(pressed_at=12.5)
 
     def test_the_menu_opens_the_spotlight_or_brings_it_forward(self):
         win = app()
         toggle, _show, front = self.drain(win, "spotlight")
-        toggle.assert_called_once_with(win, pressed_at=12.5)
-        win._quick_popup = popup = Mock()
+        toggle.assert_called_once_with(pressed_at=12.5)
+        win.spotlight.popup = popup = Mock()
         toggle, _show, front = self.drain(win, "spotlight")
         toggle.assert_not_called()                  # not closing it
-        front.assert_called_once_with(win, popup)
+        front.assert_called_once_with(popup)
 
     def test_the_menu_opens_the_main_window(self):
         win = app()

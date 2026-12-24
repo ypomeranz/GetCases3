@@ -125,19 +125,18 @@ class PlainListTests(_ListTest, unittest.TestCase):
 
 
 class _Keys:
-    """The popup's entry and its one set of key handlers, as the popup keeps
-    them (see CourtListenerGUI._toggle_quick_search_popup)."""
+    """The popup's entry and its one set of key handlers (see
+    SpotlightWindow._bind_keys)."""
 
-    def __init__(self, popup):
-        self.popup = popup
+    def __init__(self):
         self.text = ""
-        popup._spotlight_keys = {}
+        self.handlers = {}
 
     def get(self):
         return self.text
 
     def press(self, key):
-        self.popup._spotlight_keys[f"<{key}>"](None)
+        self.handlers[f"<{key}>"](None)
 
 
 class _ViewTest(_InBothLooks):
@@ -150,7 +149,7 @@ class _ViewTest(_InBothLooks):
         self.popup.withdraw()
         self.border = tk.Frame(self.popup)
         self.border.pack(fill="both", expand=True)
-        self.entry = _Keys(self.popup)
+        self.entry = _Keys()
         self.entry.text = self.QUERY
         self.opened, self.submitted, self.rested = [], [], []
         self.view = self.make()
@@ -161,6 +160,7 @@ class _ViewTest(_InBothLooks):
     def make(self):
         return ResultsView(
             self.popup, self.border, self.entry, self.QUERY, "Searching…",
+            keys=self.entry.handlers,
             open_row=lambda row: self.opened.append(row["n"]),
             submit=lambda: self.submitted.append(self.entry.text),
             rested=lambda row: self.rested.append(row["n"]))

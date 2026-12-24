@@ -335,7 +335,6 @@ class ScholarPageMatesTests(unittest.TestCase):
 
     def test_the_case_picked_is_opened_by_its_name_and_year(self):
         app = self._app()
-        app._bring_to_front = lambda win: None
         app._try_open_citation = mock.Mock(return_value=True)
         app._notify_lookup_miss = mock.Mock()
         parent = mock.Mock()
@@ -423,7 +422,6 @@ class CasesAtAPageTests(unittest.TestCase):
 
     def test_the_case_picked_opens_by_its_scan_if_nothing_else(self):
         app = self._app()
-        app._bring_to_front = lambda win: None
         app._try_open_citation = mock.Mock(return_value=False)
         app._post_case_law_pdf = mock.Mock()
         app._notify_lookup_miss = mock.Mock()

@@ -986,7 +986,6 @@ class PageMatesAskTests(unittest.TestCase):
         FETCHED[_MCCARTHY] = (b"%PDF-mccarthy", _MCCARTHY)
         FETCHED[_JOHNSON] = (b"%PDF-johnson", _JOHNSON)
         self.app = _PageMatesApp()
-        self.app._bring_to_front = lambda win: None
 
     def _click(self):
         return self.app.open_cited_case_pdf(
@@ -1047,7 +1046,6 @@ class SharedReporterNameAskTests(unittest.TestCase):
         FETCHED[_TUP] = (b"%PDF-tup", _TUP)
         RESOLVED["1 Charlton 13"] = _RM
         self.app = _App()
-        self.app._bring_to_front = lambda win: None
 
     def _click(self, cite="1 Charlton 13"):
         return self.app.open_cited_case_pdf(
@@ -1211,7 +1209,6 @@ class OrdersPageTests(unittest.TestCase):
             url="https://static.case.law/us/71/case-pdfs/0002-02.pdf",
             name="Ex parte Milligan")
         app = self.app
-        app._bring_to_front = lambda win: None
 
         def resolve(client, item):
             app.resolved_items.append(dict(item))

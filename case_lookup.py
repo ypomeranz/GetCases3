@@ -44,6 +44,7 @@ from pdf_window import choose_case_law_page_opinion, client_for_window
 from reading_cache import bookmark_pdf_read
 from scholar_cases import choices_to_ask, readings_to_ask
 
+from window_front import bring_to_front
 
 @dataclass(frozen=True)
 class CaseWanted:
@@ -341,7 +342,7 @@ class CaseLookup:
             host = self._app.root
         chosen = choose_case_law_page_opinion(
             host, opinions, self._wanted.cite,
-            bring_to_front=self._app._bring_to_front)
+            bring_to_front=bring_to_front)
         if chosen is None:
             self._say("Case selection cancelled.")
             watch.finish()

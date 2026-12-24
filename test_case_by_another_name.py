@@ -166,7 +166,6 @@ class AskedTests(unittest.TestCase):
 
     def test_the_case_picked_opens_by_its_own_name(self):
         app = self._app()
-        app._bring_to_front = lambda win: None
         app._try_open_citation = mock.Mock(return_value=True)
         with mock.patch.object(
                 gui, "_choose_cited_case",

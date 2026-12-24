@@ -248,7 +248,8 @@ class _FakeFloatingWindow:
 WINDOW_NAMES = ["populate_window_menu", "register_document_window",
                 "_open_windows", "_current_window", "bring_window_forward"]
 APP_NS = _load("CourtListenerGUI", WINDOW_NAMES, _load_functions(
-    ["window_is_open", "window_menu_label"]))
+    ["window_is_open", "window_menu_label"],
+    {"force_foreground": lambda window: False}))
 
 
 class _Window:
@@ -306,10 +307,6 @@ class _App:
 
     def _show_main_window(self):
         self.shown_main += 1
-
-    @staticmethod
-    def _win_force_foreground(win):
-        return True
 
 
 def _radios(menu):

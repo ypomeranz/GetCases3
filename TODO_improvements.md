@@ -119,8 +119,9 @@ window module must be added to. Move code without changing it, one commit each, 
    scan may be, in order), `cited_scan.py` (the window it opens in) and
    `text_ahead.py` (the text fetched behind it).
 
-The GUI file went from 48,700 lines on `main` to 12,700. Its largest class is still the
-app itself, `CourtListenerGUI` (6,300 lines): Spotlight's search field, the
+The GUI file went from 48,700 lines on `main` to 12,100. Its largest class is still the
+app itself, `CourtListenerGUI` (5,600 lines). Spotlight's window is out of it
+(`spotlight_window.py`, `case_suggestions.py`, `window_front.py`); the
 bookmarks and history, the settings dialogs, the main window's searches and
 Google Scholar's results are next, each as a class the app owns. Then
 `_StatuteWindow` (1,150), `_SlipOpinionWindow` (770) and

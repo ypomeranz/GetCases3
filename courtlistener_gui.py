@@ -50,7 +50,7 @@ import webbrowser
 
 from pathlib import Path
 from tkinter import filedialog, font as tkfont, messagebox, ttk
-from typing import Optional, Sequence
+from typing import Optional
 
 
 def _ensure_dependencies() -> None:
@@ -147,9 +147,7 @@ def _forget_bookmark_copy(entry: dict) -> None:
 
 from bluebook_names import normal_case_caption
 import courtlistener as cl_api
-import saved_cases
 import scotus_index
-import spotlight_suggest
 from courtlistener import CourtListenerClient, CourtListenerError
 import constitution
 import ecfr
@@ -192,11 +190,7 @@ from panel_views import (
     ScotusDocketView,
 )
 from side_panel import SidePanel
-from spotlight_list import (
-    SpotlightList,
-)
-from spotlight_search import SpotlightSearch
-from spotlight_view import badge_color, badge_text
+from spotlight_window import SpotlightWindow
 import eng_rep_window
 import open_links
 import pdf_window
@@ -277,9 +271,6 @@ from text_find import (
 )
 from widgets import (
     ACCEL,
-    bind_recursive,
-    ctk,
-    ensure_modern_theme,
     ensure_modern_ttk_styles,
     fit_toplevel_geometry,
     install_status_label,
@@ -291,13 +282,13 @@ from widgets import (
     ui_button_enable,
     ui_checkbox,
     ui_entry,
-    ui_font,
     ui_frame,
     ui_label,
     ui_toplevel,
     screen_text_scale,
     work_area,
 )
+from window_front import bring_to_front, force_foreground
 from window_menus import (
     add_bookmarks_cascade,
     add_window_cascade,
@@ -377,11 +368,7 @@ from case_search import (
     cl_item_for_citation,
 )
 from cited_scan import CitedScan
-from court_hints import (
-    scholar_header_court,
-    scholar_source_year,
-    SCOTUS_COURT_ID,
-)
+from court_hints import scholar_header_court, scholar_source_year
 from search_ranking import (
     courtlistener_result_snippet,
     courtlistener_search_pages,
@@ -412,7 +399,6 @@ from cite_forms import (
     item_is_fed_appx,
     normalized_us_cite,
     pick_citation,
-    respace_reporter_in_cite,
     scholar_lacks,
 )
 from reading_cache import (
@@ -564,42 +550,6 @@ def _stdin_is_tty() -> bool:
         return False
 
 
-def _mac_activate_app(allow_osascript: bool = True) -> bool:
-    """Bring this Python process to the foreground on macOS.
-
-    Tk's ``focus_force`` moves focus only between this app's own windows;
-    when the spotlight hotkey fires while another application is frontmost,
-    macOS keeps sending keystrokes to that application until ours is
-    activated.  An app may always activate *itself*, so no extra privacy
-    permission is needed for the AppKit path.  pynput's macOS backend
-    already depends on PyObjC, so AppKit is normally importable whenever
-    the global hotkey works; the osascript fallback (which may prompt for
-    Automation permission once) covers the rest."""
-    try:
-        from AppKit import (
-            NSApplicationActivateIgnoringOtherApps,
-            NSRunningApplication,
-        )
-        NSRunningApplication.currentApplication().activateWithOptions_(
-            NSApplicationActivateIgnoringOtherApps
-        )
-        return True
-    except Exception:
-        pass
-    if not allow_osascript:
-        return False
-    try:
-        subprocess.Popen(
-            ["osascript", "-e",
-             'tell application "System Events" to set frontmost of '
-             f"the first process whose unix id is {os.getpid()} to true"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
-        return True
-    except Exception:
-        return False
-
-
 def _recent_scotus_menu_rows(decisions, merits, orders, *,
                              most_opinions: int = 10,
                              most_orders: int = 5) -> "tuple[list, list]":
@@ -676,8 +626,7 @@ class CourtListenerGUI:
         initial_token = os.environ.get("COURTLISTENER_TOKEN") or load_saved_token()
         self._token_var = tk.StringVar(value=initial_token)
 
-        self._quick_popup: Optional[tk.Toplevel] = None
-        self._spotlight_toggle_at = 0.0
+        self.spotlight = SpotlightWindow(self, has_scholar=_SCHOLAR_AVAILABLE)
         # When the last spotlight toggle was done: a press from before then
         # was made while it was still being carried out (see
         # _drain_hotkey_presses).
@@ -1751,8 +1700,7 @@ class CourtListenerGUI:
             win.focus_force()
         except tk.TclError:
             return
-        if sys.platform == "win32":
-            self._win_force_foreground(win)
+        force_foreground(win)
 
     def open_text_reader(self, host: tk.Misc, url: str = "", html: str = "",
                          **source) -> "_ScholarTextWindow":
@@ -2262,8 +2210,7 @@ class CourtListenerGUI:
             self._ensure_root_exists()
             self.root.deiconify()
             self.root.lift()
-            if sys.platform == "win32":
-                self._win_force_foreground(self.root)
+            force_foreground(self.root)
             self.root.focus_force()
             self._query_entry.focus_set()
         except tk.TclError:
@@ -2383,10 +2330,10 @@ class CourtListenerGUI:
                     return
                 if request == "window":
                     self._show_main_window()
-                elif request == "spotlight" and self._quick_popup is not None:
-                    self._bring_to_front(self._quick_popup)
+                elif request == "spotlight" and self.spotlight.popup is not None:
+                    bring_to_front(self.spotlight.popup)
                 elif request in ("toggle", "spotlight"):
-                    self._toggle_quick_search_popup(pressed_at=at)
+                    self.spotlight.toggle(pressed_at=at)
             except Exception as exc:
                 print(f"[tray] {request} failed: {exc}")
         try:
@@ -2515,7 +2462,7 @@ class CourtListenerGUI:
         fresh = [t for t in pressed if t > self._spotlight_toggle_done]
         if fresh and not self._hotkey_yielded:
             try:
-                self._toggle_quick_search_popup(pressed_at=fresh[0])
+                self.spotlight.toggle(pressed_at=fresh[0])
             except Exception as exc:
                 print(f"[spotlight] hotkey toggle failed: {exc}")
             self._spotlight_toggle_done = time.monotonic()
@@ -2574,7 +2521,7 @@ class CourtListenerGUI:
         self._stop_browser_bridge()
         # And the taskbar has the newer one's scales.
         self._stop_tray_icon()
-        self._close_quick_popup()
+        self.spotlight.close()
         if self._anything_on_screen():
             print("\nA newer GetCases has started and taken over the "
                   "hotkey; this one closes with its last window.")
@@ -2901,7 +2848,7 @@ class CourtListenerGUI:
         self._browser_raise_until = (time.monotonic()
                                      + self._BROWSER_RAISE_SECONDS)
         if not self._open_lookup_query(text):
-            self._spotlight_search(text)
+            self.spotlight.search(text)
 
     def _open_on_web(self, action: tuple, text: str, message: str) -> None:
         """Open *action*'s web page (see browser_links) after the app could
@@ -2926,13 +2873,6 @@ class CourtListenerGUI:
                                  f"{label}, so it is open in your browser "
                                  "instead.")
 
-    def _spotlight_search(self, query: str) -> None:
-        """Open Spotlight with *query* typed in, and run it."""
-        if self._quick_popup is not None:
-            self._close_quick_popup()
-        self._spotlight_toggle_at = 0.0     # not a second press of the key
-        self._toggle_quick_search_popup(query=query)
-
     def _on_window_mapped(self, event) -> None:
         """Bring the first window a click in Chrome opens to the front.  The
         app is in the background when the click comes, and a window it opens
@@ -2946,82 +2886,11 @@ class CourtListenerGUI:
             self._browser_raise_until = 0.0
             return
         self._browser_raise_until = 0.0
-        if win is self._quick_popup:
+        if win is self.spotlight.popup:
             return                  # Spotlight takes the front by itself
         try:
-            win.after(0, lambda: self._bring_to_front(win))
+            win.after(0, lambda: bring_to_front(win))
         except tk.TclError:
-            pass
-
-    def _bring_to_front(self, win: tk.Misc) -> None:
-        try:
-            if not win.winfo_exists():
-                return
-            win.lift()
-            if sys.platform == "win32":
-                self._win_force_foreground(win)
-            elif sys.platform == "darwin":
-                _mac_activate_app()
-            win.focus_force()
-        except tk.TclError:
-            pass
-
-    def _spot_knockout_corners(self, popup: tk.Toplevel) -> None:
-        """On Windows, punch the popup's square window corners out to
-        transparent so the rounded CustomTkinter card reads cleanly over
-        whatever is behind it.  Elsewhere this is a no-op — the corners simply
-        show the card's own background colour."""
-        if sys.platform != "win32":
-            return
-        key = "#010203"  # a colour the UI never uses, keyed out to transparent
-        try:
-            popup.configure(bg=key)
-            popup.wm_attributes("-transparentcolor", key)
-        except tk.TclError:
-            pass
-
-    def _close_quick_popup(self) -> None:
-        """Take down the spotlight popup (idempotent).  The window is
-        withdrawn before it is destroyed: on macOS, destroying the
-        borderless ("plain"-style) popup outright can leave it painted on
-        screen even though Tk has forgotten it — pressing the hotkey then
-        looks like the spotlight "didn't close" (and the next press, which
-        creates a fresh popup over the ghost, like it closed and instantly
-        reopened).  Withdrawing unmaps it first, so every close path
-        actually clears the screen."""
-        popup, self._quick_popup = self._quick_popup, None
-        if popup is None:
-            return
-        for step in (popup.withdraw, popup.destroy):
-            try:
-                step()
-            except tk.TclError:
-                pass
-
-    def _mac_return_focus(self) -> None:
-        """macOS: after the spotlight (or its not-found toast) closes with
-        no other window showing, hide the app so the previous application
-        becomes frontmost again.  The popup activated this app to type
-        into; cancelling it would otherwise leave a window-less app
-        holding the keyboard, and hiding also takes any window the Aqua
-        compositor left behind off the screen.  No-op on other platforms,
-        or while any of this app's windows is visible."""
-        if sys.platform != "darwin":
-            return
-        stack = [self.root]
-        while stack:
-            w = stack.pop()
-            try:
-                if (isinstance(w, (tk.Tk, tk.Toplevel))
-                        and w.state() == "normal"):
-                    return
-                stack.extend(w.winfo_children())
-            except tk.TclError:
-                continue
-        try:
-            from AppKit import NSApplication
-            NSApplication.sharedApplication().hide_(None)
-        except Exception:
             pass
 
     #: Sites a lookup reaches: their connections opened while Spotlight is
@@ -3140,60 +3009,6 @@ class CourtListenerGUI:
 
         threading.Thread(target=run, daemon=True).start()
 
-    #: How long typing pauses before Spotlight suggests for what is typed.
-    _SUGGEST_AFTER_MS = 30
-
-    #: The cases saved in the opinion database, once read.
-    _saved_cases: "Optional[saved_cases.SavedCases]" = None
-    #: The Supreme Court's cases opened lately, the latest first.
-    _opened_scotus: "Sequence[scotus_index.Case]" = ()
-
-    def _read_saved_cases(self) -> None:
-        """Read the names of the cases opened lately and of those in the
-        opinion database, off the Tk thread: the database can be busy saving
-        one."""
-        def run() -> None:
-            recent: list = []
-            try:
-                self._opened_scotus, recent = self.recent_cases.by_court()
-            except Exception as exc:
-                print(f"[spotlight-db] recent cases not read: {exc}")
-            saved: list = []
-            try:
-                db = self._get_opinion_db()
-                if db is not None:
-                    saved = db.saved_cases()
-            except Exception as exc:
-                print(f"[spotlight-db] saved cases not read: {exc}")
-            self._saved_cases = saved_cases.SavedCases(saved, recent)
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _suggested_cases(self, text: str) -> list:
-        """The cases Spotlight suggests for *text*: the Supreme Court's, those
-        opened lately first, and after them those of other courts read
-        before."""
-        limit = 6
-        # Until the index has been read there is nothing to suggest, and
-        # typing does not wait for it.
-        court = (scotus_index.suggest(text, limit, self._opened_scotus)
-                 if scotus_index.ready() else [])
-        read = self._saved_cases.suggest(text) if self._saved_cases else []
-        return court[:limit - len(read)] + read
-
-    def _open_suggested_case(self, case) -> None:
-        """Open a case suggested: one whose text is saved from the database,
-        and any other as its citation typed in full would be."""
-        self._close_quick_popup()
-        if isinstance(case, saved_cases.SavedCase) and case.scholar_id:
-            self._open_saved_opinion(
-                self._get_opinion_db(), case.scholar_id, case.cite,
-                {"caseName": case.name, "citation": list(case.cites),
-                 "dateFiled": f"{case.year}-01-01" if case.year else "",
-                 "court_id": case.court})
-        elif not self._open_lookup_query(f"{case.name}, {case.cite}"):
-            self._spotlight_notify(f"Could not open {case.cite}.")
-
     def _open_saved_opinion(self, db, scholar_id: str, cite: str,
                             item: dict) -> None:
         """Open an opinion the database holds, raced like any other case (see
@@ -3210,7 +3025,7 @@ class CourtListenerGUI:
                 rec = {}
             html = rec.get("html") or ""
             if not html:
-                self._post_root(self._spotlight_notify,
+                self._post_root(self.spotlight.notify,
                                 "That saved opinion could not be read.")
                 return
 
@@ -3230,257 +3045,6 @@ class CourtListenerGUI:
                 self.root, cite=cite, name=item["caseName"],
                 fallback=ordinary, scholar_url=url):
             ordinary()
-
-    def _spotlight_suggestions(
-            self, popup: tk.Toplevel, border, entry, entry_var: tk.StringVar,
-            size: "tuple[int, int]") -> "spotlight_suggest.SuggestionPanel":
-        """The cases suggested under Spotlight's field while a query is
-        typed, until it is searched for."""
-        width, height = size
-        left = (popup.winfo_screenwidth() - width) // 2
-        top = popup.winfo_screenheight() // 3
-
-        def row(case) -> dict:
-            if isinstance(case, saved_cases.SavedCase):
-                return {
-                    "court": badge_text(case.court),
-                    "color": badge_color(case.court),
-                    "name": case.name,
-                    "detail": respace_reporter_in_cite(case.cite),
-                    "snippet": "Opened before", "year": case.year,
-                }
-            caption = case.caption if case.caption != case.name else ""
-            return {
-                "court": badge_text(SCOTUS_COURT_ID),
-                "color": badge_color(SCOTUS_COURT_ID),
-                "name": case.name, "detail": case.full_cite,
-                "snippet": ("Opened before" if case in self._opened_scotus
-                            else normal_case_caption(caption[:110])),
-                "year": case.year,
-            }
-
-        def fill(case) -> None:
-            entry_var.set(case.name)
-            entry.icursor(tk.END)
-
-        def resize(rows_height: int) -> None:
-            below = rows_height + 10 if rows_height else 0
-            popup.geometry(f"{width}x{height + below}+{left}+{top}")
-
-        panel = spotlight_suggest.SuggestionPanel(
-            border, suggest=self._suggested_cases,
-            open_case=self._open_suggested_case,
-            fill=fill, row=row, resize=resize,
-            make_list=lambda frame: SpotlightList(frame, width=width - 4),
-            background=UI["window"] if widgets.CTK_AVAILABLE else "#f0f0f0",
-            pack={"fill": "both", "expand": True, "padx": 2, "pady": (0, 8)})
-
-        pending = [None]
-
-        def refresh() -> None:
-            pending[0] = None
-            if self._spotlight_results_frame is None:
-                panel.show_for(entry_var.get())
-
-        def typed(*_args) -> None:
-            # Once for a burst of keystrokes, when they pause.
-            if pending[0] is not None:
-                popup.after_cancel(pending[0])
-            pending[0] = popup.after(self._SUGGEST_AFTER_MS, refresh)
-
-        entry_var.trace_add("write", typed)
-        return panel
-
-    def _toggle_quick_search_popup(
-            self, pressed_at: "Optional[float]" = None,
-            query: str = "") -> None:
-        # *query*: opening, type it in and run it (see _spotlight_search).
-        # One press = one toggle: a duplicate hotkey delivery (macOS event
-        # taps can fire twice for one chord) would close the popup and
-        # immediately reopen it, so a burst within the debounce window is
-        # a single toggle.  Measured from when the key was pressed, where
-        # that is known — not from when the Tk thread got to it.
-        now = time.monotonic() if pressed_at is None else pressed_at
-        if now - self._spotlight_toggle_at < 0.3:
-            return
-        self._spotlight_toggle_at = now
-        if self._quick_popup is not None:
-            self._close_quick_popup()
-            self._mac_return_focus()
-            return
-
-        popup = tk.Toplevel(self.root)
-        self._quick_popup = popup
-        self._warm_for_lookup()
-        self._warm_name_indexes()
-        self._read_saved_cases()
-        # Reset the consecutive-empty-Return counter and dropdown generation
-        # each time a fresh popup opens.
-        self._spotlight_empty_returns = 0
-        self._spotlight_generation = 0
-        self._spotlight_results_frame = None
-        # Borderless spotlight window.  On macOS an overrideredirect window
-        # can never become the *key* window under Aqua Tk — the insertion
-        # cursor blinks but every keystroke still goes to the previous app —
-        # so the borderless look comes from the (unsupported-but-stable)
-        # "plain" Mac window style instead, which does accept key focus.
-        if sys.platform == "darwin":
-            try:
-                popup.tk.call("::tk::unsupported::MacWindowStyle",
-                              "style", popup._w, "plain", "none")
-            except tk.TclError:
-                popup.overrideredirect(True)
-        else:
-            popup.overrideredirect(True)
-        popup.attributes("-topmost", True)
-
-        entry_var = tk.StringVar()
-
-        if widgets.CTK_AVAILABLE:
-            # Modern spotlight: a rounded, themed card with a large search
-            # field.  `border` is the card into which the results dropdown packs
-            # itself later, mirroring the plain-Tk layout below.
-            ensure_modern_theme()
-            pw, ph = 600, 66
-            popup.configure(bg=UI["window"])
-            self._spot_knockout_corners(popup)
-            border = ctk.CTkFrame(
-                popup, corner_radius=16, fg_color=UI["window"],
-                border_width=2, border_color=UI["float_border"],
-            )
-            border.pack(fill="both", expand=True)
-            bar = ctk.CTkFrame(border, corner_radius=12, fg_color=UI["surface"])
-            bar.pack(fill="x", padx=12, pady=12)
-            ctk.CTkLabel(
-                bar, text="⚖", font=ui_font(20), text_color=UI["muted"],
-                width=26,
-            ).pack(side="left", padx=(12, 0))
-            entry = ctk.CTkEntry(
-                bar, textvariable=entry_var, font=ui_font(17),
-                placeholder_text="Search cases, citations, statutes…",
-                border_width=0, fg_color="transparent",
-                text_color=UI["text"], height=42,
-            )
-            entry.pack(side="left", fill="x", expand=True, padx=(4, 12), pady=6)
-            focus_target = entry._entry
-        else:
-            pw, ph = 520, 48
-            popup.configure(bg="#888888")
-            border = tk.Frame(popup, bg="#888888")
-            border.pack(fill="both", expand=True)
-            inner = tk.Frame(border, bg="#ffffff", padx=10, pady=6)
-            inner.pack(fill="both", expand=True, padx=2, pady=2)
-            tk.Label(
-                inner, text="Search CourtListener:", bg="#ffffff",
-                fg="#555555", font=("TkDefaultFont", 11),
-            ).pack(side="left", padx=(0, 6))
-            entry = tk.Entry(
-                inner, textvariable=entry_var, font=("TkDefaultFont", 13),
-                relief="flat", bg="#ffffff",
-            )
-            entry.pack(side="left", fill="x", expand=True)
-            focus_target = entry
-
-        sx = popup.winfo_screenwidth()
-        sy = popup.winfo_screenheight()
-        popup.geometry(f"{pw}x{ph}+{(sx - pw) // 2}+{sy // 3}")
-
-        def _submit(_e=None) -> None:
-            query = entry_var.get().strip()
-            if not query:
-                # Empty search bar: open the main window only on the second
-                # consecutive Return (a deliberate "show me everything").
-                self._spotlight_empty_returns += 1
-                if self._spotlight_empty_returns >= 2:
-                    self._open_main_from_spotlight(popup)
-                return
-            self._spotlight_empty_returns = 0
-            if suggestions.open_picked():
-                return
-            suggestions.hide()
-
-            # 1-2. A citation, of any kind Spotlight reads, opens at once.
-            if self._open_lookup_query(query,
-                                       before_open=self._close_quick_popup):
-                return
-
-            # 3. Fallback: show spotlight dropdown with search results
-            # (keep the popup alive — it expands into the dropdown)
-            self._show_spotlight_dropdown(popup, border, entry, query)
-
-        def _dismiss(_e=None) -> None:
-            self._close_quick_popup()
-            self._mac_return_focus()
-
-        # Return, Up and Down are bound once, here, and passed to the handler
-        # of the moment in popup._spotlight_keys, which the results dropdown
-        # takes over (see _show_spotlight_dropdown).  CTkEntry.bind always
-        # adds a binding rather than replacing one, so a dropdown binding its
-        # own on every search piled one more handler onto the entry each
-        # time: each Return then ran the search again from every dropdown
-        # shown before it — one Scholar search, then two, then four.
-        popup._spotlight_keys = {
-            "<Return>": _submit,
-            "<Down>": lambda _e: suggestions.move(1) and "break",
-            "<Up>": lambda _e: suggestions.move(-1) and "break",
-        }
-        suggestions = self._spotlight_suggestions(popup, border, entry,
-                                                  entry_var, (pw, ph))
-        entry.bind("<Tab>", lambda _e: suggestions.fill_in() and "break")
-
-        def _key(sequence: str):
-            def handle(e):
-                handler = popup._spotlight_keys.get(sequence)
-                return handler(e) if handler is not None else None
-            return handle
-
-        for sequence in ("<Return>", "<Up>", "<Down>"):
-            entry.bind(sequence, _key(sequence))
-        entry.bind("<Escape>", _dismiss)
-        # For the results dropdown, which takes Return over once it shows: a
-        # query edited there is still read the way a fresh one is here.
-        popup._spotlight_submit = _submit
-
-        def _grab_focus(attempt: int = 0) -> None:
-            try:
-                popup.deiconify()
-                popup.lift()
-                if not popup.winfo_viewable():
-                    if attempt < 25:
-                        popup.after(20, lambda: _grab_focus(attempt + 1))
-                    return
-                # On Windows, Tk's focus_force cannot steal the foreground
-                # from another process (the OS foreground-lock blocks it),
-                # so go through the Win32 API on the real top-level HWND.
-                if sys.platform == "win32":
-                    self._win_force_foreground(popup)
-                elif sys.platform == "darwin":
-                    # The hotkey fires while another app is frontmost, and
-                    # focus_force only moves focus *within* this app — the
-                    # Python app itself must be activated or the popup's
-                    # cursor blinks without receiving a single keystroke.
-                    _mac_activate_app(allow_osascript=(attempt == 0))
-                popup.focus_force()
-                # `focus_target` is the real Tk entry — for a CustomTkinter
-                # field that is the internal widget wrapped by CTkEntry, which is
-                # also what `focus_get` reports, so the identity check below holds.
-                focus_target.focus_force()
-                focus_target.icursor(tk.END)
-                try:
-                    focus_target.select_range(0, tk.END)
-                except tk.TclError:
-                    pass
-                # The entry may not hold keyboard focus on the first try;
-                # retry until it does (or we run out of attempts).
-                if popup.focus_get() is not focus_target and attempt < 25:
-                    popup.after(20, lambda: _grab_focus(attempt + 1))
-            except tk.TclError:
-                pass
-
-        popup.after(10, _grab_focus)
-        if query:
-            entry_var.set(query)
-            popup.after(30, _submit)
 
     def _open_lookup_query(self, query: str,
                            before_open=lambda: None) -> bool:
@@ -3687,7 +3251,7 @@ class CourtListenerGUI:
         except (AttributeError, tk.TclError):
             host = self.root
         chosen = _choose_cited_case(host, cite, cases,
-                                    bring_to_front=self._bring_to_front,
+                                    bring_to_front=bring_to_front,
                                     name=name)
         if chosen is None:
             return
@@ -3716,30 +3280,13 @@ class CourtListenerGUI:
         once: if the case picked cannot be opened either, that is a miss.
         *name*: the name typed with it, where none of them answers to it."""
         chosen = _choose_cited_case(self.root, cite, cases,
-                                    bring_to_front=self._bring_to_front,
+                                    bring_to_front=bring_to_front,
                                     name=name)
         if chosen is None:
             return
         self._open_typed_case_citation(
             query, chosen["name"], cite, pin, chosen.get("year", ""),
             fetcher, client, choose=False)
-
-    def _open_main_from_spotlight(
-        self, popup: tk.Toplevel, query: str = "",
-    ) -> None:
-        """Close the spotlight popup and bring up the full search window,
-        optionally seeding and running *query*."""
-        self._close_quick_popup()
-        self._ensure_root_exists()
-        self.root.deiconify()
-        self.root.lift()
-        if sys.platform == "win32":
-            self._win_force_foreground(self.root)
-        self.root.focus_force()
-        self._query_entry.focus_set()
-        if query:
-            self._query_var.set(query)
-            self._do_search()
 
     def _notify_lookup_miss(self, message: str, parent=None) -> None:
         """Tell the reader that a citation they typed found nothing — "No
@@ -3763,193 +3310,7 @@ class CourtListenerGUI:
                 return
             except tk.TclError:
                 pass
-        self._spotlight_notify(message, duration_ms=8000)
-
-    def _spotlight_notify(self, message: str,
-                          duration_ms: int = 4000) -> None:
-        """Transient toast in the spotlight's spot, for a spotlight lookup
-        that ends with nothing to open.  By then the popup is long closed
-        and the main window is often hidden, so a status-bar note would go
-        unseen and the app would just go quiet.  Display-only: it never
-        takes focus; a click dismisses it, and it dismisses itself after a
-        few seconds."""
-        self._status_var.set(message)
-        try:
-            toast = tk.Toplevel(self.root)
-            toast.overrideredirect(True)
-            toast.attributes("-topmost", True)
-            pw, ph = (600, 64) if widgets.CTK_AVAILABLE else (520, 48)
-            sx = toast.winfo_screenwidth()
-            sy = toast.winfo_screenheight()
-            toast.geometry(f"{pw}x{ph}+{(sx - pw) // 2}+{sy // 3}")
-            if widgets.CTK_AVAILABLE:
-                ensure_modern_theme()
-                toast.configure(bg=UI["window"])
-                self._spot_knockout_corners(toast)
-                card = ctk.CTkFrame(
-                    toast, corner_radius=16, fg_color=UI["window"],
-                    border_width=2, border_color=UI["float_border"],
-                )
-                card.pack(fill="both", expand=True)
-                ctk.CTkLabel(
-                    card, text=message, font=ui_font(14),
-                    text_color=UI["muted"], anchor="center",
-                ).pack(fill="both", expand=True, padx=16, pady=12)
-            else:
-                toast.configure(bg="#888888")
-                inner = tk.Frame(toast, bg="#ffffff", padx=12, pady=8)
-                inner.pack(fill="both", expand=True, padx=2, pady=2)
-                tk.Label(
-                    inner, text=message, bg="#ffffff", fg="#555555",
-                    font=("TkDefaultFont", 12), anchor="center",
-                ).pack(fill="both", expand=True)
-
-            def dismiss(_e=None) -> None:
-                try:
-                    toast.withdraw()
-                    toast.destroy()
-                except tk.TclError:
-                    pass
-                self._mac_return_focus()
-
-            bind_recursive(toast, "<Button-1>", dismiss)
-            toast.after(duration_ms, dismiss)
-        except tk.TclError:
-            pass
-
-    def _show_spotlight_dropdown(self, popup: tk.Toplevel, border, entry,
-                                 query: str) -> None:
-        """Expand the popup into a dropdown of *query*'s results, streaming in
-        from every source searched (see spotlight_search)."""
-        new_scholar_request(getattr(self, "_scholar", None))
-
-        # A fresh search retracts any dropdown still showing from the previous
-        # query: bump the generation token so stale background callbacks are
-        # ignored, and tear down the old results frame.
-        self._spotlight_generation += 1
-        generation = self._spotlight_generation
-        if self._spotlight_results_frame is not None:
-            try:
-                self._spotlight_results_frame.destroy()
-            except tk.TclError:
-                pass
-
-        def open_row(row: dict) -> None:
-            self._close_quick_popup()
-            row["open_fn"]()
-
-        search = SpotlightSearch(
-            self, query,
-            current=lambda: generation == self._spotlight_generation,
-            has_scholar=_SCHOLAR_AVAILABLE)
-        # Return on a query edited over the results reads it the way the search
-        # bar reads a fresh one: a citation opens its case ("Ex parte Merryman,
-        # 17 F. Cas. 144"), a statute its section, and only a plain query is
-        # searched for.
-        self._spotlight_results_frame = search.show(
-            popup, border, entry, open_row=open_row,
-            submit=popup._spotlight_submit).frame
-
-    @staticmethod
-    def _win_force_foreground(popup: tk.Misc) -> bool:
-        """Force *popup* to the foreground on Windows, defeating the
-        foreground-lock that stops a background process from stealing focus.
-
-        Returns True if the window became the foreground window.  Several
-        Win32 quirks are handled here that the naive approach gets wrong:
-
-          * 64-bit window handles must be passed through ``wintypes.HWND``
-            argtypes or ctypes truncates them to 32 bits, corrupting the
-            handle so ``SetForegroundWindow`` silently fails.
-          * the real OS top-level window is obtained with ``GetAncestor``
-            from ``winfo_id`` (``wm_frame`` is unreliable on Windows).
-          * the system foreground-lock timeout is temporarily set to 0 so
-            the call is honored even though we're not the active app.
-        """
-        try:
-            import ctypes
-            from ctypes import wintypes
-        except Exception:
-            return False
-
-        try:
-            user32 = ctypes.windll.user32
-            kernel32 = ctypes.windll.kernel32
-
-            # Signatures — critical so 64-bit HWNDs survive the call.
-            user32.GetForegroundWindow.restype = wintypes.HWND
-            user32.GetWindowThreadProcessId.argtypes = [
-                wintypes.HWND, ctypes.POINTER(wintypes.DWORD)
-            ]
-            user32.GetWindowThreadProcessId.restype = wintypes.DWORD
-            user32.AttachThreadInput.argtypes = [
-                wintypes.DWORD, wintypes.DWORD, wintypes.BOOL
-            ]
-            user32.AttachThreadInput.restype = wintypes.BOOL
-            user32.BringWindowToTop.argtypes = [wintypes.HWND]
-            user32.SetForegroundWindow.argtypes = [wintypes.HWND]
-            user32.SetForegroundWindow.restype = wintypes.BOOL
-            user32.SetActiveWindow.argtypes = [wintypes.HWND]
-            user32.SetActiveWindow.restype = wintypes.HWND
-            user32.SetFocus.argtypes = [wintypes.HWND]
-            user32.SetFocus.restype = wintypes.HWND
-            user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
-            user32.GetAncestor.restype = wintypes.HWND
-            user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
-            user32.IsIconic.argtypes = [wintypes.HWND]
-            user32.SystemParametersInfoW.argtypes = [
-                wintypes.UINT, wintypes.UINT, ctypes.c_void_p, wintypes.UINT
-            ]
-            user32.SystemParametersInfoW.restype = wintypes.BOOL
-
-            GA_ROOT = 2
-            SW_SHOW, SW_RESTORE = 5, 9
-            SPI_GETFGLOCK, SPI_SETFGLOCK = 0x2000, 0x2001
-            SPIF_SENDCHANGE = 0x0002
-
-            # winfo_id() can be a child wrapper; GetAncestor gives the
-            # actual OS top-level window SetForegroundWindow expects.
-            hwnd = user32.GetAncestor(wintypes.HWND(popup.winfo_id()), GA_ROOT)
-            if not hwnd:
-                hwnd = popup.winfo_id()
-
-            user32.ShowWindow(
-                hwnd, SW_RESTORE if user32.IsIconic(hwnd) else SW_SHOW
-            )
-
-            # Clear the foreground-lock timeout for the duration of the call.
-            old_timeout = wintypes.DWORD(0)
-            user32.SystemParametersInfoW(
-                SPI_GETFGLOCK, 0, ctypes.byref(old_timeout), 0
-            )
-            user32.SystemParametersInfoW(
-                SPI_SETFGLOCK, 0, ctypes.c_void_p(0), SPIF_SENDCHANGE
-            )
-
-            fg_win = user32.GetForegroundWindow()
-            fg_thread = user32.GetWindowThreadProcessId(fg_win, None)
-            our_thread = kernel32.GetCurrentThreadId()
-
-            attached = False
-            if fg_thread and fg_thread != our_thread:
-                attached = bool(
-                    user32.AttachThreadInput(fg_thread, our_thread, True)
-                )
-            user32.BringWindowToTop(hwnd)
-            user32.SetForegroundWindow(hwnd)
-            user32.SetActiveWindow(hwnd)
-            user32.SetFocus(hwnd)
-            if attached:
-                user32.AttachThreadInput(fg_thread, our_thread, False)
-
-            # Restore the user's original foreground-lock timeout.
-            user32.SystemParametersInfoW(
-                SPI_SETFGLOCK, 0,
-                ctypes.c_void_p(old_timeout.value), SPIF_SENDCHANGE,
-            )
-            return bool(user32.GetForegroundWindow() == hwnd)
-        except Exception:
-            return False
+        self.spotlight.notify(message, duration_ms=8000)
 
     # ------------------------------------------------------------------
     # Settings dialog
@@ -5422,8 +4783,7 @@ class CourtListenerGUI:
         def _raise() -> None:
             try:
                 dlg.lift()
-                if sys.platform == "win32":
-                    self._win_force_foreground(dlg)
+                force_foreground(dlg)
                 dlg.focus_force()
                 entry.focus_set()
             except tk.TclError:

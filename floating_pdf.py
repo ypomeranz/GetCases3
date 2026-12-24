@@ -4,7 +4,6 @@ beside them, the case's text in their place, and the panel of its details."""
 from __future__ import annotations
 
 import re
-import sys
 import tkinter as tk
 from tkinter import ttk
 from typing import Optional
@@ -23,6 +22,7 @@ from reader_keys import (
 )
 from strip_icons import pdf_strip_icons
 from view_hosts import EmbeddedCaseHost
+from window_front import force_foreground
 from widgets import (
     ACCEL,
     beside_geometry,
@@ -1453,10 +1453,7 @@ class FloatingPdfWindow:
             self._win.focus_force()
         except tk.TclError:
             return
-        if sys.platform == "win32" and self._app is not None:
-            forcer = getattr(self._app, "_win_force_foreground", None)
-            if forcer is not None:
-                forcer(self._win)
+        force_foreground(self._win)
 
     def close(self) -> None:
         if self._closing:

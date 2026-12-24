@@ -15,6 +15,8 @@ English Reports' for a page several cases share.
 import unittest
 from unittest import mock
 
+from key_fakes import press
+
 try:
     import tkinter as tk
 
@@ -347,7 +349,7 @@ class WhichCaseTests(unittest.TestCase):
             app._ask_which_cited_case("2 Va 319", "2 Va 319", "", THREE,
                                       "fetcher", "client")
         choose.assert_called_once_with(app.root, "2 Va 319", THREE,
-                                       bring_to_front=app._bring_to_front,
+                                       bring_to_front=gui.bring_to_front,
                                        name="")
         app._open_typed_case_citation.assert_called_once_with(
             "2 Va 319", "Pleasants v. Pleasants", "2 Va 319", "", "1800",
@@ -390,7 +392,7 @@ class WhichCaseTests(unittest.TestCase):
                     "Swope v. Chambers  ·  1845"))
                 lb.selection_clear(0, "end")
                 lb.selection_set(1)
-                dlg.event_generate("<Return>")
+                press(dlg, "Return")
 
             root.after(200, pick_second)
             self.assertEqual(gui._choose_cited_case(root, "2 Va 319", THREE),

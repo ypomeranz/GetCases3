@@ -202,7 +202,7 @@ class NoticeTests(unittest.TestCase):
     def _app(self):
         ns = {"tk": _Tk, "messagebox": Mock()}
         notify = _method("CourtListenerGUI", "_notify_lookup_miss", ns)
-        app = SimpleNamespace(_status_var=Mock(), _spotlight_notify=Mock())
+        app = SimpleNamespace(_status_var=Mock(), spotlight=Mock())
         return app, notify, ns["messagebox"]
 
     def test_a_dialog_on_screen_gets_a_message_box(self):
@@ -211,13 +211,13 @@ class NoticeTests(unittest.TestCase):
         notify(app, "No case found for 999 U.S. 1.", dlg)
         box.showinfo.assert_called_once_with(
             "Not Found", "No case found for 999 U.S. 1.", parent=dlg)
-        app._spotlight_notify.assert_not_called()
+        app.spotlight.notify.assert_not_called()
 
     def test_spotlight_with_nothing_on_screen_gets_the_toast(self):
         app, notify, box = self._app()
         notify(app, "No such provision found: 29 C.F.R. § 9999.999.")
         box.showinfo.assert_not_called()
-        app._spotlight_notify.assert_called_once_with(
+        app.spotlight.notify.assert_called_once_with(
             "No such provision found: 29 C.F.R. § 9999.999.",
             duration_ms=8000)
 
@@ -225,7 +225,7 @@ class NoticeTests(unittest.TestCase):
         app, notify, box = self._app()
         gone = Mock(winfo_exists=Mock(side_effect=_Tk.TclError))
         notify(app, "No case found for 999 U.S. 1.", gone)
-        app._spotlight_notify.assert_called_once()
+        app.spotlight.notify.assert_called_once()
 
 
 class WhereItIsAskedTests(unittest.TestCase):
@@ -242,8 +242,6 @@ class WhereItIsAskedTests(unittest.TestCase):
     def test_spotlight(self):
         # Spotlight reads a citation through _open_lookup_query, which the
         # browser extension's clicks share.
-        self.assertIn("self._open_lookup_query(query",
-                      self._source("_toggle_quick_search_popup"))
         src = self._source("_open_lookup_query")
         self.assertIn("on_missing=self._notify_lookup_miss", src)
         self.assertIn("self._open_typed_case_citation(", src)

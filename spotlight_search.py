@@ -88,13 +88,14 @@ class SpotlightSearch:
         self._scans_asked: set[str] = set()
         self._rows = None           # the SpotlightRows, once shown
 
-    def show(self, popup, border, entry, *, open_row, submit) -> ResultsView:
+    def show(self, popup, border, entry, *, keys, open_row,
+             submit) -> ResultsView:
         """Put the dropdown up under *entry*, and start searching (see
-        ResultsView for *open_row* and *submit*)."""
+        ResultsView for *keys*, *open_row* and *submit*)."""
         searching = ("Searching Google Scholar for this phrase…"
                      if self._kind == "phrase" else "Searching…")
         view = ResultsView(popup, border, entry, self._query, searching,
-                           open_row=open_row, submit=submit,
+                           keys=keys, open_row=open_row, submit=submit,
                            rested=self._fetch_scan_ahead)
         self._rows = SpotlightRows(
             self._app.root, view, kind=self._kind,
@@ -174,7 +175,7 @@ class SpotlightSearch:
             self._rows.add(
                 "index", SCOTUS_COURT_ID, case.name, case.full_cite, case.year,
                 "Supreme Court",
-                lambda c=case: self._app._open_suggested_case(c),
+                lambda c=case: self._app.spotlight.open_case(c),
                 also_cites=", ".join((case.cite, *case.cites)))
 
     def _ask_english_reports(self) -> None:

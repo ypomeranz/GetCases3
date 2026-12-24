@@ -48,13 +48,15 @@ def detail_text(cite: str, source: str) -> str:
 class ResultsView:
     """The dropdown one search fills.
 
-    ``open_row(row)`` opens the row picked; ``submit()`` is Return pressed
+    *keys* is what the field does with Return, Up and Down, which the
+    dropdown takes over.  ``open_row(row)`` opens the row picked; ``submit()`` is Return pressed
     with none picked, the field read afresh; ``rested(row)`` hears of a row
     the pointer or the arrow keys have stayed on for DWELL_MS."""
 
     def __init__(self, popup: tk.Toplevel, border, entry, query: str,
-                 status: str, *, open_row, submit, rested) -> None:
+                 status: str, *, keys, open_row, submit, rested) -> None:
         self._popup = popup
+        self._keys = keys
         # What is put off is put off on the main window: a call left waiting on
         # a window since closed is an error.
         self._root = popup.nametowidget(".")
@@ -146,7 +148,7 @@ class ResultsView:
         canvas.bind("<Button-1>", self._on_click)
         # Taken over in the popup's one set of key bindings, not bound again:
         # a CTkEntry adds every binding to those before it.
-        self._popup._spotlight_keys.update({
+        self._keys.update({
             "<Return>": self._on_return,
             "<Up>": lambda _e: self._on_arrow(-1),
             "<Down>": lambda _e: self._on_arrow(1),
