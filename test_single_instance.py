@@ -16,7 +16,7 @@ import time
 import unittest
 from pathlib import Path
 
-from single_instance import InstanceChannel
+from single_instance import InstanceChannel, show_running
 
 
 class Knocks:
@@ -77,6 +77,31 @@ class InstanceChannelTests(unittest.TestCase):
         time.sleep(0.2)
         self.assertEqual((knocks[0].count, knocks[1].count, knocks[2].count),
                          (1, 1, 0))
+
+    def test_the_same_build_started_again_has_it_show_itself(self):
+        knocks, shown = Knocks(), []
+        running = InstanceChannel(
+            self.path, knocks, build="b1",
+            on_show=lambda: shown.append(1) or True)
+        self.channels.append(running)
+        running.claim()
+        self.assertTrue(show_running(self.path, "b1"))
+        self.assertEqual(shown, [1])
+        # Started by Windows while it runs already: neither is anything shown.
+        self.assertTrue(show_running(self.path, "b1", show=False))
+        self.assertEqual(shown, [1])
+        # Another build, and one run from its source, take over instead.
+        self.assertFalse(show_running(self.path, "b2"))
+        self.assertFalse(show_running(self.path, ""))
+        self.assertFalse(knocks.called.is_set())
+        self.assertEqual(self.record()["token"], running._token)
+
+    def test_one_that_cannot_show_itself_is_replaced(self):
+        running = InstanceChannel(self.path, Knocks(), build="b1",
+                                  on_show=lambda: False)
+        self.channels.append(running)
+        running.claim()
+        self.assertFalse(show_running(self.path, "b1"))
 
     def test_an_older_instance_leaving_keeps_the_newer_ones_record(self):
         older = self.channel()

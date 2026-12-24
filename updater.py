@@ -33,6 +33,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Optional
@@ -125,6 +126,26 @@ def latest_commit() -> dict:
         "date": (commit.get("committer") or {}).get("date") or "",
         "message": message[0] if message else "",
     }
+
+
+def latest_release() -> Optional[dict]:
+    """``{'published', 'url', 'programs'}`` of the newest release on GitHub
+    that has a program to download, for a packaged GetCases; None where there
+    is none.  The programs are by their SHA-256 ("sha256:…")."""
+    try:
+        data = _api_get_json(f"{_API}/repos/{REPO_SLUG}/releases/latest")
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return None             # nothing has been published yet
+        raise
+    if not any(str(asset.get("name", "")).lower().endswith((".exe", ".zip",
+                                                            ".dmg"))
+               for asset in data.get("assets") or ()):
+        return None
+    return {"published": data.get("published_at") or "",
+            "url": data.get("html_url") or "",
+            "programs": [asset.get("digest") or ""
+                         for asset in data["assets"]]}
 
 
 def compare(base_sha: str) -> Optional[dict]:

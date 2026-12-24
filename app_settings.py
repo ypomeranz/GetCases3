@@ -81,14 +81,19 @@ def save_token(token: str) -> None:
     save_config(data)
 
 
-def token_prompt_suppressed() -> bool:
-    """True once the user has told the startup token prompt to stay away."""
-    return bool(load_config().get("suppress_token_prompt", False))
+def setup_wanted(has_token: bool) -> bool:
+    """Whether to show Set Up GetCases as the app starts: until it has been
+    gone through or turned away.  Not to someone who was using GetCases
+    before it had one: *has_token*, or told the prompt for a token that came
+    before it to stay away."""
+    config = load_config()
+    return not (config.get("setup_done") or has_token
+                or config.get("suppress_token_prompt"))
 
 
-def save_token_prompt_suppressed(suppress: bool) -> None:
+def save_setup_done() -> None:
     data = load_config()
-    data["suppress_token_prompt"] = bool(suppress)
+    data["setup_done"] = True
     save_config(data)
 
 

@@ -49,6 +49,7 @@ if (__name__ != "__mp_main__" and not getattr(sys, "frozen", False)
     import dependencies
     dependencies.ensure()
 
+import app_files
 import app_settings
 import app_updates
 import case_lookup
@@ -57,6 +58,7 @@ import citation_opener
 import eng_rep
 import eng_rep_pdf
 import gc_timer
+import installation
 import leghist_fetch
 import main_menu
 import reader_window
@@ -66,7 +68,8 @@ import scan_process
 import scholar_access
 import scholar_browser
 import sec_decisions
-import settings_dialogs
+import setup_window
+import single_instance
 import slip_opinion_window
 import spotlight_hotkey
 import statute_window
@@ -77,6 +80,7 @@ from app_tray import AppTray
 from bookmarks import Bookmarks
 from bookmarks_menu import BookmarksMenu
 from brief_files import BriefFiles
+from browser_bridge import allow_foreground
 from browser_clicks import BrowserClicks
 from case_history import CaseHistory
 from case_lookup import CaseLookup, CaseWanted
@@ -119,6 +123,10 @@ class CourtListenerGUI:
         root.minsize(900, 500)
         #: Whether the main window is out of sight, the app running on.
         self.root_hidden = False
+        #: Set Up GetCases, while it is open.
+        self.setup_window: "Optional[setup_window.SetupWindow]" = None
+        #: What a newer GetCases reaches this one by (see single_instance).
+        self.instance: "Optional[single_instance.InstanceChannel]" = None
 
         self._status_var = tk.StringVar(value="Enter a query and click Search.")
         self._token_var = tk.StringVar(
@@ -171,9 +179,6 @@ class CourtListenerGUI:
         after(100, app_updates.merge_saved_opinions, self)
         # Before the first lookup, which would wait for its index.
         after(200, self.opinions.open_soon)
-        # Past main()'s withdraw(), so that the dialog can tell whether the
-        # main window is on screen.
-        after(300, settings_dialogs.offer_token, self)
         after(1500, warm_up.read_citation_indexes)
         after(2000, self.warm_up.read_names)
 
@@ -464,7 +469,7 @@ class CourtListenerGUI:
                 "Enter one now?",
             ):
                 try:
-                    self.root.after(0, settings_dialogs.edit_token, self)
+                    self.root.after(0, setup_window.show, self, "token")
                 except tk.TclError:
                     pass
             return None
@@ -572,15 +577,58 @@ class CourtListenerGUI:
         if tips:
             print("\n" + intro + "\n  " + "\n  ".join(tips))
 
-    def _claim_instance(self):
+    def greet(self) -> None:
+        """Started by hand: put something on screen.  With an older GetCases
+        installed, that is whether this one should take its place."""
+        if installation.possible():
+            threading.Thread(target=self._renew_extension,
+                             daemon=True).start()
+            if installation.replaces_installed():
+                app_updates.offer_to_replace(self)
+                return
+        self.open_first_window()
+
+    def open_first_window(self) -> None:
+        """Set Up GetCases, until that is done with; then, for the packaged
+        program, which has no terminal to say that it is running, Spotlight."""
+        if (not setup_window.offer(self) and app_files.packaged()
+                and self.tray.showing and self.spotlight.popup is None):
+            self.spotlight.toggle()
+
+    @staticmethod
+    def _renew_extension() -> None:
+        """Bring the browser extension's folder up to this build, for whoever
+        has it."""
+        try:
+            app_files.put_extension_in_place(only_refresh=True)
+        except OSError as exc:
+            print(f"[install] the extension's folder: {exc}")
+
+    def go_on_installed(self) -> None:
+        """GetCases has just been installed from this copy of it: go on as the
+        installed one, unless there is something open here."""
+        if self._anything_on_screen():
+            return
+        if self.instance is not None:
+            # Or the one started would only ask this one to show itself.
+            self.instance.close()
+        try:
+            installation.start_installed()
+        except OSError as exc:
+            print(f"[install] the installed GetCases did not start: {exc}")
+            return
+        self.root.destroy()
+
+    def _claim_instance(self, build: str = ""):
         """Take the hotkey over from any GetCases already running — only
-        when this one has a hotkey to take it with.  Returns the channel,
-        for :func:`main` to close on the way out, or None."""
-        if not self.hotkey.live:
+        when this one has a hotkey to take it with, or is a packaged one, by
+        its *build*.  Returns the channel, for :func:`main` to close on the
+        way out, or None."""
+        if not self.hotkey.live and not build:
             return None
-        import single_instance
         channel = single_instance.InstanceChannel(
-            app_settings.INSTANCE_PATH, self.hotkey.give_up)
+            app_settings.INSTANCE_PATH, self.hotkey.give_up, build=build,
+            on_show=self.tray.ask_spotlight)
         try:
             if channel.claim():
                 print("[instance] an older GetCases was running; it has "
@@ -663,7 +711,36 @@ eng_rep_pdf.stopped = load_given_up
 _GIL_SWITCH_INTERVAL_S = 0.0005
 
 
+def _splash_away() -> None:
+    """Take down the picture a packaged GetCases shows while it unpacks."""
+    try:
+        import pyi_splash
+        pyi_splash.close()
+    except Exception:
+        pass                        # there is none
+
+
+def _wear_icon(root: tk.Tk) -> None:
+    """The app's own icon on its windows, in place of Tk's feather."""
+    try:
+        icons = app_files.bundled(app_files.EXTENSION) / "icons"
+        root.iconphoto(True, *(tk.PhotoImage(
+            master=root, file=str(icons / f"icon{size}.png"))
+            for size in (48, 32, 16)))
+    except tk.TclError as exc:
+        print(f"[window] no icon: {exc}")
+
+
 def main() -> None:
+    by_hand = installation.OUT_OF_SIGHT not in sys.argv[1:]
+    build = str(app_files.build_info().get("built") or "")
+    # Double-clicked again while it runs in the background: that one shows
+    # itself, rather than this one taking its place.
+    allow_foreground()
+    if single_instance.show_running(app_settings.INSTANCE_PATH, build,
+                                    show=by_hand):
+        _splash_away()
+        return
     root = tk.Tk()
 
     # Run every cyclic-GC collection on the main thread.  Automatic GC fires
@@ -678,10 +755,11 @@ def main() -> None:
     # Hand the GIL back to the Tk thread at once (see _GIL_SWITCH_INTERVAL_S).
     sys.setswitchinterval(_GIL_SWITCH_INTERVAL_S)
 
+    _wear_icon(root)
     app = CourtListenerGUI(root)
     # A GetCases already running — in the background, from another checkout —
     # would answer the hotkey too, and the two spotlights fall out of step.
-    instance = app._claim_instance()
+    app.instance = app._claim_instance(build)
     # The browser extension's citations open here while it runs.
     app.browser_clicks.start()
     # Google Scholar searched once, to find a browser that gets its pages.
@@ -709,6 +787,10 @@ def main() -> None:
         root.withdraw()
         app.root_hidden = True
         app._print_background_help()
+    _splash_away()
+    # Once the main window is out of the way.
+    if by_hand:
+        root.after(300, app.greet)
 
     if _stdin_is_tty():
         # A background thread watches stdin so the user can open the window
@@ -738,8 +820,8 @@ def main() -> None:
     finally:
         app.tray.close()
         app.scholar.close()
-        if instance is not None:
-            instance.close()
+        if app.instance is not None:
+            app.instance.close()
         app.browser_clicks.close()
 
 

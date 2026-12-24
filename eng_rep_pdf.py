@@ -395,6 +395,26 @@ def _first_exe(candidates: "list[str]") -> Optional[str]:
     return None
 
 
+def chromium_installed() -> "list[_Chromium]":
+    """Those of the browsers the extension works in that are on this
+    computer."""
+    return [b for b in _chromium_browsers() if _first_exe(b.exes)]
+
+
+def open_chromium(name: str) -> bool:
+    """Open a window of the browser *name* ("Chrome", "Edge"), as its user
+    would.  Whether it could be started."""
+    for browser in chromium_installed():
+        if browser.name == name:
+            try:
+                subprocess.Popen([_first_exe(browser.exes), "--new-window"],
+                                 **_BROWSER_LAUNCH)
+                return True
+            except OSError as exc:
+                print(f"[extension] {name} did not start: {exc}")
+    return False
+
+
 def _is_extension_dir(folder: Path) -> bool:
     """Whether *folder* holds the GetCases extension (its manifest names it)."""
     try:

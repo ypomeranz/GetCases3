@@ -2,8 +2,7 @@
 
 Which browsers Google Scholar and the English Reports are fetched through, the
 keys that bring Spotlight up, the margins of what is printed and saved, and
-the CourtListener API token, which is also asked for the first time the app
-runs.
+the CourtListener API token.
 """
 
 from __future__ import annotations
@@ -27,11 +26,9 @@ from app_settings import (
     save_output_margins,
     save_routes,
     save_token,
-    save_token_prompt_suppressed,
-    token_prompt_suppressed,
 )
-from courtlistener import CourtListenerClient, CourtListenerError
 from eng_rep_window import eng_rep_routes
+from token_entry import TOKEN_URL, TokenWatch, token_problem
 from widgets import (
     ensure_modern_ttk_styles,
     ui_button,
@@ -44,8 +41,6 @@ from widgets import (
     work_area,
 )
 from window_front import force_foreground
-
-_TOKEN_SIGNUP_URL = "https://www.courtlistener.com/sign-in/"
 
 
 def dialog_window(app, title: str, heading: str, blurb: str) -> tuple:
@@ -309,53 +304,19 @@ def choose_shortcut(app) -> None:
 # -- the CourtListener API token ----------------------------------------------------------
 
 
-def token_problem(token: str) -> str:
-    """Try *token* on CourtListener and say what is wrong with it, if
-    anything.  Called on a worker thread.  Asking what the account has used
-    needs a token and counts against none of its limits."""
-    try:
-        CourtListenerClient(api_token=token, timeout=15).api_usage()
-        return ""
-    except CourtListenerError as exc:
-        if exc.status_code in (401, 403):
-            return "CourtListener rejected that token — check for a typo."
-        return f"CourtListener returned HTTP {exc.status_code}."
-    except Exception:
-        return "Couldn't reach CourtListener to check the token."
-
-
-def offer_token(app) -> None:
-    """As the app starts with no token: ask for one.
-
-    Without one every CourtListener search and text is out of reach, and as
-    the app starts hidden there would be nothing on screen to say so before
-    the first search.  Not once "Don't ask again" has been ticked."""
-    if app._token_var.get().strip() or token_prompt_suppressed():
-        return
-    try:
-        edit_token(app, first_run=True)
-    except tk.TclError:
-        pass
-
-
-def edit_token(app, first_run: bool = False, wait: bool = False) -> None:
-    """API Token….  *first_run* makes it a welcome: where to get a token, a
-    "Don't ask again", and Skip in place of Cancel.  *wait* returns only once
-    it closes, for a caller that goes on to use the token.
+def edit_token(app, wait: bool = False) -> None:
+    """API Token….  *wait* returns only once it closes, for a caller that
+    goes on to use the token.  (The first one is asked for by setup_window.)
 
     What is typed is the dialog's own: the app's token changes only once
     another has been saved."""
     dialog = ui_toplevel(app.root)
-    dialog.title("CourtListener API Token" if first_run else "Settings")
-    if first_run:
-        width, height = (540, 400) if widgets.CTK_AVAILABLE else (520, 350)
-    else:
-        width, height = (480, 240) if widgets.CTK_AVAILABLE else (460, 205)
-    # Centred by hand: the first time the app runs the main window is usually
-    # hidden, and there is nothing to centre it over.
+    dialog.title("Settings")
+    # Placed by hand: the main window is usually hidden, and there is nothing
+    # to centre it over.
     left, top, room, depth = work_area(dialog)
-    dialog.geometry(f"{width}x{height}+{left + max(0, (room - width) // 2)}"
-                    f"+{top + max(0, (depth - height) // 3)}")
+    dialog.geometry(f"+{left + max(0, (room - 520) // 2)}"
+                    f"+{top + max(0, (depth - 270) // 3)}")
     dialog.resizable(False, False)
     # A window whose master is hidden is hidden with it.
     if not app.root_hidden:
@@ -364,37 +325,32 @@ def edit_token(app, first_run: bool = False, wait: bool = False) -> None:
 
     typed = tk.StringVar(master=dialog, value=app._token_var.get())
     said = tk.StringVar(master=dialog, value="")
-    never_again = tk.BooleanVar(master=dialog, value=False)
     shown = tk.BooleanVar(master=dialog, value=False)
     checking = False
 
     body = _body(
         dialog, "CourtListener API Token",
-        "GetCases reads case law through CourtListener, which needs a\n"
-        "free API token.  Create an account, copy the token from your\n"
-        "profile's API page, and paste it below.\n\n"
-        "Skipping is fine — Google Scholar, the U.S. Code, the CFR, the\n"
-        "Constitution, and state statutes all work without a token."
-        if first_run else
-        "Used for CourtListener search and text retrieval.")
+        "Used for CourtListener search and text retrieval. Copy the token\n"
+        "from your account's page there, and it is filled in here.")
     entry = ui_entry(body, textvariable=typed, show="*")
     entry.pack(fill="x")
     row = ui_frame(body)
     row.pack(fill="x", pady=(8, 0))
     ui_checkbox(row, "Show token", shown, lambda: entry.configure(
         show="" if shown.get() else "*")).pack(side="left")
-    ui_button(row, "Get a token…", width=120,
-              command=lambda: webbrowser.open(_TOKEN_SIGNUP_URL)).pack(
-        side="right")
+    ui_button(row, "Open my token page", width=150,
+              command=lambda: webbrowser.open(TOKEN_URL)).pack(side="right")
     ui_label(body, textvariable=said, size=11, muted=True, anchor="w").pack(
         fill="x", pady=(8, 0))
-    if first_run:
-        ui_checkbox(body, "Don't ask again", never_again).pack(
-            anchor="w", pady=(6, 0))
+
+    def copied(token: str) -> None:
+        if not checking:
+            typed.set(token)
+            said.set("Your token was copied. Click Save & Close.")
+
+    TokenWatch(dialog, copied)
 
     def close() -> None:
-        if first_run and never_again.get():
-            save_token_prompt_suppressed(True)
         try:
             dialog.grab_release()
             dialog.destroy()
@@ -450,8 +406,8 @@ def edit_token(app, first_run: bool = False, wait: bool = False) -> None:
     save_button = ui_button(row, "Save & Close", primary=True, width=120,
                             command=save)
     save_button.pack(side="right")
-    ui_button(row, "Skip for now" if first_run else "Cancel", command=close,
-              width=110 if first_run else 88).pack(side="right", padx=8)
+    ui_button(row, "Cancel", command=close, width=88).pack(
+        side="right", padx=8)
     dialog.bind("<Return>", lambda _e: save())
     dialog.bind("<Escape>", lambda _e: close())
     dialog.protocol("WM_DELETE_WINDOW", close)

@@ -9,9 +9,11 @@ from functools import partial
 import allowance_dialog
 import app_updates
 import browser_clicks
+import installation
 import lookup_dialogs
 import scholar_access
 import settings_dialogs
+import setup_window
 import stored_opinions
 from reader_keys import accel_sequences
 from widgets import ACCEL
@@ -62,6 +64,8 @@ def _switch(menu: tk.Menu, label: str, on: bool, turned, **kwargs) -> None:
 
 def _fill_settings(app, menu: tk.Menu) -> None:
     with_scholar = "normal" if scholar_access.AVAILABLE else "disabled"
+    menu.add_command(label="Set Up GetCases…",
+                     command=partial(setup_window.show, app))
     menu.add_command(label="API Token…",
                      command=partial(settings_dialogs.edit_token, app))
     menu.add_command(label="CourtListener Allowance…",
@@ -81,6 +85,10 @@ def _fill_settings(app, menu: tk.Menu) -> None:
                      command=partial(settings_dialogs.choose_margins, app))
     _switch(menu, "Open Citations Clicked in Chrome Here",
             browser_clicks.turned_on(), app.browser_clicks.turn)
+    if installation.possible():
+        _switch(menu, "Start GetCases with Windows",
+                installation.starts_with_windows(),
+                installation.start_with_windows)
     menu.add_separator()
     menu.add_command(label="Check for Updates…",
                      command=partial(app_updates.check, app))

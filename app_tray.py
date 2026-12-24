@@ -13,6 +13,7 @@ import sys
 import time
 import tkinter as tk
 
+import setup_window
 from window_front import bring_to_front
 
 
@@ -76,9 +77,17 @@ class AppTray:
                 lambda: self._ask("spotlight"), default=True),
             tray_icon.MenuItem("Open Main Window",
                                lambda: self._ask("window")),
+            tray_icon.MenuItem("Set Up GetCases…",
+                               lambda: self._ask("setup")),
             tray_icon.SEPARATOR,
             tray_icon.MenuItem("Quit GetCases", lambda: self._ask("quit")),
         ]
+
+    def ask_spotlight(self) -> bool:
+        """Open Spotlight, asked on any thread.  Whether it can be."""
+        if self.showing:
+            self._ask("spotlight")
+        return self.showing
 
     def _ask(self, request: str) -> None:
         """The icon's thread only queues what is asked for: see
@@ -115,6 +124,8 @@ class AppTray:
         spotlight = self._app.spotlight
         if request == "window":
             self._app.show_main_window()
+        elif request == "setup":
+            setup_window.show(self._app)
         elif request == "spotlight" and spotlight.popup is not None:
             bring_to_front(spotlight.popup)
         else:

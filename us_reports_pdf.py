@@ -52,15 +52,13 @@ from typing import Optional
 
 import requests
 
+import app_files
 from pdfium_lock import PDFIUM_LOCK
 
 # The volume PDFs live next to the app; downloads land here too, so a volume
 # is fetched from supremecourt.gov at most once.  In a packaged build that is
-# beside the .exe: a one-file build's own folder is deleted at every exit.
-US_REPORTS_DIR = (
-    Path(sys.executable).resolve().parent if getattr(sys, "frozen", False)
-    else Path(__file__).resolve().parent
-) / "US Reports"
+# the user's own folder: a one-file build's is deleted at every exit.
+US_REPORTS_DIR = app_files.kept_dir("US Reports")
 
 # Extracted per-opinion PDFs land here, next to the app's other caches.
 CACHE_DIR = Path.home() / ".config" / "courtlistener" / "usrep_cache"

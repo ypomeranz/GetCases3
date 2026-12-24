@@ -8,15 +8,19 @@ copied aside first, and merged into the new one when the app next starts
 
 from __future__ import annotations
 
+import hashlib
 import shutil
 import sys
 import tempfile
 import threading
 import time
+import webbrowser
 from pathlib import Path
 from tkinter import messagebox
 
+import app_files
 import app_settings
+import installation
 from app_settings import load_config, save_config
 
 TITLE = "Check for Updates"
@@ -28,10 +32,9 @@ def check(app) -> None:
     if getattr(sys, "frozen", False):
         # The updater replaces the .py files beside the program; a packaged
         # build has none to replace.
-        messagebox.showinfo(
-            TITLE,
-            "This GetCases is a packaged program. To update it, build "
-            "it again from the latest version of the source.")
+        app._status_var.set("Checking for updates…")
+        threading.Thread(target=lambda: app.post_root(
+            _checked_release, app, _newer_release()), daemon=True).start()
         return
     app._status_var.set("Checking for updates…")
 
@@ -44,6 +47,76 @@ def check(app) -> None:
         app.post_root(_checked, app, found)
 
     threading.Thread(target=run, daemon=True).start()
+
+
+def _newer_release() -> dict:
+    """What GitHub has that is newer than this packaged GetCases (worker
+    thread): its "url", or none, or an "error"."""
+    try:
+        import updater
+        release = updater.latest_release()
+    except Exception as exc:
+        return {"error": f"Update check failed: {exc}"}
+    built = str(app_files.build_info().get("built") or "")
+    if not release or not built or release["published"] <= built:
+        return {}
+    # Every build is older than its own publication.
+    with open(app_files.program(), "rb") as file:
+        own = "sha256:" + hashlib.file_digest(file, "sha256").hexdigest() \
+            if hasattr(hashlib, "file_digest") else ""
+    return {} if own in release["programs"] else release
+
+
+def _checked_release(app, found: dict) -> None:
+    if found.get("error"):
+        app._status_var.set("Update check failed.")
+        messagebox.showerror(TITLE, found["error"])
+    elif not found:
+        app._status_var.set("GetCases is up to date.")
+        messagebox.showinfo(TITLE, "You're running the latest version.")
+    elif messagebox.askyesno(
+            "Update Available",
+            f"A newer GetCases was published on {found['published'][:10]}."
+            "\n\nOpen the page to download it? Once it has downloaded, open "
+            "it: it takes this one's place and keeps your settings and saved "
+            "opinions."):
+        webbrowser.open(found["url"])
+
+
+def offer_to_replace(app) -> None:
+    """A download of GetCases was opened where an older one is installed: put
+    it in that one's place, if the reader agrees, and go on as it."""
+    version = app_files.build_info().get("version") or ""
+    if not messagebox.askyesno(
+            "Update GetCases?",
+            "An older version of GetCases is installed on this computer. "
+            f"Replace it with this one ({version})?\n\nYour settings, "
+            "bookmarks and saved opinions are kept."):
+        app.open_first_window()
+        return
+
+    def run() -> None:
+        try:
+            installation.install()
+            app.post_root(_replaced, app, "")
+        except OSError as exc:
+            app.post_root(_replaced, app, str(exc))
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+def _replaced(app, problem: str) -> None:
+    if problem:
+        messagebox.showerror(
+            "Update GetCases?", f"It couldn't be replaced: {problem}\n\n"
+            "Quit GetCases (right-click the scales by the clock), then open "
+            "the new one again.")
+        app.open_first_window()
+    else:
+        messagebox.showinfo(
+            "GetCases Updated", "Done. Your shortcuts now open the new "
+            "version, and you can delete the file you downloaded.")
+        app.go_on_installed()
 
 
 def _checked(app, found: dict) -> None:

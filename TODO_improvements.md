@@ -258,7 +258,21 @@ of its own as the app warms up, 70 MB of memory, 5–50 ms a keystroke).
   Scholar is asked without showing a CAPTCHA (`quiet`). It never calls a case
   good law. Weakest: cases only criticized or not followed.
 
+- **Packaging and first run (2026-12-24):** `GetCases.spec` builds one
+  GetCases.exe with every package, index and the browser extension inside, and
+  leaves out the parts of Qt that nothing uses. On its first start
+  `setup_window.py` walks through the CourtListener token (`token_entry.py`
+  notices it being copied), the extension (`app_files.py` keeps a copy of it
+  where it lasts) and installing (`installation.py`). The one file unpacks
+  itself at every start; what it installs is already unpacked. Packaged
+  programs find updates in GitHub's releases (`app_updates.py`). Not tried: the
+  Mac build. The extension would be one click to add if it were published in
+  the Chrome Web Store and Edge Add-ons.
+
 ## Upkeep
+
+- To publish an update: build it, then add `dist\GetCases.exe` to a new release
+  on GitHub. Packaged programs offer it; those run from source follow `main`.
 
 - Each summer, delete `_scotus_build/raw/court-*.json`, then run
   `python tools/build_scotus_index.py crawl` and `… build`. The app adds

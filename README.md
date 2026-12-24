@@ -22,6 +22,31 @@ from](#where-the-material-comes-from)).
 
 ## Getting started
 
+### On Windows: one file, nothing to install first
+
+1. Download **GetCases.exe** from the
+   [latest release](https://github.com/ypomeranz/GetCases3/releases/latest).
+2. Open it. Windows may say **Windows protected your PC**, because GetCases is
+   not from a registered company: click **More info**, then **Run anyway**. The
+   first start takes a quarter of a minute; once installed, it is quicker.
+3. **Set Up GetCases** opens. In a few steps, any of which you can skip, it
+   helps you get a free CourtListener token (it notices when you copy it), add
+   the extension to Chrome or Edge, and install GetCases with a desktop icon.
+
+Everything GetCases needs is in that file, so go on to [Look something
+up](#5-look-something-up). To see the setup again, right-click the scales by the
+clock and choose **Set Up GetCases…**. It stops opening by itself once you click
+**Finish** or tick **Don't show this when GetCases starts**.
+
+**To update,** use **Settings → Check for Updates…**, download the new
+GetCases.exe and open it: it offers to take the installed one's place. **To
+remove GetCases,** quit it and delete its shortcuts, the folders
+`%LOCALAPPDATA%\Programs\GetCases` (the program) and `%LOCALAPPDATA%\GetCases`
+(saved opinions and the extension), and `.config\courtlistener` in your home
+folder (settings and bookmarks).
+
+On a Mac or Linux, or to run GetCases from its source, follow the steps below.
+
 ### 1. Install Python
 
 You need **Python 3.9 or newer** with Tk:
@@ -37,7 +62,6 @@ You need **Python 3.9 or newer** with Tk:
 git clone https://github.com/ypomeranz/GetCases3.git
 cd GetCases3
 python -m pip install -r requirements.txt
-python -m pip install pynput selenium     # optional, see below
 ```
 
 (Or use **Code → Download ZIP** on GitHub and unzip it.) If a package is
@@ -56,11 +80,13 @@ it for you.
 
 ### 3. Get a free CourtListener API token
 
-1. Create a free account at [courtlistener.com](https://www.courtlistener.com/).
-2. Copy the API token from your account's API settings.
-3. Start GetCases. With no token saved, a setup dialog asks for one (its
-   **Get a token…** button takes you to the right page) and checks it before
-   saving.
+The first time GetCases starts, **Set Up GetCases** takes you through it:
+
+1. **Create an account** opens CourtListener's form. Click the link in the email
+   it sends you.
+2. **Open my token page** opens the page with your token.
+3. Copy the token there. GetCases notices, checks it and saves it; there is
+   nothing to paste.
 
 You can skip this step; everything except CourtListener still works. You can
 add or change the token any time under **Settings → API Token…**.
@@ -84,10 +110,10 @@ notification area at the right of the taskbar while it runs:
 - **Click** the scales to open Spotlight.
 - **Right-click** them for **Open Main Window** and **Quit GetCases**.
 
-So on Windows it starts in the background even without a terminal — run with
-`pythonw`, or packaged as an `.exe` with no console — and nothing appears
-until you open Spotlight. Elsewhere, started without a terminal, the main
-search window opens.
+**GetCases.exe** opens Spotlight when you start it, and again if you
+double-click it while it is running. Run with `pythonw`, GetCases starts in the
+background and nothing appears until you open Spotlight. On a Mac or Linux,
+started without a terminal, it opens the main search window.
 
 Closing the main window does **not** quit GetCases; it keeps running in the
 background. To quit, right-click the scales and choose **Quit GetCases**, or
@@ -446,8 +472,11 @@ the PDFs you read in Chrome (or Edge, Brave and other Chromium browsers):
 - Select any text and right-click **Look up "…" in GetCases** to open it, or to
   search for it in Spotlight.
 
-To install it: open `chrome://extensions`, turn on **Developer mode**, click
-**Load unpacked** and choose the `browser_extension` folder. Its
+To install it, use **Settings → Set Up GetCases…**: its third step opens your
+browser, copies what you need to paste, and says when the extension is
+connected. Or do it by hand: open `chrome://extensions`, turn on **Developer
+mode** and leave it on, click **Load unpacked** and choose the
+`browser_extension` folder. Its
 [README](browser_extension/README.md) has the details: settings, privacy, and
 what to do when a click opens the web although GetCases is running.
 
@@ -511,21 +540,28 @@ footnotes at the foot of the column that cites them and a running head showing t
 reporter pages on each sheet. The syllabus or headnotes and each separate
 opinion begin on a page of their own. GetCases finds an installed LaTeX by itself.
 
-### A single GetCases.exe (Windows)
+### Building GetCases.exe
 
-With [PyInstaller](https://pyinstaller.org/) (`pip install pyinstaller`), this
-command, run in the GetCases folder, builds `dist\GetCases.exe`: one file, no
-console window, carrying the saved opinions and every index GetCases reads.
+In the GetCases folder, on Windows:
 
 ```bash
-python -m PyInstaller --noconfirm --onefile --noconsole --name GetCases --add-data "firefox_handoff.js;." --add-data "data/opinions.jsonl;data" --add-data "person_names.tsv.gz;." --add-data "federal_judges.tsv.gz;." --add-data "eng_rep_index.tsv.gz;." --add-data "eng_rep_nominate.tsv.gz;." --add-data "sec_index.tsv.gz;." --add-data "scotus_index.tsv.gz;." --add-data "appeals_index.tsv.gz;." --add-data "case_law_reprints.tsv.gz;." --add-data "crecb_index.tsv.gz;." --add-data "debates_index.tsv.gz;." courtlistener_gui.py
+python -m pip install -r requirements.txt pyinstaller
+python -m PyInstaller --noconfirm GetCases.spec
 ```
 
-The .exe runs in the background, with the scales in the taskbar. The first
-time it starts it creates a `data` folder beside itself, holding a copy of the
-opinions it carries, and from then on saves opinions there. Keep the folder
-with the .exe if you move it. A rebuilt .exe goes on using a `data` folder it
-finds rather than its own copy. To update a packaged GetCases, build it again.
+The first line is needed once. The second takes three to five minutes and makes
+`dist\GetCases.exe`: one file of some 270 MB with Python, every package, every
+index, the saved opinions and the browser extension inside. It stops, and names
+them, if any package is missing. (On a Mac the same command makes
+`dist/GetCases.app`.)
+
+**To let others download it,** open the project on GitHub, choose **Releases →
+Draft a new release**, give it a tag such as `v2026.12.24`, drag
+`dist\GetCases.exe` into the box for files and publish. The download link above
+and **Check for Updates…** in every GetCases.exe then find it.
+
+GetCases.exe keeps saved opinions in `%LOCALAPPDATA%\GetCases`, except that one
+with a `data` folder beside it, as earlier versions made, goes on using that.
 
 ---
 
@@ -606,9 +642,10 @@ automatic matching that can go wrong. In particular:
   `~/.config/courtlistener/` (a folder in your home folder); downloaded caches are
   there and in `~/.cache/`. The local opinion database is `data/opinions.jsonl` in
   the app folder, and downloaded Supreme Court volumes are kept in its
-  `US Reports` folder.
+  `US Reports` folder; GetCases.exe keeps both in `%LOCALAPPDATA%\GetCases`.
 - **Updating:** **Settings → Check for Updates…** installs the latest version
-  and keeps your saved opinions. It updates the Chrome extension's folder too;
+  and keeps your saved opinions (GetCases.exe opens the page to download the
+  new one). It updates the Chrome extension's folder too;
   click its reload arrow in `chrome://extensions` afterwards.
 - **The Chrome extension** sends a page's text only to GetCases, on your own
   computer, and only while GetCases is running. The cookies it reads are

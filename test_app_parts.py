@@ -4,6 +4,8 @@ ready before a lookup (warm_up), the briefs it opens (brief_files), the
 packages it needs (dependencies), and a line typed into Spotlight
 (typed_lookup)."""
 
+import importlib.util
+import tempfile
 import tkinter as tk
 import unittest
 from pathlib import Path
@@ -207,16 +209,52 @@ class TypedLookupTests(unittest.TestCase):
 
 
 class PackagedBuildTests(unittest.TestCase):
-    def test_every_command_that_builds_it_carries_every_index(self):
-        here = Path(__file__).parent
-        carried = [path.name for path in here.glob("*.tsv.gz")]
-        self.assertIn("scotus_index.tsv.gz", carried)
-        for name in ("README.md", "makedist.txt", "GetCases.spec",
+    here = Path(__file__).parent
+
+    def test_every_command_that_builds_it_uses_the_one_recipe(self):
+        for name in ("README.md", "makedist.txt",
                      "updatedMacBinaryCommand.txt"):
-            text = (here / name).read_text(encoding="utf-8")
-            for needed in [*carried, "firefox_handoff.js"]:
-                with self.subTest(name=name, needed=needed):
-                    self.assertIn(needed, text)
+            with self.subTest(name=name):
+                self.assertIn("-m PyInstaller --noconfirm GetCases.spec",
+                              (self.here / name).read_text(encoding="utf-8"))
+
+    def recipe(self) -> dict:
+        """GetCases.spec, gone through with nothing built."""
+        text = (self.here / "GetCases.spec").read_text(encoding="utf-8")
+        made = {name: mock.MagicMock(name=name) for name in
+                ("Analysis", "PYZ", "Splash", "EXE", "BUNDLE")}
+        with tempfile.TemporaryDirectory() as work:
+            found = {**made, "SPECPATH": str(self.here), "workpath": work}
+            exec(compile(text, "GetCases.spec", "exec"), found)
+        return found
+
+    def test_the_recipe_carries_all_the_program_reads(self):
+        for package in ("PyInstaller", "PySide6", "selenium", "curl_cffi"):
+            if importlib.util.find_spec(package) is None:
+                self.skipTest(f"{package} is not installed")
+        carried = {(Path(source).name, where) for source, where in
+                   self.recipe()["Analysis"].call_args.kwargs["datas"]}
+        indexes = [path.name for path in self.here.glob("*.tsv.gz")]
+        self.assertIn("scotus_index.tsv.gz", indexes)
+        for needed in (*((name, ".") for name in indexes),
+                       ("firefox_handoff.js", "."),
+                       ("build_info.json", "."), ("opinions.jsonl", "data"),
+                       ("browser_extension", "browser_extension")):
+            with self.subTest(needed=needed):
+                self.assertIn(needed, carried)
+
+    def test_no_package_is_left_out_without_a_word(self):
+        """What the app offers to install where it is missing is asked for by
+        the recipe and by requirements.txt too."""
+        recipe = (self.here / "GetCases.spec").read_text(encoding="utf-8")
+        listed = {line.strip().lower() for line in
+                  (self.here / "requirements.txt").read_text(
+                      encoding="utf-8").splitlines()}
+        for module, package in {**dependencies.PACKAGES,
+                                **dependencies.BROWSER}.items():
+            with self.subTest(package=package):
+                self.assertIn(f'"{module}": "{package}"', recipe)
+                self.assertIn(package.lower(), listed)
 
 
 if __name__ == "__main__":

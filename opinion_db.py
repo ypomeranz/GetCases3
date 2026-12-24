@@ -52,6 +52,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
+import app_files
 import citations
 from court_catalog import (
     COURT_BLUEBOOK,
@@ -824,14 +825,15 @@ def _default_dir() -> Path:
 
 
 def _packaged_dir() -> Path:
-    """A packaged GetCases (PyInstaller): ``data`` beside the .exe.
+    """A packaged GetCases (PyInstaller): the user's own folder, or ``data``
+    beside the .exe where there is one (see app_files).
 
     A one-file build runs from a folder it unpacks afresh at every start and
     deletes at exit, so the database cannot live beside this module there:
     every opinion saved would be gone at the next start.  The database the
     build carries fills the folder the first time."""
-    target = Path(sys.executable).resolve().parent / "data"
-    bundled = Path(getattr(sys, "_MEIPASS", "")) / "data" / "opinions.jsonl"
+    target = app_files.kept_dir("data")
+    bundled = app_files.bundled("data") / "opinions.jsonl"
     if not (target / "opinions.jsonl").exists() and bundled.is_file():
         target.mkdir(parents=True, exist_ok=True)
         # Copied under another name and swapped in, so a start cut short

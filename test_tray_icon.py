@@ -208,7 +208,7 @@ class AppTests(unittest.TestCase):
             item.action()
         self.assertEqual(win.root.method_calls, [])
         requests = [win.tray._requests.get_nowait()[0] for _ in items]
-        self.assertEqual(requests, ["spotlight", "window", "quit"])
+        self.assertEqual(requests, ["spotlight", "window", "setup", "quit"])
 
     def test_with_the_icon_up_closing_the_window_only_hides_it(self):
         win = app()
