@@ -243,6 +243,14 @@ of its own as the app warms up, 70 MB of memory, 5–50 ms a keystroke).
   the text's own star pages, 95% are exact to the word (81% before). Most of
   those still off are the front matter of F.3d cases (captions, counsel).
 
+- **Warnings in Citing cases.** The citing cases that say the case was
+  overruled, abrogated, superseded, reversed or vacated come first, with their
+  passages and what did it (`treatment_search.py` asks CourtListener for those
+  words near the case's name, `case_treatment.py` reads what they say,
+  `citing_warnings.py` writes them in the panel). At most five requests a
+  case, about 2 to 10 seconds, after the list is up. It never calls a case
+  good law. Weakest: cases only criticized or not followed.
+
 ## Upkeep
 
 - Each summer, delete `_scotus_build/raw/court-*.json`, then run

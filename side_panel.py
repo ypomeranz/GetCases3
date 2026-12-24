@@ -24,6 +24,8 @@ _LINK_COLOR = "#1a56b0"
 #: The green Scholar draws its bars in, for how much a case discusses the one
 #: it cites.
 _DEPTH_COLOR = "#3a7d44"
+#: What says that a case is no longer the law.
+_WARN_COLOR = "#a61b1b"
 #: The point size of each of the panel's fonts, before the screen's density
 #: and the reader's own choice are allowed for.
 _FONTS = {
@@ -159,6 +161,8 @@ class SidePanel:
         # A citing case: its name a link, the passage where it cites this one
         # with the words naming this case in bold, and Scholar's bars.
         body.tag_configure("cname", font=fonts["h"], spacing1=12)
+        body.tag_configure("cwarn", font=fonts["h"], foreground=_WARN_COLOR,
+                           spacing1=4)
         body.tag_configure("cdepth", foreground=_DEPTH_COLOR)
         body.tag_configure("cpass", foreground="#333333", spacing1=3)
         body.tag_configure("chit", font=fonts["h"], foreground="#1c1d21")

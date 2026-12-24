@@ -1,0 +1,705 @@
+"""What a passage of a later opinion says has become of a case: that it was
+overruled, abrogated, superseded by a statute or reversed, or that a court
+disapproved it or would not follow it.
+
+:func:`read` takes the passage's own words for it.  "Overruled" near a case's
+name is seldom about the case: a court overrules objections, a party asks for
+a precedent to be overruled, an opinion says that one was not, and another
+case's history follows a parenthetical that mentions this one ("(citing
+Miranda), overruled on other grounds by …").  So a passage counts only where
+its grammar says that the case is what was overruled:
+
+* its citation's own history: "X v. Y, 1 U.S. 2 (1800), overruled by …";
+* a verb it is the object of: "overruling X", "we overrule our decision in X";
+* a sentence it is the subject of: "X was overruled", "X is no longer good
+  law".
+
+It reads no more than what is said.  Which court said it, and whether it could
+overrule the case, are for the reader.
+
+Tkinter-free, and asks nothing of the network.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import Counter
+from dataclasses import dataclass, replace
+from typing import Iterable, Optional
+
+from bluebook_names import abbreviate_case_name
+from case_matching import is_common_party, name_tokens
+
+OVERRULED = "overruled"
+ABROGATED = "abrogated"
+SUPERSEDED = "superseded"
+NO_LONGER_LAW = "no longer good law"
+REVERSED = "reversed"
+VACATED = "vacated"
+DISAPPROVED = "disapproved"
+NOT_FOLLOWED = "not followed"
+QUESTIONED = "questioned"
+
+#: The gravest first.
+KINDS = (OVERRULED, ABROGATED, SUPERSEDED, NO_LONGER_LAW, REVERSED, VACATED,
+         DISAPPROVED, NOT_FOLLOWED, QUESTIONED)
+#: Those that say the case, or some of it, is no longer the law.
+GRAVE = frozenset((OVERRULED, ABROGATED, SUPERSEDED, NO_LONGER_LAW,
+                   REVERSED, VACATED))
+
+IN_PART = "in part"
+OTHER_GROUNDS = "on other grounds"
+
+
+@dataclass(frozen=True)
+class Sign:
+    """What a passage says became of the case."""
+
+    kind: str
+    #: IN_PART, OTHER_GROUNDS or "" for neither.
+    scope: str = ""
+    #: What did it, as the passage cites it ("Lawrence v. Texas, 539 U.S.
+    #: 558"), "statute", or "" where the passage does not say.
+    by: str = ""
+    #: The opinion says that it does so itself ("we overrule X").
+    here: bool = False
+    #: The words that say so: where they begin and end in the passage.
+    start: int = 0
+    end: int = 0
+
+    @property
+    def grave(self) -> bool:
+        return self.kind in GRAVE
+
+    @property
+    def rank(self) -> tuple:
+        """Sorts the gravest first, and the whole case before a part."""
+        return (KINDS.index(self.kind), bool(self.scope), not self.by)
+
+
+# ---------------------------------------------------------------------------
+# The case, as an opinion mentions it
+# ---------------------------------------------------------------------------
+
+#: Words that open the names of too many parties to stand for one alone.
+_VAGUE = frozenset("""
+    american national first general united federal international new north
+    south east west northern southern eastern western central state city
+    town county village department board commissioner commission bank natural
+    people commonwealth republic school district public great pacific atlantic
+    association committee division bureau office secretary director local
+    standard union real estate all one some certain the
+""".split())
+_LEAD_RE = re.compile(
+    r"^(?:in\s+re|ex\s+parte|in\s+the\s+matter\s+of|matter\s+of|the|"
+    r"(?:city|town|village|county|borough|township|estate|state)\s+of)\s+",
+    re.I)
+_WORD_RE = re.compile(r"[^\W\d_][\w.&'’-]*")
+
+
+#: What leads up to a case of a court below the Supreme Court.
+_BELOW_RE = re.compile(
+    r"\b(?:Circuit|Court\s+of\s+Appeals|District\s+Court|panel)['’]s\s+"
+    r"(?:[a-z]+\s+){0,2}?(?:decision|holding|opinion|judgment|ruling)\s+in\s+"
+    r"$", re.I)
+
+
+def _bare(word: str) -> str:
+    return re.sub(r"['’]s?$|\.$|,$", "", word)
+
+
+def _openings(side: str) -> list[str]:
+    """What an opinion calls a party for short: its first word, or its first
+    two where the first says too little ("Cooling", "National League")."""
+    side = _LEAD_RE.sub("", side.strip())
+    words = _WORD_RE.findall(side)
+    if not words or is_common_party(set(name_tokens(side))):
+        return []
+    first = _bare(words[0])
+    if len(first) >= 3 and first.lower() not in _VAGUE:
+        return [first]
+    # "Nat'l League of Cities", "New York Times".
+    longer = [_bare(w) for w in words[:3]
+              if w.lower() not in ("of", "the", "for", "and", "v.")]
+    return [" ".join(longer[:2])] if len(longer) > 1 else []
+
+
+class NamedCase:
+    """A case by the names and citations opinions know it by."""
+
+    def __init__(self, names: Iterable[str], cites: Iterable[str]) -> None:
+        self.cites = [c for c in dict.fromkeys(
+            re.sub(r"\s+", " ", c or "").strip() for c in cites)
+            if re.match(r"\d+\s+\D", c)]
+        firsts: list[str] = []
+        seconds: list[str] = []
+        #: Every word of the parties' names, which a short name may go on
+        #: into: "Cooling Systems".
+        rest: list[str] = []
+        #: One party's name and no "v.": "In re Gault".
+        self.alone = False
+        for name in names:
+            name = re.sub(r"<[^>]+>|\s+", " ", name or "").strip()
+            if not name:
+                continue
+            for form in (name, abbreviate_case_name(name) or ""):
+                rest += [_bare(w) for w in _WORD_RE.findall(form)
+                         if len(w) > 2]
+                sides = re.split(r"\s+(?:v|vs)\.?\s+", form, maxsplit=1)
+                firsts += _openings(sides[0])
+                if len(sides) > 1:
+                    seconds += _openings(sides[1])
+        self.firsts = list(dict.fromkeys(firsts))
+        self.seconds = [s for s in dict.fromkeys(seconds)
+                        if s not in self.firsts]
+        self._mention_re = self._mentions(list(dict.fromkeys(rest)))
+
+    @property
+    def known(self) -> bool:
+        return self._mention_re is not None
+
+    @property
+    def shorts(self) -> list[str]:
+        """What it may be called for short, likeliest first."""
+        return self.firsts or self.seconds
+
+    def _mentions(self, rest: list[str]) -> "Optional[re.Pattern]":
+        def words(options: list[str]) -> str:
+            return "|".join(re.escape(o).replace(r"\ ", r"\s+")
+                            .replace("'", "['’]").replace("’", "['’]")
+                            for o in sorted(options, key=len, reverse=True))
+
+        # A name may be broken over a line of a scan ("Bow- ers").
+        ways: list[str] = []
+        # The rest of a party's name: words that are not a sentence's.
+        party = (r"(?:,?\s(?:[A-Z][\w.'’&-]*|&|of|the|for|and|in|on|ex|rel\.|"
+                 r"et|al\.|d/b/a)){0,14}?,?\s")
+        # The rest of the last party's name, as far as it is capitalized.
+        tail = (r"(?:,?\s(?:[A-Z][\w.&'’-]*|&|(?:of|for|the|and)"
+                r"(?=(?:\sthe)?\s[A-Z])))*")
+        first, second = words(self.firsts), words(self.seconds)
+        if first and second:
+            ways.append(rf"\b(?:{first})\b[.,]?{party}v\.?"
+                        rf"{party}(?:{second})\b{tail}")
+        elif first:
+            ways.append(rf"\b(?:{first})\b[.,]?{party}v\.?\s[A-Z][\w.'’-]*{tail}")
+        elif second:
+            ways.append(rf"\b[A-Z][\w.'’]*(?:\s[\w.'’&]+){{0,6}}?\sv\.?"
+                        rf"{party}(?:{second})\b{tail}")
+        for cite in self.cites:
+            ways.append(r"(?<!\d)" + r"\s?".join(
+                re.escape(p) for p in re.findall(r"\d+|[^\W\d]+|[^\w\s]", cite)
+            ) + r"(?!\d)")
+        full = "|".join(ways)
+        shorts = words(self.firsts + self.seconds)
+        # Not the name of another case that begins or ends with the word:
+        # "Smith v. Jones" is not "Smith", nor "Doe v. Smith".
+        short = (rf"(?<!\bv\.\s)(?<!\bv\s)\b(?:{shorts})\b"
+                 rf"(?:\s(?:&\s)?(?:{words(rest)})\b\.?)*"
+                 r"(?!\.?,?\s(?:(?:[A-Z][\w.&'’-]*,?|&|of|for|the|and)\s)"
+                 r"{0,6}?v\.?\s)" if shorts else "")
+        if not full and not short:
+            return None
+        parts = []
+        if full:
+            parts.append(f"(?P<full>{full})")
+        if short:
+            parts.append(f"(?P<short>{short})")
+        return re.compile("|".join(parts))
+
+    def mentions(self, text: str) -> "list[re.Match]":
+        if not self.known:
+            return []
+        found = self._mention_re.finditer(text)
+        if any(" U.S. " in cite for cite in self.cites):
+            # "The Third Circuit's decision in Exxon Mobil", which the
+            # Supreme Court's own reversed.
+            return [m for m in found if not _BELOW_RE.search(
+                text, max(0, m.start() - 60), m.start())]
+        return list(found)
+
+
+# ---------------------------------------------------------------------------
+# The words that say it
+# ---------------------------------------------------------------------------
+
+_VERBS = {
+    "overrul": OVERRULED, "abrogat": ABROGATED, "supersed": SUPERSEDED,
+    "supercede": SUPERSEDED, "superced": SUPERSEDED,
+    "revers": REVERSED, "rev'd": REVERSED, "rev’d": REVERSED,
+    "vacat": VACATED, "disapprov": DISAPPROVED, "repudiat": DISAPPROVED,
+    "reced": DISAPPROVED,
+}
+
+
+def _kind(verb: str) -> str:
+    verb = verb.lower()
+    return next(kind for stem, kind in _VERBS.items() if stem in verb)
+
+
+_ADVERBS = (r"(?:(?:being|since|now|later|expressly|explicitly|"
+            r"effectively|subsequently|itself|recently|implicitly|impliedly|"
+            r"partially|largely|partly|thus|therefore|thereafter|hereby|"
+            r"itself|long|finally|also|already|squarely|formally|directly|"
+            r"and|essentially|specifically|clearly|necessarily|eventually|"
+            r"in\s+(?:effect|turn|part)|sub\s+silentio)\s+)*")
+
+# What may stand between a case's name and the word on its fate: the rest of
+# its citation, piece by piece.  Parentheses are read whole, so that a case
+# mentioned inside another's never takes the other's history.
+_PIECE_RE = re.compile(
+    r"\s*(?:\((?:[^()]|\([^()]*\)){0,400}\)|\[[^\[\]]{0,80}\]|"
+    r",?\s*(?:(?:supra|infra|ante|post|cert\.\s+(?:denied|granted)|"
+    r"reh['’]g\s+denied|aff['’]d|per\s+curiam)\b|"
+    r"(?:at|nn?\.|and\s+n\.|pp?\.|¶+|slip\s+op\.)\s*[\d_*–—-]+|"
+    r"\d+\s+[A-Z][\w.'’()& ]{0,28}?\s?(?:\d+|_+|—+|-+)(?![\w.])|"
+    r"\d[\d*–—-]*(?:\s+n\.\s*\d+)?(?![\w.])))")
+
+
+def _stops(text: str, at: int) -> list[int]:
+    """Where the citation that goes on from *at* may end, the last first."""
+    stops = [at]
+    while len(stops) < 24:
+        m = _PIECE_RE.match(text, stops[-1])
+        if m is None or m.end() == stops[-1]:
+            break
+        stops.append(m.end())
+    return stops[::-1]
+
+
+def _after(pattern: "re.Pattern", text: str, at: int
+           ) -> "Optional[re.Match]":
+    """*pattern* after a citation that goes on from *at*."""
+    return next((m for m in (pattern.match(text, stop)
+                             for stop in _stops(text, at)) if m), None)
+
+
+_HISTORY_RE = re.compile(
+    r"\s*[,;]\s*(?:and\s+|but\s+)?" + _ADVERBS +
+    r"(?P<verb>overruled|abrogated|superseded|superceded|disapproved|"
+    r"repudiated|rev['’]d|reversed|vacated)\b"
+    # The court "overruled the objection"; a citation's history is by, on
+    # some grounds, in part, or stands alone.
+    r"(?=\s+(?:by|on|in\s+(?:part|relevant)|as\s|per\s|sub\s|and\s|of\s+by|"
+    r"for|\d|(?:only\s+)?to\s+the\s+extent|\()|\s*[,;.)\]…]|\s*$)", re.I)
+
+_PASSIVE_RE = re.compile(
+    r"\s*,?\s*(?:(?:which|that|itself|and\s+its\s+progeny|"
+    r"(?:and|or)\s+[A-Z][\w'’.]+)\s+)?"
+    r"(?:should\s+be\s+and\s+now\s+)?"
+    r"(?:(?:has|have|had)\s+" + _ADVERBS + r"been|was|is|were|are)\s+"
+    + _ADVERBS +
+    r"(?P<verb>overruled|abrogated|superseded|superceded|disapproved|"
+    r"repudiated|reversed|vacated)\b(?!\s+the\b)", re.I)
+
+# "Not only has Conley been abrogated".
+_INVERTED_RE = re.compile(
+    r"\bbeen\s+" + _ADVERBS + r"(?P<verb>overruled|abrogated|superseded|"
+    r"superceded|disapproved|repudiated)\b", re.I)
+
+_DEAD_RE = re.compile(
+    r"\s*,?\s*(?:(?:which|that)\s+)?(?:is|was|are|remains?)\s+"
+    r"(?:clearly\s+|plainly\s+|therefore\s+|thus\s+|obviously\s+)?"
+    r"(?P<verb>not\s+good\s+law|no\s+longer\s+(?:good\s+law|controlling|binding|viable|"
+    r"valid|authoritative|the\s+law))\b", re.I)
+
+_DOUBTED_RE = re.compile(
+    r"\s*,?\s*(?:(?:has|have|was|were|is|been)\s+){1,2}" + _ADVERBS +
+    r"(?P<verb>called\s+into\s+(?:question|doubt)|"
+    r"(?:severely\s+|widely\s+|much\s+)?(?:criticized|undermined|"
+    r"questioned|limited\s+to\s+its\s+facts))\b", re.I)
+
+_ACTIVE_RE = re.compile(
+    r"\b(?P<verb>overrul(?:ed|ing|es|e)|abrogat(?:ed|ing|es)|"
+    r"supersed(?:ed|ing|es)|"
+    r"disapprov(?:ed|ing|es|e)(?:\s+of)?|repudiat(?:ed|ing|es)|"
+    r"reced(?:ed|ing|es|e)\s+from)\s+", re.I)
+
+_SPURNED_RE = re.compile(
+    r"\b(?P<verb>(?:declin(?:ed|ing|es|e)|refus(?:ed|ing|es|e))\s+to\s+"
+    r"(?:follow|adopt|apply)|not\s+follow(?:ing|ed)?(?!\s+(?:from|that))|"
+    r"reject(?:ed|ing|s)|disagree(?:d|ing|s)?\s+with|"
+    r"criticiz(?:ed|ing|es)|question(?:ed|ing|s)|"
+    r"cast(?:s|ing)?\s+(?:serious\s+|some\s+|considerable\s+|grave\s+)?"
+    r"doubt\s+(?:up)?on|call(?:ed|s|ing)?\s+into\s+(?:question|doubt)|"
+    r"limit(?:ed|ing|s))\s+", re.I)
+
+# Between such a verb and the case: "our holding in", "the infamous decision
+# in", "in part".
+_LEADING_IN = frozenset("""
+    the our its this that their his a an both court courts supreme circuit
+    circuits own panel panels prior previous earlier contrary infamous former
+    old well-known holding holdings decision decisions rule rules test tests
+    case cases precedent precedents ruling rulings opinion opinions result
+    results reasoning approach standard doctrine framework dicta dictum
+    language portion part parts aspect conclusion analysis majority as well
+    in of from set forth announced established adopted articulated stated
+    laid down such so-called see expressly explicitly sub silentio line two
+    three several cited
+""".split())
+# Other cases with it: "Aguilar v. Texas, 378 U.S. 108 (1964), and Spinelli".
+_OTHERS_RE = re.compile(
+    r"(?:[A-Z][\w'’-]*(?:\s[A-Z&][\w'’-]*){0,4}|[A-Z][^;()]{1,60}\sv\.?\s"
+    r"[^;()]{1,90}(?:\([^()]{0,80}\)[^;()]{0,40})?)(?:,|,?\s(?:and|or|&))"
+    r"(?:\sin)?")
+
+
+def _leads_in(between: str) -> bool:
+    """Whether *between*, from the verb to the case, keeps the case its
+    object."""
+    words = between.split()
+    if words[:1] == ["in"] and words[1:2] != ["part"]:
+        return False        # "overruled in Feist"
+    while words:
+        word = re.sub(r"['’]s?$", "", words[0].strip("“”\"'‘’,")).lower()
+        if word and word not in _LEADING_IN and not (
+                word.isdigit() or word.endswith("-year-old")):
+            break
+        words.pop(0)
+    rest = " ".join(words)
+    return not rest or _OTHERS_RE.fullmatch(rest) is not None
+
+
+# What the word on its fate is not said of the case after.
+_ASKED_RE = re.compile(
+    r"\b(?:not|never|nor|neither|cannot|\w+n['’]t|without|declin\w*|refus\w*|"
+    r"whether|if|unless|until|would|should|could|might|may|can|either|"
+    r"ask\w*|urg\w*|invit\w*|argu\w*|contend\w*|contention\w*|suggest\w*|"
+    r"request\w*|seek\w*|sought|reluctan\w*|rather\s+than|instead\s+of|"
+    r"short\s+of|against|favor\w*|consider\w*|call\w*\s+(?:for|on|upon)|"
+    r"necessary|power|prerogative|authority\s+to|purport\w*|vote[ds]?|"
+    r"propos\w*|claim\w*|assert\w*|petition\w*|warrant\w*|justif\w*|"
+    r"reason\w*\s+(?:for|to)|no\s+(?:basis|cause|occasion|need|intention)|"
+    r"interpreted\s+as|read\s+as|constru\w+|threat\w*|wish\w*|prepared|"
+    r"tantamount|amount\w*\s+to|before|believ\w*|think|eager\w*|"
+    r"attempt\w*|reject\w*|fail\w*|tried|try\w*|effort\w*|advocat\w*|"
+    r"possib\w*|potential\w*|question\s+of|dissent\w*\s+from|"
+    r"purposes?\s+of|inten[dt]\w*|aim\w*|design\w*)\b", re.I)
+# "Whether", "if" and the like, before a sentence the case is subject of.
+_SUPPOSED_RE = re.compile(
+    r"\b(?:whether|if|unless|until|argu\w*|contend\w*|contention|claim\w*|"
+    r"suggest\w*|assert\w*|as\s+though|assum\w*|believ\w*|urg\w*|insist\w*|"
+    r"not(?!\s+only)|deny|denie[sd]|nor|neither)\s"
+    r"(?:[^.;]{0,60}\s)?(?:that\s+)?$", re.I)
+
+# Parties too are overruled: their objections and points of error.
+_PARTYS_RE = re.compile(
+    r"\s*(?:['’]s?\s+)?(?:\w+\s+){0,3}?(?:objections?|motions?|challenges?|"
+    r"exceptions?|assignments?|issues?|points?|demurrers?|pleas?|requests?|"
+    r"grounds?\s+(?:of|for)|warnings?|appeals?|contentions?|claims?|"
+    r"arguments?|complaints?|petitions?|counsel|testimony)\b", re.I)
+_OWN_WORDS_RE = re.compile(
+    r"['’]s?\s+(?:[\w-]+\s+){0,3}?(?:holdings?|rules?|tests?|standards?|"
+    r"approach|framework|reasoning|progeny|decision|interpretation|"
+    r"conclusions?|requirements?|analysis|doctrine|dict(?:a|um)|deference|"
+    r"language|formulation|principles?|construction|core|presumption|"
+    r"result|limits?|limitations?|ban|prohibition|view|reading|statement|"
+    r"definition|exception)\b", re.I)
+
+# A case cited in full, its name in capitalized words: what did it.
+_CAPITAL = r"[A-Z][\w.'’&,-]*"
+_BY_NAME = (
+    r"(?P<by>(?:In\s+re\s+|Ex\s+parte\s+)?" + _CAPITAL +
+    r"(?:\s(?:" + _CAPITAL + r"|&|v\.?|of|the|for|and|ex|rel\.|re|on|to|in|"
+    r"d/b/a|de|la|von|\d{1,4}(?=,\s\d))){0,18}?,?\s"
+    r"(?:\d+|—|-+|_+)\s+[A-Z][\w.'’ ]{0,24}?\s?(?:\d[a-z]{1,2}\s)?"
+    r"(?:\d+|_+|—+|-+)(?:[^;()]{0,120}\((?P<year>[^()]*\d{4})\))?)")
+_BY_RE = re.compile(
+    r"\s*(?:(?:,\s*)?(?:in\s+(?:relevant\s+)?part|on\s+(?:an)?other\s+grounds?|"
+    r"on\s+[^.;()]{1,60}?grounds?|in\s+(?:its\s+)?entirety|en\s+banc|"
+    r"(?:only\s+)?to\s+the\s+extent[^.;()]{0,80}?|of|sub\s+silentio)"
+    r"\s*,?\s*)*by\s+(?:the\s+)?(?:(?P<statute>statute|constitutional|"
+    r"[^.;()]{0,40}?\b(?:Act|Amendment|regulation|rule|legislation|"
+    r"Pub\.|§|U\.\s?S\.\s?C|Stat\.))\b|"
+    r"(?:(?:this|the)\s+Court['’]s\s+decision\s+in\s+|(?:the\s+)?"
+    r"Supreme\s+Court\s+in\s+)?" + _BY_NAME + ")")
+_NAMED_ALONE_RE = re.compile(
+    r"\s*by\s+(?P<by>[A-Z][^;()\[\],]{1,60}?\sv\.?\s[^;()\[\],]{2,60})")
+# "overruled by Dobbs, 142 S. Ct. at 2242", or as far as a quotation goes.
+_SHORT_BY_RE = re.compile(
+    r"\s*by\s+(?P<by>[A-Z][\w'’-]{2,})(?=\s*(?:…|$)|,\s\d|\s*[.;)])")
+_THEN_RE = re.compile(
+    r"\s*,?\s*(?:sub\s+nom\.?|on\s+other\s+grounds,?|in\s+part,?)?\s*"
+    + _BY_NAME)
+# "Lawrence v. Texas, 539 U.S. 558 (2003) (overruling Bowers)".
+# or "In Lawrence v. Texas, …, the Court overruled Bowers": but not a case
+# that quotes another as having done it ("(“Erie overruled Swift”)").
+_BEFORE_RE = re.compile(
+    # Not from the middle of its citation: "88 S. Ct. 1620, 20 L. Ed. 2d 476".
+    r"(?<!\d\s)(?<![\w.])" + _BY_NAME +
+    r"(?:,\s\d+\s[A-Z][\w.]*(?:\s[A-Z][\w.]*)?(?:\s?\d[a-z]{1,2})?\s\d+)*"
+    r"\s*[,(]\s*(?:(?:the|this|Supreme|Court|[a-z]+)\s+){0,8}$")
+# A reversal's cause is seldom named: "rev'd on other grounds, 500 U.S. 1".
+_CITE_ALONE_RE = re.compile(
+    r"[^.;()\d]{0,60}?,?\s(?P<by>\d+\s+(?:U\.\s?S\.|S\.\s?Ct\.|F\.\s?"
+    r"(?:2d|3d|4th)|[A-Z][\w.'’ ]{0,20}?)\s\d+)(?![\w.])"
+    r"(?:[^;()]{0,80}\((?P<year>[^()]*\d{4})\))?")
+_SCOPE_RE = re.compile(
+    r"[^.;)]{0,60}?\b(?P<scope>in\s+(?:relevant\s+)?part|"
+    r"on\s+(?:an)?other(?:\s+grounds?|\s*(?:…|$))|on\s*(?:…|$)|"
+    r"on\s+(?:unrelated|different)\s+grounds?|"
+    r"to\s+the\s+extent|insofar)", re.I)
+_WE_RE = re.compile(
+    r"\b(?:we|today|hereby|this\s+court\s+now)\b[^.;:()]{0,50}$", re.I)
+_BARE_VERB_RE = re.compile(r"(?:overrule|disapprove|recede)\b", re.I)
+_ACTS_RE = re.compile(
+    r"(?:\b(?:we|today|hereby|now|therefore|thus|accordingly)\b[^.;:()]{0,40}"
+    r"|(?<!\ba\s)\bdecision\s+to\s+)$", re.I)
+
+
+def tidy(text: str) -> str:
+    """*text* with a scan's and a web page's leavings out of the way: star
+    pages, words broken over a line, odd spaces."""
+    text = re.sub(r"\s*\*\d+(?:\*\d+)?\s*", " ", text)
+    text = re.sub(r"(?<=[a-z])-\s+(?=[a-z])", "", text)
+    text = re.sub(r"(?<=\bU\.)\s(?=S\.)", "", text)
+    return re.sub(r"\s+", " ", text)
+
+
+def _scope(text: str, at: int) -> str:
+    m = _SCOPE_RE.match(text, at)
+    if m is None:
+        return ""
+    said = m["scope"].lower()
+    return OTHER_GROUNDS if said.startswith("on") else IN_PART
+
+
+_NAME_LEAD_RE = re.compile(
+    r"^.*\b(?:[Cc]ompare|[Ss]ee(?:,?\s+e\.\s?g\.,?|\s+also)?|[Cc]f\.|[Ii]n|[Aa]ccord|"
+    r"[Cc]iting|[Qq]uoting|[Bb]ut|[Tt]hat|[Bb]y|[Uu]nder|[Aa]nd|[Ss]ince|"
+    r"[Aa]fter|[Ww]ith|[Uu]ntil)\s+(?=[A-Z])")
+
+
+def _cited(m: "re.Match") -> str:
+    """The case a passage names as the cause, tidied: its name, its first
+    citation and its year."""
+    said = m["by"]
+    head, _v, rest = said.partition(" v")
+    if _v and rest[:1] in ". ":
+        said = _NAME_LEAD_RE.sub("", head) + _v + rest
+    cite = re.match(r"(.*?,?\s(?:\d+|—|-+|_+)\s+[A-Z][\w.'’ ]*?\s?(?:\d[a-z]{1,2}\s)?"
+                    r"(?:\d+|_+|—+|-+)(?![\w.]))", said)
+    if cite is None or re.search(r"\bat\s+\d+$", cite[1]):
+        # A short form: "Bruen, 597 U.S. at 70".
+        return re.split(r",\s*\d", said, maxsplit=1)[0].strip(" ,")
+    year = (m.groupdict().get("year") or "")[-4:]
+    return cite[1].strip(" ,") + (f" ({year})" if year.isdigit() else "")
+
+
+def _by_after(text: str, at: int, kind: str) -> str:
+    """What did it, from the words after the one that says it was done."""
+    for pattern in (_BY_RE, _NAMED_ALONE_RE, _SHORT_BY_RE):
+        m = pattern.match(text, at)
+        if m is not None:
+            if m.groupdict().get("statute"):
+                return "statute"
+            return _cited(m)
+    if kind in (REVERSED, VACATED):
+        m = _THEN_RE.match(text, at)
+        if m is not None:
+            return _cited(m)
+        m = _CITE_ALONE_RE.match(text, at)
+        if m is not None:
+            year = (m["year"] or "")[-4:]
+            return m["by"] + (f" ({year})" if year.isdigit() else "")
+    return ""
+
+
+def _object_of(text: str, m: "re.Match", mention: "re.Match") -> bool:
+    """Whether the verb *m* is said of the case at *mention*, after it."""
+    between = text[m.end():mention.start()]
+    if len(between) > 230 or not _leads_in(between):
+        return False
+    after = text[mention.end():mention.end() + 60]
+    if mention.lastgroup == "short":
+        if re.match(r"['’]", after) and not _OWN_WORDS_RE.match(after):
+            return False
+        if _PARTYS_RE.match(after):
+            return False
+    return True
+
+
+def _clause_before(text: str, at: int, reach: int = 90) -> str:
+    """The words before *at*, back to where its sentence begins."""
+    before = text[max(0, at - reach):at]
+    cut = max((m.end() for m in re.finditer(
+        r"(?<![A-Z])(?<!\bv)(?<!\bNo)[.;:?]\s+(?=[A-Z“\"(])|\)\s*[,;]", before)),
+        default=0)
+    return before[cut:]
+
+
+def read(text: str, case: NamedCase, *, tidied: bool = False
+         ) -> Optional[Sign]:
+    """The gravest thing *text* says became of *case*, or None."""
+    signs = read_all(text, case, tidied=tidied)
+    return min(signs, key=lambda sign: sign.rank, default=None)
+
+
+def read_all(text: str, case: NamedCase, *, tidied: bool = False
+             ) -> list[Sign]:
+    """Everything *text* says became of *case*, in order.  The places the
+    signs give are in :func:`tidy`'s text, which *tidied* says this is."""
+    if not tidied:
+        text = tidy(text)
+    signs: list[Sign] = []
+    mentions = case.mentions(text)
+    for mention in mentions:
+        signs += _said_after(text, mention)
+    if mentions:
+        signs += _said_before(text, mentions)
+    # "6 F.3d 1447, rev'd on other grounds, 6 F.3d 1447": not by itself.
+    own = {cause_key(cite) for cite in case.cites}
+    signs = [replace(sign, by="") if sign.by and cause_key(sign.by) in own
+             else sign for sign in signs]
+    return sorted(set(signs), key=lambda sign: sign.start)
+
+
+def _said_after(text: str, mention: "re.Match") -> list[Sign]:
+    """What the words after a *mention* of the case say of it."""
+    signs = []
+    at = mention.end()
+    full = mention.lastgroup == "full"
+    m = _after(_HISTORY_RE, text, at)
+    # A short name takes a history only with its citation after it.
+    if m is not None and (full or re.search(r"\d", text[at:m.start("verb")])):
+        kind = _kind(m["verb"])
+        signs.append(Sign(kind, _scope(text, m.end()),
+                          _by_after(text, m.end(), kind), False,
+                          mention.start(), m.end()))
+        return signs
+    supposed = _SUPPOSED_RE.search(_clause_before(text, mention.start()))
+    if supposed:
+        return signs
+    m = _after(_PASSIVE_RE, text, at)
+    if m is None and re.search(r"\b(?:has|have|had)\s$",
+                               text[:mention.start()]):
+        m = _INVERTED_RE.match(text, at + 1)
+    if m is not None:
+        kind = _kind(m["verb"])
+        # The parties' judgment, not the case, is reversed.
+        if kind not in (REVERSED, VACATED) or full:
+            signs.append(Sign(
+                kind, _scope(text, m.end()), _by_after(text, m.end(), kind),
+                bool(re.search(r"\b(?:is|are)\s+(?:hereby\s+|now\s+|"
+                               r"therefore\s+)*\w+$", m[0])),
+                mention.start(), m.end()))
+        return signs
+    m = _after(_DEAD_RE, text, at)
+    if m is not None and "good law" in m["verb"].lower():
+        signs.append(Sign(NO_LONGER_LAW, "", "", False, mention.start(),
+                          m.end()))
+    elif m is not None:
+        signs.append(Sign(QUESTIONED, "", "", False,
+                          mention.start(), m.end()))
+    m = _after(_DOUBTED_RE, text, at)
+    if m is not None:
+        signs.append(Sign(QUESTIONED, "", "", False,
+                          mention.start(), m.end()))
+    return signs
+
+
+def _said_before(text: str, mentions: "list[re.Match]") -> list[Sign]:
+    """What the words before the case's *mentions* say of it."""
+    signs = []
+
+    def first_after(m: "re.Match") -> "Optional[re.Match]":
+        # Only the first: past it, the verb has its object already.
+        first = next((x for x in mentions if x.start() >= m.end()), None)
+        return first if first and _object_of(text, m, first) else None
+
+    for m in _ACTIVE_RE.finditer(text):
+        mention = first_after(m)
+        if mention is None:
+            continue
+        before = _clause_before(text, m.start())
+        if _ASKED_RE.search(before) or re.search(
+                r"(?:\bas|\bFor)\s$", before):
+            continue
+        if m["verb"][0].isupper() and re.search(r"[,“\"]\s?$", before):
+            continue        # an article's title: "Sherry, Overruling Erie"
+        if any(x.lastgroup == "full" and x.end() <= m.start()
+               and re.fullmatch(r"\s*[,(]?\s*(?:[a-z]+\s+){0,2}",
+                                text[_stops(text, x.end())[0]:m.start()])
+               for x in mentions):
+            continue        # "X, 423 U.S. 3 (1975), overruling …": it is X
+        if _BARE_VERB_RE.fullmatch(m["verb"].split()[0]) and not (
+                _ACTS_RE.search(before)):
+            continue
+        kind = _kind(m["verb"])
+        by = ""
+        cause = _BEFORE_RE.search(text[max(0, m.start() - 330):m.start()])
+        if cause is not None:
+            by = _cited(cause)
+        signs.append(Sign(
+            kind, _scope(text, mention.end())
+            or (IN_PART if re.match(r"in\s+part", text[m.end():]) else ""),
+            by, bool(_WE_RE.search(before)), m.start(), mention.end()))
+    for m in _SPURNED_RE.finditer(text):
+        mention = first_after(m)
+        if mention is None or _ASKED_RE.search(
+                _clause_before(text, m.start(), 50)):
+            continue
+        verb = m["verb"].lower()
+        if verb.startswith("limit"):
+            if not re.match(r"[^.;]{0,30}\bto\s+(?:its|the)\s+"
+                            r"(?:particular\s+)?facts", text[mention.end():]):
+                continue
+        elif (mention.lastgroup == "short"
+              and re.match(r"reject|disagree|question|not", verb)
+              and text[m.end():mention.start()].strip() == ""):
+            # "The court rejected Smith" and "we disagree with Smith" are
+            # as often of the party.
+            if not re.match(r"['’]s?\s|\s+(?:court|panel|majority)\b",
+                            text[mention.end():]) or not (
+                    _OWN_WORDS_RE.match(text[mention.end():])):
+                continue
+        elif (mention.lastgroup == "short"
+              and text[m.end():mention.start()].strip().lower() == "the"
+              and not re.match(
+                  r"\s+(?:court|panel|majority|decision|holding|rule|test|"
+                  r"approach|standard|framework|reasoning|doctrine|line)\b",
+                  text[mention.end():])):
+            continue        # "disagrees with the FCC": the agency
+        follows = re.search(r"follow|adopt|apply|reject|disagree", verb)
+        signs.append(Sign(NOT_FOLLOWED if follows else QUESTIONED, "", "",
+                          bool(_WE_RE.search(_clause_before(text, m.start()))),
+                          m.start(), mention.end()))
+    return signs
+
+
+# ---------------------------------------------------------------------------
+# What several opinions say between them
+# ---------------------------------------------------------------------------
+
+_CITE_KEY_RE = re.compile(r"(\d+)\s+([A-Z][\w.'’ ]*?(?:\d[a-z]{1,2})?)\s+"
+                          r"(\d+)(?!\w)")
+
+
+def cause_key(by: str) -> str:
+    """What two citations of one case have in common."""
+    m = _CITE_KEY_RE.search(by)
+    if m is None:
+        return ""
+    return f"{m[1]} {re.sub(r'[^A-Za-z0-9]', '', m[2]).lower()} {m[3]}"
+
+
+def commonest_cause(signs: Iterable[Sign]) -> tuple[str, int]:
+    """The case most of *signs* name as what did it, as most of them cite it,
+    and how many name it; ("", 0) when none names one."""
+    keys: Counter = Counter()
+    forms: dict[str, Counter] = {}
+    for sign in signs:
+        if sign.by and sign.by != "statute":
+            key = cause_key(sign.by) or sign.by
+            keys[key] += 1
+            forms.setdefault(key, Counter())[sign.by] += 1
+    if not keys:
+        return "", 0
+    # One given with its citation, which can be opened, before a bare name.
+    cited = Counter({key: n for key, n in keys.items() if key[0].isdigit()})
+    keys = cited or keys
+    key, count = keys.most_common(1)[0]
+    # The fullest of the likeliest: one with its year.
+    best = max(forms[key].items(),
+               key=lambda form: (form[0].endswith(")"), form[1]))
+    return best[0], count

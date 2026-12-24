@@ -417,7 +417,7 @@ def citing_view(panel=None, app=None):
 class PanelRowTests(unittest.TestCase):
     def test_a_scholar_case(self):
         fund = fixture_page().results[1]
-        name, meta, depth, extra, passage, opener = (
+        name, meta, depth, extra, passage, opener, _warning = (
             citing_view()._scholar_row(fund))
         self.assertEqual(name, "Fund Texas Choice v. Deski")
         self.assertEqual(meta, "790 F. Supp. 3d 534 · W.D. Tex. · 2025")
@@ -441,7 +441,7 @@ class PanelRowTests(unittest.TestCase):
             "opinions": [{"type": "dissent", "cites": [108713],
                           "snippet": "<mark>Roe v. Wade</mark>, 410 U.S."}],
         }
-        name, meta, depth, extra, passage, opener = (
+        name, meta, depth, extra, passage, opener, _warning = (
             citing_view()._cl_row(result, [108713]))
         self.assertEqual(name, "Rachel Welty v. Bryant Dunaway")
         self.assertEqual(meta, "6th Cir. · Sept. 24, 2026")
@@ -463,7 +463,7 @@ class OpeningACitingCaseTests(unittest.TestCase):
     def test_a_scholar_case_opens_like_a_scholar_search_hit(self):
         view = citing_view()
         fund = fixture_page().results[1]
-        *_rest, opener = view._scholar_row(fund)
+        opener = view._scholar_row(fund).open
         opener()
         (result, cite), _kw = view._around.app.case_opener.scholar_result.call_args
         self.assertEqual((result.url, cite), (fund.url, "790 F. Supp. 3d 534"))
@@ -474,7 +474,7 @@ class OpeningACitingCaseTests(unittest.TestCase):
         view = citing_view()
         case = gs.CitingResult(title="Smith v. Jones", url="",
                                source="12 F.2d 34 - 1925")
-        *_rest, opener = view._scholar_row(case)
+        opener = view._scholar_row(case).open
         opener()
         (_parent, action), kwargs = (
             view._around.app.follow_citation.call_args)
@@ -483,12 +483,12 @@ class OpeningACitingCaseTests(unittest.TestCase):
 
     def test_nothing_to_open_by_is_no_link(self):
         case = gs.CitingResult(title="Unknown", url="", source="1925")
-        self.assertIsNone(citing_view()._scholar_row(case)[-1])
+        self.assertIsNone(citing_view()._scholar_row(case).open)
 
     def test_a_courtlistener_case_opens_like_a_main_window_result(self):
         view = citing_view()
         result = {"caseName": "A v. B", "cluster_id": 3, "opinions": []}
-        *_rest, opener = view._cl_row(result, [])
+        opener = view._cl_row(result, []).open
         opener()
         (item,), kwargs = view._around.app.case_opener.courtlistener_result.call_args
         self.assertEqual(item["cluster_id"], 3)

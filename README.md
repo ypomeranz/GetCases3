@@ -242,6 +242,15 @@ maximized window takes the room from the page instead.
     **CourtListener's** citation graph instead, newest first, with the same
     controls. The panel says which you are looking at, and offers to try
     Scholar again.
+  - **⚠ Warnings** come first: citing cases that say this one was overruled,
+    abrogated, superseded, reversed or vacated, each with the passage that says
+    so, and what did it when they name it (click it to open it). If there are
+    none of those, cases that disapproved, questioned or would not follow it
+    are listed instead. A case further down the list whose own passage says so
+    is marked ⚠ too. The warnings always come from CourtListener, even when
+    the list is Scholar's, so they need its API token and work when Scholar is
+    not answering. **This is not a citator:** see
+    [What to double-check](#what-to-double-check).
 - **Recent SCOTUS:** the Supreme Court's latest opinions and opinions relating
   to orders.
 - **Docket:** for a Supreme Court case, the cert-stage and merits-stage
@@ -564,6 +573,13 @@ automatic matching that can go wrong. In particular:
   the scans print, which it reads for nearly every page; beside a folded table
   or chart the placement can be a page or two out. Its years for SEC decisions
   are read the same way, from the decision's first page.
+- **No warning does not mean that a case is good law.** The warnings in
+  **Citing cases** are found by searching CourtListener's opinions for words
+  like "overruled" near the case's name. That misses cases overruled without
+  being named, by a statute, or in opinions CourtListener lacks, and now and
+  then it misreads a passage. A warning can also rest on one dissent, or
+  concern a point you are not relying on, so read the passage it quotes. Use
+  KeyCite or Shepard's before you file.
 - **Coverage has gaps.** The Caselaw Access Project ends with volumes published
   in 2018. The newest cases may not have reporter pages yet. Google Scholar lacks
   some unpublished and some state decisions. Some sources occasionally go

@@ -12,11 +12,13 @@ from tkinter import ttk
 from typing import Callable, NamedTuple, Optional
 
 import citing_cases
+import citing_warnings
 import opinion_db
 import us_reports_cites
 import widgets
 from bluebook_names import normal_case_caption
 from case_matching import NAME_MATCH_MIN, name_match_score
+from case_treatment import NamedCase
 from cite_forms import decision_date_paren, pick_citation
 from court_catalog import COURT_BLUEBOOK, all_court_ids
 from court_hints import (
@@ -49,6 +51,9 @@ class Row(NamedTuple):
     passage: list
     #: Opens it, or None where there is nothing to open it by.
     open: Optional[Callable[[], None]]
+    #: What it says became of the case cited, if that: "Says it was
+    #: overruled".
+    warning: str = ""
 
 
 def heading(page) -> str:
@@ -119,6 +124,7 @@ class CitingView:
         self._around = around
         self._scholar = scholar
         self._lookup: Optional[citing_cases.CitingLookup] = None
+        self._warnings: Optional[citing_warnings.Warnings] = None
         self._filters = citing_cases.Filters()
         self._page: Optional[citing_cases.CitingPage] = None
         self._loading = False
@@ -161,6 +167,34 @@ class CitingView:
             year=str(case.year or "").strip() or case.record_date()[:4],
             courtlistener=target if client is not None else None)
 
+    def _new_warnings(self, lookup) -> citing_warnings.Warnings:
+        """The search for the citing cases that overruled or questioned the
+        case: always CourtListener's, whose search can ask for a word close
+        by the case's name."""
+        around, case = self._around, self._around.case()
+        return citing_warnings.Warnings(
+            NamedCase([case.name, case.record_name()], case.every_cite()),
+            str(case.court_id or case.item.get("court_id") or "").lower(),
+            lookup.target if around.client() is not None else None,
+            around.post, self._warned)
+
+    def _warned(self) -> None:
+        """There is something new in the warnings: show it."""
+        try:
+            if self._panel.view is not self:
+                return
+            # They stand at the head of a list the reader may have started
+            # down: keep the line at the top of the panel there.
+            text = self._panel.text
+            line, lines = (int(text.index(at).split(".")[0])
+                           for at in ("@0,0", "end"))
+            self._render()
+            if line > 1:
+                now = int(text.index("end").split(".")[0])
+                text.yview(f"{max(1, now - (lines - line))}.0")
+        except tk.TclError:
+            pass                    # the window closed while it was read
+
     def _load(self, index: int, first=None) -> None:
         """Read the *index*-th page under the filters set, on a worker.
         *first* — the lookup's retry_scholar or use_courtlistener — runs on
@@ -169,6 +203,7 @@ class CitingView:
         asked = self._asked
         if self._lookup is None:
             self._lookup = self._new_lookup()
+            self._warnings = self._new_warnings(self._lookup)
         lookup, filters = self._lookup, self._filters
         self._loading = True
         self._render()
@@ -194,6 +229,10 @@ class CitingView:
             return
         self._loading = False
         self._page = page
+        # After the list, which they would hold up: an account may be
+        # allowed only a few requests a minute.
+        if self._warnings is not None:
+            self._warnings.look()
         try:
             if page.source and self._bar is not None:
                 # The order the list is in, which the source chose unless the
@@ -329,6 +368,11 @@ class CitingView:
         if self._loading:
             note("Looking for the cases citing this one…" if page is None
                  else "Loading…")
+        if page is not None and self._warnings is not None:
+            self._warnings.write(
+                panel, body, lambda warned: self._write_row(
+                    body, self._warned_row(warned)),
+                self._open_cause, brief=page.index > 0)
         if page is not None:
             note(heading(page))
             note(page.note)
@@ -357,6 +401,8 @@ class CitingView:
         body.insert("end", "\n")
         if row.where:
             body.insert("end", row.where + "\n", ("lbl",))
+        if row.warning:
+            body.insert("end", f"⚠ {row.warning}\n", ("cwarn",))
         if row.depth:
             body.insert("end", "▮" * row.depth + "▯" * (3 - row.depth),
                         ("cdepth",))
@@ -381,6 +427,21 @@ class CitingView:
                              lambda: self._load(page.index + 1), "cnav")
         if page.index > 0 or page.has_next:
             body.insert("end", "\n", ("cnav",))
+
+    def _says(self, passage: list) -> str:
+        """What a listed case's *passage* says became of the case, where it
+        is grave."""
+        if self._warnings is None or not passage:
+            return ""
+        sign = self._warnings.read("".join(words for words, _hit in passage))
+        return citing_warnings.says(sign) if citing_warnings.grave(sign) else ""
+
+    def _warned_row(self, warned) -> Row:
+        """A case among the warnings."""
+        row = self._cl_row(warned.result, ())
+        return row._replace(
+            note=f"In a {warned.writing}" if warned.writing else "",
+            passage=warned.passage, warning=citing_warnings.says(warned.sign))
 
     def _scholar_row(self, case) -> Row:
         """A case on Scholar's list."""
@@ -409,7 +470,7 @@ class CitingView:
                        if p),
             case.depth, " · ".join(notes), case.passage,
             (lambda: self._open_scholar_case(case, cite))
-            if case.url or cite else None)
+            if case.url or cite else None, self._says(case.passage))
 
     def _cl_row(self, result: dict, opinion_ids) -> Row:
         """One of CourtListener's search results."""
@@ -431,7 +492,7 @@ class CitingView:
             " · ".join(p for p in (pick_citation([c for c in cites if c]),
                                    court, date) if p),
             0, f"In a {writing}" if writing else "", passage,
-            lambda: self._open_cl_case(item))
+            lambda: self._open_cl_case(item), self._says(passage))
 
     # -- opening one -------------------------------------------------------------
 
@@ -453,6 +514,16 @@ class CitingView:
             app.follow_citation(self._around.window, ("cite", cite),
                                 status=status,
                                 snippet=f"{case.title}, {cite}")
+
+    def _open_cause(self, cited: str) -> None:
+        """Open the case that overruled this one, as it is *cited*."""
+        app, status = self._around.app, self._around.status
+        m = re.search(r"\d+ [A-Z][\w.'’ ]*? \d+(?!\w)", cited)
+        if app is None or m is None:
+            status("GetCases cannot tell where that case is reported.")
+            return
+        app.follow_citation(self._around.window, ("cite", m[0]),
+                            status=status, snippet=cited)
 
     def _open_cl_case(self, item: dict) -> None:
         """Open a case on CourtListener's list the way the main window opens
