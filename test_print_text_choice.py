@@ -8,7 +8,8 @@ installed, it now asks how first:
     and a small window stays up whose **Make PDF** typesets the file *as
     edited* into a PDF of the same name beside it, as often as it is pressed.
 
-Without LaTeX nothing is asked: the export says so and offers the source.
+Without LaTeX that is not asked: the export offers to install it, or to save
+the source (see test_latex_install).
 The Export menu's "LaTeX source — edit, then typeset" entry takes the same
 edit-then-make-the-PDF path where LaTeX is installed.
 
@@ -26,6 +27,7 @@ from unittest import mock
 
 import app_source
 import export_dialogs
+import latex_window
 import output_fakes
 import output_jobs
 TREE = app_source.TREE
@@ -108,7 +110,9 @@ class _Reader:
             "messagebox": self.messagebox,
             "filedialog": self.filedialog,
             "open_file": open_file,
+            "open_to_edit": open_file,
         }
+        self.offer = mock.Mock()
         self.job_stubs = {
             "start": output_fakes.at_once,
             "messagebox": self.messagebox,
@@ -130,7 +134,8 @@ class _Fixture(unittest.TestCase):
     def reader(self, **kw) -> _Reader:
         reader = _Reader(self.folder, **kw)
         for module, stubs in ((export_dialogs, reader.stubs),
-                              (output_jobs, reader.job_stubs)):
+                              (output_jobs, reader.job_stubs),
+                              (latex_window, {"offer": reader.offer})):
             stubbed = mock.patch.multiple(module, **stubs)
             stubbed.start()
             self.addCleanup(stubbed.stop)
@@ -138,17 +143,26 @@ class _Fixture(unittest.TestCase):
 
 
 class NoLatexTests(_Fixture):
-    def test_nothing_is_asked_but_whether_to_save_the_source(self):
-        reader = self.reader(engine=None)
+    def test_it_is_offered_and_then_print_goes_on(self):
+        reader = self.reader(engine=None, choice="pdf")
         reader.exports.print_text()
         reader.ask_print.assert_not_called()
-        title = reader.messagebox.askyesno.call_args[0][0]
-        self.assertEqual(title, "LaTeX Not Found")
+        win, ready, _source = reader.offer.call_args[0]
+        self.assertIs(win, reader.win)
+        ready(ENGINE)                           # installed
+        reader.ask_print.assert_called_once_with(reader.win)
+        self.assertEqual(len(reader.compiled), 1)
+
+    def test_and_so_does_the_pdf_entry(self):
+        reader = self.reader(engine=None)
+        reader.exports.save_pdf()
+        reader.offer.call_args[0][1](ENGINE)
+        self.assertEqual(len(reader.compiled), 1)
 
     def test_and_the_source_is_saved_if_wanted(self):
         reader = self.reader(engine=None)
-        reader.messagebox.askyesno.side_effect = [True, False]
         reader.exports.print_text()
+        reader.offer.call_args[0][2]()
         with open(reader.save_as[".tex"], encoding="utf-8") as f:
             self.assertEqual(f.read(), TEX)
         self.assertEqual(reader.compiled, [])
@@ -294,7 +308,7 @@ class DialogTests(unittest.TestCase):
     def test_the_edit_window_makes_the_pdf_and_reopens_the_source(self):
         src = inspect.getsource(export_dialogs.latex_edit_window)
         self.assertIn('"Make PDF", command=make_pdf', src)
-        self.assertIn("open_file(tex_path)", src)
+        self.assertIn("open_to_edit(tex_path)", src)
         self.assertNotIn("grab_set", src)      # the editor stays usable
 
 

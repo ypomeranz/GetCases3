@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import os
 import tkinter as tk
+from functools import partial
 from tkinter import filedialog, messagebox, ttk
 from typing import Callable, Optional
 
+import latex_window
 import output_jobs
 from latex_output import compile_latex, find_latex_engine
-from open_links import open_file
+from open_links import open_file, open_to_edit
 from widgets import ACCEL, ui_button, ui_frame, ui_toplevel
 
 
@@ -120,7 +122,7 @@ def latex_edit_window(parent, tex_path: str, make_pdf) -> None:
 
     def open_source() -> None:
         try:
-            open_file(tex_path)
+            open_to_edit(tex_path)
         except OSError as exc:
             messagebox.showerror("Could Not Open the Source", str(exc),
                                  parent=dlg)
@@ -178,12 +180,13 @@ class OpinionExports:
             elif choice == "tex":
                 self._edit_then_typeset(engine)
 
-        self._with_latex(ask, self._no_latex)
+        self._with_latex(ask, partial(self._no_latex, ask))
 
     def save_pdf(self) -> None:
         """Typeset the opinion into a PDF.  Should that fail, its LaTeX source
         is left beside where the PDF was to be."""
-        self._with_latex(self._save_pdf, self._no_latex)
+        self._with_latex(self._save_pdf,
+                         partial(self._no_latex, self._save_pdf))
 
     def _with_latex(self, then: Callable[[tuple[str, str]], None],
                     without: Callable[[], None]) -> None:
@@ -224,16 +227,10 @@ class OpinionExports:
         PDF from, where LaTeX is installed."""
         self._with_latex(self._edit_then_typeset, self._save_source)
 
-    def _no_latex(self) -> None:
-        """No LaTeX here to typeset with: say so, and offer the source."""
-        if messagebox.askyesno(
-                "LaTeX Not Found",
-                "Exporting to PDF needs a LaTeX installation (pdflatex, "
-                "xelatex, lualatex or tectonic), and none was found on "
-                "this system.\n\nSave the LaTeX source (.tex) instead?  It "
-                "will typeset anywhere LaTeX is installed.",
-                parent=self._win):
-            self._save_source()
+    def _no_latex(self, then: Callable[[tuple[str, str]], None]) -> None:
+        """No LaTeX here to typeset with: offer to install it and go on, or
+        to save the source."""
+        latex_window.offer(self._win, then, self._save_source)
 
     def _save_source(self) -> None:
         """The source alone, which needs no LaTeX here to be worth having."""
@@ -268,7 +265,7 @@ class OpinionExports:
         if not path:
             return
         try:
-            open_file(path)
+            open_to_edit(path)
         except OSError as exc:
             # No editor for .tex files: the window names the file to open.
             print(f"[export] opening the LaTeX source failed: {exc}")

@@ -121,6 +121,8 @@ app with a Developer ID certificate and have Apple notarize it.
   Chrome or Edge loads it from there. Finder hides `Library`: in the folder
   dialog, press **Cmd+Shift+G** and paste the address.
 - Saved opinions are still there after quitting and reopening.
+- On a Mac without LaTeX, **Install LaTeX** in the setup's fourth step works, and
+  an opinion's text then prints as a typeset PDF.
 
 ## Publishing it
 
@@ -154,6 +156,12 @@ the latest is looked at. Copies run from source update from `main` instead.
   Reports volumes and the extension go in `%LOCALAPPDATA%\GetCases` or
   `~/Library/Application Support/GetCases`; settings and bookmarks go in
   `.config/courtlistener` in the home folder.
+- **LaTeX is not in the build.** Readers who want it get it from
+  `latex_install.py`, which names one release of TinyTeX with its size and
+  SHA-256. An old release goes on working. To move to a newer one, change all of
+  those, from
+  [its releases](https://github.com/rstudio/tinytex-releases/releases), and try
+  the install on both systems.
 - **To try a build as a new user** without touching your own settings, on
   Windows, point these at an empty folder for one PowerShell window:
 

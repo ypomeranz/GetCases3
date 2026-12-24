@@ -276,6 +276,21 @@ def ui_label(parent, text: str = "", size: int = 13, weight: str = "normal",
                     anchor=anchor or "center", textvariable=textvariable)
 
 
+#: How a line that says how something went is colored.
+GOOD, BAD = "#1d7a3e", "#b3261e"
+
+
+def say_in(label, text: str, color: str = "") -> None:
+    """Have a ui_label say *text*, unless its window has closed."""
+    try:
+        label.configure(text=text)
+        shade = color or UI["muted"]
+        label.configure(**({"text_color": shade} if CTK_AVAILABLE
+                           else {"fg": shade}))
+    except tk.TclError:
+        pass
+
+
 def ui_button(parent, text: str, command=None, primary: bool = False,
               width: Optional[int] = None):
     if CTK_AVAILABLE:

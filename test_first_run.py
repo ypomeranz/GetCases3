@@ -17,6 +17,8 @@ import app_files
 import app_settings
 import app_updates
 import installation
+import latex_install
+import latex_window
 import setup_window
 import token_entry
 import updater
@@ -344,6 +346,10 @@ class SetupWindowTests(_Config):
         self.patch(setup_window.eng_rep_pdf, "chromium_installed", lambda: [
             types.SimpleNamespace(name="Chrome"),
             types.SimpleNamespace(name="Edge")])
+        self.patch(latex_window, "find_latex_engine", lambda: None)
+        self.patch(latex_install, "possible", lambda: True)
+        self.patch(latex_install, "megabytes", lambda: 173)
+        self.patch(latex_install, "job", latex_install.Install())
         self.bridge = Mock()
         self.bridge.listening.return_value = []
         self.app = types.SimpleNamespace(
@@ -381,7 +387,8 @@ class SetupWindowTests(_Config):
         while window.is_open():
             steps.append(window.step)
             window._forward()
-        self.assertEqual(steps, ["welcome", "token", "extension", "finish"])
+        self.assertEqual(steps, ["welcome", "token", "extension", "latex",
+                                 "finish"])
         self.assertFalse(setup_window.offer(self.app))
 
     def test_a_token_copied_is_tried_and_saved(self):
