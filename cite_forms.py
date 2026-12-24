@@ -439,7 +439,7 @@ def bluebook_display_name(item: dict) -> str:
 
     # Best citation (U.S. Reports > S.Ct. > Federal Reporters > others).
     # A U.S. Reports scan resolved for this case names its own volume and page
-    # (recorded by _resolve_pdf_url), and that is the citation to file it
+    # (recorded by scan_finder), and that is the citation to file it
     # under — Google Scholar frequently gives a SCOTUS case only its S. Ct.
     # cite, which pick_citation would otherwise have to settle for even
     # though the pages on screen are U.S. Reports pages.

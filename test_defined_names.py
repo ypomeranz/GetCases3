@@ -14,7 +14,7 @@ import app_source
 CLASSES = ("CourtListenerGUI", "_ScholarTextWindow", "CitationReader",
            "CopyFinder", "LinkFollower", "OpinionCitation", "OpinionCopier",
            "OpinionExports", "OpinionLinks", "OpinionWriters", "PinJumps",
-           "CaseScan", "SavedPages", "ScanPlaces", "ScanReadings", "ScanView",
+           "CaseScan", "SavedPages", "ScanFinder", "ScanPlaces", "ScanReadings", "ScanView",
            "TextPlaces")
 
 

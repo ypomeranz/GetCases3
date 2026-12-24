@@ -590,7 +590,7 @@ class _App:
     def _get_client(self):
         return "client"
 
-    def _resolve_pdf_url(self, client, item):
+    def find_scan(self, client, item):
         self.resolved_items.append(item)
         if not self._resolves:
             return None
@@ -987,7 +987,7 @@ class _OrdersApp(_App):
         self.page = page
         self.toasts: list = []
 
-    def _resolve_pdf_url(self, client, item):
+    def find_scan(self, client, item):
         self.resolved_items.append(dict(item))
         if self.page:
             item["_orders_page"] = True
@@ -1010,7 +1010,7 @@ class _PageMatesApp(_App):
     offers both, the first's scan to hand (see case_law_pdf_choices_for_cites
     and us_reports_page_choice)."""
 
-    def _resolve_pdf_url(self, client, item):
+    def find_scan(self, client, item):
         self.resolved_items.append(dict(item))
         item["_case_law_pdf_choices"] = [
             SimpleNamespace(cite=_APPX, url=url, pick=True,
@@ -1063,7 +1063,7 @@ class PageMatesAskTests(unittest.TestCase):
                                 opinion=None)]
             return _JOHNSON
 
-        app._resolve_pdf_url = settled
+        app.find_scan = settled
         self._click()
         self.assertEqual(ASKED, [])
         self.assertEqual(_FakeViewer.opened[0].data, b"%PDF-johnson")
@@ -1264,7 +1264,7 @@ class OrdersPageTests(unittest.TestCase):
             item["_page_mate_opinions"] = [brobst, milligan]
             return None
 
-        app._resolve_pdf_url = resolve
+        app.find_scan = resolve
         FETCHED[milligan.url] = (b"%PDF-milligan", milligan.url)
         ASKED.clear()
         PICKED.clear()
@@ -1747,18 +1747,6 @@ class CitedCaseItemTests(unittest.TestCase):
 
 
 BROWSER: list = []
-
-
-# ---------------------------------------------------------------------------
-# 3. The U.S. Reports cite already on file leads
-# ---------------------------------------------------------------------------
-
-class StoredUsCiteTests(unittest.TestCase):
-    def test_the_resolver_tries_that_cite_before_any_network_lookup(self):
-        body = _source_of("CourtListenerGUI", "_resolve_pdf_url")
-        given = body.index("if given_us_cite:")
-        gather = body.index("all_cites = case_records.gather_all_citations")
-        self.assertLess(given, gather)
 
 
 # ---------------------------------------------------------------------------

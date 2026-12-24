@@ -27,9 +27,11 @@ from link_fakes import links
 import courtlistener_gui as gui
 import pdf_pane
 import case_records
+import scan_finder
 import source_texts
 import text_links
 import web_session
+import us_reports_pdf
 import us_reports_scans
 import case_law_files
 import pdf_fetch
@@ -450,7 +452,7 @@ class RaceLaneTests(unittest.TestCase):
     def test_the_official_scan_is_looked_for_before_courtlistener(self):
         app = _App()
         seen = []
-        app._resolve_pdf_url = lambda client, item: (
+        app.find_scan = lambda client, item: (
             seen.append(dict(item)) or "https://loc.test/x.pdf")
         race = gui._CaseOpenRace(app, "p", cite="1 Cranch 137",
                                  name="Marbury v. Madison", watch=_Watch())
@@ -462,11 +464,11 @@ class RaceLaneTests(unittest.TestCase):
 
     def test_but_not_without_the_case_s_name(self):
         app = _App()
-        app._resolve_pdf_url = mock.Mock()
+        app.find_scan = mock.Mock()
         race = gui._CaseOpenRace(app, "p", cite="410 U.S. 113",
                                  watch=_Watch())
         self.assertIsNone(race.official_scan())
-        app._resolve_pdf_url.assert_not_called()
+        app.find_scan.assert_not_called()
 
     def test_courtlistener_is_asked_once_for_every_lane(self):
         app = _App()
@@ -690,7 +692,6 @@ class ScanCacheTests(SharedFetchTests):
         self.assertEqual(kept, urls[1:])
 
     def test_the_library_s_preferred_copy_is_checked_by_downloading_it(self):
-        app = object.__new__(gui.CourtListenerGUI)
         session = mock.Mock(headers={})
         with self._fetch() as fetch, \
                 mock.patch.object(web_session, "anon_session", session), \
@@ -700,8 +701,8 @@ class ScanCacheTests(SharedFetchTests):
                                   return_value=None), \
                 mock.patch.object(us_reports_scans, "us_reports_page_opinions",
                                   return_value=[]):
-            url = gui.CourtListenerGUI._resolve_pdf_url(
-                app, None, {"citation": ["410 U.S. 113"],
+            url = scan_finder.find_scan(
+                None, {"citation": ["410 U.S. 113"],
                             "_us_reports_cite": "410 U.S. 113",
                             "_official_only": True})
         self.assertEqual(url, self.LOC)
@@ -724,7 +725,6 @@ class OfficialOnlyTests(unittest.TestCase):
                 headers={"Content-Type": "application/pdf"})
 
     def _resolve(self, item, ok):
-        app = object.__new__(gui.CourtListenerGUI)
         loc = "https://loc.test/{}.pdf"
         with mock.patch.object(web_session, "anon_session", self.Session(ok)), \
                 mock.patch.object(us_reports_scans, "us_reports_loc_url",
@@ -736,10 +736,10 @@ class OfficialOnlyTests(unittest.TestCase):
                                       "https://gov.test/file/" + c)), \
                 mock.patch.object(us_reports_scans, "us_reports_page_opinions",
                                   return_value=[]), \
-                mock.patch.object(gui.us_reports_pdf, "extract_citation",
+                mock.patch.object(us_reports_pdf, "extract_citation",
                                   return_value=None), \
                 mock.patch.object(case_records, "gather_all_citations") as gather:
-            url = gui.CourtListenerGUI._resolve_pdf_url(app, None, item)
+            url = scan_finder.find_scan(None, item)
         return url, gather
 
     def test_found_it_needs_no_courtlistener(self):

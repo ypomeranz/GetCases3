@@ -169,6 +169,7 @@ import sec_decisions
 import state_statutes
 import statutes_at_large
 import us_code
+import scan_finder
 import scan_process
 from scan_process import (
     detect_links as detect_brief_links,
@@ -319,7 +320,6 @@ from window_menus import (
     window_menu_label,
 )
 import pdf_printing
-import case_records
 import pin_cites
 import print_citation
 import source_texts
@@ -369,11 +369,9 @@ import case_text
 import us_reports_cites
 from case_text import assemble_case_text
 from text_links import scan_opinion_links_ahead
-from us_reports_cites import us_reports_cite_via_courtlistener
 import case_law_files
 import load_watch
 import pdf_fetch
-import us_reports_scans
 import web_session
 from case_law_files import (
     case_law_case_containing_page,
@@ -382,7 +380,6 @@ from case_law_files import (
     case_law_pdf_for_json_url,
     CaseLawPdfChoice,
     cites_led_by,
-    match_page_opinion,
     orders_only,
     PAGE_INSIDE_CASE_BEFORE,
     settled_choice,
@@ -397,17 +394,7 @@ from load_watch import (
     ui_first,
     yield_to_ui,
 )
-from pdf_fetch import (
-    is_courtlistener_url,
-    normalize_pdf_bytes,
-    resolve_step_text,
-    shared_pdf_answer,
-    shared_pdf_bytes,
-)
-from us_reports_scans import (
-    LOC_PREFERRED_MAX,
-    us_reports_page_choice,
-)
+from pdf_fetch import normalize_pdf_bytes, shared_pdf_bytes
 from case_matching import (
     cite_state,
     is_the_named_case,
@@ -466,8 +453,6 @@ from cite_forms import (
     respace_reporter_in_cite,
     scholar_lacks,
     SCOTUS_REPORTERS,
-    SCT_CITE_RE,
-    US_CITE_RE,
 )
 from reading_cache import (
     as_float,
@@ -950,7 +935,7 @@ class _CaseOpenRace:
         item = {"citation": list(dict.fromkeys([self.cite, us])),
                 "caseName": self.name, "court_id": SCOTUS_COURT_ID,
                 "_us_reports_cite": us, "_official_only": True}
-        url = self.app._resolve_pdf_url(self.client, item)
+        url = self.app.find_scan(self.client, item)
         item.pop("_official_only", None)
         if not url:
             return None
@@ -992,7 +977,7 @@ class _CaseOpenRace:
 
     def use_us_cite(self, item: dict) -> None:
         """Have the scan lookup try the U.S. Reports cite it already holds
-        before gathering more from CourtListener (see _resolve_pdf_url)."""
+        before gathering more from CourtListener (see scan_finder.find_scan)."""
         us = self._us_cite() or next(
             (u for u in map(normalized_us_cite,
                             map(str, item.get("citation") or ())) if u), "")
@@ -4842,7 +4827,7 @@ class CourtListenerGUI:
 
         Reading a scan and clicking through it, the reader is after the cited
         opinion as it was printed — so the scan is looked for first, by the
-        routes the PDF button already uses (see ``_resolve_pdf_url``): the
+        routes the PDF button already uses (see ``scan_finder.find_scan``): the
         official U.S. Reports scan whenever a U.S. cite is known — including
         one recovered through CourtListener's parallel citations from a
         Supreme Court Reporter or nominative cite — the Harvard
@@ -5031,7 +5016,7 @@ class CourtListenerGUI:
                         item["_context_name"] = context_name
                     if ask_orders:
                         item["_ask_orders"] = True
-                    url = self._resolve_pdf_url(client, item) or ""
+                    url = self.find_scan(client, item) or ""
             except Exception as exc:
                 print(f"[cite-pdf] resolving {cite!r} failed: {exc}")
             if watch.cancelled:
@@ -6375,7 +6360,7 @@ class CourtListenerGUI:
             return True
         # A page of the U.S. Reports' orders is no one case's, so nothing
         # above answers for it; the page itself does — the order a name picks
-        # out, or else the page named for no case (see _resolve_pdf_url).
+        # out, or else the page named for no case (see scan_finder.find_scan).
         us = normalized_us_cite(cite)
         if us and orders_only(case_law_files.case_law_page_cases(us)):
             self._post_root(lambda: self.open_cited_case_pdf(
@@ -7933,7 +7918,7 @@ class CourtListenerGUI:
                 print(f"[download] download_url = {item.get('download_url')!r}")
                 print(f"[download] cluster_id   = {item.get('cluster_id') or item.get('id')!r}")
 
-                pdf_url = self._resolve_pdf_url(client, item)
+                pdf_url = self.find_scan(client, item)
                 print(f"[download] resolved url = {pdf_url!r}")
 
                 if not pdf_url:
@@ -7980,539 +7965,14 @@ class CourtListenerGUI:
 
         threading.Thread(target=run, daemon=True).start()
 
-    def _save_scholar_us_reports_cite(self, item: dict, cite: str) -> bool:
-        """Persist a newly known U.S. Reports cite for a Scholar opinion."""
-        us_cite = normalized_us_cite(cite)
-        if not us_cite:
-            return False
-        sid = str(item.get("scholar_id") or "").strip()
-        if not sid:
-            try:
-                import opinion_db
-                for key in ("scholar_url", "_scholar_url", "url"):
-                    sid = opinion_db.scholar_id_from_url(
-                        str(item.get(key) or "")
-                    ) or ""
-                    if sid:
-                        break
-            except Exception:
-                return False
-        if not sid:
-            return False
-        try:
-            db = self._get_opinion_db()
-            if db is not None and db.save_parallel_citation(sid, us_cite):
-                print(
-                    f"[db] saved parallel cite {us_cite} for "
-                    f"Scholar opinion {sid}"
-                )
-                return True
-        except Exception as exc:
-            print(f"[db] saving U.S. Reports parallel cite failed: {exc}")
-        return False
-
-    def _resolve_pdf_url(
-        self, client: Optional[CourtListenerClient], item: dict
-    ) -> Optional[str]:
-        """
-        Attempt to find a PDF URL for the selected search result.
-
-        Strategy (local_path always preferred over download_url):
-        0. US Reports citation → LOC CDN preferred for vols 1-501 (GovInfo
-           backup), GovInfo preferred for vols 502-583 (LOC CDN backup through
-           vol 542) — the two asked at once — then an opinion carved from the
-           Court's own volume PDF (vols 584+; fetched from supremecourt.gov
-           once and kept in the "US Reports" folder).  Volumes on none of
-           those fall through to local_path.  ``_official_only`` on the item
-           stops there: the official scan of the U.S. cite it carries, or
-           nothing.
-        0.5. Non-SCOTUS cases: try static.case.law (Harvard CAP) first.
-             Only falls through if the URL returns a non-200 response.
-        1. local_path from the search result (if already present).
-        2. Fetch the opinion directly by ID to get its local_path.
-        3. download_url from the search result (original court source).
-        4. download_url from the fetched opinion record.
-        5. Walk the cluster's sub_opinions checking local_path then download_url.
-        6. Recent SCOTUS case metadata → supremecourt.gov's term archive.
-        7. If the sparse saved record had no CourtListener ids, resolve it on
-           CourtListener by citation or by SCOTUS name + year/docket and retry
-           that matched cluster's PDF fields.
-        8. For a SCOTUS decision more than four years old, inspect Google
-           Scholar's initial result-page parallel citations, then up to 50
-           CourtListener citing cases (ten at a time, newest first) for a
-           missing U.S. Reports cite and retry the official-report PDF paths.
-        """
-        storage_base = "https://storage.courtlistener.com/"
-        item.pop("_case_law_pdf_choices", None)
-        # A U.S. Reports cite the caller already holds — saved beside the
-        # opinion in the database, or printed in its header.  Every official
-        # report path keys on one, so this is tried before anything goes
-        # looking for a cite on CourtListener or Google Scholar.
-        given_us_cite = normalized_us_cite(
-            str(item.pop("_us_reports_cite", "") or "")
-        )
-        skip_metadata_fallback = bool(
-            item.get("_skip_pdf_metadata_fallback")
-        )
-
-        def _remember_us_reports_cite(cite: str) -> str:
-            """Keep a discovered cite on this resolver copy and in the DB."""
-            normalized = normalized_us_cite(cite)
-            if (
-                normalized
-                and item.get("_us_reports_cite") != normalized
-            ):
-                item["_us_reports_cite"] = normalized
-                self._save_scholar_us_reports_cite(item, normalized)
-            return normalized
-
-        # Determine whether this is a SCOTUS case.
-        court_val = str(item.get("court_id") or "")
-        is_scotus = "scotus" in court_val
-        # The case as the record names it.  Both collections can hold more
-        # than one scan for a citation — several reporters printing the same
-        # case (case.law), or two opinions beginning on one U.S. Reports page
-        # — and this is what tells them apart.
-        expected_name = re.sub(
-            r"<[^>]+>", "",
-            str(item.get("caseName") or item.get("case_name") or ""),
-        ).strip()
-
-        def _head_ok(url: str, label: str, pdf_only: bool = False) -> bool:
-            """Whether *url* answers.  ``pdf_only`` is for a source that
-            serves its scans directly: GovInfo answers a PDF it does not hold
-            by redirecting to a "page not found" that itself returns 200, and
-            taken for the scan, that page stood between the reader and the
-            Library of Congress copy behind it."""
-            load_step(resolve_step_text(label, url))
-            # A download of it already under way — sent ahead by the case's
-            # opening (see _CaseOpenRace) — answers sooner than a HEAD would.
-            if not is_courtlistener_url(url) and shared_pdf_answer(url):
-                print(f"[resolve] {label} is already downloaded: {url}")
-                return True
-            try:
-                session = (
-                    client._session if is_courtlistener_url(url)
-                    else web_session.anon_session
-                )
-                headers = dict(web_session.anon_session.headers)
-                if session is not web_session.anon_session:
-                    auth = getattr(session, "headers", {}).get("Authorization")
-                    if auth:
-                        headers["Authorization"] = auth
-                resp = session.head(
-                    url, timeout=10, allow_redirects=True, headers=headers)
-                if resp.status_code == 200:
-                    kind = str((getattr(resp, "headers", None) or {}).get(
-                        "Content-Type") or "").lower()
-                    if pdf_only and "html" in kind:
-                        print(f"[resolve] {label} is a web page, not the "
-                              f"scan: {url}")
-                        return False
-                    return True
-                print(f"[resolve] {label} returned {resp.status_code}: {url}")
-            except Exception as exc:
-                print(f"[resolve] {label} check failed ({exc}): {url}")
-            return False
-
-        # 0. Official US Reports PDF — try every U.S.-Reports cite among them.
-        #    For vols 1-501 the LOC (Library of Congress) CDN scan is preferred,
-        #    with GPO's GovInfo edition only as a backup; for vols 502-583
-        #    GovInfo is preferred, with the LOC CDN as backup through vol 542.
-        #    Beyond that an opinion is carved out of the Court's bound-volume/
-        #    preliminary-print PDF (vols 584+; downloaded from supremecourt.gov
-        #    on first use, reused from the "US Reports" folder after).
-        def _which_opinion(cite: str, url: str) -> str:
-            """The scan to open of those beginning on the cited page, keeping
-            the others for the window's PDF menu when the case name could not
-            say which is which (see :func:`us_reports_page_choice`)."""
-            chosen, choices = us_reports_page_choice(
-                cite, url, expected_name)
-            if choices:
-                item["_case_law_pdf_choices"] = choices
-            return chosen
-
-        def _probe_govinfo(cite: str) -> Optional[tuple]:
-            """Whether GovInfo has the scan: ``(link url, the direct PDF's
-            url)`` by its stable link, ``("", direct url)`` by the file
-            alone, or None."""
-            gov = us_reports_scans.us_reports_govinfo_url(cite)
-            if not gov:
-                return None
-            link_url, direct_url = gov
-            if _head_ok(link_url, "GovInfo link", pdf_only=True):
-                return link_url, direct_url
-            if _head_ok(direct_url, "GovInfo direct PDF", pdf_only=True):
-                return "", direct_url
-            return None
-
-        def _take_govinfo(cite: str, found: tuple) -> str:
-            link_url, direct_url = found
-            if not link_url:
-                print(f"[resolve] using GovInfo direct PDF URL: {direct_url}")
-                return _which_opinion(cite, direct_url)
-            print(f"[resolve] using GovInfo link URL: {link_url}")
-            # The stable link redirects to the first opinion on the page;
-            # where a second one begins there too, the scans themselves are
-            # what have to be chosen between.
-            chosen = _which_opinion(cite, direct_url)
-            return link_url if chosen == direct_url else chosen
-
-        def _probe_loc(cite: str, preferred: bool = False) -> Optional[str]:
-            loc_url = us_reports_scans.us_reports_loc_url(cite)
-            if not loc_url:
-                return None
-            if preferred:
-                # Where its copy is the one wanted, the Library is asked for
-                # the file itself: its HEAD took one to three seconds, the
-                # file a fraction of one — and the download is kept for the
-                # window to show (see shared_pdf_bytes).  A download that
-                # fails outright leaves it to the HEAD.
-                load_step(resolve_step_text("LOC US Reports", loc_url))
-                try:
-                    if shared_pdf_bytes(loc_url, client=client, probe=True):
-                        return loc_url
-                    return None
-                except Exception as exc:
-                    print(f"[resolve] LOC download check failed ({exc}): "
-                          f"{loc_url}")
-            if _head_ok(loc_url, "LOC US Reports", pdf_only=True):
-                return loc_url
-            return None
-
-        def _take_loc(cite: str, loc_url: str) -> str:
-            print(f"[resolve] using LOC US Reports PDF: {loc_url}")
-            return _which_opinion(cite, loc_url)
-
-        def _try_official_us_reports(cite: str) -> Optional[str]:
-            """Try every official-report source for one U.S. citation."""
-            m = US_CITE_RE.search(cite)
-            loc_preferred = bool(m) and int(m.group(1)) <= LOC_PREFERRED_MAX
-            # Both are asked at once, and both answers waited for; the
-            # preferred one that has the scan is taken.  (Which of a page's
-            # opinions to open is settled after, for the source taken alone —
-            # what it finds goes on the item.)
-            loc, gov = in_parallel(lambda: _probe_loc(cite, loc_preferred),
-                                    lambda: _probe_govinfo(cite))
-            answers = {}
-            for name, future in (("loc", loc), ("gov", gov)):
-                try:
-                    answers[name] = future.result()
-                except Exception as exc:
-                    print(f"[resolve] {name} check failed for {cite!r}: {exc}")
-                    answers[name] = None
-            sources = (
-                (("loc", _take_loc), ("gov", _take_govinfo)) if loc_preferred
-                else (("gov", _take_govinfo), ("loc", _take_loc))
-            )
-            # Every path below keys on a U.S. Reports cite, so whichever one
-            # succeeds names the pages the reader is about to see.  Record it:
-            # a case reached through Google Scholar's S. Ct. text often carries
-            # no U.S. cite of its own, and the saved file should still be named
-            # for the reporter it was carved out of (see
-            # build_default_filename).
-            for name, take in sources:
-                if answers[name]:
-                    url = take(cite, answers[name])
-                    _remember_us_reports_cite(cite)
-                    return url
-            if m and (us_reports_pdf.has_volume(int(m.group(1)))
-                      or int(m.group(1)) >= us_reports_pdf.SC_DOWNLOAD_MIN):
-                load_step(f"Looking for {cite} in the Supreme Court's own "
-                           "volume of the U.S. Reports…")
-            local_pdf = us_reports_pdf.extract_citation(cite)
-            if local_pdf is not None:
-                url = local_pdf.as_uri()
-                print(f"[resolve] using local US Reports volume: {url}")
-                _remember_us_reports_cite(cite)
-                return url
-            return None
-
-        # A U.S. Reports cite the caller already holds is tried before any
-        # network lookup at all: it is what every official-report path keys on,
-        # and it came from the opinion's own record.  Only when it finds
-        # nothing does the search below — the cluster's parallel cites, then
-        # CourtListener and Google Scholar — get a turn.
-        if given_us_cite:
-            print(f"[resolve] trying the known U.S. Reports cite first: "
-                  f"{given_us_cite}")
-            url = _try_official_us_reports(given_us_cite)
-            if url is not None:
-                return url
-        # Asked for the official scan alone — before CourtListener has said
-        # anything about the case (see _CaseOpenRace.official_scan).
-        if item.get("_official_only"):
-            return None
-
-        # ``_pdf_item`` normally folds these in before starting the worker.
-        # Repeat the lightweight read here so an opinion-database load that
-        # completed in the meantime is still honored by this resolution pass.
-        scholar_id = str(item.get("scholar_id") or "").strip()
-        if scholar_id:
-            try:
-                db = self._get_opinion_db()
-                saved_cites = (
-                    db.stored_citations(scholar_id) if db is not None else []
-                )
-                raw_cites = item.get("citation") or []
-                merged_cites = (
-                    list(raw_cites)
-                    if isinstance(raw_cites, (list, tuple))
-                    else [raw_cites]
-                )
-                for cite in saved_cites:
-                    if cite not in merged_cites:
-                        merged_cites.append(cite)
-                if merged_cites:
-                    item["citation"] = merged_cites
-            except Exception as exc:
-                print(f"[db] loading saved parallel citations failed: {exc}")
-
-        # Gather EVERY citation we know — the search result often exposes only
-        # one (frequently a nominative reporter like "19 How. 393"), while the
-        # parallel U.S./F. cite that finds a PDF lives on the cluster record.
-        load_step("Gathering the case's parallel citations…")
-        all_cites = case_records.gather_all_citations(client, item)
-        print(f"[resolve] citations to try: {all_cites}")
-        known_us = next(
-            (normalized_us_cite(cite) for cite in all_cites
-             if normalized_us_cite(cite)),
-            "",
-        )
-        if known_us:
-            _remember_us_reports_cite(known_us)
-
-        # A SCOTUS opinion opened from Google Scholar sometimes carries only its
-        # Supreme Court Reporter ("S. Ct.") cite, not the "U.S." cite every
-        # official-PDF path below keys on.  Ask CourtListener whether that
-        # S. Ct. cite has a parallel U.S. Reports cite and, if so, try it too —
-        # that's what lets "PDF" reach the official opinion scan.
-        is_scotus = is_scotus or any(
-            US_CITE_RE.search(c) or SCT_CITE_RE.search(c)
-            for c in all_cites
-        )
-        if is_scotus:
-            load_step("Asking CourtListener for the U.S. Reports citation…")
-        us_from_sct = us_reports_cite_via_courtlistener(client, all_cites)
-        if us_from_sct and us_from_sct not in all_cites:
-            print(f"[resolve] S. Ct. cite resolved to U.S. Reports cite: "
-                  f"{us_from_sct}")
-            all_cites.append(us_from_sct)
-            _remember_us_reports_cite(us_from_sct)
-
-        for cite in all_cites:
-            url = _try_official_us_reports(cite)
-            if url is not None:
-                return url
-
-        # 0.4. A page several cases begin on, and no official scan of it.
-        #      That is nearly always a page of orders — the U.S. Reports print
-        #      them a dozen to a page, and 498 U.S. 807 grants certiorari in
-        #      eleven cases — which CAP files one order at a time under its
-        #      own case name.  The case the item names picks the file, and
-        #      failing that the case it was cited *in* (an opinion citing its
-        #      own grant: "We granted certiorari, 498 U. S. 807").  Where
-        #      neither does, a page of nothing but orders still opens: every
-        #      order's file shows that same page, and it is named for no case
-        #      (see ``_orders_page``).  Anything else stops here, every rung
-        #      below being a guess — the last one opened another case.
-        if known_us:
-            load_step(f"Checking static.case.law for other cases at "
-                       f"{known_us}…")
-            page_cases = case_law_files.case_law_page_cases(known_us)
-            if len(page_cases) > 1:
-                chosen = (
-                    match_page_opinion(page_cases, expected_name)
-                    or match_page_opinion(
-                        page_cases, str(item.get("_context_name") or ""))
-                )
-                if chosen is not None and _head_ok(
-                        chosen.url, "static.case.law order", pdf_only=True):
-                    print(f"[resolve] {known_us} is a page of orders; "
-                          f"{chosen.name!r}'s is {chosen.url}")
-                    item["_order_name"] = chosen.name
-                    return chosen.url
-                # (A citation typed on its own, with no case read in to
-                # pick the order, asks which instead — see
-                # open_cited_case_pdf's ask_orders.)
-                if (orders_only(page_cases)
-                        and not item.get("_ask_orders")
-                        and _head_ok(page_cases[0].url,
-                                     "static.case.law page of orders",
-                                     pdf_only=True)):
-                    print(f"[resolve] {known_us} is a page of orders in "
-                          f"{len(page_cases)} cases; showing the page itself")
-                    item["_orders_page"] = True
-                    return page_cases[0].url
-                item["_page_mates"] = len(page_cases)
-                # …for the reader to choose among (see open_cited_case_pdf).
-                item["_page_mate_opinions"] = page_cases
-                print(f"[resolve] {len(page_cases)} cases begin at "
-                      f"{known_us}, and nothing says which")
-                return None
-
-        # 0.5. Non-SCOTUS: the Harvard CAP static.case.law copy.  Try every
-        #      parallel cite before giving up; when more than one reporter scan
-        #      exists, keep all of them for the case window's PDF menu.
-        if not is_scotus:
-            load_step("Checking static.case.law's scans of the reports…")
-            choices = case_law_files.case_law_pdf_choices_for_cites(
-                all_cites, expected_name=expected_name)
-            if choices:
-                item["_case_law_pdf_choices"] = choices
-                # A parallel cite that settles which case it is beats a page
-                # of several the reader would have to choose among.
-                url = settled_choice(choices).url
-                print(f"[resolve] using static.case.law PDF: {url}")
-                return url
-
-        # 1. local_path already present on the search result
-        local = item.get("local_path") or item.get("localPath") or ""
-        if local:
-            url = storage_base + local.lstrip("/")
-            if _head_ok(url, "local_path (search result)"):
-                print(f"[resolve] using local_path from search result: {local}")
-                return url
-
-        # 2. Fetch the opinion directly to get its local_path (preferred over
-        #    download_url — CourtListener's stored copy is more reliable than
-        #    the original court URL).
-        opinion_id = item.get("id")
-        fetched_op: Optional[dict] = None
-        if opinion_id:
-            try:
-                print(f"[resolve] fetching opinion {opinion_id} for local_path")
-                load_step("Asking CourtListener for its stored copy…")
-                fetched_op = client.get_opinion(
-                    int(opinion_id), fields="local_path,download_url")
-                print(f"[resolve] opinion local_path = {fetched_op.get('local_path')!r}")
-                print(f"[resolve] opinion download_url = {fetched_op.get('download_url')!r}")
-                local = fetched_op.get("local_path") or ""
-                if local:
-                    url = storage_base + local.lstrip("/")
-                    if _head_ok(url, "local_path (opinion record)"):
-                        print(f"[resolve] using local_path from opinion record")
-                        return url
-            except Exception as exc:
-                print(f"[resolve] direct opinion fetch failed: {exc}")
-
-        # 3. download_url from the search result (original court source)
-        url = item.get("download_url") or ""
-        if url:
-            if _head_ok(url, "download_url (search result)"):
-                print(f"[resolve] using download_url from search result: {url}")
-                return url
-
-        # 4. download_url from the fetched opinion record
-        if fetched_op:
-            dl = fetched_op.get("download_url") or ""
-            if dl:
-                if _head_ok(dl, "download_url (opinion record)"):
-                    print(f"[resolve] using download_url from opinion record: {dl}")
-                    return dl
-
-        # 5. Fall back to cluster → sub_opinions walk
-        cluster_id = item.get("cluster_id") or item.get("id")
-        if cluster_id:
-            try:
-                print(f"[resolve] fetching cluster {cluster_id}")
-                load_step("Going through CourtListener's record of the "
-                           "case…")
-                cluster = client.get_cluster(
-                    int(cluster_id), fields="sub_opinions,filepath_pdf_harvard")
-                print(f"[resolve] sub_opinions = {cluster.get('sub_opinions')!r}")
-                for op_url in cluster.get("sub_opinions", []):
-                    print(f"[resolve] fetching sub-opinion {op_url}")
-                    op = client._get_url(op_url, {"fields": "download_url,local_path"})
-                    print(f"[resolve]   local_path={op.get('local_path')!r}  download_url={op.get('download_url')!r}")
-                    local = op.get("local_path") or ""
-                    if local:
-                        url = storage_base + local.lstrip("/")
-                        if _head_ok(url, "local_path (sub-opinion)"):
-                            return url
-                    dl = op.get("download_url") or ""
-                    if dl:
-                        if _head_ok(dl, "download_url (sub-opinion)"):
-                            return dl
-                # The case's Harvard scan, which CourtListener keeps on the
-                # cluster rather than on an opinion — what its site's PDF
-                # link serves.  Pierson v. Post's opinion has neither path;
-                # its cluster's filepath_pdf_harvard is harvard_pdf/5618666.pdf.
-                # (static.case.law, step 0.5, holds the same scan, but under
-                # its own name for the reporter: CourtListener files Pierson
-                # as "3 Cai. Cas. 175", which static.case.law has as 3 Cai.)
-                harvard = cluster.get("filepath_pdf_harvard") or ""
-                if harvard:
-                    url = storage_base + harvard.lstrip("/")
-                    if _head_ok(url, "Harvard scan (cluster)"):
-                        print(f"[resolve] using the cluster's Harvard scan: "
-                              f"{harvard}")
-                        return url
-            except Exception as exc:
-                print(f"[resolve] cluster walk failed: {exc}")
-
-        # 6. Recent Supreme Court cases may have neither a reporter scan nor a
-        # downloadable path on their saved Scholar/CourtListener record.  The
-        # Court's term archive is authoritative and carries the released PDF.
-        if is_scotus and not skip_metadata_fallback:
-            load_step("Checking the Supreme Court's slip-opinion archive…")
-            slip_url = case_records.scotus_slip_pdf_url(item, all_cites)
-            if slip_url:
-                return slip_url
-
-            # 7. If the saved item was too sparse to expose CourtListener ids,
-            # resolve it by citation or SCOTUS name + year/docket, then rerun
-            # the existing PDF ladder for that exact cluster.
-            load_step("Looking the case up on CourtListener by name and "
-                       "date…")
-            target = case_records.courtlistener_pdf_fallback_item(
-                client, item, all_cites,
-            )
-            if target:
-                retry_item = dict(target)
-                retry_item["_skip_pdf_metadata_fallback"] = True
-                url = self._resolve_pdf_url(client, retry_item)
-                if url:
-                    if retry_item.get("_us_reports_cite"):
-                        _remember_us_reports_cite(
-                            str(retry_item["_us_reports_cite"])
-                        )
-                    print(
-                        "[resolve] using PDF from metadata-matched "
-                        "CourtListener cluster"
-                    )
-                    return url
-
-            # 8. Older S. Ct.-only decisions sometimes acquire a U.S. Reports
-            # cite years after Scholar and CourtListener created their target
-            # records.  Once every ordinary PDF and slip-opinion path has
-            # missed, recover that cite from Scholar's result page or from
-            # later citing opinions, then retry only the official-report paths.
-            fetcher = None
-            if _SCHOLAR_AVAILABLE:
-                try:
-                    fetcher = self._get_scholar()
-                except Exception as exc:
-                    print(
-                        "[resolve] Google Scholar fallback unavailable: "
-                        f"{exc}"
-                    )
-            load_step("Looking for a U.S. Reports citation in Google Scholar "
-                       "and in later opinions…")
-            recovered_us = us_reports_cites.late_scotus_us_reports_cite(
-                client, fetcher, item, all_cites,
-            )
-            if recovered_us:
-                _remember_us_reports_cite(recovered_us)
-                print(
-                    "[resolve] late U.S. Reports cite recovered: "
-                    f"{recovered_us}"
-                )
-                url = _try_official_us_reports(recovered_us)
-                if url is not None:
-                    return url
-
-        return None
+    def find_scan(self, client: Optional[CourtListenerClient],
+                  item: dict) -> Optional[str]:
+        """The address of the PDF of the case *item* records, or None (see
+        scan_finder)."""
+        return scan_finder.find_scan(
+            client, item, opinions=self._get_opinion_db,
+            scholar=lambda: (self._get_scholar() if _SCHOLAR_AVAILABLE
+                             else None))
 
     # ------------------------------------------------------------------
     # Google Scholar text fetch

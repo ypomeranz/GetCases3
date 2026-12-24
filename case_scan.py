@@ -136,7 +136,7 @@ class CaseScan:
 
     def _resolve(self, client, item: dict) -> str:
         try:
-            return self._app._resolve_pdf_url(client, item) or ""
+            return self._app.find_scan(client, item) or ""
         except Exception as exc:
             print(f"[pdf] finding the scan failed: {exc}")
             return ""

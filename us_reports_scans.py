@@ -29,7 +29,7 @@ from cite_forms import US_CITE_RE
 #                 bound-volume / preliminary-print PDF, downloaded from
 #                 supremecourt.gov into the "US Reports" folder on first use
 #                 and reused from there after
-# The two are asked at once (see _resolve_pdf_url); the preference decides.
+# The two are asked at once (see scan_finder); the preference decides.
 LOC_CUTOFF = 542
 # At/below this volume the LOC (Library of Congress) scan is preferred over
 # GPO's GovInfo edition; GovInfo is used only when LOC hasn't the volume/page.

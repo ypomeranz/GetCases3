@@ -1,9 +1,9 @@
 import unittest
 from unittest.mock import Mock, patch
 
+import scan_finder
 import scotus_recent
 from case_records import courtlistener_pdf_fallback_item, scotus_slip_pdf_url
-from courtlistener_gui import CourtListenerGUI
 
 
 ARCHIVE_FIXTURE = """
@@ -308,7 +308,6 @@ class SlipArchiveResolverTests(unittest.TestCase):
         self.assertIsNone(matched)
 
     def test_resolver_uses_archive_only_after_existing_sources_miss(self):
-        resolver = object.__new__(CourtListenerGUI)
         slip_url = (
             "https://www.supremecourt.gov/opinions/"
             "24pdf/606us2r67_8nka.pdf"
@@ -329,14 +328,13 @@ class SlipArchiveResolverTests(unittest.TestCase):
                 "case_records.courtlistener_pdf_fallback_item"
             ) as cl_fallback,
         ):
-            resolved = resolver._resolve_pdf_url(None, item)
+            resolved = scan_finder.find_scan(None, item)
 
         self.assertEqual(resolved, slip_url)
         slip.assert_called_once()
         cl_fallback.assert_not_called()
 
     def test_existing_download_url_keeps_priority_over_archive(self):
-        resolver = object.__new__(CourtListenerGUI)
         existing = "https://example.test/opinion.pdf"
         response = Mock(status_code=200)
         item = {
@@ -351,13 +349,12 @@ class SlipArchiveResolverTests(unittest.TestCase):
             patch("web_session.anon_session.head", return_value=response),
             patch("case_records.scotus_slip_pdf_url") as slip,
         ):
-            resolved = resolver._resolve_pdf_url(None, item)
+            resolved = scan_finder.find_scan(None, item)
 
         self.assertEqual(resolved, existing)
         slip.assert_not_called()
 
     def test_courtlistener_metadata_match_is_final_fallback(self):
-        resolver = object.__new__(CourtListenerGUI)
         courtlistener_url = (
             "https://storage.courtlistener.com/pdf/2025/example.pdf"
         )
@@ -387,7 +384,7 @@ class SlipArchiveResolverTests(unittest.TestCase):
                 return_value=matched,
             ) as fallback,
         ):
-            resolved = resolver._resolve_pdf_url(client, sparse)
+            resolved = scan_finder.find_scan(client, sparse)
 
         self.assertEqual(resolved, courtlistener_url)
         fallback.assert_called_once()

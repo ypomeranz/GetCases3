@@ -12,10 +12,11 @@ os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 
 from case_scan import CaseScan
 from citation_fakes import citation, copies
-import courtlistener_gui as gui
 import case_records
+import scan_finder
 import us_reports_cites
 import web_session
+import us_reports_pdf
 import us_reports_scans
 import case_law_files
 import cite_forms
@@ -400,8 +401,6 @@ class HarvardScanTests(unittest.TestCase):
             return {"local_path": None, "download_url": None}
 
     def _resolve(self, client):
-        app = object.__new__(gui.CourtListenerGUI)
-        app._get_scholar = lambda: None
         item = {"cluster_id": 5618666, "caseName": "Pierson v. Post",
                 "citation": ["3 Cai. Cas. 175"], "court_id": "nysupct"}
         with (
@@ -410,7 +409,7 @@ class HarvardScanTests(unittest.TestCase):
             mock.patch.object(case_law_files, "case_law_pdf_choices_for_cites",
                               return_value=[]),
         ):
-            return gui.CourtListenerGUI._resolve_pdf_url(app, client, item)
+            return scan_finder.find_scan(client, item)
 
     def test_the_cluster_s_harvard_scan(self):
         client = self.Client("harvard_pdf/5618666.pdf")
@@ -431,13 +430,10 @@ class ResolverIntegrationTests(unittest.TestCase):
             return SimpleNamespace(status_code=200)
 
     def test_recovered_cite_retries_official_pdf_paths(self):
-        app = object.__new__(gui.CourtListenerGUI)
-        app._get_scholar = lambda: object()
         opinion_db = SimpleNamespace(
             stored_citations=lambda _sid: [],
             save_parallel_citation=mock.Mock(return_value=True),
         )
-        app._get_opinion_db = lambda: opinion_db
         item = {
             "caseName": "Ramos v. Louisiana",
             "court_id": "scotus",
@@ -462,7 +458,7 @@ class ResolverIntegrationTests(unittest.TestCase):
                 us_reports_scans, "us_reports_govinfo_url", return_value=None,
             ),
             mock.patch.object(
-                gui.us_reports_pdf, "extract_citation", return_value=None,
+                us_reports_pdf, "extract_citation", return_value=None,
             ),
             mock.patch.object(
                 case_records, "scotus_slip_pdf_url", return_value=None,
@@ -475,7 +471,8 @@ class ResolverIntegrationTests(unittest.TestCase):
                 return_value="590 U.S. 83",
             ),
         ):
-            url = gui.CourtListenerGUI._resolve_pdf_url(app, None, item)
+            url = scan_finder.find_scan(
+                None, item, opinions=lambda: opinion_db)
         self.assertEqual(url, expected)
         self.assertEqual(item["_us_reports_cite"], "590 U.S. 83")
         opinion_db.save_parallel_citation.assert_called_once_with(
@@ -483,14 +480,12 @@ class ResolverIntegrationTests(unittest.TestCase):
         )
 
     def test_saved_parallel_cite_is_used_before_late_fallback(self):
-        app = object.__new__(gui.CourtListenerGUI)
         opinion_db = SimpleNamespace(
             stored_citations=lambda _sid: [
                 "140 S. Ct. 1390", "590 U.S. 83",
             ],
             save_parallel_citation=mock.Mock(return_value=False),
         )
-        app._get_opinion_db = lambda: opinion_db
         item = {
             "caseName": "Ramos v. Louisiana",
             "court_id": "scotus",
@@ -515,13 +510,14 @@ class ResolverIntegrationTests(unittest.TestCase):
                 us_reports_scans, "us_reports_govinfo_url", return_value=None,
             ),
             mock.patch.object(
-                gui.us_reports_pdf, "extract_citation", return_value=None,
+                us_reports_pdf, "extract_citation", return_value=None,
             ),
             mock.patch.object(
                 us_reports_cites, "late_scotus_us_reports_cite",
             ) as late_fallback,
         ):
-            url = gui.CourtListenerGUI._resolve_pdf_url(app, None, item)
+            url = scan_finder.find_scan(
+                None, item, opinions=lambda: opinion_db)
 
         self.assertEqual(url, expected)
         self.assertIn("590 U.S. 83", item["citation"])
@@ -531,7 +527,6 @@ class ResolverIntegrationTests(unittest.TestCase):
         # GovInfo redirects a PDF it does not hold to an HTML "page not found"
         # that answers 200.  Taken for the scan, it kept a volume GovInfo is
         # asked for first (502-542) from ever reaching the LOC copy.
-        app = object.__new__(gui.CourtListenerGUI)
         link = "https://www.govinfo.gov/link/usreports/536/101"
         direct = ("https://www.govinfo.gov/content/pkg/USREPORTS-536/pdf/"
                   "USREPORTS-536-101.pdf")
@@ -567,14 +562,13 @@ class ResolverIntegrationTests(unittest.TestCase):
                 us_reports_scans, "us_reports_page_opinions", return_value=[],
             ),
         ):
-            url = gui.CourtListenerGUI._resolve_pdf_url(app, None, item)
+            url = scan_finder.find_scan(None, item)
 
         self.assertEqual(url, loc)
 
     def _resolve_order(self, item, pages=(1, 1, 1, 2)):
         """Resolve *item* against 498 U.S. 807, a page of orders: no official
         scan anywhere, and CAP's file for each order on it (*pages* long)."""
-        app = object.__new__(gui.CourtListenerGUI)
         base = "https://static.case.law/us/498"
         names = ("Hoffman v. Native Village of Noatak",
                  "California v. Hodari D.", "California v. Acevedo",
@@ -603,13 +597,13 @@ class ResolverIntegrationTests(unittest.TestCase):
             mock.patch.object(
                 us_reports_scans, "us_reports_govinfo_url", return_value=None),
             mock.patch.object(
-                gui.us_reports_pdf, "extract_citation", return_value=None),
+                us_reports_pdf, "extract_citation", return_value=None),
             mock.patch.object(
                 case_law_files, "case_law_page_cases", return_value=orders),
             mock.patch.object(
                 us_reports_cites, "late_scotus_us_reports_cite") as late,
         ):
-            url = gui.CourtListenerGUI._resolve_pdf_url(app, None, item)
+            url = scan_finder.find_scan(None, item)
         late.assert_not_called()    # nothing below the orders is asked
         return url
 
@@ -666,13 +660,10 @@ class ResolverIntegrationTests(unittest.TestCase):
             "https://static.case.law/us/498/case-pdfs/0807-04.pdf")
 
     def test_recovered_cite_is_saved_even_when_pdf_probe_fails(self):
-        app = object.__new__(gui.CourtListenerGUI)
-        app._get_scholar = lambda: object()
         opinion_db = SimpleNamespace(
             stored_citations=lambda _sid: [],
             save_parallel_citation=mock.Mock(return_value=True),
         )
-        app._get_opinion_db = lambda: opinion_db
         item = {
             "caseName": "Ramos v. Louisiana",
             "court_id": "scotus",
@@ -686,7 +677,7 @@ class ResolverIntegrationTests(unittest.TestCase):
                 us_reports_scans, "us_reports_govinfo_url", return_value=None,
             ),
             mock.patch.object(
-                gui.us_reports_pdf, "extract_citation", return_value=None,
+                us_reports_pdf, "extract_citation", return_value=None,
             ),
             mock.patch.object(
                 case_records, "scotus_slip_pdf_url", return_value=None,
@@ -699,7 +690,8 @@ class ResolverIntegrationTests(unittest.TestCase):
                 return_value="590 U.S. 83",
             ),
         ):
-            url = gui.CourtListenerGUI._resolve_pdf_url(app, None, item)
+            url = scan_finder.find_scan(
+                None, item, opinions=lambda: opinion_db)
 
         self.assertIsNone(url)
         self.assertEqual(item["_us_reports_cite"], "590 U.S. 83")

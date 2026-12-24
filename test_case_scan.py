@@ -25,7 +25,7 @@ class _App:
         self.asked = []
         self._token_var = NS(get=lambda: "")
 
-    def _resolve_pdf_url(self, client, item):
+    def find_scan(self, client, item):
         self.asked.append(dict(item))
         item.update(self.learns)
         return self.url
@@ -106,7 +106,7 @@ class LookingTests(_Case):
 
     def test_a_finder_that_fails_found_nothing(self):
         scan = self.scan()
-        self.app._resolve_pdf_url = lambda *_a: 1 / 0
+        self.app.find_scan = lambda *_a: 1 / 0
         scan.look()
         with patch("builtins.print"):
             self.run_threads()
