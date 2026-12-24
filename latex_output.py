@@ -481,6 +481,61 @@ def is_executable_file(path: str) -> bool:
     return bool(path and os.path.isfile(path) and os.access(path, os.X_OK))
 
 
+def tinytex_folder() -> Path:
+    """Where TinyTeX goes, there or not: the folder its own installer uses.
+    On Windows some of LaTeX fails in a folder with a space or an accented
+    letter in its name, as one named for the user may have."""
+    if sys.platform == "win32":
+        roaming = os.environ.get("APPDATA", "")
+        if not re.fullmatch(r"[!-~]+", roaming):
+            roaming = os.environ.get("PROGRAMDATA") or r"C:\ProgramData"
+        return Path(roaming) / "TinyTeX"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "TinyTeX"
+    return Path.home() / ".TinyTeX"
+
+
+def _program_folders(folder: Path) -> list[str]:
+    """Where a TeX Live in *folder* has its programs: bin/windows, or
+    bin/universal-darwin."""
+    try:
+        return [str(path) for path in sorted(folder.glob("bin/*"))
+                if path.is_dir()]
+    except OSError:
+        return []
+
+
+def latex_engine_in(folder: Path) -> Optional[tuple[str, str]]:
+    """The engine of the TeX Live in *folder*, as (name, executable path)."""
+    where = os.pathsep.join(_program_folders(folder))
+    for name in LATEX_ENGINE_NAMES if where else ():
+        exe = shutil.which(name, path=where)
+        if exe:
+            return name, exe
+    return None
+
+
+def windows_latex_search_paths() -> list[str]:
+    """Where LaTeX is put on Windows.  A program already running when it was
+    installed does not have it on its PATH."""
+    paths = []
+    for base, below in (("LOCALAPPDATA", "Programs"), ("PROGRAMFILES", "")):
+        if os.environ.get(base):
+            paths.append(str(Path(os.environ[base]) / below / "MiKTeX"
+                             / "miktex" / "bin" / "x64"))
+    drive = os.environ.get("SYSTEMDRIVE", "C:") + os.sep
+    for year in sorted(Path(drive, "texlive").glob("20*"), reverse=True):
+        paths += _program_folders(year)
+    return paths
+
+
+def latex_search_paths() -> list[str]:
+    """Where to look for LaTeX besides the PATH."""
+    paths = (windows_latex_search_paths() if sys.platform == "win32"
+             else mac_latex_search_paths())
+    return paths + _program_folders(tinytex_folder())
+
+
 def mac_latex_search_paths() -> list[str]:
     """Common TeX/MiKTeX locations missed by GUI-launched macOS apps."""
     if sys.platform != "darwin":
@@ -542,7 +597,7 @@ def which_from_login_shell(name: str) -> Optional[str]:
 
 def find_latex_engine() -> Optional[tuple[str, str]]:
     """The first available LaTeX→PDF engine, as (name, executable path)."""
-    extra_path = os.pathsep.join(mac_latex_search_paths())
+    extra_path = os.pathsep.join(latex_search_paths())
     for name in LATEX_ENGINE_NAMES:
         exe = shutil.which(name)
         if exe:
@@ -576,7 +631,9 @@ def compile_latex(
         try:
             proc = subprocess.run(
                 cmd, cwd=td, capture_output=True, text=True,
-                errors="replace", timeout=300,
+                errors="replace", timeout=300, stdin=subprocess.DEVNULL,
+                # No console window from a program that has none of its own.
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
         except (OSError, subprocess.SubprocessError) as exc:
             return False, str(exc)

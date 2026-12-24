@@ -31,7 +31,9 @@ from](#where-the-material-comes-from)).
    first start takes a quarter of a minute; once installed, it is quicker.
 3. **Set Up GetCases** opens. In a few steps, any of which you can skip, it
    helps you get a free CourtListener token (it notices when you copy it), add
-   the extension to Chrome or Edge, and install GetCases with a desktop icon.
+   the extension to Chrome or Edge, install LaTeX for [PDFs that look like a
+   printed reporter](#a-latex-distribution), and install GetCases with a desktop
+   icon.
 
 Everything GetCases needs is in that file, so go on to [Look something
 up](#5-look-something-up). To see the setup again, right-click the scales by the
@@ -470,8 +472,9 @@ Single-letter keys (**s**, **x**) do nothing while you are typing in a box.
     small window GetCases leaves open: the PDF is made from your edited source
     and saved beside it. Press **Make PDF** again after further edits.
 
-  Without LaTeX, it offers to save the LaTeX source instead, which you can edit
-  or typeset elsewhere.
+  Without LaTeX, on Windows and macOS, GetCases offers to install it and then
+  goes on. It can also save the LaTeX source instead, which you can edit or
+  typeset elsewhere.
 
 ### Copy
 
@@ -597,14 +600,28 @@ things:
 
 ### A LaTeX distribution
 
-Installing LaTeX ([TeX Live](https://tug.org/texlive/),
-[MiKTeX](https://miktex.org/) or [Tectonic](https://tectonic-typesetting.github.io/))
-lets GetCases typeset opinions as print-quality PDFs when you **print from the
+LaTeX is a free typesetting program that many books and journals are set with.
+Having it lets GetCases typeset opinions as print-quality PDFs when you **print from the
 text side** of a viewer (the printer icon, or Ctrl/Cmd+P). The result is a
 page of two justified columns in a Century Schoolbook-style typeface, with
 footnotes at the foot of the column that cites them and a running head showing the
 reporter pages on each sheet. The syllabus or headnotes and each separate
-opinion begin on a page of their own. GetCases finds an installed LaTeX by itself.
+opinion begin on a page of their own. Everything else works without it.
+
+**On Windows and macOS, GetCases can install it for you:** open **Settings → Set
+Up GetCases…** and click **Install LaTeX** in the fourth step, or accept when you
+first print an opinion's text. It downloads [TinyTeX](https://yihui.org/tinytex/),
+a small LaTeX (173 MB on Windows, 210 MB on a Mac; about 560 MB once unpacked),
+checks the download, and typesets a trial page before keeping it. It needs no
+administrator password and changes nothing else on the computer. To remove it,
+delete its folder: `%APPDATA%\TinyTeX` on Windows (`C:\ProgramData\TinyTeX` if
+your user name has a space or an accented letter), `~/Library/TinyTeX` on a Mac.
+
+Any other LaTeX will do too ([TeX Live](https://tug.org/texlive/),
+[MiKTeX](https://miktex.org/) or [Tectonic](https://tectonic-typesetting.github.io/)).
+On Linux, install one from your distribution, e.g.
+`sudo apt install texlive-latex-extra tex-gyre`. GetCases finds an installed LaTeX
+by itself.
 
 ### Building GetCases.exe or GetCases.app
 
@@ -737,7 +754,7 @@ automatic matching that can go wrong. In particular:
 | "CourtListener" results missing | Add your API token under **Settings → API Token…**, or see whether your account's requests are used up under **Settings → CourtListener Allowance…** |
 | Google Scholar returns nothing, or says it is blocked | Allow the cooldown to finish. The background browser setting is under **Settings → Use GetCases Background Browser for Google Scholar**. For source installations where it is disabled, install `PySide6` and restart GetCases. |
 | English Reports ask you to pass a CloudFlare check | Click **Open in Chrome**, **Open in Edge** or **Open in Firefox** on the panel and let the check finish there; the scan then loads by itself. Chrome and Edge need the [extension](browser_extension/README.md), version 1.3 or later (1.5 or later to keep the page out of sight unless the check needs you) |
-| PDF export says LaTeX was not found | Install a [LaTeX distribution](#a-latex-distribution), or save the `.tex` source instead |
+| PDF export says LaTeX was not found | Accept the offer to install it, or install a [LaTeX distribution](#a-latex-distribution) yourself, or save the `.tex` source instead |
 | A document seems stuck | Its status window shows what is being tried; **Stop waiting** abandons it |
 | Citations clicked in Chrome open on the web although GetCases is running | Check **Settings → Open Citations Clicked in Chrome Here** is ticked, and see the [extension's README](browser_extension/README.md#troubleshooting) |
 

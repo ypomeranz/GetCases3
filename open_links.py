@@ -23,6 +23,21 @@ def open_file(path: str) -> None:
         subprocess.Popen(["xdg-open", path])
 
 
+def open_to_edit(path: str) -> None:
+    """Open the text file at *path* to be edited: in the program for its kind,
+    or, where there is none, in the computer's own editor."""
+    if sys.platform == "win32":
+        try:
+            os.startfile(path)  # type: ignore[attr-defined]
+        except OSError:
+            subprocess.Popen(["notepad.exe", path])
+    elif sys.platform == "darwin":
+        if subprocess.run(["open", path], capture_output=True).returncode:
+            subprocess.Popen(["open", "-t", path])
+    else:
+        open_file(path)
+
+
 def open_sec(parent: tk.Misc, spec: str,
              status=lambda _s: None, *, app=None) -> None:
     """Open a citation to the SEC's Decisions and Reports (a ``("sec",

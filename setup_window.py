@@ -2,8 +2,8 @@
 needed, and again from Settings whenever they are wanted.
 
 What GetCases is and how to reach it; a CourtListener token; the extension for
-Chrome or Edge; and, for the packaged program on Windows, where it is kept and
-its shortcuts.
+Chrome or Edge; LaTeX, for typeset PDFs; and, for the packaged program on
+Windows, where it is kept and its shortcuts.
 """
 
 from __future__ import annotations
@@ -20,6 +20,8 @@ import app_settings
 import browser_clicks
 import eng_rep_pdf
 import installation
+import latex_install
+import latex_window
 import widgets
 from token_entry import (
     SIGN_UP_URL,
@@ -30,6 +32,8 @@ from token_entry import (
 )
 from widgets import (
     ACCEL,
+    BAD,
+    GOOD,
     UI,
     ui_button,
     ui_button_enable,
@@ -40,6 +44,7 @@ from widgets import (
     ui_toplevel,
     work_area,
 )
+from widgets import say_in as _say
 from window_front import force_foreground
 
 GUIDE_URL = "https://github.com/ypomeranz/GetCases3#readme"
@@ -49,7 +54,6 @@ _LOOK_EVERY_MS = 1500
 #: The page each browser keeps its extensions on.
 _EXTENSIONS_PAGE = {"Chrome": "chrome://extensions",
                     "Edge": "edge://extensions"}
-_GOOD, _BAD = "#1d7a3e", "#b3261e"
 
 
 def offer(app) -> bool:
@@ -81,16 +85,6 @@ def _text(parent, text: str = "", **kwargs):
     return label
 
 
-def _say(label, text: str, color: str = "") -> None:
-    try:
-        label.configure(text=text)
-        shade = color or UI["muted"]
-        label.configure(**({"text_color": shade} if widgets.CTK_AVAILABLE
-                           else {"fg": shade}))
-    except tk.TclError:
-        pass                        # closed meanwhile
-
-
 class SetupWindow:
 
     def __init__(self, app, first_run: bool = False) -> None:
@@ -108,6 +102,8 @@ class SetupWindow:
         self._add("welcome", self._welcome, body)
         self._add("token", self._token, body)
         self._add("extension", self._extension, body)
+        if latex_install.possible():
+            self._add("latex", self._latex, body)
         self._add("finish", self._finish, body)
 
         foot = ui_frame(window)
@@ -168,6 +164,8 @@ class SetupWindow:
         if self._never.get():
             app_settings.save_setup_done()
         self._app.setup_window = None
+        if latex_install.job.state == "running":
+            latex_window.tell_when_over(self._app)
         try:
             self.window.destroy()
         except tk.TclError:
@@ -279,7 +277,7 @@ class SetupWindow:
         self._token_says.pack(fill="x", pady=(8, 0))
         self._checking = False
         if self._token_saved():
-            _say(self._token_says, "✓ You have a token saved.", _GOOD)
+            _say(self._token_says, "✓ You have a token saved.", GOOD)
         else:
             _say(self._token_says, "Waiting for you to copy the token…")
 
@@ -336,7 +334,7 @@ class SetupWindow:
             return
         ui_button_enable(self._check_button, True)
         if problem:
-            _say(self._token_says, problem, _BAD)
+            _say(self._token_says, problem, BAD)
             # On the way past, it is not made to be right: the network may
             # be down, and the reader may want to move on.
             if then is not None:
@@ -353,7 +351,7 @@ class SetupWindow:
             return
         self._save_token(token)
         _say(self._token_says, "✓ Connected to CourtListener. Click Next.",
-             _GOOD)
+             GOOD)
         self.bring_forward()
         if then is not None:
             then()
@@ -441,7 +439,7 @@ class SetupWindow:
             folder = app_files.put_extension_in_place()
         except OSError as exc:
             _say(self._extension_says,
-                 f"The extension's folder couldn't be made: {exc}", _BAD)
+                 f"The extension's folder couldn't be made: {exc}", BAD)
             return
         self._copy(str(folder))
         self._waiting = "Copied. Waiting for the extension…"
@@ -456,12 +454,19 @@ class SetupWindow:
         if names:
             _say(self._extension_says, "✓ Connected to "
                  + " and ".join(names) + ". Citations on web pages now open "
-                 "in GetCases.", _GOOD)
+                 "in GetCases.", GOOD)
         else:
             _say(self._extension_says, self._waiting)
         self.window.after(_LOOK_EVERY_MS, self._look_for_extension)
 
-    # -- 4. the end -----------------------------------------------------------
+    # -- 4. LaTeX --------------------------------------------------------------
+
+    def _latex(self, page) -> None:
+        _text(page, "Make PDFs like a printed reporter (optional)", size=20,
+              weight="bold").pack(fill="x", pady=(0, 6))
+        latex_window.fill_step(page, _WIDE)
+
+    # -- 5. the end -----------------------------------------------------------
 
     def _finish(self, page) -> None:
         _text(page, "You're ready", size=20, weight="bold").pack(fill="x")
@@ -538,9 +543,19 @@ class SetupWindow:
             ui_button_enable(self._next, True)
             ui_button_enable(self._back, True)
             _say(self._finish_says, f"That didn't work: {problem}. Untick it "
-                 "to finish without it.", _BAD)
+                 "to finish without it.", BAD)
             return
         self._never.set(True)
         self.close()
         if installed:
+            self._go_on_installed()
+
+    def _go_on_installed(self, waited: bool = False) -> None:
+        """Not before LaTeX is in: this GetCases is the one installing it.
+        Nor while the notice that it is in (tell_when_over) is up."""
+        if latex_install.job.state == "running":
+            self._app.root.after(1000, self._go_on_installed, True)
+        elif waited:
+            self._app.root.after(11000, self._app.go_on_installed)
+        else:
             self._app.go_on_installed()
