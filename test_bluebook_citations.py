@@ -30,6 +30,9 @@ from bluebook_parentheticals import (
     order_parentheticals,
     split_trailing_parentheticals,
 )
+from case_facts import read_facts
+from citation_fakes import citation, cited_reader, writers
+from citation_lookup import Learned
 from citation_overrides import (
     add_pin_to_base,
     citation_identity_keys,
@@ -2708,58 +2711,50 @@ class ReporterAndDecisionDateTests(unittest.TestCase):
                 )
 
     def test_early_scotus_window_title_does_not_repeat_combined_reporters(self):
-        win = object.__new__(_ScholarTextWindow)
-        win._base_citation_override = ""
-        win._bb = {
+        win = citation({
             "name": "Stuart v. Laird",
             "cite": "5 U.S. 299",
             "display_cite": "5 U.S. (1 Cranch) 299",
             "court": "",
             "year": "1803",
             "omit_parenthetical": "",
-        }
-        win._header_cites = ["5 U.S. 299", "1 Cranch 299"]
-        win._item = {"citation": ["5 U.S. 299", "1 Cranch 299"]}
+        }, header_cites=["5 U.S. 299", "1 Cranch 299"],
+            item={"citation": ["5 U.S. 299", "1 Cranch 299"]})
 
         self.assertEqual(
-            win._title_citation(),
+            win.title(),
             "Stuart v. Laird, 5 U.S. (1 Cranch) 299 (1803)",
         )
 
     def test_early_scotus_window_title_keeps_parallels_without_combined_cite(self):
-        win = object.__new__(_ScholarTextWindow)
-        win._base_citation_override = ""
-        win._bb = {
+        win = citation({
             "name": "Stuart v. Laird",
             "cite": "5 U.S. 299",
             "display_cite": "5 U.S. 299",
             "court": "",
             "year": "1803",
             "omit_parenthetical": "",
-        }
-        win._header_cites = ["1 Cranch 299"]
-        win._item = {"citation": []}
+        }, header_cites=["1 Cranch 299"])
 
         self.assertEqual(
-            win._title_citation(),
+            win.title(),
             "Stuart v. Laird, 5 U.S. 299, 1 Cranch 299 (1803)",
         )
 
     def test_scotus_header_year_beats_rehearing_date(self):
-        win = object.__new__(_ScholarTextWindow)
-        win._item = {
+        item = {
             "case_name": "Korematsu v. United States",
             "citation": ["323 U.S. 214"],
             "court_id": "scotus",
             "date_filed": "1945-02-26",
         }
-        win._blocks = [
+        blocks = [
             Block("center", [Span("Korematsu v. United States")]),
             Block("center", [Span("323 U.S. 214 (1944)")]),
             Block("para", [Span("MR. JUSTICE BLACK delivered the opinion.")]),
         ]
 
-        bb = win._compute_bluebook_parts()
+        bb = read_facts(blocks, item)
 
         self.assertEqual(bb["year"], "1944")
 
@@ -2768,9 +2763,8 @@ class ReporterAndDecisionDateTests(unittest.TestCase):
         # ends with the star marker "*2066 Syllabus", and S. Ct. page
         # numbers (1600-2099) are indistinguishable from years — the
         # parenthesized year next to the citation controls.
-        win = object.__new__(_ScholarTextWindow)
-        win._item = {}
-        win._blocks = [
+        item = {}
+        blocks = [
             Block("center", [Span("141 S.Ct. 2063 (2021)")]),
             Block("center", [Span("594 U.S. 139")]),
             Block("center", [Span("CEDAR POINT NURSERY v. Victoria HASSID")]),
@@ -2780,7 +2774,7 @@ class ReporterAndDecisionDateTests(unittest.TestCase):
                                 "opinion of the Court.")]),
         ]
 
-        bb = win._compute_bluebook_parts()
+        bb = read_facts(blocks, item)
 
         self.assertEqual(bb["year"], "2021")
 
@@ -2788,9 +2782,8 @@ class ReporterAndDecisionDateTests(unittest.TestCase):
         # United States v. Thomas, 818 F.3d 1230 (11th Cir. 2016): section
         # headings ("A. December 20, 2013 Suppression Hearing") fall inside
         # the first blocks and must not beat the citation's own year.
-        win = object.__new__(_ScholarTextWindow)
-        win._item = {}
-        win._blocks = [
+        item = {}
+        blocks = [
             Block("center", [Span("818 F.3d 1230 (2016)")]),
             Block("center", [Span("UNITED STATES v. Eric THOMAS")]),
             Block("center", [Span("United States Court of Appeals, "
@@ -2800,25 +2793,24 @@ class ReporterAndDecisionDateTests(unittest.TestCase):
             Block("para", [Span("WILSON, Circuit Judge:")]),
         ]
 
-        bb = win._compute_bluebook_parts()
+        bb = read_facts(blocks, item)
 
         self.assertEqual(bb["year"], "2016")
 
     def test_official_state_reporter_is_source_independent_without_stars(self):
-        win = object.__new__(_ScholarTextWindow)
-        win._item = {
+        item = {
             "case_name": "People v. Aaron",
             "citation": ["299 N.W.2d 304"],
             "court_id": "mich",
             "date_filed": "1980-11-24",
         }
-        win._blocks = [
+        blocks = [
             Block("center", [Span("People v. Aaron")]),
             Block("center", [Span("299 N.W.2d 304, 409 Mich. 672")]),
             Block("para", [Span("The Court holds as follows.")]),
         ]
 
-        bb = win._compute_bluebook_parts()
+        bb = read_facts(blocks, item)
 
         self.assertEqual(bb["display_cite"], "409 Mich. 672")
         # The Michigan Reports name the court: the parenthetical doesn't.
@@ -2829,15 +2821,14 @@ class ReporterAndDecisionDateTests(unittest.TestCase):
         # cited "207 N.C. 545 (N.C. 1935)"; the Court of Appeals' official
         # reports still need the court (350 S.C. 7 (Ct. App. 2002)).
         def bb_for(cites, court_id, header):
-            win = object.__new__(_ScholarTextWindow)
-            win._item = {"case_name": "Osborne v. Atlantic Ice & Coal Co.",
+            item = {"case_name": "Osborne v. Atlantic Ice & Coal Co.",
                          "citation": cites, "court_id": court_id,
                          "date_filed": "1935-01-30"}
-            win._blocks = [
+            blocks = [
                 Block("center", [Span("Osborne v. Atlantic Ice & Coal Co.")]),
                 Block("center", [Span(header)]),
                 Block("para", [Span("The Court holds as follows.")])]
-            return win._compute_bluebook_parts()
+            return read_facts(blocks, item)
         bb = bb_for(["177 S.E. 796"], "nc", "177 S.E. 796, 207 N.C. 545")
         self.assertEqual((bb["display_cite"], bb["court"]),
                          ("207 N.C. 545", ""))
@@ -2913,29 +2904,26 @@ class ReporterConveysCourtTests(unittest.TestCase):
             "154 App. Div. 413 (1913)")
 
     def test_the_text_window_cites_the_reporter_the_bluebook_way(self):
-        win = object.__new__(_ScholarTextWindow)
-        win._item = {
+        item = {
             "case_name": "People ex rel. Darling v. Warden of City Prison",
             "citation": ["154 A.D. 413", "139 N.Y.S. 277"],
             "court_id": "nyappdiv",
             "date_filed": "1913-01-11",
         }
-        win._blocks = [
+        blocks = [
             Block("center", [Span("154 A.D. 413 (1913)")]),
             Block("center", [Span("THE PEOPLE ex rel. DARLING v. WARDEN")]),
             Block("para", [Span("The writ is dismissed.")]),
         ]
 
-        bb = win._compute_bluebook_parts()
+        bb = read_facts(blocks, item)
 
         self.assertEqual((bb["display_cite"], bb["court"], bb["year"]),
                          ("154 App. Div. 413", "", "1913"))
-        win._bb = bb
-        win._base_citation_override = ""
-        win._header_cites = ["154 A.D. 413", "139 N.Y.S. 277"]
         # The courts' spelling is the same citation, not a parallel one.
         self.assertEqual(
-            win._title_citation(),
+            citation(bb, header_cites=["154 A.D. 413", "139 N.Y.S. 277"],
+                     item=item).title(),
             f"{bb['name']}, 154 App. Div. 413, 139 N.Y.S. 277 (1913)")
 
 
@@ -3014,15 +3002,14 @@ class StateCourtPartyTests(unittest.TestCase):
     def test_case_law_caption_cites_as_people_in_the_reader(self):
         # The whole path the reader runs for a static.case.law opinion: the
         # caption comes off the head matter, the court off CAP's metadata.
-        win = object.__new__(_ScholarTextWindow)
-        win._item = {
+        item = {
             "caseName": "",
             "citation": ["254 N.Y. 192"],
             "court": "N.Y.",
             "court_id": "ny",
             "dateFiled": "1930-07-08",
         }
-        win._blocks = [
+        blocks = [
             Block("center", [Span(self.ZACKOWITZ)]),
             Block("center", [Span("(Argued June 9, 1930; "
                                   "decided July 8, 1930.)")]),
@@ -3032,7 +3019,7 @@ class StateCourtPartyTests(unittest.TestCase):
                                 "shot Frank Coppola and killed him.")]),
         ]
 
-        bb = win._compute_bluebook_parts()
+        bb = read_facts(blocks, item)
 
         self.assertEqual(bb["name"], "People v. Zackowitz")
         self.assertEqual(bb["cite"], "254 N.Y. 192")
@@ -3299,7 +3286,7 @@ class NominativeCitationSearchTests(unittest.TestCase):
         )
 
     def test_opinion_text_click_preserves_highlighted_case_name(self):
-        win = object.__new__(_ScholarTextWindow)
+        win = cited_reader({})
         win._link_actions = {"lnk1": ("cite", "243 F. 797@799")}
         win._text = Mock()
         win._text.tag_ranges.return_value = ("1.0", "1.52")
@@ -4735,25 +4722,20 @@ class SpotlightPopupLifecycleTests(unittest.TestCase):
 class CitationEnrichmentTriggerTests(unittest.TestCase):
     @staticmethod
     def _win(*, court: str, year: str, is_scotus: bool = False):
-        win = object.__new__(_ScholarTextWindow)
-        win._bb = {
+        win = cited_reader({
             "name": "Example v. Example",
             "cite": "10 F.4th 20",
             "court": court,
             "year": year,
-        }
-        win._item = {"citation": ["10 F.4th 20"]}
-        win._header_cites = []
-        win._base_citation_override = ""
-        win._is_scotus = is_scotus
+        }, item={"citation": ["10 F.4th 20"]}, is_scotus=is_scotus)
+        win._scholar_url = ""
         win._app = None
         win._post = Mock()
         return win
 
     def test_known_opinion_court_and_year_start_no_external_work(self):
-        win = object.__new__(_ScholarTextWindow)
-        win._item = {}
-        win._blocks = [
+        item = {}
+        blocks = [
             Block("center", [Span("10 F.4th 20 (2024)")]),
             Block("center", [Span("Example v. Example")]),
             Block("center", [Span(
@@ -4761,13 +4743,12 @@ class CitationEnrichmentTriggerTests(unittest.TestCase):
             )]),
             Block("para", [Span("JORDAN, Circuit Judge:")]),
         ]
-        win._bb = win._compute_bluebook_parts()
-        win._base_citation_override = ""
+        win = cited_reader(read_facts(blocks, item), item=item)
         win._app = None
         win._post = Mock()
 
-        self.assertEqual(win._bb["court"], "11th Cir.")
-        self.assertEqual(win._bb["year"], "2024")
+        self.assertEqual(win.citation.facts["court"], "11th Cir.")
+        self.assertEqual(win.citation.facts["year"], "2024")
 
         with (
             patch("courtlistener_gui.threading.Thread") as thread,
@@ -4775,7 +4756,7 @@ class CitationEnrichmentTriggerTests(unittest.TestCase):
             patch("case_law_files.case_law_metadata") as cap_metadata,
             patch("source_texts.cl_item_for_citation") as cl_lookup,
         ):
-            win._enrich_citation()
+            win._look_up_citation()
 
         thread.assert_not_called()
         cap_name.assert_not_called()
@@ -4783,12 +4764,11 @@ class CitationEnrichmentTriggerTests(unittest.TestCase):
         cl_lookup.assert_not_called()
 
     def test_opened_opinion_caption_controls_and_local_body_fixes_case(self):
-        win = object.__new__(_ScholarTextWindow)
-        win._item = {
+        item = {
             "case_name": "Different Metadata Name v. Other Party",
             "citation": ["10 F.4th 20"],
         }
-        win._blocks = [
+        blocks = [
             Block("center", [Span("NBCUNIVERSAL MEDIA, LLC v. DOE")]),
             Block("center", [Span("10 F.4th 20 (2024)")]),
             Block("center", [Span(
@@ -4800,18 +4780,17 @@ class CitationEnrichmentTriggerTests(unittest.TestCase):
             )]),
         ]
 
-        win._bb = win._compute_bluebook_parts()
-        win._base_citation_override = ""
+        win = cited_reader(read_facts(blocks, item), item=item)
         win._app = None
         win._post = Mock()
 
-        self.assertEqual(win._bb["name"], "NBCUniversal Media, LLC v. Doe")
-        self.assertEqual(win._bb["_caption_case_unresolved"], ())
+        self.assertEqual(win.citation.facts["name"], "NBCUniversal Media, LLC v. Doe")
+        self.assertEqual(win.citation.facts["_caption_case_unresolved"], ())
         with (
             patch("courtlistener_gui.threading.Thread") as thread,
             patch("case_law_files.case_law_name_for_cites") as cap_name,
         ):
-            win._enrich_citation()
+            win._look_up_citation()
         thread.assert_not_called()
         cap_name.assert_not_called()
 
@@ -4821,7 +4800,7 @@ class CitationEnrichmentTriggerTests(unittest.TestCase):
         win = self._win(court="", year="2024", is_scotus=True)
 
         with patch("courtlistener_gui.threading.Thread") as thread:
-            win._enrich_citation()
+            win._look_up_citation()
 
         thread.assert_not_called()
 
@@ -4843,7 +4822,7 @@ class CitationEnrichmentTriggerTests(unittest.TestCase):
                 return_value={"decision_date": "2023-06-01"},
             ) as cap_metadata,
         ):
-            win._enrich_citation()
+            win._look_up_citation()
 
         cap_name.assert_not_called()
         cap_metadata.assert_called_once_with("10 F.4th 20")
@@ -4851,8 +4830,8 @@ class CitationEnrichmentTriggerTests(unittest.TestCase):
 
     def test_unresolved_entity_case_uses_only_capitalization_donor(self):
         win = self._win(court="11th Cir.", year="2024")
-        win._bb["name"] = "Nbcuniversal Media, LLC v. Doe"
-        win._bb["_caption_case_unresolved"] = ("nbcuniversal",)
+        win.citation.facts["name"] = "Nbcuniversal Media, LLC v. Doe"
+        win.citation.facts["_caption_case_unresolved"] = ("nbcuniversal",)
 
         class ImmediateThread:
             def __init__(self, *, target, daemon):
@@ -4872,16 +4851,14 @@ class CitationEnrichmentTriggerTests(unittest.TestCase):
             patch("case_law_files.case_law_metadata") as cap_metadata,
             patch("source_texts.cl_item_for_citation") as cl_lookup,
         ):
-            win._enrich_citation()
+            win._look_up_citation()
 
         cap_name.assert_called_once()
         cap_metadata.assert_not_called()
         cl_lookup.assert_not_called()
         win._post.assert_called_once_with(
-            win._apply_enriched_citation,
-            "11th Cir.",
-            "2024",
-            "NBCUniversal Media, LLC v. Doe",
+            win._citation_learned,
+            Learned("11th Cir.", "2024", "NBCUniversal Media, LLC v. Doe"),
         )
 
 
@@ -4941,21 +4918,20 @@ class HistoricalFederalCourtTests(unittest.TestCase):
         # United States v. Cohn, 128 F. 615 (C.C.S.D.N.Y. 1904):
         # CourtListener's id for the old circuit court (abolished 1912) is
         # "circtsdny" — previously printed raw in the parenthetical.
-        win = object.__new__(_ScholarTextWindow)
-        win._item = {
+        item = {
             "case_name": "United States v. Cohn",
             "citation": ["128 F. 615"],
             "court_id": "circtsdny",
             "date_filed": "1904-02-15",
         }
-        win._blocks = [
+        blocks = [
             Block("center", [Span("128 F. 615 (1904)")]),
             Block("center", [Span("UNITED STATES v. COHN.")]),
             Block("center", [Span("Circuit Court, S. D. New York.")]),
             Block("para", [Span("HOLT, District Judge.")]),
         ]
 
-        bb = win._compute_bluebook_parts()
+        bb = read_facts(blocks, item)
 
         self.assertEqual(bb["court"], "C.C.S.D.N.Y.")
         self.assertEqual(bb["year"], "1904")
@@ -5024,9 +5000,8 @@ class FederalTrialCourtTests(unittest.TestCase):
                 self.assertEqual(bluebook_federal_trial_court(name), "")
 
     def test_f_supp_citation_gets_the_district_parenthetical(self):
-        win = object.__new__(_ScholarTextWindow)
-        win._item = {}
-        win._blocks = [
+        item = {}
+        blocks = [
             Block("center", [Span("627 F.Supp.3d 520 (2022)")]),
             Block("center", [Span("Lucille BELL v. AMERICAN "
                                   "INTERNATIONAL INDUSTRIES")]),
@@ -5035,7 +5010,7 @@ class FederalTrialCourtTests(unittest.TestCase):
             Block("para", [Span("OSTEEN, JR., District Judge.")]),
         ]
 
-        bb = win._compute_bluebook_parts()
+        bb = read_facts(blocks, item)
 
         self.assertEqual(bb["court"], "M.D.N.C.")
         self.assertEqual(bb["year"], "2022")
@@ -5051,15 +5026,13 @@ class PublicDomainCitationTests(unittest.TestCase):
         )
 
     def test_paragraph_pin_follows_public_domain_cite(self):
-        win = object.__new__(_ScholarTextWindow)
-        win._base_citation_override = ""
-        win._bb = {
+        win = cited_reader({
             "name": "State v. Prado",
             "cite": "397 Wis. 2d 719",
             "display_cite": "2021 WI 64, 397 Wis. 2d 719, 960 N.W.2d 869",
             "court": "Wis.", "year": "2021",
             "omit_parenthetical": "1", "pin_kind": "paragraph",
-        }
+        })
 
         plain, _rtf = win._case_citation("¶ 12")
 
@@ -5113,15 +5086,13 @@ class NotYetReportedCitationTests(unittest.TestCase):
         self.assertEqual(decision_date_paren({"dateFiled": "2025"}, []), "")
 
     def test_the_citation_reads_as_the_rule_prints_it(self):
-        win = object.__new__(_ScholarTextWindow)
-        win._base_citation_override = ""
-        win._bb = {
+        win = cited_reader({
             "name": "Clark v. Sweeney", "cite": "", "display_cite": "",
             "court": "", "year": "2025",
             "docket_cite": "No. 25-52",
             "docket_paren": "U.S. Nov. 24, 2025",
             "omit_parenthetical": "", "pin_kind": "page",
-        }
+        })
 
         self.assertEqual(
             win._case_citation(None)[0],
@@ -5132,19 +5103,17 @@ class NotYetReportedCitationTests(unittest.TestCase):
             "Clark v. Sweeney, No. 25-52 (U.S. Nov. 24, 2025) (per curiam).",
         )
         self.assertEqual(
-            win._automatic_base_citation(),
+            win.citation.automatic(),
             "Clark v. Sweeney, No. 25-52 (U.S. Nov. 24, 2025)",
         )
 
     def test_a_reported_opinion_is_untouched(self):
-        win = object.__new__(_ScholarTextWindow)
-        win._base_citation_override = ""
-        win._bb = {
+        win = cited_reader({
             "name": "Carpenter v. United States", "cite": "585 U.S. 296",
             "display_cite": "585 U.S. 296", "court": "", "year": "2018",
             "docket_cite": "", "docket_paren": "",
             "omit_parenthetical": "", "pin_kind": "page",
-        }
+        })
 
         self.assertEqual(
             win._case_citation(None)[0],
@@ -5158,15 +5127,13 @@ class CitationParentheticalOrderTests(unittest.TestCase):
     edited citation's subsequent history after all of them."""
 
     @staticmethod
-    def _window(edited: str = ""):
-        win = object.__new__(_ScholarTextWindow)
-        win._base_citation_override = edited
-        win._bb = {
+    def _window(edited: str = "", *parts):
+        win = cited_reader({
             "name": "Wolf v. Colorado", "cite": "338 U.S. 25",
             "display_cite": "338 U.S. 25", "court": "", "year": "1949",
             "docket_cite": "", "docket_paren": "",
             "omit_parenthetical": "", "pin_kind": "page",
-        }
+        }, *parts, edited=edited)
         return win
 
     def test_a_pin_on_the_first_page_repeats_it(self):
@@ -5184,13 +5151,12 @@ class CitationParentheticalOrderTests(unittest.TestCase):
                          "Wolf v. Colorado, 338 U.S. 25 (1949).")
 
     def test_en_banc_comes_first(self):
-        win = self._window()
-        win._bb.update({"name": "United States v. Skoien",
-                        "cite": "614 F.3d 638", "display_cite": "614 F.3d 638",
-                        "court": "7th Cir.", "year": "2010",
-                        "court_id": "ca7"})
         line = SimpleNamespace(text=lambda: "Argued En Banc May 20, 2010.")
-        win._parts = [SimpleNamespace(kind="header", blocks=[line])]
+        win = self._window("", SimpleNamespace(kind="header", blocks=[line]))
+        win.citation.facts.update({
+            "name": "United States v. Skoien", "cite": "614 F.3d 638",
+            "display_cite": "614 F.3d 638", "court": "7th Cir.",
+            "year": "2010", "court_id": "ca7"})
         plain, _rtf = win._case_citation(
             "640", "Sykes, J., dissenting", omissions=("footnote omitted",))
         self.assertEqual(
@@ -5198,7 +5164,7 @@ class CitationParentheticalOrderTests(unittest.TestCase):
             "United States v. Skoien, 614 F.3d 638, 640 (7th Cir. 2010) "
             "(en banc) (Sykes, J., dissenting) (footnote omitted).")
         # An edited citation is the user's own: nothing is added to it.
-        win._base_citation_override = (
+        win.citation.edited = (
             "United States v. Skoien, 614 F.3d 638 (7th Cir. 2010)")
         self.assertEqual(win._case_citation(None)[0],
                          "United States v. Skoien, 614 F.3d 638 "
@@ -5207,14 +5173,14 @@ class CitationParentheticalOrderTests(unittest.TestCase):
     def test_in_chambers_wherever_the_citation_is_taken(self):
         # Maryland v. King, 567 U.S. 1301 (2012): from its caption as from
         # its opinion, the writer's place in rule 1.5(b)'s order.
-        win = self._window()
-        win._bb.update({"name": "Maryland v. King", "cite": "567 U.S. 1301",
-                        "display_cite": "567 U.S. 1301", "year": "2012"})
         head = OpinionPart("Header", "header", [
             Block("para", [Span("Opinion in Chambers")])])
         lead = OpinionPart("Majority Opinion", "majority", [
             Block("para", [Span("CHIEF JUSTICE ROBERTS, Circuit Justice.")])])
-        win._parts = [head, lead]
+        win = self._window("", head, lead)
+        win.citation.facts.update({
+            "name": "Maryland v. King", "cite": "567 U.S. 1301",
+            "display_cite": "567 U.S. 1301", "year": "2012"})
         plain, _rtf = win._case_citation(
             "1303", "", omissions=("footnote omitted",),
             explanatory=("granting a stay", "granting a stay"))
@@ -5223,7 +5189,7 @@ class CitationParentheticalOrderTests(unittest.TestCase):
             "Maryland v. King, 567 U.S. 1301, 1303 (2012) (Roberts, C.J., in "
             "chambers) (footnote omitted) (granting a stay).")
         # An edited citation that says so already is not told twice.
-        win._base_citation_override = (
+        win.citation.edited = (
             "Maryland v. King, 567 U.S. 1301 (2012) (Roberts, C.J., in "
             "chambers)")
         self.assertEqual(
@@ -5290,9 +5256,7 @@ class CitationParentheticalOrderTests(unittest.TestCase):
 class MappedUsReportsCitationTests(unittest.TestCase):
     @staticmethod
     def _window():
-        win = object.__new__(_ScholarTextWindow)
-        win._base_citation_override = ""
-        win._bb = {
+        win = cited_reader({
             "name": "Ramos v. Louisiana",
             "cite": "140 S. Ct. 1390",
             "display_cite": "140 S. Ct. 1390",
@@ -5300,7 +5264,7 @@ class MappedUsReportsCitationTests(unittest.TestCase):
             "year": "2020",
             "omit_parenthetical": "",
             "pin_kind": "page",
-        }
+        })
         return win
 
     def test_copy_only_override_uses_us_reporter_and_pin(self):
@@ -5313,7 +5277,7 @@ class MappedUsReportsCitationTests(unittest.TestCase):
 
     def test_manual_citation_remains_authoritative(self):
         win = self._window()
-        win._base_citation_override = (
+        win.citation.edited = (
             "Ramos v. Louisiana, 140 S. Ct. 1390 (2020)"
         )
         plain, _rtf = win._case_citation(
@@ -5330,8 +5294,7 @@ class PdfReporterCitationInferenceTests(unittest.TestCase):
         win = object.__new__(_ScholarTextWindow)
         win._us_reports_cite = ""
         win._item = {}
-        win._bb = {"cite": ""}
-        win._header_cites = []
+        win.citation = citation({"cite": ""})
         win._case_law_pdf_choices = []
         return win
 
@@ -5516,16 +5479,14 @@ class PdfLocationAnalysisPipelineTests(unittest.TestCase):
         win._active_text_location_map = None
         win._pdf_url = ""
         win._mode = "courtlistener"
-        win._bb = {"cite": "754 F.2d 898"}
-        win._base_citation_override = ""
+        win.citation = citation({"cite": "754 F.2d 898"})
         win._us_reports_cite = ""
         win._item = {}
-        win._header_cites = []
         win._case_law_pdf_choices = []
         win._cl_primary = True
         win._parts = []
         win._scholar_text = ""
-        win._cl_parts = []
+        win._blocks = win._cl_blocks = win._cl_parts = []
         win._cl_text = text
         win._post = lambda fn, *args: fn(*args)
         win._install_current_location_map = Mock()
@@ -7446,16 +7407,13 @@ class LeadOpinionLabelTests(unittest.TestCase):
 
     @staticmethod
     def _label(first_line, label="Majority Opinion", dissent=False):
-        win = object.__new__(_ScholarTextWindow)
-        win._is_scotus = False
         lead = OpinionPart(label, "majority", [
             Block("para", [Span(first_line)]),
             Block("para", [Span("The judgment is affirmed.")])])
         parts = [lead] + ([OpinionPart("Dissent", "dissent", [
             Block("para", [Span("SMITH, J., dissenting.")])])]
             if dissent else [])
-        win._parts = parts
-        win._refine_part_labels(parts)
+        writers(*parts).label_lead(parts)
         return lead.label
 
     def test_the_surname_alone(self):
@@ -7467,8 +7425,6 @@ class LeadOpinionLabelTests(unittest.TestCase):
     def test_the_bench_s_surname_over_a_list_of_writings_full_name(self):
         # Andrx Pharms., Inc. v. Biovail Corp. Int'l, 256 F.3d 799 (D.C. Cir.
         # 2001): "Opinion (Karen Lecraft Henderson, J.)".
-        win = object.__new__(_ScholarTextWindow)
-        win._is_scotus = False
         header = OpinionPart("Header", "header", [
             Block("para", [Span("Before: HENDERSON, RANDOLPH and GARLAND, "
                                 "Circuit Judges.")]),
@@ -7477,8 +7433,8 @@ class LeadOpinionLabelTests(unittest.TestCase):
         lead = OpinionPart("Majority Opinion", "majority", [
             Block("para", [Span("KAREN LECRAFT HENDERSON, Circuit Judge:")]),
             Block("para", [Span("The district court dismissed.")])])
-        win._parts = [header, lead]
-        win._refine_part_labels(win._parts)
+        win = writers(header, lead)
+        win.label_lead(win._parts())
         self.assertEqual(lead.label, "Opinion (Henderson, J.)")
 
     def test_a_state_court_s_byline(self):
@@ -7493,8 +7449,6 @@ class LeadOpinionLabelTests(unittest.TestCase):
     def test_who_delivered_it_after_the_court_s_caption(self):
         # CourtListener's text of Werner Enters., Inc. v. Blake, 719 S.W.3d
         # 525 (Tex. 2025): the line comes after the caption and the counsel.
-        win = object.__new__(_ScholarTextWindow)
-        win._is_scotus = False
         lead = OpinionPart("Lead Opinion (Blacklock)", "majority", [
             Block("para", [Span(t)]) for t in (
                 "Supreme Court of Texas ══════════ No. 23-0493 ══════════",
@@ -7506,15 +7460,13 @@ class LeadOpinionLabelTests(unittest.TestCase):
                 "in which Justice Devine and Justice Busby joined.",
                 "A negligent actor incurs liability only for damages "
                 "proximately caused by his negligence.")])
-        win._parts = [lead]
-        win._refine_part_labels(win._parts)
+        win = writers(lead)
+        win.label_lead(win._parts())
         self.assertEqual(lead.label, "Opinion (Blacklock, C.J.)")
 
     def test_the_writer_who_signs_it(self):
         # Missouri names the writer only under the opinion: "Zel M. Fischer,
         # Judge" (D.J. ex rel. R.J. v. First Student, Inc., 707 S.W.3d 581).
-        win = object.__new__(_ScholarTextWindow)
-        win._is_scotus = False
         lead = OpinionPart("Opinion", "majority", [
             Block("para", [Span(t)]) for t in (
                 "SUPREME COURT OF MISSOURI en banc D.J. ) v. ) First Student",
@@ -7526,8 +7478,8 @@ class LeadOpinionLabelTests(unittest.TestCase):
         dissent = OpinionPart("Dissenting Opinion (Paul C. Wilson, Judge)",
                               "dissent", [Block("para", [Span(
                                   "I respectfully dissent.")])])
-        win._parts = [lead, dissent]
-        win._refine_part_labels(win._parts)
+        win = writers(lead, dissent)
+        win.label_lead(win._parts())
         self.assertEqual(lead.label, "Majority Opinion (Fischer, J.)")
 
     def test_a_byline_run_on_into_the_opinion(self):
@@ -7554,10 +7506,6 @@ class LeadOpinionLabelTests(unittest.TestCase):
 
 class WriterParentheticalTests(unittest.TestCase):
     @staticmethod
-    def _win():
-        return object.__new__(_ScholarTextWindow)
-
-    @staticmethod
     def _part(kind: str, first_line: str, label: str = "") -> OpinionPart:
         return OpinionPart(
             label or first_line[:90], kind,
@@ -7568,7 +7516,6 @@ class WriterParentheticalTests(unittest.TestCase):
         # PHH Corp. v. CFPB, 881 F.3d 75 (D.C. Cir. 2018) (en banc): the
         # byline prints "KAREN LeCRAFT HENDERSON", the bench and the list
         # of writings "Henderson" — she had been "LeCraft Henderson, J.".
-        win = self._win()
         header = OpinionPart("Header", "header", [
             Block("para", [Span(
                 "Before: Garland, Chief Judge, Henderson, Rogers, Tatel, "
@@ -7579,28 +7526,26 @@ class WriterParentheticalTests(unittest.TestCase):
                 "Dissenting opinion filed by Circuit Judge Henderson.")])])
         dissent = self._part(
             "dissent", "KAREN LeCRAFT HENDERSON, Circuit Judge, dissenting:")
-        win._parts = [header, dissent]
-        self.assertEqual(win._writer_parenthetical(dissent),
+        win = writers(header, dissent)
+        self.assertEqual(win.parenthetical(dissent),
                          "Henderson, J., dissenting")
         # The Ninth Circuit's list of writings names her as she is cited:
         # "Yvonne Gonzalez Rogers" is Gonzalez Rogers, though the Federal
         # Judicial Center files her as Rogers.
-        win = self._win()
         header = OpinionPart("Header", "header", [Block("para", [Span(
             "Opinion by Judge Wardlaw; Concurrence by Judge Gonzalez "
             "Rogers")])])
         rogers = self._part(
             "concurrence",
             "YVONNE GONZALEZ ROGERS, District Judge, concurring:")
-        win._parts = [header, rogers]
-        self.assertEqual(win._writer_parenthetical(rogers),
+        win = writers(header, rogers)
+        self.assertEqual(win.parenthetical(rogers),
                          "Gonzalez Rogers, J., concurring")
 
     def test_the_surname_the_court_s_list_of_writings_gives(self):
         # Wise v. Circosta, 978 F.3d 93 (4th Cir. 2020) (en banc): the
         # byline prints "DIANA GRIBBON MOTZ", the Fourth Circuit's list of
         # writings "Judge Motz" — she had been "Gribbon Motz, J.".
-        win = self._win()
         header = OpinionPart("Header", "header", [Block("para", [Span(
             "Judge Wynn wrote an opinion on the denial of emergency "
             "injunctive relief. Judge Motz wrote a concurring opinion. Judge "
@@ -7609,8 +7554,8 @@ class WriterParentheticalTests(unittest.TestCase):
         motz = self._part(
             "concurrence", "DIANA GRIBBON MOTZ, Circuit Judge, concurring in "
             "the denial of emergency injunctive relief:")
-        win._parts = [header, motz]
-        self.assertEqual(win._writer_parenthetical(motz),
+        win = writers(header, motz)
+        self.assertEqual(win.parenthetical(motz),
                          "Motz, J., concurring in the denial of emergency "
                          "injunctive relief")
 
@@ -7641,9 +7586,8 @@ class WriterParentheticalTests(unittest.TestCase):
             with self.subTest(line=line[:30]):
                 part = self._part("dissent" if "dissent" in line
                                   else "concurrence", line)
-                win = self._win()
-                win._parts = [part]
-                self.assertEqual(win._writer_parenthetical(part), cited)
+                win = writers(part)
+                self.assertEqual(win.parenthetical(part), cited)
 
     def test_an_opinion_in_chambers(self):
         # Rule 10.6.1: Maryland v. King, 567 U.S. 1301 (2012) (Roberts,
@@ -7662,24 +7606,22 @@ class WriterParentheticalTests(unittest.TestCase):
                 ("IN CHAMBERS", "MR. JUSTICE DOUGLAS.",
                  "Douglas, J., in chambers")):
             with self.subTest(byline=byline):
-                win = self._win()
                 head = OpinionPart("Header", "header", [
                     Block("para", [Span(header)])])
                 lead = OpinionPart("Majority Opinion", "majority", [
                     Block("para", [Span(byline)]),
                     Block("para", [Span("The application is denied.")])])
-                win._parts = [head, lead]
-                self.assertEqual(win._writer_parenthetical(lead), cited)
-                win._refine_part_labels(win._parts)
+                win = writers(head, lead)
+                self.assertEqual(win.parenthetical(lead), cited)
+                win.label_lead(win._parts())
                 self.assertEqual(
                     lead.label,
                     f"Opinion in Chambers ({cited[:-len(', in chambers')]})")
         # A Justice's byline alone is the Court's opinion's.
-        win = self._win()
         lead = OpinionPart("Majority Opinion", "majority", [
             Block("para", [Span("MR. JUSTICE DOUGLAS.")])])
-        win._parts = [lead]
-        self.assertEqual(win._writer_parenthetical(lead), "")
+        win = writers(lead)
+        self.assertEqual(win.parenthetical(lead), "")
 
     def test_judges_writing_together(self):
         # Rule 10.6.1, as the Bluebook names several: an ampersand before
@@ -7721,7 +7663,7 @@ class WriterParentheticalTests(unittest.TestCase):
             with self.subTest(line=line[:30]):
                 part = self._part("dissent" if "dissent" in line
                                   else "concurrence", line)
-                self.assertEqual(self._win()._writer_parenthetical(part),
+                self.assertEqual(writers().parenthetical(part),
                                  cited)
 
     def test_the_judges_joining_are_left_out(self):
@@ -7756,13 +7698,12 @@ class WriterParentheticalTests(unittest.TestCase):
             with self.subTest(line=line[:30]):
                 part = self._part("concurrence" if "concurring" in line
                                   or "CONCURS" in line else "dissent", line)
-                self.assertEqual(self._win()._writer_parenthetical(part),
+                self.assertEqual(writers().parenthetical(part),
                                  cited)
 
     def test_a_judge_the_bench_names_in_full_to_tell_apart(self):
         # The Seventh Circuit names every judge by surname but Diane P. Wood
         # (Harlington Wood sat on it too); she had been "P. Wood, J.".
-        win = self._win()
         header = OpinionPart("Header", "header", [Block("para", [Span(
             "Before POSNER, Chief Judge, and CUMMINGS, BAUER, CUDAHY, "
             "COFFEY, FLAUM, EASTERBROOK, MANION, KANNE, ROVNER, DIANE P. "
@@ -7775,8 +7716,8 @@ class WriterParentheticalTests(unittest.TestCase):
         lead = OpinionPart("Majority Opinion", "majority", [Block("para", [
             Span("Judge Wood’s opinion for the panel had held that "
                  "Ellerth could proceed.")])])
-        win._parts = [header, lead, wood]
-        self.assertEqual(win._writer_parenthetical(wood),
+        win = writers(header, lead, wood)
+        self.assertEqual(win.parenthetical(wood),
                          "Diane P. Wood, J., concurring and dissenting")
         # A bench that prints every name in full sets none apart, and the
         # given names go with the initials after them.
@@ -7786,13 +7727,12 @@ class WriterParentheticalTests(unittest.TestCase):
                 ("DEBRA ANN LIVINGSTON, Circuit Judge, concurring.",
                  "Livingston, J., concurring")):
             with self.subTest(line=line):
-                win = self._win()
                 header = OpinionPart("Header", "header", [Block("para", [
                     Span("Before: ROSEMARY S. POOLER, DEBRA ANN "
                          "LIVINGSTON, and DENNY CHIN, Circuit Judges.")])])
                 part = self._part("concurrence", line)
-                win._parts = [header, part]
-                self.assertEqual(win._writer_parenthetical(part), cited)
+                win = writers(header, part)
+                self.assertEqual(win.parenthetical(part), cited)
 
     def test_a_statement_respecting_an_order(self):
         # Acad. of Allergy & Asthma in Primary Care v. Amerigroup Tenn.,
@@ -7804,7 +7744,6 @@ class WriterParentheticalTests(unittest.TestCase):
                 Block("para", [Span(f"{heading} __________________")]),
                 Block("para", [Span(byline)]),
                 Block("para", [Span("I concur in nothing said here.")])])
-        win = self._win()
         header = OpinionPart("Header", "header", [Block("para", [Span(
             "Before: SUTTON, Chief Judge; KETHLEDGE and MURPHY, Circuit "
             "Judges.")])])
@@ -7815,13 +7754,13 @@ class WriterParentheticalTests(unittest.TestCase):
                       "MURPHY, Circuit Judge, with whom SUTTON, Chief Judge, "
                       "and KETHLEDGE, Circuit Judge, join, concurring in the "
                       "denial of rehearing en banc.")
-        win._parts = [header, bush, murphy]
+        win = writers(header, bush, murphy)
         self.assertEqual(
-            win._writer_parenthetical(bush),
+            win.parenthetical(bush),
             "statement of Bush, J., respecting the denial of rehearing en "
             "banc")
         self.assertEqual(
-            win._writer_parenthetical(murphy),
+            win.parenthetical(murphy),
             "Murphy, J., concurring in the denial of rehearing en banc")
         # The Supreme Court's own form.
         for line, cited in (
@@ -7834,7 +7773,7 @@ class WriterParentheticalTests(unittest.TestCase):
                  "statement of Kavanaugh, J., respecting the denial of "
                  "certiorari")):
             with self.subTest(line=line[:30]):
-                self.assertEqual(self._win()._writer_parenthetical(
+                self.assertEqual(writers().parenthetical(
                     self._part("separate", line)), cited)
 
     def test_a_label_naming_a_writing_that_dissents_in_part(self):
@@ -7844,7 +7783,7 @@ class WriterParentheticalTests(unittest.TestCase):
             "Concurrence in Part & Dissent in Part (STAPLETON, Circuit Judge)",
             "dissent", [Block("para", [Span("I agree with the majority's "
                                             "treatment of the first claim.")])])
-        self.assertEqual(self._win()._writer_parenthetical(part),
+        self.assertEqual(writers().parenthetical(part),
                          "Stapleton, J., concurring in part and dissenting in "
                          "part")
 
@@ -7853,7 +7792,7 @@ class WriterParentheticalTests(unittest.TestCase):
         # Student, Inc., 707 S.W.3d 581): the caption the court repeats and
         # the title lead the writing.
         def cited(label, kind):
-            return self._win()._writer_parenthetical(OpinionPart(
+            return writers().parenthetical(OpinionPart(
                 label, kind, [Block("para", [Span(t)]) for t in (
                     "10 SUPREME COURT OF MISSOURI en banc D.J. ) v. ) No. "
                     "SC100702", label.split(" (")[0].upper(),
@@ -7873,18 +7812,17 @@ class WriterParentheticalTests(unittest.TestCase):
         part = self._part(
             "concurrence",
             "GRIFFITH, Circuit Judge, concurring in the judgment:[1]")
-        self.assertEqual(self._win()._writer_parenthetical(part),
+        self.assertEqual(writers().parenthetical(part),
                          "Griffith, J., concurring in the judgment")
 
     def test_a_two_letter_surname_is_cased(self):
         # United States v. Rahimi, 61 F.4th 443 (5th Cir. 2023).
-        win = self._win()
         header = OpinionPart("Header", "header", [Block("para", [Span(
             "Before JONES, HO, and WILSON, Circuit Judges.")])])
         ho = self._part("concurrence",
                         "JAMES C. HO, Circuit Judge, concurring:")
-        win._parts = [header, ho]
-        self.assertEqual(win._writer_parenthetical(ho),
+        win = writers(header, ho)
+        self.assertEqual(win.parenthetical(ho),
                          "Ho, J., concurring")
 
     def test_joinder_byline_without_role_uses_part_kind(self):
@@ -7897,7 +7835,7 @@ class WriterParentheticalTests(unittest.TestCase):
             "MR. JUSTICE BLACK join.",
         )
         self.assertEqual(
-            self._win()._writer_parenthetical(part),
+            writers().parenthetical(part),
             "Blackmun, J., dissenting",
         )
 
@@ -7909,7 +7847,7 @@ class WriterParentheticalTests(unittest.TestCase):
             "dissent",
             "JUSTICE O’CONNOR, with whom THE CHIEF JUSTICE, JUSTICE SCALIA, "
             "and JUSTICE THOMAS join, dissenting.")
-        self.assertEqual(self._win()._writer_parenthetical(part),
+        self.assertEqual(writers().parenthetical(part),
                          "O’Connor, J., dissenting")
 
     def test_a_page_marker_with_a_letter_is_no_part_of_the_name(self):
@@ -7921,11 +7859,11 @@ class WriterParentheticalTests(unittest.TestCase):
                   "POWELL, and JUSTICE STEVENS join, dissenting.")
         marked = OpinionPart(byline[:90], "dissent", [Block("para", [
             Span("*55B", pagenum=True), Span(" " + byline)])])
-        self.assertEqual(self._win()._writer_parenthetical(marked),
+        self.assertEqual(writers().parenthetical(marked),
                          "Brennan, J., dissenting")
         # And as text, the way a CourtListener opinion carries it.
         self.assertEqual(
-            self._win()._writer_parenthetical(
+            writers().parenthetical(
                 self._part("dissent", "*55B " + byline)),
             "Brennan, J., dissenting")
 
@@ -7934,7 +7872,7 @@ class WriterParentheticalTests(unittest.TestCase):
             "dissent", "Separate opinion of MR. JUSTICE McREYNOLDS."
         )
         self.assertEqual(
-            self._win()._writer_parenthetical(part),
+            writers().parenthetical(part),
             "McReynolds, J., dissenting",
         )
 
@@ -7942,19 +7880,17 @@ class WriterParentheticalTests(unittest.TestCase):
         part = self._part(
             "separate", "Separate opinion of MR. JUSTICE STORY."
         )
-        win = self._win()
+        writer = writers().parenthetical(part)
         self.assertEqual(
-            win._writer_parenthetical(part),
+            writer,
             "Story, J., separate opinion",
         )
-        win._base_citation_override = ""
-        win._bb = {
+        win = cited_reader({
             "name": "Example v. Example", "cite": "1 U.S. 10",
             "display_cite": "1 U.S. 10", "court": "", "year": "1800",
             "omit_parenthetical": "", "pin_kind": "page",
-        }
-        plain, _rtf = win._case_citation(
-            None, win._writer_parenthetical(part))
+        })
+        plain, _rtf = win._case_citation(None, writer)
         self.assertEqual(
             plain,
             "Example v. Example, 1 U.S. 10 (1800) "
@@ -7970,7 +7906,7 @@ class WriterParentheticalTests(unittest.TestCase):
             "JUSTICE O'CONNOR announced the judgment of the Court and "
             "delivered an opinion, in which THE CHIEF JUSTICE, JUSTICE "
             "STEVENS, and JUSTICE SOUTER join.")
-        self.assertEqual(self._win()._writer_parenthetical(part),
+        self.assertEqual(writers().parenthetical(part),
                          "plurality opinion")
 
     def test_the_opinion_of_the_court_but_for_some_parts(self):
@@ -7989,12 +7925,12 @@ class WriterParentheticalTests(unittest.TestCase):
                 "II and III-A."):
             with self.subTest(byline=byline[:40]):
                 part = self._part("majority", byline)
-                self.assertEqual(self._win()._writer_parenthetical(part), "")
+                self.assertEqual(writers().parenthetical(part), "")
 
     def test_spelled_out_bare_judge_byline(self):
         part = self._part("concurrence", "CLINTON, Judge.")
         self.assertEqual(
-            self._win()._writer_parenthetical(part),
+            writers().parenthetical(part),
             "Clinton, J., concurring",
         )
 
@@ -8003,7 +7939,7 @@ class WriterParentheticalTests(unittest.TestCase):
         # dissenting."
         part = self._part("dissent", "Justice, ALITO, dissenting.")
         self.assertEqual(
-            self._win()._writer_parenthetical(part),
+            writers().parenthetical(part),
             "Alito, J., dissenting",
         )
 
@@ -8014,14 +7950,14 @@ class WriterParentheticalTests(unittest.TestCase):
             "BENJAMIN join, concurring:",
         )
         self.assertEqual(
-            self._win()._writer_parenthetical(part),
+            writers().parenthetical(part),
             "Heytens, J., concurring",
         )
         # Disambiguating initials survive (two Nelsons on the CA9 bench).
         part = self._part(
             "dissent", "R. NELSON, Circuit Judge, dissenting:")
         self.assertEqual(
-            self._win()._writer_parenthetical(part),
+            writers().parenthetical(part),
             "R. Nelson, J., dissenting",
         )
 

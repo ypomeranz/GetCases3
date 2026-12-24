@@ -11,6 +11,7 @@ itself "Case No. 16,612.", a number volume 28 holds; volume 26 runs 15,244 to
 import os
 import unittest
 
+from citation_fakes import cited_reader
 import fed_cas
 
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
@@ -45,13 +46,9 @@ class CaseNumberTests(unittest.TestCase):
 @unittest.skipIf(gui is None, "courtlistener_gui needs tkinter")
 class CitationTests(unittest.TestCase):
     def _reader(self, cite, number):
-        reader = object.__new__(gui._ScholarTextWindow)
-        reader._bb = {"name": "United States v. The Little Charles",
-                      "cite": cite, "court": "C.C.D. Va.", "year": "1818",
-                      "fedcas_no": number}
-        reader._decided_en_banc = lambda: False
-        reader._base_citation_override = ""
-        return reader
+        return cited_reader({
+            "name": "United States v. The Little Charles", "cite": cite,
+            "court": "C.C.D. Va.", "year": "1818", "fedcas_no": number})
 
     def test_the_number_follows_the_date(self):
         reader = self._reader("26 F. Cas. 979", "15612")
@@ -60,7 +57,7 @@ class CitationTests(unittest.TestCase):
             "United States v. The Little Charles, 26 F. Cas. 979 "
             "(C.C.D. Va. 1818) (No. 15,612).")
         self.assertEqual(
-            reader._automatic_base_citation(),
+            reader.citation.automatic(),
             "United States v. The Little Charles, 26 F. Cas. 979 "
             "(C.C.D. Va. 1818) (No. 15,612)")
 

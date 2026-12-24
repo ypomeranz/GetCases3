@@ -34,6 +34,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+from citation_fakes import citation
 import app_source
 import case_citation
 import citations
@@ -1824,9 +1825,9 @@ class _DbReader:
         self._app = mock.Mock()
         self._app._get_opinion_db.return_value = mock.Mock(
             stored_citations=lambda sid: list(stored))
-        self._header_cites = list(header)
-        self._bb = {"cite": bb_cite, "name": "Cedar Point Nursery"}
-        self._is_scotus = False
+        self.citation = citation(
+            {"cite": bb_cite, "name": "Cedar Point Nursery"},
+            header_cites=header)
         self._us_reports_cite = ""
         self._sid = scholar_id
         for name in ("_pdf_item", "_adopt_stored_us_reports_cite"):
@@ -1902,14 +1903,11 @@ NAME_NS = _load("_ScholarTextWindow", ["_scan_window_title",
 class _NamedReader:
     def __init__(self, item, caption):
         self._item = item
-        self._bb = {"name": caption, "cite": "137 S. Ct. 911"}
+        self.citation = citation({"name": caption, "cite": "137 S. Ct. 911"})
         for name in ("_scan_window_title", "_pdf_filename_item"):
             setattr(self, name, NAME_NS[name].__get__(self))
 
     def _shown_us_reports_cite(self):
-        return ""
-
-    def _title_citation(self):
         return ""
 
 
@@ -2004,7 +2002,7 @@ class CaseNameTests(unittest.TestCase):
 
     def test_unless_the_reader_has_written_the_citation_differently(self):
         reader = _NamedReader(DOCKET_ITEM, CAPTION)
-        reader._base_citation_override = "Manuel v. Joliet, 580 U.S. 357"
+        reader.citation.edited = "Manuel v. Joliet, 580 U.S. 357"
         self.assertEqual(reader._scan_window_title(SLIP_URL),
                          "Manuel v. Joliet, 580 U.S. 357")
 
@@ -2036,8 +2034,9 @@ class CaseNameTests(unittest.TestCase):
 
     def test_a_reader_with_no_result_behind_it_is_unchanged(self):
         reader = _NamedReader(None, CAPTION)
-        reader._bb = {"name": CAPTION, "cite": "137 S. Ct. 911",
-                      "year": "2017", "court": ""}
+        reader.citation = citation({
+            "name": CAPTION, "cite": "137 S. Ct. 911", "year": "2017",
+            "court": ""})
         self.assertEqual(reader._pdf_filename_item()["caseName"], CAPTION)
 
 

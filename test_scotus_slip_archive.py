@@ -1,6 +1,7 @@
 import unittest
 from unittest.mock import Mock, patch
 
+from citation_fakes import citation
 import scotus_recent
 from case_records import courtlistener_pdf_fallback_item, scotus_slip_pdf_url
 from courtlistener_gui import CourtListenerGUI, _ScholarTextWindow
@@ -193,13 +194,11 @@ class SlipArchiveResolverTests(unittest.TestCase):
     def test_saved_scholar_window_supplies_exact_date_court_and_docket(self):
         window = object.__new__(_ScholarTextWindow)
         window._item = {"dateFiled": "2021-06-21"}
-        window._bb = {
+        window.citation = citation({
             "name": "Cedar Point Nursery v. Hassid",
             "cite": "594 U.S. 139",
             "year": "2021",
-        }
-        window._is_scotus = True
-        window._header_cites = []
+        }, is_scotus=True)
         window._us_reports_cite = ""
         window._blocks = [
             Block(

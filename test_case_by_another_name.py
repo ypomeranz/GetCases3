@@ -34,6 +34,7 @@ LEGAL_TENDER = [{"name": "Legal Tender Cases", "year": "1871",
                  "url": "u-legal-tender"}]
 
 
+from citation_fakes import citation
 class _NowThread:
     """threading.Thread, run where it is started."""
 
@@ -153,6 +154,7 @@ class AskedTests(unittest.TestCase):
     def test_a_link_clicked_in_a_case(self):
         self._nothing_opens()
         win = object.__new__(gui._ScholarTextWindow)
+        win.citation = citation({})
         win._app = mock.Mock()
         win._app._get_client.return_value = "client"
         win._status_var = mock.Mock()

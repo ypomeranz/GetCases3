@@ -21,6 +21,7 @@ import typing
 import unittest
 from unittest import mock
 
+from citation_fakes import citation
 import app_source
 import case_citation
 TREE = app_source.TREE
@@ -533,6 +534,8 @@ class _Reader:
         # What _embed_text_reader renders from — the ingredients this window
         # was opened with, so the embedded copy refetches nothing.
         self._item = {"caseName": "Roe v. Wade"}
+        self.citation = citation({
+            "name": "Roe v. Wade", "cite": "410 U.S. 113", "year": "1973"})
         self._cl_primary = False
         self._cl_text = None
         self._cl_parts = None
@@ -551,11 +554,7 @@ class _Reader:
         self.consumed.append(url)
         return self._switch_target
 
-    def _title_citation(self):
-        return "Roe v. Wade, 410 U.S. 113 (1973)"
-
     _item = {"bluebook": "Roe v. Wade, 410 U.S. 113 (1973)"}
-    _bb = {}
 
     def _shown_us_reports_cite(self):
         return ""
@@ -630,12 +629,12 @@ class FloatingHandoffTests(unittest.TestCase):
         reader = _Reader()
         reader._show_pdf_floating(b"%PDF-1", "https://example.test/a.pdf")
         window = _FakeFloatingWindow.opened[0]
-        reader._base_citation_override = "Roe v. Wade, 410 U.S. 113 (1973) (mine)"
+        reader.citation.edited = "Roe v. Wade, 410 U.S. 113 (1973) (mine)"
         window.kw["on_citation_edited"]()
         self.assertEqual(window.titles[-1],
                          "Roe v. Wade, 410 U.S. 113 (1973) (mine)")
         # Undone, the automatic name comes back.
-        reader._base_citation_override = ""
+        reader.citation.edited = ""
         window.kw["on_citation_edited"]()
         self.assertEqual(window.titles[-1], "Roe v. Wade, 410 U.S. 113 (1973)")
 

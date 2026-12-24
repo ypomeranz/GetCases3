@@ -3,7 +3,7 @@
 Those facts are its *bb*: the ``name``, ``cite`` (and ``display_cite``, where
 it is cited otherwise), ``court`` and ``year``, and what goes with a few kinds
 of case — ``pin_kind``, ``docket_cite``, ``fedcas_no`` and the rest that
-_ScholarTextWindow._compute_bluebook_parts gathers.  An *edited* citation is
+case_facts.read_facts gathers.  An *edited* citation is
 the reader's own wording, which stands as it is.
 """
 

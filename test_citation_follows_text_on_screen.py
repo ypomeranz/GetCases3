@@ -32,6 +32,9 @@ from unittest.mock import Mock, patch
 
 os.environ["GETCASES_SKIP_DEPENDENCY_PROMPT"] = "1"
 
+from citation_fakes import writers
+from citation_lookup import Learned
+from opinion_citation import OpinionCitation
 import courtlistener_gui as g
 import pin_cites
 from opinion_notes import Note, OpinionNotes
@@ -73,12 +76,11 @@ def reader(opened_on=COURTLISTENER, item=ITEM):
     win._blocks = opened_on
     win._cl_blocks = opened_on
     win._mode = "courtlistener"
-    win._bb = win._compute_bluebook_parts()
-    win._bb_blocks = opened_on
     win._scholar_url = ""
-    win._citation_override_keys = g.citation_identity_keys(
-        win._item, win._bb["cite"], win._header_cites)
-    win._base_citation_override = ""
+    with patch("opinion_citation.load_config", return_value={}):
+        win.citation = OpinionCitation(opened_on, win._item)
+    win._parts = win._rendered_parts = []
+    win._writers = writers()
     win._win = Mock()
     win._app = None
     win._history_key = Mock(return_value="history-key")
@@ -89,8 +91,8 @@ def reader(opened_on=COURTLISTENER, item=ITEM):
 def show(win, mode, saved=None):
     """Put *mode*'s copy on screen, as its render does."""
     win._mode = mode
-    with patch.object(g, "load_config",
-                      return_value={"citation_overrides": saved or {}}):
+    with patch("opinion_citation.load_config",
+               return_value={"citation_overrides": saved or {}}):
         win._cite_to_text_on_screen()
 
 
@@ -103,7 +105,7 @@ def scholar_arrives(win, blocks=SCHOLAR):
 class ReloadedWithScholarTests(unittest.TestCase):
     def test_the_window_opened_cited_to_courtlistener_s_pages(self):
         win = reader()
-        self.assertEqual(win._bb["cite"], "105 N.J. 95")
+        self.assertEqual(win.citation.cite, "105 N.J. 95")
         self.assertEqual(win._case_citation("96")[0],
                          "State v. Novembrino, 105 N.J. 95, 96 (1987).")
 
@@ -111,7 +113,7 @@ class ReloadedWithScholarTests(unittest.TestCase):
         win = reader()
         scholar_arrives(win)
         show(win, "scholar")
-        self.assertEqual(win._bb["cite"], "519 A.2d 820")
+        self.assertEqual(win.citation.cite, "519 A.2d 820")
         win._win.title.assert_called_with(
             "State v. Novembrino, 519 A.2d 820, 105 N.J. 95 (N.J. 1987)")
         # The regional reporter names no court: the parenthetical does.
@@ -124,28 +126,28 @@ class ReloadedWithScholarTests(unittest.TestCase):
         scholar_arrives(win)
         show(win, "scholar")
         show(win, "courtlistener")
-        self.assertEqual(win._bb["cite"], "105 N.J. 95")
-        self.assertEqual(win._bb["court"], "")
+        self.assertEqual(win.citation.cite, "105 N.J. 95")
+        self.assertEqual(win.citation.facts["court"], "")
         win._win.title.assert_called_with(
             "State v. Novembrino, 105 N.J. 95, 519 A.2d 820 (1987)")
 
     def test_the_history_entry_and_the_scan_windows_are_told(self):
         win = reader()
         win._app = Mock()
-        win._citation_changed = Mock()
+        win._retitle_pdf_float = Mock()
         scholar_arrives(win)
         show(win, "scholar")
         win._app.retitle_case_view.assert_called_once_with(
             "history-key",
             "State v. Novembrino, 519 A.2d 820, 105 N.J. 95 (N.J. 1987)")
-        win._citation_changed.assert_called_once()
+        win._retitle_pdf_float.assert_called_once()
 
     def test_the_same_copy_shown_again_is_not_read_again(self):
         win = reader()
         scholar_arrives(win)
         show(win, "scholar")
         win._win.title.reset_mock()
-        with patch.object(win, "_compute_bluebook_parts") as read:
+        with patch("opinion_citation.read_facts") as read:
             show(win, "scholar")
         read.assert_not_called()
         win._win.title.assert_not_called()
@@ -155,10 +157,10 @@ class ReloadedWithScholarTests(unittest.TestCase):
         scholar_arrives(win, copy("105 N.J. 95 (1987)", "519 A.2d 820",
                                   CAPTION, stars=(96, 97)))
         show(win, "scholar")
-        self.assertEqual(win._bb["cite"], "105 N.J. 95")
+        self.assertEqual(win.citation.cite, "105 N.J. 95")
         win._win.title.assert_not_called()
         # …though Scholar's parallel cites are known from now on.
-        self.assertIn("519 A.2d 820", win._header_cites)
+        self.assertIn("519 A.2d 820", win.citation.header_cites)
 
 
 class WhatStaysTests(unittest.TestCase):
@@ -167,14 +169,14 @@ class WhatStaysTests(unittest.TestCase):
         scholar_arrives(win, copy("105 N.J. 95 (1987)", "519 A.2d 820",
                                   CAPTION))
         show(win, "scholar")
-        self.assertEqual(win._bb["cite"], "105 N.J. 95")
+        self.assertEqual(win.citation.cite, "105 N.J. 95")
         win._win.title.assert_not_called()
 
     def test_nor_pages_that_follow_none_of_the_case_s_reporters(self):
         win = reader()
         scholar_arrives(win, copy(CAPTION, stars=(4402, 4403)))
         show(win, "scholar")
-        self.assertEqual(win._bb["cite"], "105 N.J. 95")
+        self.assertEqual(win.citation.cite, "105 N.J. 95")
 
     def test_back_on_the_copy_it_opened_on_the_window_s_own_citation(self):
         # Opened on a Scholar copy without pages: cited as its header and
@@ -184,41 +186,41 @@ class WhatStaysTests(unittest.TestCase):
                                     CAPTION))
         win._mode = "scholar"
         win._cl_blocks = COURTLISTENER
-        opened = (win._bb["cite"], win._bb["display_cite"], win._bb["court"])
+        opened = (win.citation.cite, win.citation.facts["display_cite"], win.citation.facts["court"])
         show(win, "courtlistener")
-        self.assertEqual(win._bb["cite"], "105 N.J. 95")
+        self.assertEqual(win.citation.cite, "105 N.J. 95")
         show(win, "scholar")
         self.assertEqual(
-            (win._bb["cite"], win._bb["display_cite"], win._bb["court"]),
+            (win.citation.cite, win.citation.facts["display_cite"], win.citation.facts["court"]),
             opened)
 
     def test_the_case_s_name_and_year_stay(self):
         win = reader()
-        win._bb["name"] = "State v. Novembrino (looked up)"
-        win._bb["year"] = "1987"
+        win.citation.facts["name"] = "State v. Novembrino (looked up)"
+        win.citation.facts["year"] = "1987"
         scholar_arrives(win, copy("519 A.2d 820 (1986)", "105 N.J. 95",
                                   "STATE v. SOMEONE ELSE.", stars=(821,)))
         show(win, "scholar")
-        self.assertEqual(win._bb["cite"], "519 A.2d 820")
-        self.assertEqual(win._bb["name"], "State v. Novembrino (looked up)")
-        self.assertEqual(win._bb["year"], "1987")
+        self.assertEqual(win.citation.cite, "519 A.2d 820")
+        self.assertEqual(win.citation.facts["name"], "State v. Novembrino (looked up)")
+        self.assertEqual(win.citation.facts["year"], "1987")
 
     def test_a_year_only_the_new_copy_gives_is_taken(self):
         win = reader(item=dict(ITEM, dateFiled=""))
-        self.assertEqual(win._bb["year"], "")
+        self.assertEqual(win.citation.facts["year"], "")
         scholar_arrives(win)
         show(win, "scholar")
-        self.assertEqual(win._bb["year"], "1987")
+        self.assertEqual(win.citation.facts["year"], "1987")
 
     def test_a_court_looked_up_since_is_named_for_the_new_reporter(self):
         win = reader(item={k: v for k, v in ITEM.items() if k != "court_id"})
-        # What _enrich_citation learned from CourtListener.
-        win._apply_enriched_citation("", "1987", "", "nj")
-        self.assertEqual((win._bb["court"], win._bb["court_id"]), ("", "nj"))
+        # What CourtListener was asked for.
+        win._citation_learned(Learned("", "1987", "", "nj"))
+        self.assertEqual((win.citation.facts["court"], win.citation.facts["court_id"]), ("", "nj"))
         scholar_arrives(win, copy("519 A.2d 820", "105 N.J. 95", CAPTION,
                                   stars=(821,)))
         show(win, "scholar")
-        self.assertEqual(win._bb["court"], "N.J.")
+        self.assertEqual(win.citation.facts["court"], "N.J.")
 
     def test_a_lookup_answered_after_the_switch_names_the_new_reporter_s(self):
         win = reader(item={k: v for k, v in ITEM.items() if k != "court_id"})
@@ -227,14 +229,14 @@ class WhatStaysTests(unittest.TestCase):
         show(win, "scholar")
         # Asked about 105 N.J. 95, which needs no court; answered for the
         # A.2d now cited, which does.
-        win._apply_enriched_citation("", "1987", "", "nj")
-        self.assertEqual(win._bb["court"], "N.J.")
+        win._citation_learned(Learned("", "1987", "", "nj"))
+        self.assertEqual(win.citation.facts["court"], "N.J.")
         self.assertTrue(win._case_citation("821")[0].endswith(
             ", 519 A.2d 820, 821 (N.J. 1987)."))
 
     def test_a_citation_the_reader_edited_still_names_the_window(self):
         win = reader()
-        win._base_citation_override = "State v. Novembrino, 105 N.J. 95 (1987)"
+        win.citation.edited = "State v. Novembrino, 105 N.J. 95 (1987)"
         scholar_arrives(win)
         show(win, "scholar")
         win._win.title.assert_called_with(
@@ -242,12 +244,11 @@ class WhatStaysTests(unittest.TestCase):
 
     def test_one_saved_under_scholar_s_page_is_found(self):
         win = reader()
-        win._citation_override_keys = []
         scholar_arrives(win)
         show(win, "scholar", saved={"scholar:99": "Novembrino, 519 A.2d 820"})
-        self.assertEqual(win._base_citation_override,
+        self.assertEqual(win.citation.edited,
                          "Novembrino, 519 A.2d 820")
-        self.assertIn("scholar:99", win._citation_override_keys)
+        self.assertIn("scholar:99", win.citation.keys)
 
 
 class AlignedAgainstEachCopysReporterTests(unittest.TestCase):
@@ -328,7 +329,7 @@ class PinBeforeAnyStarPageTests(unittest.TestCase):
         win = reader(opened_on=copy("105 N.J. 95 (1987)", "519 A.2d 820",
                                     CAPTION))
         win._mode = "scholar"
-        self.assertEqual((win._bb["cite"], win._bb["display_cite"]),
+        self.assertEqual((win.citation.cite, win.citation.facts["display_cite"]),
                          ("519 A.2d 820", "105 N.J. 95"))
         return win
 
@@ -350,9 +351,9 @@ class PinBeforeAnyStarPageTests(unittest.TestCase):
 
     def test_a_citation_of_several_reports_leaves_it_to_the_one_paginated(self):
         win = reader()
-        win._bb.update(cite="622 N.W.2d 449",
+        win.citation.facts.update(cite="622 N.W.2d 449",
                        display_cite="2001 WI 1, 240 Wis. 2d 1, 622 N.W.2d 449")
-        self.assertEqual(pin_cites.first_page_cited(win._bb), 449)
+        self.assertEqual(pin_cites.first_page_cited(win.citation.facts), 449)
 
 
 class EveryCopyGoesThroughItTests(unittest.TestCase):
@@ -369,10 +370,6 @@ class EveryCopyGoesThroughItTests(unittest.TestCase):
                 self.assertIn("self._cite_to_text_on_screen()", source)
                 self.assertLess(source.index(mode),
                                 source.index("self._cite_to_text_on_screen()"))
-
-    def test_the_window_remembers_which_copy_it_was_cited_from(self):
-        source = inspect.getsource(g._ScholarTextWindow.__init__)
-        self.assertIn("self._bb_blocks = self._blocks", source)
 
 
 if __name__ == "__main__":

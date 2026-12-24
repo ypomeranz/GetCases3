@@ -31,6 +31,7 @@ from unittest import mock
 
 import requests
 
+from citation_fakes import citation
 import citations
 from opinion_notes import OpinionNotes
 from google_scholar import (
@@ -391,6 +392,7 @@ class FollowingHowCitedLinksTests(unittest.TestCase):
 
     def _window(self, action, fetcher):
         win = object.__new__(gui._ScholarTextWindow)
+        win.citation = citation({})
         win._link_actions = {"lnk1": action}
         win._app = mock.Mock()
         win._app._get_scholar.return_value = fetcher

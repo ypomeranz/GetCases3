@@ -4,6 +4,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+from case_facts import read_facts
 import decision_year
 import scotus_index
 from scotus_index import Case, Index
@@ -166,10 +167,8 @@ class ReaderCitationTests(unittest.TestCase):
     """The reader's citation of a case whose page leaves something out."""
 
     def _parts(self, name, cite):
-        import courtlistener_gui as gui
-        window = SimpleNamespace(_blocks=[], _item={
+        return read_facts([], {
             "caseName": name, "citation": [cite], "court_id": "scotus"})
-        return gui._ScholarTextWindow._compute_bluebook_parts(window)
 
     def test_the_year_an_early_report_does_not_give(self):
         parts = self._parts("Marbury v. Madison", "5 U.S. 137")

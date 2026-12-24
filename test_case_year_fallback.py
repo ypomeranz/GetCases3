@@ -25,7 +25,9 @@ from cite_forms import (
     bluebook_display_name,
 )
 from source_texts import fallback_decision_year
-from courtlistener_gui import CourtListenerGUI, _ScholarTextWindow
+from citation_fakes import cited_reader
+from citation_lookup import Learned
+from courtlistener_gui import CourtListenerGUI
 from google_scholar import GoogleScholarFetcher, ScholarResult
 
 MILLIGAN = "https://scholar.google.com/scholar_case?case=111"
@@ -174,24 +176,21 @@ class TextWindowTests(unittest.TestCase):
     def test_the_text_window_asks_scholar_first_for_the_year(self):
         fetcher = Mock()
         fetcher.decision_year.return_value = "1866"
-        win = object.__new__(_ScholarTextWindow)
-        win._bb = {"name": "Ex parte Milligan", "cite": "71 U.S. 2",
-                   "court": "", "year": ""}
-        win._is_scotus = True
-        win._item = {}
-        win._header_cites = ["4 Wall. 2"]
-        win._base_citation_override = ""
+        win = cited_reader(
+            {"name": "Ex parte Milligan", "cite": "71 U.S. 2", "court": "",
+             "year": ""}, header_cites=["4 Wall. 2"], is_scotus=True)
         win._scholar_url = MILLIGAN
         win._app = SimpleNamespace(
             _token_var=SimpleNamespace(get=lambda: ""),
             _get_scholar=lambda: fetcher)
         win._post = Mock()
         with patch("courtlistener_gui.threading.Thread", Now):
-            win._enrich_citation()
+            win._look_up_citation()
         fetcher.decision_year.assert_called_once_with(
             "71 U.S. 2", case_name="Ex parte Milligan", case_url=MILLIGAN)
         win._post.assert_called_once_with(
-            win._apply_enriched_citation, "", "1866", "Ex parte Milligan")
+            win._citation_learned,
+            Learned("", "1866", "Ex parte Milligan"))
 
     def test_federal_cases_text_comes_from_static_case_law(self):
         # Scholar finds hardly any Federal Cases by citation.

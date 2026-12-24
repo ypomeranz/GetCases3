@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 
+from citation_fakes import citation
 import courtlistener_gui
 import outline_view
 import side_panel
@@ -290,11 +291,11 @@ class OfferedTests(TkTest):
         reader._panel = None
         reader._text = Mock()
         reader._status_var = Mock()
-        reader._is_scotus = court == SCOTUS_COURT_ID
         reader.side_panel_width = 300
-        reader._bb = {"name": "A v. B", "cite": "1 X 1", "year": "2000",
-                      "court_id": court}
-        reader._header_cites, reader._item, reader._blocks = [], {}, []
+        reader.citation = citation(
+            {"name": "A v. B", "cite": "1 X 1", "year": "2000",
+             "court_id": court}, is_scotus=court == SCOTUS_COURT_ID)
+        reader._item, reader._blocks = {}, []
         reader._parts, reader._scholar_text, reader._cl_text = [], "", ""
         reader._scholar_url = ""
         reader._pdf_item = lambda: {}

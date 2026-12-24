@@ -25,8 +25,8 @@ from pathlib import Path
 
 os.environ["GETCASES_SKIP_DEPENDENCY_PROMPT"] = "1"
 
-import courtlistener_gui as g
 import scholar_cases
+from case_facts import read_facts
 from google_scholar import Block, Span
 from opinion_db import (
     OpinionDB,
@@ -141,10 +141,9 @@ class DecisionYearTests(unittest.TestCase):
 
 class ViewerYearTests(unittest.TestCase):
     def bluebook_year(self, blocks, item=None):
-        win = object.__new__(g._ScholarTextWindow)
-        win._item = dict(item or {})
-        win._blocks = blocks + [Block("para", [Span("The opinion.")])]
-        return win._compute_bluebook_parts()["year"]
+        return read_facts(
+            blocks + [Block("para", [Span("The opinion.")])],
+            dict(item or {}))["year"]
 
     def test_a_header_without_the_citation_s_year(self):
         self.assertEqual(self.bluebook_year(

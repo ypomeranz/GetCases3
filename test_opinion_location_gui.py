@@ -7,6 +7,7 @@ import types
 import typing
 import unittest
 
+from citation_fakes import citation
 import app_source
 import opinion_location
 import pin_cites
@@ -222,8 +223,8 @@ class MappedReporterPolicyTests(unittest.TestCase):
     @staticmethod
     def _reader(override=""):
         reader = MappedReporterPolicyTests.Reader()
-        reader._base_citation_override = override
-        reader._bb = {"cite": "140 S. Ct. 1390"}
+        reader.citation = citation({"cite": "140 S. Ct. 1390"},
+                                   edited=override)
         reader._page_pos = {1390: "native"}
         return reader
 

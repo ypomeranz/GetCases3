@@ -23,6 +23,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from citation_fakes import citation
 import app_source
 import citations
 import opinion_location
@@ -329,9 +330,8 @@ class InstalledPageTrackTests(unittest.TestCase):
             "_location_address": staticmethod(ns["_location_address"]),
         })()
         reader._mode = "scholar"
-        reader._bb = {"cite": "146 S. Ct. 1131"}
+        reader.citation = citation({"cite": "146 S. Ct. 1131"})
         reader._page_pos = {}
-        reader._base_citation_override = ""
         reader._stored_location_maps = {"scholar": stored} if stored else {}
         reader._live_location_anchors = []
         reader._mapped_us_page_pos = {}
@@ -403,7 +403,7 @@ class PinPageTrackTests(unittest.TestCase):
 
     def _reader(self, native_cite, mapped_cite=""):
         reader = self.Reader()
-        reader._bb = {"cite": native_cite}
+        reader.citation = citation({"cite": native_cite})
         reader._page_pos = {1131: "5.0", 1132: "9.0"}
         reader._mapped_us_page_pos = {1: "5.0", 2: "9.0"}
         reader._mapped_copy_cite = mapped_cite
@@ -460,7 +460,7 @@ class FootnoteJumpTests(unittest.TestCase):
             "dis4.start": "48.0", "dis4.end": "50.0",
         })
         reader._pending_pin_jump = None
-        reader._bb = {"cite": "200 U.S. 12"}
+        reader.citation = citation({"cite": "200 U.S. 12"})
         reader._page_pos = {13: "3.0", 20: "29.0"}
         reader._mapped_copy_cite = ""
         reader._flashed = []

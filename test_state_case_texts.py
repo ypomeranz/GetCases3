@@ -13,6 +13,7 @@
 import unittest
 
 import case_law_parse
+from citation_fakes import cited_reader
 from bluebook_names import abbreviate_case_name, normal_case_caption
 
 try:
@@ -136,7 +137,7 @@ class StateConstitutionTests(unittest.TestCase):
         self.assertFalse(win._is_state_case())
 
     def test_the_text_window_reads_it_from_the_court(self):
-        win = object.__new__(gui._ScholarTextWindow)
+        win = cited_reader({})
         win._blocks = []
         win._item = {"court_id": "cal"}
         self.assertTrue(win._is_state_case())

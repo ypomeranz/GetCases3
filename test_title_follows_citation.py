@@ -25,6 +25,8 @@ from unittest.mock import Mock, patch
 
 os.environ["GETCASES_SKIP_DEPENDENCY_PROMPT"] = "1"
 
+from citation_fakes import cited_reader
+from citation_lookup import Learned
 import case_citation
 import courtlistener_gui as g
 import floating_pdf
@@ -127,10 +129,7 @@ class HeaderCourtTests(unittest.TestCase):
 
 
 def reader(bb, item=None):
-    win = object.__new__(g._ScholarTextWindow)
-    win._bb = dict(bb)
-    win._item = dict(item or {})
-    return win
+    return cited_reader(dict(bb), item=item)
 
 
 class CitationFactsTests(unittest.TestCase):
@@ -142,7 +141,7 @@ class CitationFactsTests(unittest.TestCase):
         win = reader({"name": "Brown v. United States",
                       "cite": "524 F.2d 693", "court": "Ct. Cl.",
                       "court_id": "cc", "year": "1975"})
-        item = case_citation.with_citation_facts(self.RECORD, win._bb)
+        item = case_citation.with_citation_facts(self.RECORD, win.citation.facts)
         self.assertEqual(cite_forms.bluebook_display_name(item),
                          "Brown v. United States, 524 F.2d 693 "
                          "(Ct. Cl. 1975)")
@@ -184,7 +183,7 @@ class CitationFactsTests(unittest.TestCase):
                            "dateFiled": "1976-01-09"})
         self.assertEqual(
             cite_forms.bluebook_display_name(
-                case_citation.named_record(win._item, win._bb)),
+                case_citation.named_record(win._item, win.citation.facts)),
             "Brown v. United States, 524 F.2d 693 (Ct. Cl. 1975)")
 
 
@@ -195,15 +194,15 @@ class TellingTheWindowTests(unittest.TestCase):
         win._win = host
         win._app = None
         win._history_key = Mock(return_value="key")
-        win._title_citation = Mock(return_value="title")
         win._retitle_pdf_float = Mock()
-        win._apply_enriched_citation("Ct. Cl.", "1975", "", "cc")
+        win._citation_learned(Learned("Ct. Cl.", "1975", "", "cc"))
         return win
 
     def test_the_viewer_beside_the_scan_is_told(self):
         host = Mock(spec=view_hosts.EmbeddedCaseHost)
         win = self.enriched(host)
-        self.assertEqual((win._bb["court"], win._bb["court_id"]),
+        facts = win.citation.facts
+        self.assertEqual((facts["court"], facts["court_id"]),
                          ("Ct. Cl.", "cc"))
         host.citation_changed.assert_called_once()
         win._retitle_pdf_float.assert_called_once()   # and its own scan

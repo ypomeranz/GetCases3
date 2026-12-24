@@ -17,6 +17,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+from citation_fakes import citation
 import citations
 import courtlistener as cl
 
@@ -448,6 +449,7 @@ class CasesAtAPageTests(unittest.TestCase):
 
     def test_a_link_clicked_in_a_case_asks_too(self):
         win = object.__new__(gui._ScholarTextWindow)
+        win.citation = citation({})
         win._app = mock.Mock()
         win._app._get_client.return_value = "client"
         win._status_var = mock.Mock()

@@ -21,6 +21,7 @@ from types import SimpleNamespace
 from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
+from citation_fakes import citation
 from google_scholar import (
     GoogleScholarFetcher,
     ScholarError,
@@ -482,6 +483,7 @@ class WhatTheAppPassesAlongTests(unittest.TestCase):
 
     def test_a_link_s_caption_goes_with_its_citation_to_scholar(self):
         win = object.__new__(gui._ScholarTextWindow)
+        win.citation = citation({})
         win._link_actions = {"lnk1": ("cite", f"{SCT}@2659")}
         win._text = mock.Mock()
         win._text.tag_ranges.return_value = ("1.0", "1.40")

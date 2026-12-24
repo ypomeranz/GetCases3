@@ -743,8 +743,7 @@ class CopyMenuTests(unittest.TestCase):
         # window around it.
         src = _source_of("_ScholarTextWindow", "_edit_base_citation")
         self.assertIn("host = self._win.winfo_toplevel()", src)
-        self.assertIn("dlg.transient(host)", src)
-        self.assertNotIn("dlg.transient(self._win)", src)
+        self.assertIn("edit_citation(host,", src)
 
 
 # ---------------------------------------------------------------------------
@@ -986,7 +985,7 @@ class ChromelessReaderTests(unittest.TestCase):
 
     def test_it_does_not_open_the_side_panel_on_its_own(self):
         src = _source_of("_ScholarTextWindow", "_build_ui")
-        self.assertIn("if self._is_scotus and not self._chromeless:", src)
+        self.assertIn("if self.citation.is_scotus and not self._chromeless:", src)
 
     def test_the_window_keys_belong_to_the_viewer(self):
         src = _source_of("_ScholarTextWindow", "_build_ui")

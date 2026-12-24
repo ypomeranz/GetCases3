@@ -11,7 +11,8 @@ from unittest.mock import patch
 os.environ["GETCASES_SKIP_DEPENDENCY_PROMPT"] = "1"
 
 from bluebook_names import abbreviate_case_name
-from courtlistener_gui import _ScholarTextWindow
+from case_facts import read_facts
+from citation_fakes import cited_reader
 from google_scholar import Block, Span
 from opinion_copy import OpinionCopier
 
@@ -70,30 +71,26 @@ class TextViewTests(unittest.TestCase):
 
     @staticmethod
     def _window(cite_line, caption, cites=()):
-        win = object.__new__(_ScholarTextWindow)
-        win._item = {}
-        win._base_citation_override = ""
-        win._header_cites = list(cites)
-        win._decided_en_banc = lambda: False
-        win._blocks = [
+        blocks = [
             Block("center", [Span(cite_line)]),
             Block("center", [Span(caption)]),
             Block("center", [Span("Supreme Court of United States.")]),
             Block("para", [Span("MR. JUSTICE FRANKFURTER delivered the "
                                 "opinion of the Court.")]),
         ]
-        win._bb = win._compute_bluebook_parts()
+        win = cited_reader(read_facts(blocks, {}), header_cites=cites)
+        win._blocks = blocks
         return win
 
     @staticmethod
     def _text_name(win):
         """The name in its form for a sentence, up to the citation."""
         plain, _rtf = win._cite_case(for_text=True)
-        return plain[:plain.index(f", {win._bb['cite']}")]
+        return plain[:plain.index(f", {win.citation.cite}")]
 
     def test_guaranty_trust(self):
         win = self._window("326 U.S. 99 (1945)", "GUARANTY TRUST CO. v. YORK.")
-        self.assertEqual(win._bb["name"], "Guar. Tr. Co. v. York")
+        self.assertEqual(win.citation.facts["name"], "Guar. Tr. Co. v. York")
         plain, rtf = win._cite_case(for_text=True)
         self.assertEqual(plain, "Guaranty Trust Co. v. York, 326 U.S. 99 (1945)")
         self.assertIn("{\\i Guaranty Trust Co. v. York}", rtf)
@@ -117,7 +114,7 @@ class TextViewTests(unittest.TestCase):
 
     def test_an_edited_citation_is_the_users(self):
         win = self._window("326 U.S. 99 (1945)", "GUARANTY TRUST CO. v. YORK.")
-        win._base_citation_override = "Guaranty Trust v. York, 326 U.S. 99 (1945)"
+        win.citation.edited = "Guaranty Trust v. York, 326 U.S. 99 (1945)"
         plain, _rtf = win._cite_case(for_text=True)
         self.assertEqual(plain, "Guaranty Trust v. York, 326 U.S. 99 (1945)")
 

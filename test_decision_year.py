@@ -15,7 +15,9 @@ os.environ["GETCASES_SKIP_DEPENDENCY_PROMPT"] = "1"
 import source_texts
 import us_reports_cites
 import decision_year
-from courtlistener_gui import _ScholarTextWindow
+from case_facts import read_facts
+from citation_fakes import cited_reader
+from citation_lookup import Learned
 from google_scholar import Block, Span
 
 #: Live CourtListener and Caselaw Access Project answers (see its "_about").
@@ -297,9 +299,9 @@ class TextViewTests(IsolatedCache):
     @staticmethod
     def _window(cite_line="94 U.S. 391 (1876)",
                 caption="McCREADY v. VIRGINIA."):
-        win = object.__new__(_ScholarTextWindow)
-        win._item = {}
-        win._blocks = scotus_blocks(cite_line, caption)
+        """A window's citation, read off a page with *cite_line*."""
+        win = cited_reader(read_facts(scotus_blocks(cite_line, caption), {}))
+        win._scholar_url = ""
         return win
 
     def _enrich(self, win, courtlistener="", cap="", citing=("", {}),
@@ -315,10 +317,6 @@ class TextViewTests(IsolatedCache):
             def start(self):
                 self.target()
 
-        win._bb = win._compute_bluebook_parts()
-        win._base_citation_override = ""
-        win._header_cites = []
-        win._is_scotus = True
         win._app = Mock()
         win._app._token_var.get.return_value = "token"
         win._post = Mock()
@@ -339,11 +337,11 @@ class TextViewTests(IsolatedCache):
                 case_law = stack.enter_context(
                     patch("case_law_files.case_law_metadata",
                           return_value=cap_metadata))
-            win._enrich_citation()
+            win._look_up_citation()
         return sample, cl, case_law
 
     def test_the_page_year_is_provisional(self):
-        bb = self._window()._compute_bluebook_parts()
+        bb = self._window().citation.facts
         self.assertEqual(bb["year"], "1876")
         self.assertEqual(bb["_term_year"], "1876")
 
@@ -353,10 +351,11 @@ class TextViewTests(IsolatedCache):
             win, citing=("1877", {"1877": 9, "1876": 1}),
             courtlistener="1876", cap="1876")
         win._post.assert_called_once_with(
-            win._apply_enriched_citation, "", "1877", win._bb["name"])
+            win._citation_learned,
+            Learned("", "1877", win.citation.facts["name"]))
         # Asked of the Supreme Court's own opinions.
         self.assertEqual(sample.call_args.args[1:],
-                         ("94 U.S. 391", {}, win._bb["name"], "1876",
+                         ("94 U.S. 391", {}, win.citation.facts["name"], "1876",
                           "scotus"))
         case_law.assert_not_called()
         self.assertEqual(decision_year.remembered_year("94 U.S. 391"), "1877")
@@ -369,7 +368,8 @@ class TextViewTests(IsolatedCache):
         _sample, cl, case_law = self._enrich(
             win, citing=("", {"1877": 1}), courtlistener="1877", cap="1876")
         win._post.assert_called_once_with(
-            win._apply_enriched_citation, "", "1877", win._bb["name"])
+            win._citation_learned,
+            Learned("", "1877", win.citation.facts["name"]))
         # A date CourtListener marks approximate is none (see
         # CourtListenerAndCapTests).
         self.assertIs(cl.call_args.kwargs["exact_year"], True)
@@ -383,7 +383,8 @@ class TextViewTests(IsolatedCache):
         _sample, _cl, case_law = self._enrich(
             win, courtlistener="1880", cap="1877")   # 1880: no term
         win._post.assert_called_once_with(
-            win._apply_enriched_citation, "", "1877", win._bb["name"])
+            win._citation_learned,
+            Learned("", "1877", win.citation.facts["name"]))
         self.assertIs(case_law.call_args.kwargs["full_date"], True)
 
     def test_cap_s_term_date_confirms_nothing(self):
@@ -407,17 +408,18 @@ class TextViewTests(IsolatedCache):
         self._enrich(win, courtlistener="1849")
         win._post.assert_not_called()
         self.assertEqual(decision_year.remembered_year("48 U.S. 1"), "1849")
-        self.assertEqual(win._compute_bluebook_parts()["_term_year"], "")
+        again = self._window("48 U.S. 1 (1849)", "LUTHER v. BORDEN.")
+        self.assertEqual(again.citation.facts["_term_year"], "")
 
     def test_a_year_found_before_is_used_at_once(self):
         decision_year.remember_year("94 U.S. 391", "1877", "courtlistener")
-        bb = self._window()._compute_bluebook_parts()
+        bb = self._window().citation.facts
         self.assertEqual(bb["year"], "1877")
         self.assertEqual(bb["_term_year"], "")
 
     def test_a_settled_year_needs_no_asking(self):
         bb = self._window("59 U.S. 272 (1855)", "DEN v. HOBOKEN LAND AND "
-                          "IMPROVEMENT COMPANY.")._compute_bluebook_parts()
+                          "IMPROVEMENT COMPANY.").citation.facts
         self.assertEqual(bb["year"], "1856")
         self.assertEqual(bb["_term_year"], "")
 

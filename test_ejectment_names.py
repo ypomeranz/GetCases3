@@ -17,7 +17,10 @@ from bluebook_names import (
     ejectment_party_caption,
     normal_case_caption,
 )
-from courtlistener_gui import _ScholarTextWindow, _scholar_caption_name
+from case_facts import read_facts
+from citation_fakes import cited_reader
+from citation_lookup import Learned
+from scholar_caption import scholar_caption_name
 from google_scholar import Block, Span
 
 MURRAY = (
@@ -133,7 +136,7 @@ class EjectmentCaptionTests(unittest.TestCase):
             Block("para", [Span("Mr. Justice JOHNSON delivered the opinion.")]),
         ]
         self.assertEqual(
-            _scholar_caption_name(blocks),
+            scholar_caption_name(blocks),
             "James Jackson, on the Demise of Harman V. Hart v. Elias Lamphire")
 
 
@@ -209,10 +212,8 @@ class TextViewTests(unittest.TestCase):
         self.addCleanup(found.stop)
 
     @staticmethod
-    def _window():
-        win = object.__new__(_ScholarTextWindow)
-        win._item = {}
-        win._blocks = [
+    def _blocks():
+        return [
             Block("center", [Span("59 U.S. 272 (1855)")]),
             Block("center", [Span("18 How. 272")]),
             Block("center", [Span(MURRAY)]),
@@ -220,20 +221,19 @@ class TextViewTests(unittest.TestCase):
             Block("para", [Span("Mr. Justice CURTIS delivered the opinion "
                                 "of the court.")]),
         ]
-        return win
 
     def test_caption_form_until_the_citing_opinions_are_asked(self):
-        win = self._window()
+        blocks = self._blocks()
         with patch("case_name_usage.remembered_form", return_value=None):
-            bb = win._compute_bluebook_parts()
+            bb = read_facts(blocks, {})
         self.assertEqual(
             bb["name"], "Den ex dem. Murray v. Hoboken Land & Improvement Co.")
         self.assertEqual(bb["_ejectment"].default, "demise")
 
     def test_an_answer_had_before_is_used_at_once(self):
-        win = self._window()
+        blocks = self._blocks()
         with patch("case_name_usage.remembered_form", return_value="lessee"):
-            bb = win._compute_bluebook_parts()
+            bb = read_facts(blocks, {})
         self.assertEqual(
             bb["name"], "Murray's Lessee v. Hoboken Land & Improvement Co.")
         self.assertIsNone(bb["_ejectment"])
@@ -246,8 +246,7 @@ class TextViewTests(unittest.TestCase):
             def start(self):
                 self.target()
 
-        win._header_cites = []
-        win._is_scotus = True
+        win._scholar_url = ""
         win._app = Mock()
         win._app._token_var.get.return_value = "token"
         win._app._get_client.return_value = client
@@ -266,14 +265,13 @@ class TextViewTests(unittest.TestCase):
                   return_value=""),
             patch("decision_year.remember_year"),
         ):
-            win._enrich_citation()
+            win._look_up_citation()
         return remember
 
     def test_the_citing_opinions_choose_the_party_form(self):
-        win = self._window()
+        blocks = self._blocks()
         with patch("case_name_usage.remembered_form", return_value=None):
-            win._bb = win._compute_bluebook_parts()
-        win._base_citation_override = ""
+            win = cited_reader(read_facts(blocks, {}), is_scotus=True)
         counts = {"Murray's Lessee v. Hoboken": 124, "Den v. Hoboken": 3,
                   "Den ex dem. Murray v. Hoboken": 27, "Murray v. Hoboken": 26}
         client = Mock(search=Mock(side_effect=lambda q, **_: {
@@ -283,16 +281,18 @@ class TextViewTests(unittest.TestCase):
 
         win._post.assert_called_once_with(
             # Decided February 19, 1856, as the Court's list has it.
-            win._apply_enriched_citation, "", "1856",
-            "Murray's Lessee v. Hoboken Land & Improvement Co.")
+            win._citation_learned, Learned(
+                "", "1856",
+                "Murray's Lessee v. Hoboken Land & Improvement Co."))
         remember.assert_called_once()
         self.assertEqual(remember.call_args.args[1], "lessee")
 
     def test_an_edited_citation_is_not_second_guessed(self):
-        win = self._window()
+        blocks = self._blocks()
         with patch("case_name_usage.remembered_form", return_value=None):
-            win._bb = win._compute_bluebook_parts()
-        win._base_citation_override = "Murray v. Hoboken, 59 U.S. 272 (1856)"
+            win = cited_reader(
+                read_facts(blocks, {}), is_scotus=True,
+                edited="Murray v. Hoboken, 59 U.S. 272 (1856)")
         client = Mock()
 
         self._enrich(win, client)
@@ -309,9 +309,9 @@ class SettledPartyTests(unittest.TestCase):
     LESSEE = "Murray's Lessee v. Hoboken Land & Improvement Co."
 
     def test_the_window_cites_it_without_asking(self):
-        win = TextViewTests._window()
+        blocks = TextViewTests._blocks()
         with patch("case_name_usage.remembered_form", return_value="nominal"):
-            bb = win._compute_bluebook_parts()
+            bb = read_facts(blocks, {})
         self.assertEqual(bb["name"], self.LESSEE)
         self.assertIsNone(bb["_ejectment"])
         # Scholar's "(1855)" is its December Term; it was decided in 1856.

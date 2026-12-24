@@ -148,32 +148,12 @@ def _forget_bookmark_copy(entry: dict) -> None:
         bookmark_pdf_delete(str(payload.get("url") or ""))
 
 
-from bluebook_names import (
-    apply_caption_case_reference,
-    abbreviate_case_name,
-    caption_case_reference_tokens,
-    ejectment_case_names,
-    group_case_name,
-    _is_known_given_name as _judge_given_name,
-    normal_case_caption,
-    refine_caption_case,
-    settled_case_name,
-    settled_year,
-    simplify_historical_entity_caption,
-)
-from bluebook_parentheticals import decided_en_banc, judges_named
+from bluebook_names import abbreviate_case_name, normal_case_caption
 from scholar_caption import (
     scholar_body_text as _scholar_body_text,
     scholar_caption_name as _scholar_caption_name,
 )
-from citation_overrides import (
-    citation_identity_keys,
-    clean_base_citation,
-    find_override,
-    update_overrides,
-)
-import case_name_usage
-import decision_year
+from citation_overrides import citation_identity_keys, find_override
 import courtlistener as cl_api
 import saved_cases
 import scotus_index
@@ -185,7 +165,6 @@ import eng_rep
 import eng_rep_pdf
 import fed_cas
 import fed_rules
-import federal_judges
 import federal_register
 import legislative_history
 import leghist_fetch
@@ -234,6 +213,7 @@ from eng_rep_window import (
     open_eng_rep,
     open_eng_rep_case,
 )
+from citation_dialog import edit_citation
 from export_dialogs import OpinionExports, save_rtf
 from floating_pdf import (
     DETAILS_PANEL_W,
@@ -249,8 +229,10 @@ from load_window import (
 from open_links import (
     open_citation_in_browser,
 )
+from opinion_citation import OpinionCitation
 from opinion_copy import OpinionCopier
 from opinion_export import OpinionDocument
+from opinion_writers import OpinionWriters
 from opinion_notes import Note, OpinionNotes
 from pdf_window import (
     choose_case_law_page_opinion,
@@ -364,7 +346,6 @@ from source_texts import (
     download_scan_ahead,
     fallback_decision_year,
     item_case_law_key,
-    scholar_decision_year,
     slip_text_source,
 )
 from typed_citations import (
@@ -380,14 +361,6 @@ from rtf_output import dump_statute_rtf, opinion_rtf_from_blocks, rtf_escape
 import case_citation
 import case_text
 import us_reports_cites
-from bylines import (
-    byline_writers,
-    fix_name_case,
-    IN_CHAMBERS_BYLINE_RE,
-    IN_CHAMBERS_HEADING_RE,
-    joint_writers,
-    JUSTICE_BYLINE_RE,
-)
 from case_text import (
     assemble_case_text,
     strip_html,
@@ -404,10 +377,7 @@ from text_links import (
     text_indexes,
     text_opinion_link_ranges,
 )
-from us_reports_cites import (
-    ejectment_usage_form,
-    us_reports_cite_via_courtlistener,
-)
+from us_reports_cites import us_reports_cite_via_courtlistener
 import case_law_files
 import load_watch
 import pdf_fetch
@@ -464,7 +434,6 @@ from court_hints import (
     scholar_court_id,
     scholar_header_court,
     scholar_source_year,
-    scholar_trial_court,
     SCOTUS_COURT_ID,
 )
 from search_ranking import (
@@ -492,37 +461,25 @@ from app_settings import (
     save_token_prompt_suppressed,
     token_prompt_suppressed,
 )
-import cite_forms
 from cite_forms import (
     bluebook_display_name,
-    bluebook_reporter_spelling,
     citation_search_variants,
     CITE_PARSE_RE,
     cluster_citations_to_strings,
-    court_for_paren,
     court_result_label,
-    decision_date_paren,
     fed_appx_cite,
     FED_APPX_RE,
-    FED_CAS_CITE_RE,
-    is_paginable_cite,
     item_is_fed_appx,
     link_cite,
-    nominative_display_cite,
-    nominative_display_component_keys,
-    NONSTANDARD_CITE_RE,
     normalized_us_cite,
     official_series_cites,
     pick_citation,
-    REGIONAL_REPORTER_RE,
     respace_reporter_in_cite,
     scholar_lacks,
     scholar_parallel_cites,
     SCOTUS_REPORTERS,
     SCT_CITE_RE,
-    TITLE_CITE_RANK,
     US_CITE_RE,
-    wisconsin_display_cite,
 )
 from reading_cache import (
     as_float,
@@ -572,7 +529,6 @@ from citations import (
     docket_numbers_in as _docket_numbers_in,
 )
 from court_catalog import (
-    CIRCUIT_COURTS as _CIRCUIT_COURTS,
     COURT_BLUEBOOK as _COURT_BLUEBOOK,
     all_court_ids as _all_court_ids,
     state_of_court as _state_of_court,
@@ -5670,7 +5626,7 @@ class CourtListenerGUI:
         names none — a court its opinion's header does not name in a form
         the header reader knows — and name the window with it, as the
         opinion beside the scan does for its own citation (see
-        _ScholarTextWindow._enrich_citation).  Asked once, in the
+        citation_lookup).  Asked once, in the
         background, and only where the citation needs a court: never for
         the Supreme Court's reporters, nor without an API token."""
         record = named.get("record") or {}
@@ -6128,8 +6084,9 @@ class CourtListenerGUI:
         # looked up since, the year it settled on.
         window = named.get("window")
         reader = getattr(window, "_reader", None) if window is not None else None
-        if getattr(reader, "_bb", None):
-            item = case_citation.with_citation_facts(item, reader._bb)
+        if getattr(reader, "citation", None):
+            item = case_citation.with_citation_facts(
+                item, reader.citation.facts)
         # Filed under the pages it actually prints, whichever reporter that
         # is: the U.S. cite among those known for a U.S. Reports scan, and for
         # any other the reporter its own file names.
@@ -10316,14 +10273,6 @@ class _DbMatchDialog:
 _OP_ID_RE = re.compile(r"/opinions/(\d+)/?")
 
 
-# The CourtListener metadata header can put all parallels on one centered
-# comma-separated line.  Scan each field rather than recognizing only its
-# first citation.
-_HEADER_CITE_SCAN_RE = re.compile(
-    r"(?<!\w)(\d{1,4})\s+([A-Z][A-Za-z0-9.'’ ]{0,24}?)\s+(\d{1,5})"
-    r"(?=\s*(?:[,;(]|$))"
-)
-
 # A line that is *only* a reporter citation (optionally with a year), e.g.
 # "512 U.S. 477 (1994)" — the running reference at the top of an opinion.
 _CITE_ONLY_LINE_RE = re.compile(
@@ -10634,7 +10583,6 @@ class _ScholarTextWindow:
         self._primary_source_kind = primary_source_kind
         self._history_pdf_url = history_pdf_url.strip()
         self._rendered_parts: list = []     # those of the copy on screen
-        self._header_cites: list[str] = []  # parallel reporter cites (PDF resolve)
         self._cl_primary = cl_parts is not None and not opinion_html
         if self._cl_primary:
             # Opened as a CourtListener-primary window (Scholar failed).
@@ -10784,28 +10732,16 @@ class _ScholarTextWindow:
         # specs): each is linked only the first time the opinion cites it.
         self._const_linked: set[str] = set()
         self._fonts: dict[str, tkfont.Font] = {}
-        self._is_scotus = False  # set by _compute_bluebook_parts
-        self._bb = self._compute_bluebook_parts()
-        # The copy of the opinion the citation was read from: another put on
-        # screen in its place is read again (see _cite_to_text_on_screen).
-        self._bb_blocks = self._blocks
-        # Each other copy's reading of the reporter its pages follow, kept
-        # with the copy it was read from (see _native_cite_for).
-        self._copy_cites: list = []
-        self._citation_override_keys = citation_identity_keys(
-            self._item,
-            self._bb.get("cite", ""),
-            self._header_cites,
-            self._scholar_url,
-        )
-        self._base_citation_override = find_override(
-            load_config().get("citation_overrides", {}),
-            self._citation_override_keys,
-        )
+        self.citation = OpinionCitation(self._blocks, self._item,
+                                        self._scholar_url)
+        self._writers = OpinionWriters(
+            lambda: self._rendered_parts or self._parts,
+            self.citation.is_scotus,
+            lambda: self.citation.facts.get("court_id", ""))
         # Whatever the text's source: CourtListener's and static.case.law's
         # labels name the lead opinion's author as they print it ("Opinion
         # (KAREN NELSON MOORE, Circuit Judge)"), or not at all.
-        self._refine_part_labels(self._parts)
+        self._writers.label_lead(self._parts)
         # Whether Google Scholar actually carries the opinion text (it usually
         # doesn't for Federal Appendix cases — they're scans only).  Gates the
         # "Scholar"/"Text" toggle while the PDF is showing.
@@ -10828,7 +10764,7 @@ class _ScholarTextWindow:
                 getattr(self._win, "_standalone", False))
         ensure_modern_ttk_styles(self._win)
         self._win.title(
-            self._title_citation() or (
+            self.citation.title() or (
                 f"{self._primary_source_label} Opinion Text" if self._cl_primary
                 else "Google Scholar Opinion Text"
             )
@@ -10849,7 +10785,7 @@ class _ScholarTextWindow:
         # text keeps its usual room with the panel added to the right of it.
         self.side_panel_width = round(
             DETAILS_PANEL_W * screen_text_scale(self._win))
-        win_w = 860 + (self.side_panel_width if self._is_scotus else 0)
+        win_w = 860 + (self.side_panel_width if self.citation.is_scotus else 0)
         self._win.geometry(
             fit_toplevel_geometry(
                 self._win, win_w, 680, min_width=430, min_height=300
@@ -10882,7 +10818,7 @@ class _ScholarTextWindow:
         # citation — chiefly the federal-district / lower-court parenthetical and
         # a missing year — from CourtListener in the background, then refresh the
         # title.  The window opens immediately on the best-effort citation.
-        self._enrich_citation()
+        self._look_up_citation()
         self._record_history()
         # Tell the window around us it now has an opinion, so its strip can
         # offer the things an opinion has (see EmbeddedCaseHost.attach_reader).
@@ -10908,7 +10844,7 @@ class _ScholarTextWindow:
 
     def _history_label(self) -> str:
         try:
-            return self._title_citation() or self._win.title()
+            return self.citation.title() or self._win.title()
         except Exception:
             return self._win.title()
 
@@ -10997,7 +10933,7 @@ class _ScholarTextWindow:
                 "type": "scholar",
                 "url": url,
                 "item": item,
-                "cite": self._bb.get("cite", ""),
+                "cite": self.citation.cite,
                 "prefetch_pdf": bool(prefetch),
             }
 
@@ -11049,7 +10985,7 @@ class _ScholarTextWindow:
                 "url": self._scholar_url,
                 "html": self._history_html,
                 "item": item,
-                "cite": self._bb.get("cite", ""),
+                "cite": self.citation.cite,
                 "prefetch_pdf": bool(self._prefetch_ok),
             }
         return {
@@ -11310,7 +11246,7 @@ class _ScholarTextWindow:
         self._edit_citation_btn.pack(side="left", padx=(0, 10))
         # On by default for Supreme Court cases, whose Oyez panel the window
         # was widened to fit.
-        self._panel_on = tk.BooleanVar(value=self._is_scotus)
+        self._panel_on = tk.BooleanVar(value=self.citation.is_scotus)
         checkbox(
             btn_frame, "Side panel", self._panel_on, self._toggle_side_panel,
         ).pack(side="left", padx=(0, 10))
@@ -11373,57 +11309,18 @@ class _ScholarTextWindow:
         # Not in the floating viewer, which opens on the page alone — "s"
         # opens the panel there, the window growing to hold it (see
         # FloatingPdfWindow._open_details).
-        if self._is_scotus and not self._chromeless:
+        if self.citation.is_scotus and not self._chromeless:
             self._toggle_side_panel()
 
-    def _automatic_base_citation(self) -> str:
-        """The app-computed citation without a pinpoint or final period."""
-        bb = self._bb
-        name = bb.get("name", "")
-        cite = bb.get("display_cite") or bb.get("cite", "")
-        court, year = bb.get("court", ""), bb.get("year", "")
-        if not cite and bb.get("docket_cite"):
-            # Not reported yet: docket number and exact date (rule 10.8.1(b)).
-            cite, court, year = bb["docket_cite"], bb["docket_paren"], ""
-        value = f"{name}, {cite}" if name and cite else (name or cite)
-        paren = "" if bb.get("omit_parenthetical") else " ".join(
-            p for p in (court, year) if p
-        )
-        value = f"{value} ({paren})" if value and paren else value
-        if bb.get("fedcas_no") and FED_CAS_CITE_RE.search(cite or ""):
-            value += f" (No. {fed_cas.bluebook_number(bb['fedcas_no'])})"
-        return value
-
-    def _set_base_citation_override(self, value: str) -> None:
-        """Persist a custom base citation, or restore the automatic one."""
+    def _set_citation(self, value: str) -> None:
+        """Keep the reader's own wording of the citation, or go back to the
+        automatic one."""
         old_history_key = self._history_key()
-        value = clean_base_citation(value)
-        data = load_config()
-        data["citation_overrides"] = update_overrides(
-            data.get("citation_overrides", {}),
-            self._citation_override_keys,
-            value,
-        )
-        save_config(data)
-        self._base_citation_override = value
-
-        title = self._title_citation()
-        if title:
-            self._win.title(title)
-            app = self._app
-            if app is not None and hasattr(app, "retitle_case_view"):
-                app.retitle_case_view(old_history_key, title)
-        # A reader beside a scan does not name the viewer (the scan's
-        # citation does) — but an edited citation is the reader's word on
-        # what the case is called, so the viewer hears of it; and a text
-        # window's own scan, in a viewer of its own, is renamed too.
-        notify = getattr(self._win, "citation_edited", None)
-        if callable(notify):
-            notify()
-        self._retitle_pdf_float()
+        edited = self.citation.edit(value)
+        self._retitle_for_citation(old_history_key, edited=True)
         self._status_var.set(
             "Saved the custom citation for future use."
-            if value else "Restored automatic Bluebooking for this opinion."
+            if edited else "Restored automatic Bluebooking for this opinion."
         )
 
     def _edit_base_citation(self) -> None:
@@ -11434,64 +11331,9 @@ class _ScholarTextWindow:
             host = self._win.winfo_toplevel()
         except (AttributeError, tk.TclError):
             host = self._win
-        if not self._citation_override_keys:
-            messagebox.showwarning(
-                "Edit Citation",
-                "This opinion has no stable reporter or database identifier, so a "
-                "citation override cannot yet be saved for future use.",
-                parent=host,
-            )
-            return
-
-        dlg = ui_toplevel(host)
-        dlg.title("Edit Base Citation")
-        dlg.transient(host)
-        dlg.resizable(True, False)
-        frame = ui_frame(dlg)
-        frame.pack(fill="both", expand=True, padx=16, pady=14)
-        ttk.Label(
-            frame,
-            text=("Edit the citation without a pinpoint page. Pinpoints and opinion "
-                  "writer parentheticals will still be added automatically when you copy, "
-                  "in Bluebook order among any parentheticals you give and before any "
-                  "subsequent history."),
-            wraplength=650,
-            justify="left",
-        ).pack(fill="x", pady=(0, 10))
-        value = tk.StringVar(
-            value=self._base_citation_override or self._automatic_base_citation()
-        )
-        entry = ttk.Entry(frame, textvariable=value, width=90)
-        entry.pack(fill="x")
-        entry.select_range(0, "end")
-        entry.focus_set()
-
-        buttons = ui_frame(frame)
-        buttons.pack(fill="x", pady=(14, 0))
-
-        def save() -> None:
-            edited = clean_base_citation(value.get())
-            if not edited:
-                messagebox.showwarning(
-                    "Edit Citation", "Enter a base citation, or choose Use Automatic.",
-                    parent=dlg,
-                )
-                return
-            self._set_base_citation_override(edited)
-            dlg.destroy()
-
-        ui_button(buttons, "Save", command=save, primary=True, width=86).pack(side="right")
-        ui_button(buttons, "Cancel", command=dlg.destroy, width=86).pack(
-            side="right", padx=(0, 8)
-        )
-        ui_button(
-            buttons, "Use Automatic",
-            command=lambda: (self._set_base_citation_override(""), dlg.destroy()),
-            width=116,
-        ).pack(side="left")
-        dlg.bind("<Return>", lambda _e: save())
-        dlg.bind("<Escape>", lambda _e: dlg.destroy())
-        dlg.grab_set()
+        citation = self.citation
+        edit_citation(host, citation.edited or citation.automatic(),
+                      can_keep=bool(citation.keys), save=self._set_citation)
 
     def _on_button_bar_configure(self, event) -> None:
         compact = event.width < 760
@@ -11741,7 +11583,7 @@ class _ScholarTextWindow:
         available = {f.lower() for f in tkfont.families(self._win)}
         families = (
             self._SCOTUS_FONT_FAMILIES
-            if self._is_scotus else self._NON_SCOTUS_FONT_FAMILIES
+            if self.citation.is_scotus else self._NON_SCOTUS_FONT_FAMILIES
         )
         for fam in families:
             if fam.lower() in available:
@@ -11920,7 +11762,7 @@ class _ScholarTextWindow:
         if not US_CITE_RE.search(cite):
             return False
         native = opinion_location.parse_reporter_cite(
-            self._bb.get("cite", "")
+            self.citation.cite
         )
         if (native is not None and native.reporter_key == "us"
                  and bool(getattr(self, "_page_pos", None))):
@@ -11931,7 +11773,7 @@ class _ScholarTextWindow:
         """Whether copied text should use this map's U.S. reporter and pins."""
         if not self._mapped_pages_are_us(location_map):
             return False
-        edited = getattr(self, "_base_citation_override", "")
+        edited = self.citation.edited
         if not edited:
             return True
         # A manual citation remains authoritative.  It may still use inferred
@@ -12516,7 +12358,8 @@ class _ScholarTextWindow:
         # The reporter citation lines at the top of a SCOTUS opinion ("512
         # U.S. 477 (1994)") are reference scaffolding, not the Court's prose,
         # so keep them out of the Century Schoolbook body face.
-        neutral = self._is_scotus and block.kind in ("center", "heading") and bool(
+        neutral = self.citation.is_scotus and block.kind in (
+                "center", "heading") and bool(
             _CITE_ONLY_LINE_RE.match(
                 re.sub(r"\s+", " ",
                        "".join(s.text for s in block.spans if not s.pagenum)).strip()
@@ -12911,7 +12754,7 @@ class _ScholarTextWindow:
         if court_id or court_name:
             return bool(_state_of_court(court_id, court_name))
         cites = [str(c) for c in item.get("citation") or []]
-        cites += [str(c) for c in getattr(self, "_header_cites", None) or []]
+        cites += [str(c) for c in self.citation.header_cites]
         return any(state_court_cite(c) for c in cites)
 
     def _clear_part_region_marks(self) -> None:
@@ -13206,1159 +13049,47 @@ class _ScholarTextWindow:
     # Bluebook citation
     # ------------------------------------------------------------------
 
-    def _compute_bluebook_parts(
-        self, blocks: Optional[list] = None,
-    ) -> dict[str, str]:
-        """The citation's parts, as the copy of the opinion this window
-        opened on gives them — or, given ``blocks``, as that copy does: a
-        copy from another source, put on screen since (see
-        _cite_to_text_on_screen), read for the reporter its pages follow.
-        Only the window's own copy settles what the window keeps of it (its
-        parallel cites, whether it is a Supreme Court case); another copy's
-        parallel cites come back as ``_header_cites``."""
-        own = blocks is None
-        if own:
-            blocks = self._blocks
-        item = self._item
-        item_name = re.sub(
-            r"<[^>]+>", "", item.get("caseName") or item.get("case_name") or ""
-        ).strip()
-        # The opened opinion owns its caption.  Search-result/API metadata is
-        # only a fallback when no caption can be read from the opinion itself.
-        name = _scholar_caption_name(blocks) or item_name
-
-        # Scholar's header lists each parallel cite on its own line.  When
-        # the page has star pagination, pick the reporter the stars follow
-        # (the first star falls just past that cite's first page); without
-        # stars, prefer a recognized national/regional reporter, the
-        # Bluebook default for state cases.
-        header = "  ".join(
-            b.text() for b in blocks[:16] if b.kind in ("center", "heading")
-        )
-        cands: list[tuple[str, int]] = []
-        header_cites: list[str] = []
-        header_cite_seen: set[str] = set()
-        for b in blocks[:16]:
-            if b.kind not in ("center", "heading"):
-                continue
-            t = re.sub(r"\s+", " ", b.text()).strip()
-            t = re.sub(r"\bU\.\s+S\.", "U.S.", t)
-            t = re.sub(r"\b(\d{1,4})\s+US\s+(\d{1,5})\b", r"\1 U.S. \2", t)
-            for m in _HEADER_CITE_SCAN_RE.finditer(t):
-                vol, rep, page = m.group(1), m.group(2).strip(" ,"), m.group(3)
-                candidate = f"{vol} {rep} {page}"
-                key = re.sub(r"\s+", "", candidate).lower()
-                if key in header_cite_seen:
-                    continue
-                header_cite_seen.add(key)
-                header_cites.append(candidate)
-                if is_paginable_cite(candidate):
-                    cands.append((candidate, int(page)))
-        # Every parallel reporter cite printed above the case name — Scholar
-        # often lists two or three (U.S., S. Ct., L. Ed.).  Kept so the PDF
-        # resolver can try them all before giving up (not just the one chosen
-        # for the Bluebook citation below).
-        if own:
-            self._header_cites = header_cites
-        # The star pagination may follow a reporter that isn't printed in the
-        # opinion's own header — CourtListener's combined opinions carry no
-        # parallel-cite header at all.  Fold in the cluster's parallel citations
-        # so the reporter the pages actually follow can be matched; otherwise
-        # the pin cite is computed against the wrong reporter (e.g. an A.3d
-        # first page when the stars are really N.J. Reports pages).
-        match_cands = list(cands)
-        seen = {re.sub(r"\s+", "", c).lower() for c, _p in match_cands}
-        for c in item.get("citation", []) or []:
-            c = re.sub(r"\s+", " ", str(c)).strip()
-            cm = CITE_PARSE_RE.match(c)
-            if not (cm and is_paginable_cite(c)):
-                continue
-            key = re.sub(r"\s+", "", c).lower()
-            if key in seen:
-                continue
-            seen.add(key)
-            try:
-                match_cands.append((c, int(cm.group(3))))
-            except ValueError:
-                pass
-        cite = ""
-        first_star: Optional[int] = None
-        for b in blocks:
-            for s in b.spans:
-                if s.pagenum:
-                    mm = re.search(r"\d+", s.text)
-                    if mm:
-                        first_star = int(mm.group(0))
-                        break
-            if first_star is not None:
-                break
-        if match_cands and first_star is not None:
-            # The reporter whose first page the stars fall just past (within a
-            # volume's worth of pages) is the one being paginated.  Parallel
-            # cites can tie exactly — an early SCOTUS case prints "5 U.S. 299"
-            # and "1 Cranch 299", the same page in both — so break ties toward
-            # the recognized national reporter ("5 U.S. 299"): it's the
-            # Bluebook form, and the nominative form is ambiguous downstream
-            # (CourtListener resolves "1 Cranch 299" to two different cases).
-            fits = [
-                (first_star - p, 0 if _TEXT_CITE_RE.fullmatch(c) else 1, c)
-                for c, p in match_cands
-                if 0 <= first_star - p <= 400
-            ]
-            if fits:
-                cite = min(fits)[2]
-        if not cite and cands:
-            cite = next(
-                (c for c, _p in cands if _TEXT_CITE_RE.fullmatch(c)),
-                cands[0][0],
-            )
-        if not cite:
-            header_norm = re.sub(r"\bU\.\s+S\.", "U.S.", header)
-            header_norm = re.sub(
-                r"\b(\d{1,4})\s+US\s+(\d{1,5})\b", r"\1 U.S. \2", header_norm
-            )
-            m = _TEXT_CITE_RE.search(header_norm)
-            if m:
-                cite = re.sub(r"\s+", " ", m.group(0))
-        if not cite:
-            cite = pick_citation(item.get("citation", []))
-
-        item_cites = cluster_citations_to_strings(item.get("citation", []))
-        known_cites = list(header_cites)
-        known_seen = {re.sub(r"\s+", "", c).lower() for c in known_cites}
-        for candidate in item_cites:
-            key = re.sub(r"\s+", "", candidate).lower()
-            if key not in known_seen:
-                known_seen.add(key)
-                known_cites.append(candidate)
-
-        date_filed = item.get("dateFiled") or item.get("date_filed") or ""
-        year = date_filed[:4] if len(date_filed) >= 4 else ""
-        # The year the opinion's own front matter gives its decision (see
-        # opinion_db.decision_year_from_blocks): the year after its citation
-        # ("323 U.S. 214 (1944)"), else its decision date's — never a later
-        # event's the header also records ("Judgment Affirmed April 17,
-        # 1978.", "Rehearing Denied January 23, 1990."), a docket line's
-        # ("No. 20-794 (R46-44/OT 2020)"), or a star page's ("*2066
-        # Syllabus" in Cedar Point).
-        from opinion_db import decision_year_from_blocks
-        header_year = decision_year_from_blocks(blocks)
-        stated_year = decision_year_from_blocks(blocks, guess=False)
-        if not year and header_year:
-            year = header_year
-
-        if not name and blocks:
-            first = blocks[0].text().strip()
-            name = re.split(r",\s*\d{1,4}\s", first)[0].strip().rstrip(",")[:120]
-        opinion_body = _scholar_body_text(blocks)
-        name = refine_caption_case(normal_case_caption(name), opinion_body)
-        name = simplify_historical_entity_caption(name, opinion_body)
-        unresolved_caption_case = caption_case_reference_tokens(
-            name, opinion_body)
-
-        court_id = str(item.get("court_id") or "").strip().lower()
-        if not court_id:
-            court_id = scholar_court_id(blocks)
-        is_scotus = "scotus" in court_id or bool(
-            re.match(r"\d+\s+(U\.S\.|S\.\s?Ct\.|L\.\s?Ed\.)", cite)
-        )
-        if own:
-            self._is_scotus = is_scotus
-        # A search result can carry a rehearing's date, or an amendment's,
-        # as the decision's — CourtListener occasionally supplies the
-        # rehearing-denial date as ``date_filed``.  The year the opinion's own
-        # front matter states, after its citation or by its decision date,
-        # therefore controls; a Supreme Court opinion's, even one the front
-        # matter only suggests.
-        if stated_year or (is_scotus and header_year):
-            year = stated_year or header_year
-        if not year:
-            # The earliest U.S. Reports volumes print no year in the citation
-            # line (Scholar renders "2 U.S. 409 (____)"); a centered term
-            # line ("February Term, 1803.") carries the decision year.  Only
-            # front-matter blocks are trusted: the reporter's statement of
-            # the case narrates earlier terms ("AT the December term 1801,
-            # William Marbury … moved" — Marbury was decided in 1803), so a
-            # prose scan would print the wrong year, which is worse than
-            # printing none.
-            for b in blocks[:16]:
-                if b.kind not in ("center", "heading"):
-                    continue
-                tm = re.search(
-                    r"\b(?:January|February|March|April|May|June|July|August|"
-                    r"September|October|November|December)\s+Term,?\s+"
-                    r"(1[6-9]\d{2}|20\d{2})\b", b.text(), re.IGNORECASE)
-                if tm:
-                    year = tm.group(1)
-                    break
-        court_abbr = ""
-        if not is_scotus:
-            fallback = str(item.get("court") or court_id).strip() if court_id else ""
-            court_abbr = court_for_paren(cite, court_id, fallback)
-            if not court_abbr and not court_id:
-                # A federal district/bankruptcy court read from the Scholar
-                # header — ``scholar_court_id`` leaves those unmapped, but
-                # an F. Supp. / B.R. date parenthetical requires the court
-                # (rule 10.4(a)): "627 F. Supp. 3d 520 (M.D.N.C. 2022)".
-                court_abbr = scholar_trial_court(blocks)
-        # Rule 10.2.1(f) needs the deciding court to finish a "People of the
-        # State of …" party: its own state's courts cite it as "People v.
-        # Zackowitz", everyone else's as "New York v. Zackowitz".
-        court_state = _state_of_court(court_id, str(item.get("court") or ""))
-        # The name before it is abbreviated, for a textual sentence's form
-        # of it (see case_citation.name_in_text): not all abbreviations can be read
-        # back ("Tr." is Trust or Trustee).
-        caption_name = name
-        # An ejectment party ("John Den, ex dem. James B. Murray") is cited
-        # the way the opinions citing the case cite it — "Murray's Lessee",
-        # but "Doe" in Doe v. Considine.  An answer had before is used now;
-        # otherwise the caption's own form stands until _enrich_citation
-        # has asked.
-        ejectment = ejectment_case_names(
-            name, court_state=court_state, body_text=opinion_body)
-        name = abbreviate_case_name(
-            name, court_state=court_state, body_text=opinion_body,
-        )
-        if ejectment is not None and cite:
-            known = case_name_usage.remembered_form(
-                case_name_usage.cache_key(cite, ejectment))
-            if known is not None:
-                name = ejectment.names.get(known, name)
-                ejectment = None
-        # Cases reported together under a name the caption leaves out are
-        # cited by it — Civil Rights Cases, 109 U.S. 3 (1883) — and nothing
-        # about the parties' names is left to settle.
-        group = group_case_name(
-            cite, *header_cites, *(item.get("citation") or []))
-        if group:
-            name = group
-            ejectment = None
-            unresolved_caption_case = ()
-        # …and an ejectment case the courts settled on citing by one form
-        # of its party is cited by it, without asking the citing opinions:
-        # Murray's Lessee v. Hoboken Land & Improvement Co.
-        settled = settled_case_name(
-            name, cite, *header_cites, *(item.get("citation") or []))
-        if settled:
-            name = settled
-            ejectment = None
-        # …and a case its source dates by its term is cited by the year it
-        # was decided: 59 U.S. 272 "(1855)" is Murray's Lessee (1856).  A
-        # year known already is used now.  One the page gives that may be
-        # its term's — no decision date printed, a term that ran into the
-        # next year — is asked about by _enrich_citation (decision_year).
-        all_cites = (cite, *header_cites, *(item.get("citation") or []))
-        term_year = ""
-        # The Supreme Court's own list of its decisions gives the year where
-        # the reports give none ("5 U.S. 137 (____)") or the term's.
-        listed_year = (scotus_index.decision_year(*all_cites)
-                       if is_scotus else "")
-        if settled_year(*all_cites):
-            year = settled_year(*all_cites)
-        elif listed_year:
-            year = listed_year
-        elif (year and year == header_year
-              and decision_year.term_year_uncertain(
-                  blocks, year, is_scotus=is_scotus)):
-            term_year = year
-            found = decision_year.remembered_decision_year(year, *all_cites)
-            if found:
-                year, term_year = found, ""
-        # …and names a case whose caption names none: 67 U.S. 635, headed by
-        # its citation alone, is the Prize Cases.
-        if is_scotus and not re.search(
-                r"[A-Za-z]{2}", re.sub(r"^(?:Ex parte|In re)\b", "", name)):
-            listed = scotus_index.opinion_at(*all_cites)
-            if listed is not None:
-                name = caption_name = listed.name
-        cite = respace_reporter_in_cite(cite)
-        display_cite = cite
-        omit_parenthetical = ""
-        pin_kind = "page"
-        if is_scotus:
-            display_cite = nominative_display_cite(cite, known_cites) or cite
-        elif first_star is None:
-            # With no page markers there is no pin-pagination reason to prefer
-            # a regional reporter.  A printed official state reporter in the
-            # source header gives a stable citation regardless of whether the
-            # case was opened through Scholar or CourtListener.
-            official = next((c for c in header_cites if (
-                is_paginable_cite(c)
-                and not REGIONAL_REPORTER_RE.search(f" {c} ")
-                and not re.search(r"\s(?:U\.S\.|S\. Ct\.|L\. Ed\.|F\.)\s", f" {c} ")
-            )), "")
-            if official:
-                display_cite = respace_reporter_in_cite(official)
-
-        # The reporter as the Bluebook spells it, as every other line the app
-        # writes has it: "154 App. Div. 413" where the page prints the courts'
-        # "154 A.D. 413", "104 Wash. 2d 677" for "104 Wn.2d 677".
-        display_cite = bluebook_reporter_spelling(display_cite, court_id)
-        # The court the date parenthetical names is the one the reporter cited
-        # doesn't (rule 10.4(b)): the official reports a regional cite gave
-        # way to may name it already — "207 N.C. 545 (1935)", never "(N.C.
-        # 1935)" (Osborne v. Atl. Ice & Coal Co., read under 177 S.E. 796).
-        if (not is_scotus and court_id and display_cite
-                and re.sub(r"\s+", "", display_cite)
-                != re.sub(r"\s+", "", cite)):
-            court_abbr = court_for_paren(
-                display_cite, court_id,
-                str(item.get("court") or court_id).strip())
-        if court_id in ("wis", "wisctapp") or court_id.startswith("wis"):
-            wi_cite = wisconsin_display_cite(known_cites)
-            if wi_cite:
-                display_cite = wi_cite
-                omit_parenthetical = "1"
-                pin_kind = "paragraph"
-        # An opinion the reporters have not reached yet — anything decided in
-        # the last year or two — has no volume and page to be cited by, and
-        # the Court itself prints "606 U. S. ____".  Rule 10.8.1(b) cites it
-        # by docket number and exact date instead.  Kept apart from ``cite``,
-        # which every reporter-keyed path downstream (the official-PDF
-        # resolver, the pin cites, the star pagination) parses as a volume.
-        docket_cite = docket_paren = ""
-        if not cite:
-            docket_cite = cite_forms.docket_cite(item, blocks)
-            decided = decision_date_paren(item, blocks)
-            if docket_cite and decided:
-                court_name = "U.S." if is_scotus else court_abbr
-                docket_paren = " ".join(p for p in (court_name, decided) if p)
-            else:
-                docket_cite = ""
-        # A Federal Cases citation carries the case's number (table T1):
-        # "Ex parte Merryman, 17 F. Cas. 144 (C.C.D. Md. 1861) (No. 9487)" —
-        # read off the report's head matter, and checked against the volume
-        # (see fed_cas.case_number_in).
-        fedcas_no = ""
-        fm = re.match(r"\s*(\d+)\s+F(?:ed)?\.\s?Cas\.\s", display_cite or cite)
-        if fm:
-            fedcas_no = fed_cas.case_number_in(
-                " ".join(b.text() for b in (blocks or [])[:12]),
-                fm.group(1))
-        return {
-            "name": name, "cite": cite, "display_cite": display_cite,
-            "court": court_abbr, "year": year, "fedcas_no": fedcas_no,
-            # A year the page gives that may be its term's, for
-            # _enrich_citation to settle; "" when there is no doubt.
-            "_term_year": term_year,
-            # The caption's name unabbreviated, and the state whose courts
-            # decided the case, for the textual form (see
-            # case_citation.name_in_text).
-            "_caption_name": caption_name, "_court_state": court_state,
-            # The court "court" was abbreviated from, for a title cited to
-            # another reporter, whose parenthetical may need less of it
-            # (see case_citation.with_citation_facts); "" where there was no id.
-            "court_id": "" if is_scotus else court_id,
-            "docket_cite": docket_cite, "docket_paren": docket_paren,
-            "omit_parenthetical": omit_parenthetical, "pin_kind": pin_kind,
-            "_caption_case_unresolved": unresolved_caption_case,
-            # The forms of an ejectment party still to be asked about.
-            "_ejectment": ejectment,
-            # Every parallel cite the copy read prints above its caption.
-            "_header_cites": header_cites,
-        }
-
-    def _judges_named(self) -> set:
-        """The judges the opinion's front matter names (see judges_named),
-        in lower case, read once."""
-        known = getattr(self, "_judges_named_cache", None)
-        if known is None:
-            parts = (getattr(self, "_rendered_parts", None)
-                     or getattr(self, "_parts", None) or [])
-            header = [b for p in parts if getattr(p, "kind", "") == "header"
-                      for b in p.blocks]
-            lead = next((p for p in parts
-                         if getattr(p, "kind", "") == "majority"), None)
-            try:
-                known = judges_named(
-                    b.text() for b in (header + (lead.blocks[:30]
-                                                 if lead else []))[:60])
-            except Exception:
-                known = set()
-            self._judges_named_cache = known
-        return known
-
-    def _decided_en_banc(self) -> bool:
-        """Whether this opinion was its court's decision en banc, which its
-        citation says: "(7th Cir. 2010) (en banc)" (rule 10.6.1(a)).  Read
-        off the front matter of the parts on show (see decided_en_banc),
-        once for each set of them.  Never the Supreme Court's: it always
-        sits as one."""
-        if getattr(self, "_is_scotus", False):
-            return False
-        parts = (getattr(self, "_rendered_parts", None)
-                 or getattr(self, "_parts", None) or [])
-        key = tuple(id(p) for p in parts)
-        known = getattr(self, "_en_banc_known", None)
-        if known is not None and known[0] == key:
-            return known[1]
-        header = [b for p in parts if p.kind == "header" for b in p.blocks]
-        lead = next((p for p in parts if p.kind == "majority"), None)
-        front = [b.text() for b in header + (lead.blocks[:3] if lead else [])]
-        # Each byline, under any heading the Sixth Circuit sets between rules
-        # over the writing ("_____ CONCURRENCE _____").
-        openings = [next((b.text() for b in p.blocks[:3]
-                          if not re.fullmatch(r"[\s_]*(?:[A-Z][A-Z ]{0,80})?"
-                                              r"[\s_]*", b.text())),
-                         p.blocks[0].text())
-                    for p in parts
-                    if p.kind not in ("header", "majority") and p.blocks]
-        # The bench may follow a long list of counsel.
-        opening = header + (lead.blocks if lead else [])
-        benches = [b.text() for b in opening[:30]]
-        found = decided_en_banc(
-            front, openings, benches=benches,
-            panel_court=self._bb.get("court_id", "") in _CIRCUIT_COURTS)
-        self._en_banc_known = (key, found)
-        return found
-
-    def _in_chambers(self) -> str:
-        """The writer parenthetical of an opinion a Justice wrote alone, in
-        chambers — "Roberts, C.J., in chambers" for Maryland v. King, 567
-        U.S. 1301 (2012), whose byline reads "CHIEF JUSTICE ROBERTS, Circuit
-        Justice." (rule 10.6.1) — or "".  The byline says so, or a Justice's
-        byline under the heading "Opinion in Chambers".  Read once for each
-        set of parts on show; it is the whole decision's, so a citation
-        carries it wherever it is taken from."""
-        parts = (getattr(self, "_rendered_parts", None)
-                 or getattr(self, "_parts", None) or [])
-        key = tuple(id(p) for p in parts)
-        known = getattr(self, "_in_chambers_known", None)
-        if known is not None and known[0] == key:
-            return known[1]
-        header = [b for p in parts if getattr(p, "kind", "") == "header"
-                  for b in p.blocks]
-        lead = next((p for p in parts
-                     if getattr(p, "kind", "") == "majority"), None)
-        lines = [re.sub(r"\s+", " ", b.text()).strip()
-                 for b in header[:40] + (lead.blocks[:6] if lead else [])]
-        headed = any(IN_CHAMBERS_HEADING_RE.fullmatch(t) for t in lines)
-        found = ""
-        for t in lines:
-            m = (IN_CHAMBERS_BYLINE_RE.match(t)
-                 or (JUSTICE_BYLINE_RE.fullmatch(t) if headed else None))
-            if m:
-                surname = self._judge_surname(fix_name_case(
-                    m.group("name").replace("’", "'").rstrip(".:")))
-                if surname:
-                    found = (f"{surname}, "
-                             f"{'C.J.' if m.group('chief') else 'J.'}, "
-                             "in chambers")
-                break
-        self._in_chambers_known = (key, found)
-        return found
-
-    def _writer_parenthetical(self, part) -> str:
-        """
-        Bluebook writer parenthetical for a separate opinion (rule 10.6.1):
-        "Rehnquist, J., dissenting", "Story, J., separate opinion" when the
-        role is unresolved, or "per curiam" for unsigned opinions.
-        Empty for the header and signed majority opinions.
-        """
-        def block_text(b) -> str:
-            # Read without the reporter's page markers, as segmentation reads
-            # the byline: a marker carrying a letter ("*55B", the page Perry
-            # Educ. Ass'n v. Perry Local Educators' Ass'n's dissent begins on)
-            # was read as part of the dissenter's name — "(*55B Justice
-            # Brennan, J., dissenting)".  The title-comma fix mirrors
-            # segmentation's classification view too ("Justice, BREYER,
-            # concurring." — Alleyne's Scholar text).
-            spans = getattr(b, "spans", None)
-            raw = ("".join(s.text for s in spans
-                           if not getattr(s, "pagenum", False))
-                   if spans is not None else b.text())
-            t = fix_title_comma(re.sub(r"\s+", " ", raw).strip())
-            # A marker left in the text itself (CourtListener's).
-            return re.sub(r"^(?:\*\d+[A-Za-z]{0,2}\s+)+", "", t)
-
-        if part.kind == "majority":
-            chambers = self._in_chambers()
-            if chambers:
-                return chambers
-            for b in part.blocks[:3]:
-                bt = block_text(b)
-                if re.match(r"PER\s+CURIAM\b", bt, re.IGNORECASE):
-                    return "per curiam"
-                # "JUSTICE O'CONNOR announced the judgment of the Court…" —
-                # a lead opinion without a majority (Bluebook rule 10.6.1) —
-                # unless it also delivered the opinion of the Court for all
-                # but some of its parts: "JUSTICE ALITO announced the
-                # judgment of the Court and delivered the opinion of the
-                # Court with respect to all but Part III-A, and an opinion
-                # with respect to Part III-A" (Mullin v. Doe (2026)).  That
-                # is cited as the Court's; a quotation from a plurality part
-                # is marked by whoever quotes it.
-                if re.search(
-                    r"announced the judgment of the Court", bt, re.IGNORECASE
-                ):
-                    if re.search(r"delivered\s+the\s+opinion\s+of\s+the\s+"
-                                 r"Court", bt, re.IGNORECASE):
-                        return ""
-                    return "plurality opinion"
-            # CourtListener sub-opinion parts carry the signal in the label.
-            if re.search(r"\(per\s+curiam\)", part.label or "", re.IGNORECASE):
-                return "per curiam"
-            return ""
-        if part.kind not in ("concurrence", "dissent", "separate") or not part.blocks:
-            return ""
-        neutral_role = "separate opinion" if part.kind == "separate" else (
-            "dissenting" if part.kind == "dissent" else "concurring")
-        # The byline, under the heading the Sixth Circuit sets between rules
-        # over each writing ("CONCURRENCE", "STATEMENT").
-        t = next((bt for bt in map(block_text, part.blocks[:3])
-                  if not re.fullmatch(
-                      r"(?:_{3,}\s*)?(?:(?=[A-Z ]{0,80}(?:CONCUR|DISSENT|"
-                      r"STATEMENT|OPINION|ORDER))[A-Z][A-Z ]{0,80}?\s*"
-                      r"(?:_{3,})?|_{3,})", bt)),
-                 block_text(part.blocks[0]))
-        # A statement respecting an order neither concurs nor dissents:
-        # "JOHN K. BUSH, Circuit Judge, respecting the denial of rehearing en
-        # banc." is (statement of Bush, J., respecting the denial of
-        # rehearing en banc), as the Court cites its own: "(statement of
-        # SOTOMAYOR, J., respecting denial of certiorari)".
-        m = re.search(r"\b(?:concurring|dissenting)\b|\b(?:statement\s+)?"
-                      r"respecting\s+(?:the\s+)?(?:denial|grant|dismissal|"
-                      r"order|vacatur|disposition)\b", t, re.IGNORECASE)
-        statement = bool(m and m.group(0)[:1].lower() in "sr"
-                         and not re.match(r"concurring|dissenting",
-                                          m.group(0), re.IGNORECASE))
-        # A vote set as the heading of the voter's opinion (see
-        # google_scholar._VOTE_LINE_RE): "Mr. Justice DANIEL dissented." is
-        # (Daniel, J., dissenting); "LOBRANO, J., CONCURS IN THE RESULTS."
-        # (Lobrano, J., concurring in the result); "Nolan, P. J., dissents
-        # and votes to affirm, with the following memorandum:" (Nolan, P.J.,
-        # dissenting).
-        vm = None if m else re.match(
-            r"(?:MR\.\s+|MRS\.\s+|MS\.\s+)?"
-            r"(?:(CHIEF\s+)?JUSTICE\s+([A-Z][\w.'’-]+)"
-            r"|([A-Z][\w.'’-]+),\s*(?:(C\.|P\.)\s*)?JJ?\.)"
-            r",?\s+(?:also\s+)?(dissent|concur)(?:ed|red|s)\b"
-            r"(?:\s+(in\s+the\s+(?:result|judgment)|in\s+part))?",
-            t, re.IGNORECASE)
-        if vm:
-            title = ("C.J." if vm.group(1) or (vm.group(4) or "").upper() == "C."
-                     else "P.J." if (vm.group(4) or "").upper() == "P."
-                     else "J.")
-            surname = fix_name_case(
-                (vm.group(2) or vm.group(3)).replace("’", "'"))
-            role = "dissenting" if vm.group(5).lower() == "dissent" else "concurring"
-            if vm.group(6):
-                role += " " + re.sub(r"\s+", " ", vm.group(6)).lower()
-            return f"{surname}, {title}, {role}"
-        if not m:
-            # A CourtListener sub-opinion part: the opinion body has no byline
-            # to parse — the type and author live in the label the assembler
-            # built from the cluster ("Dissent (Brandeis)", "Concurrence in
-            # Part (O'Connor)").  Same data CourtListener uses for its own
-            # color-coding.
-            # Or a writing's own title, as segmentation labels one its title
-            # alone heads, with the judge who signs it: "Dissenting Opinion
-            # (Paul C. Wilson, Judge)", "Opinion Concurring in Part and
-            # Dissenting in Part (…)" (google_scholar._TITLED_WRITING_RE).
-            lm = re.match(
-                r"(Concurrence\s+in\s+Part\s+(?:&|and)\s+Dissent\s+in\s+Part"
-                r"|Concurrence\s+in\s+Part|Concurrence|Dissent"
-                r"|(?:Separate|Concurring|Dissenting|Concurring\s+and\s+"
-                r"Dissenting)\s+Opinion"
-                r"|(?:Opinion\s+)?(?:Concurring|Dissenting)\b[^()]*?"
-                r"(?=\s*(?:\(|$)))\b"
-                r"(?:.*?\(([^)]+)\))?\s*$",
-                part.label or "",
-            )
-            if not lm:
-                sm = re.match(
-                    r"Separate\s+opinion\s+of\s+"
-                    r"(?:MR\.\s+|MRS\.\s+|MS\.\s+)?(CHIEF\s+)?JUSTICE\s+"
-                    r"([A-Z][\w.'’-]+)\s*[.:]?\s*$",
-                    part.label or "", re.IGNORECASE,
-                )
-                if sm:
-                    title = "C.J." if sm.group(1) else "J."
-                    surname = fix_name_case(
-                        sm.group(2).replace("’", "'").rstrip(".:")
-                    )
-                    return f"{surname}, {title}, {neutral_role}"
-                # A bare attribution heading ("MR. JUSTICE HOLMES:",
-                # "Statement of Justice Souter.") never says which way the
-                # author voted, so guessing "concurring"/"dissenting" could
-                # misdescribe it.  Keep a statement labeled as a statement;
-                # otherwise use the neutral "separate opinion" parenthetical.
-                jm = re.match(
-                    r"(Statement\s+of\s+)?(?:MR\.\s+|MRS\.\s+|MS\.\s+)?"
-                    r"(?:CHIEF\s+)?JUSTICE\s+([A-Z][\w.'’-]+?)\s*[.:]?\s*$",
-                    part.label or "", re.IGNORECASE,
-                )
-                if jm:
-                    surname = fix_name_case(jm.group(2).replace("’", "'"))
-                    if jm.group(1):
-                        return f"statement of {surname}, J."
-                    return (f"{surname}, J., {neutral_role}"
-                            if part.kind == "separate"
-                            else f"opinion of {surname}, J.")
-                # Headers that never name the role — the role was read from
-                # the opinion's opening lines when the part was segmented, so
-                # part.kind is trustworthy here.  A bare state-court byline
-                # ("TRAYNOR, J."), a spelled-out one ("CLINTON, Judge."), a
-                # joinder byline with no role word ("MR. JUSTICE BLACKMUN,
-                # with whom THE CHIEF JUSTICE and MR. JUSTICE BLACK join." in
-                # Cohen), or an explicit hand-off ("MR. JUSTICE FIELD
-                # delivered the following separate opinion.").
-                wm = re.match(
-                    r"(?:MR\.\s+|MRS\.\s+|MS\.\s+)?(CHIEF\s+)?JUSTICE\s+"
-                    r"([A-Z][\w.'’-]+)\s*,\s*with\s+whom\b",
-                    fix_title_comma((part.label or "").strip()),
-                    re.IGNORECASE,
-                )
-                if wm:
-                    title = "C.J." if wm.group(1) else "J."
-                    surname = fix_name_case(wm.group(2).replace("’", "'"))
-                    return f"{surname}, {title}, {neutral_role}"
-                bm = re.match(
-                    r"((?:[A-Z][\w.'’-]*\s+)?[A-Z][\w.'’-]+),\s*"
-                    r"(?:(C\.\s*J\.|Ch\.\s*J\.|Chief\s+(?:Justice|Judge))|"
-                    r"J\.|Justice|(?:(?:Senior\s+|Presiding\s+)?"
-                    r"(?:Circuit\s+|District\s+)?Judge))\s*[.:]?\s*$",
-                    (part.label or "").strip(),
-                )
-                if bm:
-                    title = "C.J." if bm.group(2) else "J."
-                    surname = fix_name_case(bm.group(1).replace("’", "'"))
-                    return f"{surname}, {title}, {neutral_role}"
-                dm = re.match(
-                    r"(?:MR\.\s+|MRS\.\s+|MS\.\s+)?(CHIEF\s+)?JUSTICE\s+"
-                    r"([A-Z][\w.'’-]+)\s+delivered\s+(?:the\s+following|a)\s+"
-                    r"(?:separate|concurring|dissenting)\s+opinion",
-                    (part.label or "").strip(), re.IGNORECASE,
-                )
-                if dm:
-                    title = "C.J." if dm.group(1) else "J."
-                    surname = fix_name_case(dm.group(2).replace("’", "'"))
-                    return f"{surname}, {title}, {neutral_role}"
-                return "separate opinion" if part.kind == "separate" else ""
-            key = re.sub(r"\s+", " ", lm.group(1)).strip().lower()
-            phrase = {
-                "concurrence": "concurring",
-                "concurrence in part": "concurring in part",
-                "concurrence in part & dissent in part":
-                    "concurring in part and dissenting in part",
-                "concurrence in part and dissent in part":
-                    "concurring in part and dissenting in part",
-                "dissent": "dissenting",
-                "separate opinion": "separate opinion",
-            }.get(key) or re.sub(
-                r"\bin (result|judgment)\b", r"in the \1",
-                re.sub(r"^opinion |\s*opinion$", "", key))
-            author = (lm.group(2) or "").strip()
-            if not author:
-                return ""
-            if re.search(r"per\s+curiam", author, re.IGNORECASE):
-                return f"per curiam, {phrase}"
-            surname = fix_name_case(
-                author.split(",")[0].split()[-1].replace("’", "'"))
-            role = author.partition(",")[2]
-            title = ("C.J." if re.match(r"\s*(?:Chief\b|C\.\s?J\.)", role,
-                                        re.IGNORECASE)
-                     else "P.J." if re.match(r"\s*(?:Presiding\b|P\.\s?J\.)",
-                                             role, re.IGNORECASE)
-                     else "J.")
-            return f"{surname}, {title}, {phrase}"
-        # The byline's own footnote mark goes before its closing colon:
-        # "GRIFFITH, Circuit Judge, concurring in the judgment:[1]".
-        phrase = re.sub(r"\s*\[[^\]]{1,6}\]$", "", t[m.start():].rstrip())
-        # The judges joining it are no part of the writer's parenthetical
-        # (rule 10.6.1), even where the byline names them after the role:
-        # "FLAUM, Circuit Judge, concurring, joined by CUMMINGS, BAUER (in
-        # No. 96-1361), …" is (Flaum, J., concurring).
-        phrase = re.sub(r",?\s+(?:joined\s+by|with\s+whom|in\s+which)\b.*$",
-                        "", phrase, flags=re.IGNORECASE | re.DOTALL)
-        phrase = phrase.rstrip(" .:;")
-        # A role the byline sets in parentheses closes them after it:
-        # "ABRAHAMSON, J. (dissenting)." is (Abrahamson, J., dissenting).
-        if phrase.count(")") > phrase.count("("):
-            phrase = phrase[:phrase.rindex(")")].rstrip(" .:;,")
-        head = t[: m.start()].strip().rstrip(", ")
-        head = re.sub(r"^(?:MR\.|MRS\.|MS\.)\s+", "", head, flags=re.IGNORECASE)
-        if statement:
-            phrase = re.sub(r"^statement\s+", "", phrase, flags=re.IGNORECASE)
-            # "Statement of JUSTICE SOTOMAYOR respecting …", "Statement of
-            # Circuit Judge TATEL respecting …".
-            sm = re.match(r"Statement\s+of\s+(?:(?:MR\.|MRS\.|MS\.)\s+)?"
-                          r"(?:(Chief\s+)?(?:Circuit\s+|District\s+)?Judge\s+)?",
-                          head, re.IGNORECASE)
-            if sm and sm.group(0):
-                head = head[sm.end():] + (", Chief Judge" if sm.group(1)
-                                          else "")
-        # Judges writing together, each named (rule 10.6.1): "WILKINSON and
-        # AGEE, Circuit Judges, with whom NIEMEYER, Circuit Judge, joins,
-        # dissenting" is (Wilkinson & Agee, JJ., dissenting); Dobbs's
-        # "JUSTICE BREYER, JUSTICE SOTOMAYOR, and JUSTICE KAGAN, dissenting"
-        # (Breyer, Sotomayor & Kagan, JJ., dissenting).
-        writers = [(self._judge_surname(fix_name_case(n)), chief)
-                   for n, chief in byline_writers(head)]
-        if writers and all(n for n, _chief in writers):
-            joint = joint_writers(writers)
-            return (f"statement of {joint}, {phrase}" if statement
-                    else f"{joint}, {phrase}")
-        # The chief-justice test must look only at the author's own
-        # designation — "JUSTICE THOMAS, with whom THE CHIEF JUSTICE and
-        # JUSTICE ALITO join, dissenting" is Thomas, J., not C.J.
-        segs = [s.strip() for s in head.split(",")]
-        author_seg = segs[0]
-        role_seg = segs[1] if len(segs) > 1 else ""
-        is_chief = bool(
-            re.match(r"(?:THE\s+)?CHIEF\s+JUSTICE\b", author_seg, re.IGNORECASE)
-        ) or bool(
-            re.fullmatch(
-                r"(?:THE\s+)?(?:Chief\s+(?:Justice|Judge)|C\.\s?J\.)",
-                role_seg,
-                re.IGNORECASE,
-            )
-        )
-        title = ("C.J." if is_chief
-                 else "JJ." if re.fullmatch(r"JJ\.?", role_seg, re.IGNORECASE)
-                 else "J.")
-        name = re.sub(
-            r"^(?:THE\s+)?(?:CHIEF\s+)?JUSTICE\s+", "", author_seg, flags=re.IGNORECASE
-        ).strip()
-        name = fix_name_case(name)
-        name = self._judge_surname(name)
-        if not name:
-            return ""
-        if statement:
-            return f"statement of {name}, {title}, {phrase}"
-        return f"{name}, {title}, {phrase}"
-
-    def _judge_surname(self, name: str) -> str:
-        """The name a judge is cited by, from the name a byline prints (cased
-        already): the surname, or more where the bench needs it to tell
-        judges apart (see the body)."""
-        # A circuit byline may print the judge's full name ("TOBY HEYTENS,
-        # Circuit Judge, …"); the writer parenthetical takes the surname
-        # alone, while disambiguating initials ("R. Nelson") stay.  The
-        # surname is the one the opinion's own bench and list of writings
-        # give the judge, where they do: "KAREN LeCRAFT HENDERSON" sits as
-        # Henderson.  Otherwise only a given name goes — "Yvonne Gonzalez
-        # Rogers" is Gonzalez Rogers.
-        tokens = name.split()
-        known = self._judges_named()
-        listed = next((" ".join(tokens[k:]) for k in range(1, len(tokens))
-                       if " ".join(tokens[k:]).lower() in known), None)
-        # A bench that names its judges by surname, and this one in full,
-        # names the judge so to tell her from another of the name: the
-        # Seventh Circuit's "DIANE P. WOOD" (Judge Harlington Wood sat on it
-        # too), who is cited (Diane P. Wood, J., …).  A bench that prints
-        # every name in full says nothing of the kind.
-        # Not where it names her by surname too: Andrx Pharms., Inc. v.
-        # Biovail Corp. Int'l, 256 F.3d 799 (D.C. Cir. 2001), sits "Before:
-        # HENDERSON, RANDOLPH and GARLAND", its list of writings naming
-        # "KAREN LeCRAFT HENDERSON" in full.
-        surnamed = sum(1 for k in known if " " not in k)
-        # A federal judge the opinion names no other way goes by the surname
-        # the Federal Judicial Center records: "DIANA GRIBBON MOTZ" is Motz,
-        # Gribbon her maiden name; "PEDRO A. DELGADO HERNÁNDEZ" is Delgado
-        # Hernández, "AMY J. ST. EVE" St. Eve (see federal_judges).  Not a
-        # lone initial before the surname, which tells two judges of the
-        # name apart: "R. NELSON" is R. Nelson.
-        federal = ("" if len(tokens) == 2 and re.fullmatch(r"[A-Z]\.",
-                                                           tokens[0])
-                   else federal_judges.surname(tokens))
-        if (len(tokens) > 1 and name.lower() in known
-                and surnamed > len(known) / 2
-                and tokens[-1].lower() not in known):
-            pass
-        elif listed:
-            name = listed
-        elif federal:
-            name = federal
-        elif len(tokens) > 1 and (
-                _judge_given_name(tokens[0])
-                # An initial goes before a given name — "E. RILEY ANDERSON"
-                # — but not alone before the surname, where it tells two
-                # judges of the name apart: "R. NELSON" is R. Nelson.
-                or (re.fullmatch(r"[A-Z]\.", tokens[0]) and len(tokens) > 2
-                    and _judge_given_name(tokens[1]))):
-            # The given names go, and the initials between them and the
-            # surname: "ROSEMARY S. POOLER" is Pooler, not "S. Pooler"; "E.
-            # RILEY ANDERSON" is Anderson.  A byline's given names are the
-            # Census files' too: "MYRNA PÉREZ" is Pérez.
-            k = 1
-            while k < len(tokens) - 1 and (
-                    re.fullmatch(r"[A-Z]\.", tokens[k])
-                    or _judge_given_name(tokens[k])):
-                k += 1
-            name = " ".join(tokens[k:])
-        # A surname of two letters keeps the byline's capitals through the
-        # case fixing, which spares "IN" and "OF": "HO" is Ho.
-        if re.fullmatch(r"[A-Z]{2}", name):
-            name = name[0] + name[1].lower()
-        return name
-
-    def _majority_author(self, part) -> str:
-        """Running-head label for the lead opinion: 'Blackmun, J.',
-        'Sykes, C.J.', 'per curiam', or '' when no author is identified.
-        Case-insensitive: Google Scholar renders many opinions' attribution
-        lines in mixed case ('Justice Barrett delivered the opinion…').
-
-        The line that says who delivered the opinion can come after a court's
-        caption ("CHIEF JUSTICE BLACKLOCK delivered the opinion of the Court"
-        is the ninth paragraph of CourtListener's text of Werner Enters., Inc.
-        v. Blake, 719 S.W.3d 525); a court that names its writer only where
-        the writer signs (Missouri's "Zel M. Fischer, Judge") is read there."""
-        for k, b in enumerate(part.blocks[:12]):
-            t = fix_title_comma(re.sub(r"\s+", " ", b.text()).strip())
-            t = re.sub(r"^(?:\*\d+\s+)+", "", t)
-            # The heading a state court sets before the byline: "OPINION
-            # WILLIAM M. BARKER, J., delivered the opinion of the court".
-            t = re.sub(r"^OPINION\s+(?=[A-Z])", "", t)
-            if k < 3 and re.match(r"PER\s+CURIAM\b", t, re.IGNORECASE):
-                return "per curiam"
-            m = re.match(
-                r"(?:(?:MR\.|MRS\.|MS\.)\s+)?(CHIEF\s+)?JUSTICE\s+([A-Z][\w.'’-]+)\s*,?\s+"
-                r"(?:delivered|announced)",
-                t, re.IGNORECASE,
-            )
-            if m:
-                title = "C.J." if m.group(1) else "J."
-                return f"{fix_name_case(m.group(2))}, {title}"
-            # A state court's: "E. RILEY ANDERSON, J., delivered the opinion
-            # of the court, in which …" (Tennessee).
-            m = re.match(
-                r"((?-i:[A-Z][\w.'’-]*(?:\s+[A-Z][\w.'’-]*){0,3}))\s*,\s*"
-                r"(C\.\s?J\.|P\.\s?J\.|J\.|Chief\s+Justice|Justice)\s*,?\s+"
-                r"(?:delivered|announced)\b",
-                t, re.IGNORECASE,
-            )
-            if m:
-                title = ("C.J." if re.match(r"C\.|Chief", m.group(2), re.IGNORECASE)
-                         else "P.J." if m.group(2).upper().startswith("P")
-                         else "J.")
-                return (f"{self._judge_surname(fix_name_case(m.group(1)))}"
-                        f", {title}")
-            # The byline alone — or, as CourtListener's text of a Sixth
-            # Circuit opinion runs it on, before the first sentence: "MURPHY,
-            # Circuit Judge. The plaintiff in this case …".
-            m = k < 3 and re.match(
-                r"([A-Z][\w.'’ -]{0,40}?),\s*((?:Chief\s+)?(?:Senior\s+)?"
-                r"(?:Circuit\s+|District\s+)?Judge)\s*(?:[.:;]?\s*$|[.:]\s+"
-                r"(?=[A-Z“\"]))",
-                t, re.IGNORECASE,
-            )
-            if m:
-                title = ("C.J." if re.search(r"\bChief\b", m.group(2), re.IGNORECASE)
-                         else "J.")
-                name = fix_name_case(m.group(1).split(",")[0])
-                return f"{self._judge_surname(name)}, {title}"
-        signer = _writing_signed_by(part.blocks)
-        if signer:
-            name, _, title = signer.rpartition(", ")
-            title = ("C.J." if re.match(r"Chief\b|C\.", title, re.IGNORECASE)
-                     else "P.J." if re.match(r"Presiding\b|P\.", title,
-                                             re.IGNORECASE)
-                     else "J.")
-            # A signature runs given names first: the surname is the last,
-            # with any particle before it ("Willis Van Devanter").
-            words = [w for w in fix_name_case(name).split()
-                     if not re.fullmatch(r"(?:Jr|Sr|II|III|IV)\.?,?", w)]
-            k = len(words) - 1
-            while k > 0 and words[k - 1].lower() in (
-                    "van", "von", "de", "del", "della", "der", "da", "di",
-                    "du", "la", "le", "st.", "mac"):
-                k -= 1
-            return f"{' '.join(words[k:]).rstrip(',')}, {title}"
-        return ""
-
-    @staticmethod
-    def _label_author(label: str) -> "tuple[str, str]":
-        """The author a source's own label names — CourtListener's
-        "Opinion (Kavanaugh)", static.case.law's "Opinion (KAREN NELSON
-        MOORE, Circuit Judge)", "Opinion (Justice Thomas)", "(PER CURIAM.)"
-        — as ``(name, title)``, or ``("", "")``."""
-        m = re.search(r"\(([^()]+)\)\s*$", label or "")
-        if not m:
-            return "", ""
-        inner = m.group(1).strip().rstrip(".")
-        if re.fullmatch(r"per\s+curiam", inner, re.IGNORECASE):
-            return "per curiam", ""
-        jm = re.fullmatch(r"(?:(Chief\s+)?Justice\s+)(.+)", inner,
-                          re.IGNORECASE)
-        if jm:
-            return jm.group(2).strip(), "C.J." if jm.group(1) else "J."
-        name, _, role = inner.partition(",")
-        role = role.strip()
-        chief = bool(re.match(r"Chief\b", role, re.IGNORECASE)
-                     or re.fullmatch(r"C\.\s?J", role, re.IGNORECASE))
-        return name.strip(), "C.J." if chief else "J."
-
-    def _refine_part_labels(self, parts: list) -> None:
-        """Sharpen the lead opinion's label.  ``segment_blocks`` calls every
-        lead opinion "Majority Opinion", but a lead opinion that stands alone
-        — no concurrences and no dissents — is simply the "Opinion" (as it is
-        for a one-judge district court).  A Supreme Court lead opinion that
-        only announces the judgment is a "Plurality Opinion"; otherwise it is
-        the "Majority Opinion".  Each type is then followed by its author, the
-        way the concurrence and dissent headers already name theirs."""
-        maj = next((p for p in parts if p.kind == "majority"), None)
-        if maj is None or maj.label == "Order":
-            return      # an order the court issued unsigned (segment_blocks)
-        has_dissent = any(p.kind == "dissent" for p in parts)
-        has_concurrence = any(p.kind == "concurrence" for p in parts)
-        has_separate = any(p.kind == "separate" for p in parts)
-        signal = self._writer_parenthetical(maj)  # "" | per curiam | plurality
-        if signal.endswith(", in chambers"):
-            # "Opinion in Chambers (Roberts, C.J.)", as the reports head it.
-            maj.label = f"Opinion in Chambers ({signal[:-13]})"
+    def _look_up_citation(self) -> None:
+        """Ask, in the background, for what the opinion leaves open about its
+        citation (see citation_lookup)."""
+        lookup = self.citation.lookup()
+        if not lookup.needed():
             return
-        if signal == "plurality opinion" and self._is_scotus:
-            base = "Plurality Opinion"
-        elif not has_dissent and not has_concurrence and not has_separate:
-            base = "Opinion"
-        else:
-            base = "Majority Opinion"
-        author = self._majority_author(maj)  # "Name, J." | "per curiam" | ""
-        if not author:
-            # No byline in the text: the author the source's own label names
-            # (CourtListener's sub-opinions, static.case.law's opinions), as a
-            # Scholar text's byline would give it — "KAREN NELSON MOORE,
-            # Circuit Judge" is Moore, J.
-            named, title = self._label_author(maj.label)
-            if named == "per curiam":
-                author = "per curiam"
-            elif named:
-                author = (f"{self._judge_surname(fix_name_case(named))}, "
-                          f"{title}")
-        if signal == "per curiam" or author == "per curiam":
-            author = "Per Curiam"
-        maj.label = f"{base} ({author})" if author else base
-
-    def _title_citation(self) -> str:
-        """The window-title citation: the case name followed by every parallel
-        *printed* reporter cite (the chosen reporter first, then the parallels
-        from the Scholar header and the CourtListener citation list), then the
-        court-year parenthetical — e.g. "Roe v. Wade, 410 U.S. 113, 93 S. Ct.
-        705, 35 L. Ed. 2d 147 (1973)".  Lexis/Westlaw and neutral (year-volume)
-        cites are dropped (``is_paginable_cite``)."""
-        edited = getattr(self, "_base_citation_override", "")
-        if edited:
-            return edited
-        bb = self._bb
-        name = bb.get("name", "")
-        display_cite = bb.get("display_cite") or bb.get("cite", "")
-        seen: set = set()
-        cites: list[str] = []
-        display_key = re.sub(r"\s+", "", display_cite).lower()
-        display_component_keys = nominative_display_component_keys(display_cite)
-        source_cites = ([display_cite] + list(self._header_cites)
-                        + list((self._item or {}).get("citation", []) or []))
-        for pos, c in enumerate(source_cites):
-            c = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", str(c))).strip()
-            if (not c or (pos and not is_paginable_cite(c))
-                    or NONSTANDARD_CITE_RE.search(c)):
-                continue
-            # Re-space standard reporters ("S.Ct." -> "S. Ct."), but leave a
-            # reporter with a parenthetical qualifier ("Media L. Rep. (BNA)")
-            # alone — re-spacing would drop the parentheses.
-            if "(" not in c:
-                c = bluebook_reporter_spelling(
-                    respace_reporter_in_cite(c),
-                    str(bb.get("court_id") or (self._item or {}).get(
-                        "court_id") or ""))
-            key = re.sub(r"\s+", "", c).lower()
-            identity_key = re.sub(r"[^a-z0-9]", "", c.lower())
-            if pos and (key in display_key
-                        or identity_key in display_component_keys):
-                continue
-            if key not in seen:
-                seen.add(key)
-                cites.append(c)
-        # The chosen reporter stays first; order the parallels Bluebook-style
-        # (major national reporters first), keeping ties in the order seen.
-        if len(cites) > 1:
-            tail = cites[1:]
-            tail.sort(key=lambda c: next(
-                (i for i, p in enumerate(TITLE_CITE_RANK) if p.search(f" {c} ")),
-                len(TITLE_CITE_RANK),
-            ))
-            cites = [cites[0]] + tail
-        paren = "" if bb.get("omit_parenthetical") else " ".join(
-            p for p in (bb.get("court", ""), bb.get("year", "")) if p
-        )
-        if name and cites:
-            title = f"{name}, {', '.join(cites)}"
-        elif cites:
-            title = ", ".join(cites)
-        else:
-            title = name
-        if title and paren:
-            title += f" ({paren})"
-        return title
-
-    def _enrich_citation(self) -> None:
-        """Fill missing metadata and, narrowly, unresolved entity-name casing.
-
-        When the opinion has already supplied both values, this method returns
-        before consulting another source unless an organization-like caption
-        token lacks reliable casing evidence in the opinion.  In that one case,
-        static.case.law may donate capitalization for the identical word; it
-        can never replace the opinion's caption.
-
-        An ejectment party is the exception that does choose the name: which
-        of the caption's forms the citing opinions use — "Murray's Lessee",
-        "Den", "Den ex dem. Murray" — is asked of CourtListener (see
-        case_name_usage), the adverse party staying as the caption gives it.
-        """
-        bb = self._bb
-        if not bb.get("cite"):
-            return
-        need_year = not bb.get("year")
-        # SCOTUS takes no court parenthetical; known Supreme Court status is
-        # therefore a complete court value.  For every other jurisdiction, a
-        # nonempty abbreviation parsed from the opinion is sufficient.
-        need_court = (not self._is_scotus) and not bb.get("court")
-        unresolved_case = tuple(bb.get("_caption_case_unresolved") or ())
-        need_caption_case = bool(
-            unresolved_case
-            and not getattr(self, "_base_citation_override", "")
-        )
-        ejectment = bb.get("_ejectment")
-        need_usage = bool(
-            ejectment is not None
-            and not getattr(self, "_base_citation_override", "")
-        )
-        # A year that may be the term's rather than the decision's (see
-        # decision_year.term_year_uncertain).
-        term_year = "" if need_year else str(bb.get("_term_year") or "")
-        need_decision_year = bool(
-            term_year and not getattr(self, "_base_citation_override", ""))
-        if not (need_year or need_court or need_caption_case or need_usage
-                or need_decision_year):
-            return
-
-        cite = bb["cite"]
-        case_name = bb.get("name", "")
-        item = dict(self._item)
-        candidate_cites = [cite, *self._header_cites, *(item.get("citation") or [])]
         client = fetcher = None
-        if need_year or need_court or need_usage or need_decision_year:
+        app = self._app
+        if app is not None and lookup.asks_courtlistener():
             try:
-                if self._app is not None and self._app._token_var.get().strip():
-                    client = self._app._get_client()
+                if app._token_var.get().strip():
+                    client = app._get_client()
             except Exception:
                 client = None
-        if need_year:
+        if app is not None and lookup.year and _SCHOLAR_AVAILABLE:
             try:
-                if self._app is not None and _SCHOLAR_AVAILABLE:
-                    fetcher = self._app._get_scholar()
+                fetcher = app._get_scholar()
             except Exception:
                 fetcher = None
-        scholar_url = getattr(self, "_scholar_url", "") or ""
 
         def run() -> None:
-            reference_name = (
-                case_law_files.case_law_name_for_cites(candidate_cites)
-                if need_caption_case else ""
-            )
-            # The year the page doesn't print ("71 U.S. 2 (____)"): Google
-            # Scholar's results give it first, the byline of the very result
-            # the text came from; then CourtListener's cluster (asked once,
-            # for the court as well); then the Caselaw Access Project.
-            year = (scholar_decision_year(
-                fetcher, candidate_cites, case_name, scholar_url)
-                if need_year else "")
-            court_id = cl_year = ""
-            if client is not None and (need_court or (need_year and not year)
-                                       or need_decision_year):
-                try:
-                    court_id, cl_year = source_texts.cl_court_and_year(
-                        client, cite, item, name=case_name,
-                        exact_year=need_decision_year)
-                    year = year or (cl_year if need_year else "")
-                except Exception as exc:
-                    print(f"[bb-enrich] CourtListener lookup failed: {exc}")
-            if need_year and not year:
-                year = source_texts.case_law_decision_year(candidate_cites)
-            if need_decision_year:
-                # The year the case was decided, where the page's may be
-                # its term's: first as the deciding court's own later
-                # opinions cite it, then CourtListener's date, then the
-                # Caselaw Access Project's (to the day only: its month-only
-                # dates are the term's).  Each only if it is the page's
-                # year or the next.
-                own_court = (SCOTUS_COURT_ID if self._is_scotus
-                             else str(bb.get("court_id") or ""))
-                found, counts = (us_reports_cites.citing_decision_year(
-                    client, cite, item, case_name, term_year, own_court)
-                    if client is not None else ("", {}))
-                source = "citing" if found else ""
-                if not found and decision_year.plausible_year(term_year,
-                                                              cl_year):
-                    found, source = cl_year, "courtlistener"
-                if not found:
-                    cap_year = source_texts.case_law_decision_year(
-                        candidate_cites,
-                        full_date=True)
-                    if decision_year.plausible_year(term_year, cap_year):
-                        found, source = cap_year, "caselaw"
-                if found:
-                    print(f"[decision-year] {cite}: {term_year} -> {found} "
-                          f"({source})")
-                    decision_year.remember_year(cite, found, source,
-                                                counts=counts)
-                    year = found
-            new_court = bb.get("court", "")
-            if need_court and court_id:
-                new_court = court_for_paren(
-                    cite, court_id.strip().lower(), new_court
-                )
-            new_year = year or bb.get("year", "")
-            new_name = bb.get("name", "")
-            if need_usage and client is not None:
-                form = ejectment_usage_form(
-                    client, cite, item, ejectment, case_name)
-                if form:
-                    new_name = ejectment.names.get(form, new_name)
-            if reference_name:
-                new_name = apply_caption_case_reference(
-                    new_name, reference_name, unresolved_case
-                )
-            if (new_court != bb.get("court", "")
-                    or new_year != bb.get("year", "")
-                    or new_name != bb.get("name", "")):
-                # The court's id goes with its abbreviation, where one was
-                # learned: a title cited to another reporter re-derives the
-                # court from it (see case_citation.with_citation_facts).
-                learned = (court_id,) if need_court and court_id else ()
-                self._post(
-                    self._apply_enriched_citation, new_court, new_year,
-                    new_name, *learned,
-                )
+            learned = lookup.run(client, fetcher, self._scholar_url or "")
+            if learned is not None:
+                self._post(self._citation_learned, learned)
 
         threading.Thread(target=run, daemon=True).start()
 
-    def _apply_enriched_citation(
-        self, court: str, year: str, name: str = "", court_id: str = ""
-    ) -> None:
+    def _citation_learned(self, learned) -> None:
         old_history_key = self._history_key()
-        if court_id:
-            court_id = court_id.strip().lower()
-            # Abbreviated for the reporter cited now, which is not the one
-            # asked about if the text on screen changed source meanwhile
-            # (see _cite_to_text_on_screen): "(N.C. 1935)" after 177 S.E.
-            # 796, where 207 N.C. 545 needed none.
-            court = court_for_paren(self._bb.get("cite", ""), court_id, court)
-            self._bb["court_id"] = court_id
-        self._bb["court"] = court
-        self._bb["year"] = year
-        # A user edit always wins, including over a metadata request that began
-        # before the edit dialog was saved.
-        if name and not getattr(self, "_base_citation_override", ""):
-            self._bb["name"] = name
+        self.citation.learn(learned)
         self._retitle_for_citation(old_history_key)
 
-    def _retitle_for_citation(self, old_history_key: str) -> None:
+    def _retitle_for_citation(self, old_history_key: str,
+                              edited: bool = False) -> None:
         """Name the window by the citation as it now stands, and tell the
-        windows named after this case's scan that it has changed."""
+        windows named after this case's scan — this window's own scan viewer,
+        and the viewer this opinion is built into — so their titles agree
+        with the citation Copy with citation gives (see
+        case_citation.with_citation_facts)."""
         try:
-            title = self._title_citation()
+            title = self.citation.title()
             if title and self._win.winfo_exists():
                 self._win.title(title)
                 # Keep the History dropdown's label in step with the
@@ -14368,169 +13099,46 @@ class _ScholarTextWindow:
                     app.retitle_case_view(old_history_key, title)
         except tk.TclError:
             pass
-        self._citation_changed()
-
-    def _cited_copy(self) -> Optional[list]:
-        """The copy of the opinion the citation was last read from: the
-        one the window opened on, until another took its place."""
-        return getattr(self, "_bb_blocks", getattr(self, "_blocks", None))
+        self._retitle_pdf_float()
+        host = self._win
+        if isinstance(host, EmbeddedCaseHost):
+            # A reader beside a scan does not name the viewer (the scan's
+            # citation does) — but an edited citation is the reader's word on
+            # what the case is called, so the viewer hears of it.
+            if edited:
+                host.citation_edited()
+            else:
+                host.citation_changed()
 
     def _blocks_for(self, mode: str) -> Optional[list]:
         """The blocks *mode*'s copy of the opinion is rendered from: Google
         Scholar's, or the other source's (CourtListener's, static.case.law's)
         — None for a copy held only as plain text."""
-        if mode == "scholar":
-            return getattr(self, "_blocks", None)
-        if mode == "courtlistener":
-            return getattr(self, "_cl_blocks", None)
-        return None
-
-    def _copy_reading(self, blocks: list) -> Optional[dict]:
-        """The citation's parts as *blocks* — a copy of the opinion other
-        than the one the citation was read from — give them, where the copy
-        has star pages and they follow one of the case's reporters.  None
-        otherwise: a copy without pages of its own says nothing about which
-        reporter to cite.  Read once for each copy — and a copy the citation
-        was read from before another took its place keeps that citation
-        (see _cite_to_text_on_screen), pages or none."""
-        known = getattr(self, "_copy_cites", None)
-        if known is None:
-            known = self._copy_cites = []
-        for held, reading in known:
-            if held is blocks:
-                return reading
-        first_star: Optional[int] = None
-        for b in blocks:
-            for s in getattr(b, "spans", None) or ():
-                if s.pagenum:
-                    m = re.search(r"\d+", s.text)
-                    if m:
-                        first_star = int(m.group(0))
-                        break
-            if first_star is not None:
-                break
-        if first_star is None:
-            return None
-        reading = self._compute_bluebook_parts(blocks)
-        # Without a cite the stars fall just past, the reading fell back on
-        # the header's or the case's first cite — a guess, not the pages.
-        m = CITE_PARSE_RE.match(reading.get("cite") or "")
-        if not (m and 0 <= first_star - int(m.group(3)) <= 400):
-            reading = None
-        known.append((blocks, reading))
-        return reading
+        return self._blocks if mode == "scholar" else self._cl_blocks
 
     def _native_cite_for(self, mode: str) -> str:
-        """The reporter cite whose pages *mode*'s copy of the opinion gives,
-        which its alignment with a scan is built against (see
-        opinion_location): two copies of one case can follow two reporters —
-        Google Scholar's the Atlantic Reporter, CourtListener's the New
-        Jersey Reports.  The citation's own for the copy it was read from,
-        and for one whose pages say no other."""
-        cite = (getattr(self, "_bb", None) or {}).get("cite", "")
-        blocks = self._blocks_for(mode)
-        if not blocks or blocks is self._cited_copy():
-            return cite
-        reading = self._copy_reading(blocks)
-        return reading["cite"] if reading else cite
+        """The reporter cite whose pages *mode*'s copy of the opinion gives
+        (see OpinionCitation.native_cite)."""
+        return self.citation.native_cite(self._blocks_for(mode))
 
     def _cite_to_text_on_screen(self) -> None:
-        """Cite the case to the reporter whose pages the text on screen gives.
-
-        The citation is read off the copy of the opinion the window opened
-        on.  Another source's copy can take its place — Google Scholar's,
-        come after CourtListener's or static.case.law's went up (the reload
-        button, the Scholar switch), or the other way back — and its star
-        pages may follow another reporter: Scholar's the Atlantic Reporter's
-        where CourtListener's followed the New Jersey Reports.  A pin read
-        off those pages belongs to that reporter, so the window's title and
-        the citation copied with a passage go over to it, with what goes with
-        a reporter: the court the date parenthetical names (rule 10.4),
-        paragraph pins, a Federal Cases number.  What was worked out about
-        the case itself stays — its name, its year, the court looked up since
-        (see _enrich_citation) — and so does a citation the reader edited,
-        which is their word on how the case is cited.  A copy without star
-        pages leaves the citation as it is."""
-        blocks = self._blocks_for(self._mode)
-        if not blocks or blocks is self._cited_copy():
-            return
-        reading = self._copy_reading(blocks)
-        if reading is None:
-            return
-        # The copy going off screen keeps the citation it was read for: shown
-        # again, it is cited as it was — even one that had no pages to say.
-        outgoing = self._cited_copy()
-        known = self._copy_cites
-        if outgoing and not any(held is outgoing for held, _r in known):
-            known.append((outgoing, dict(
-                self._bb, _header_cites=list(self._header_cites))))
-        self._bb_blocks = blocks
-        # Every parallel cite either copy prints, for the title's parallels,
-        # the PDF lookups, and the keys an edited citation is saved under.
-        known = list(self._header_cites)
-        seen = {re.sub(r"\s+", "", c).lower() for c in known}
-        for c in reading.get("_header_cites") or ():
-            key = re.sub(r"\s+", "", c).lower()
-            if key not in seen:
-                seen.add(key)
-                known.append(c)
-        self._header_cites = known
-        bb = self._bb
-        if (reading.get("cite", ""), reading.get("display_cite", "")) == (
-                bb.get("cite", ""), bb.get("display_cite", "")):
-            return
+        """Cite the case to the reporter whose pages the text on screen gives
+        (see OpinionCitation.follow)."""
         old_history_key = self._history_key()
-        # Changed in place: a lookup still running for the citation (see
-        # _enrich_citation) lands on it all the same.
-        for key in ("cite", "display_cite", "omit_parenthetical", "pin_kind",
-                    "fedcas_no", "docket_cite", "docket_paren"):
-            bb[key] = reading.get(key, "")
-        court_id = str(reading.get("court_id") or bb.get("court_id") or "")
-        if court_id:
-            bb["court"] = court_for_paren(
-                bb["display_cite"] or bb["cite"], court_id,
-                str(self._item.get("court") or court_id).strip())
-            bb["court_id"] = court_id
-        elif reading.get("court"):
-            bb["court"] = reading["court"]
-        if not bb.get("year") and reading.get("year"):
-            bb["year"] = reading["year"]
-            bb["_term_year"] = reading.get("_term_year", "")
-        keys = list(getattr(self, "_citation_override_keys", ()) or ())
-        for key in citation_identity_keys(
-                self._item, bb["cite"], self._header_cites,
-                getattr(self, "_scholar_url", "")):
-            if key not in keys:
-                keys.append(key)
-        self._citation_override_keys = keys
-        if not getattr(self, "_base_citation_override", ""):
-            self._base_citation_override = find_override(
-                load_config().get("citation_overrides", {}), keys)
-        print(f"[bb] cited to {bb['cite']}, whose pages the text on screen "
-              f"gives")
-        self._retitle_for_citation(old_history_key)
-
-    def _citation_changed(self) -> None:
-        """Say the citation has changed to the windows that name themselves
-        after this case's scan — this window's own scan viewer, and the
-        viewer this opinion is built into — so their titles agree with the
-        citation Copy with citation gives (see
-        case_citation.with_citation_facts)."""
-        self._retitle_pdf_float()
-        host = self._win
-        if isinstance(host, EmbeddedCaseHost):
-            host.citation_changed()
+        if self.citation.follow(self._blocks_for(self._mode),
+                                self._scholar_url):
+            self._retitle_for_citation(old_history_key)
 
     def _case_citation(self, pin: Optional[str] = None, writer: str = "",
                        **wording) -> tuple[str, str]:
         """This case's citation as (plain, RTF); *wording* is the rest of
         what :func:`case_citation.case_citation` takes."""
         return case_citation.case_citation(
-            self._bb, pin, edited=self._base_citation_override,
-            en_banc=self._decided_en_banc(),
+            self.citation.facts, pin, edited=self.citation.edited,
+            en_banc=self._writers.en_banc(),
             # An opinion in chambers is cited so from anywhere in it, its
             # caption and syllabus too.
-            writer=writer or self._in_chambers(), **wording)
+            writer=writer or self._writers.in_chambers(), **wording)
 
     def _cite_case(self, for_text: bool) -> tuple[str, str]:
         """The case's citation by itself, or the form a textual sentence
@@ -14538,10 +13146,10 @@ class _ScholarTextWindow:
         name = None
         if for_text:
             # An edited citation has a name of its own.
-            name = "" if self._base_citation_override else (
+            name = "" if self.citation.edited else (
                 case_citation.name_in_text(
-                    self._bb,
-                    (self._bb.get("cite", ""), *self._header_cites,
+                    self.citation.facts,
+                    (self.citation.cite, *self.citation.header_cites,
                      *(self._item.get("citation") or [])), self._blocks))
         return self._case_citation(inline=True, text_name=name)
 
@@ -14565,7 +13173,7 @@ class _ScholarTextWindow:
                           and within(passage[0], "<", end)), None)
         writer = ""
         if which is not None and which < len(parts):
-            writer = self._writer_parenthetical(parts[which])
+            writer = self._writers.parenthetical(parts[which])
         return self._case_citation(
             pin, writer,
             report=(pages.cite if isinstance(pages, pin_cites.ScanPages)
@@ -14586,7 +13194,7 @@ class _ScholarTextWindow:
         begins_on = None
         if self._current_part is not None and self._part_start_pages:
             begins_on = self._part_start_pages[self._current_part]
-        return pin_cites.StarPages(self._text, self._bb, begins_on)
+        return pin_cites.StarPages(self._text, self.citation.facts, begins_on)
 
     # ------------------------------------------------------------------
     # Actions
@@ -14599,7 +13207,7 @@ class _ScholarTextWindow:
         Supreme Court Reporter misdescribes every page in it.  The text
         exports go without — they carry the Scholar text, and its star
         pagination, not these pages."""
-        item = case_citation.named_record(self._item, self._bb)
+        item = case_citation.named_record(self._item, self.citation.facts)
         us_cite = self._shown_us_reports_cite()
         if us_cite:
             item = dict(item)
@@ -14630,15 +13238,15 @@ class _ScholarTextWindow:
     def _export_document(self) -> OpinionDocument:
         """The text on screen, to be laid out as a document."""
         def byline(part) -> str:
-            return (self._majority_author(part) if part.kind == "majority"
-                    else self._writer_parenthetical(part))
+            return (self._writers.lead_author(part) if part.kind == "majority"
+                    else self._writers.parenthetical(part))
 
         return OpinionDocument(
             text=self._text, notes=self._notes,
             citation=self._case_citation()[0],
-            name=case_citation.citation_name(self._bb,
-                                             self._base_citation_override),
-            cite=self._bb["cite"], parts=self._rendered_parts or self._parts,
+            name=case_citation.citation_name(self.citation.facts,
+                                             self.citation.edited),
+            cite=self.citation.cite, parts=self._rendered_parts or self._parts,
             regions=self._part_region_indices(), byline=byline)
 
     def _opinion_rtf(self) -> str:
@@ -14654,7 +13262,7 @@ class _ScholarTextWindow:
     def _export_stem(self) -> str:
         """The name to file an export of the text under."""
         return build_default_filename(
-            case_citation.named_record(self._item, self._bb))
+            case_citation.named_record(self._item, self.citation.facts))
 
     def _with_full_view(self, build):
         """Run *build* with the full opinion rendered, restoring a
@@ -14686,10 +13294,11 @@ class _ScholarTextWindow:
     def _open_case(self) -> OpenCase:
         """The case as the side panel's views look it up."""
         return OpenCase(
-            name=self._bb.get("name", ""), cite=self._bb.get("cite", ""),
-            year=self._bb.get("year", ""),
-            court_id=str(self._bb.get("court_id") or ""),
-            is_scotus=self._is_scotus, header_cites=self._header_cites,
+            name=self.citation.facts.get("name", ""), cite=self.citation.cite,
+            year=self.citation.facts.get("year", ""),
+            court_id=str(self.citation.facts.get("court_id") or ""),
+            is_scotus=self.citation.is_scotus,
+            header_cites=self.citation.header_cites,
             item=self._item or {}, blocks=self._blocks or [],
             parts=self._parts, text=self._scholar_text or self._cl_text or "",
             scholar_url=self._scholar_url or "")
@@ -14719,7 +13328,7 @@ class _ScholarTextWindow:
             views = {"Case details": details, "Citing cases": citing}
             # A docket is the Supreme Court's briefs, or a lower federal
             # court's own once the RECAP archive is found to hold it.
-            if self._is_scotus:
+            if self.citation.is_scotus:
                 views["Docket"] = briefs
             elif recap.found is not None:
                 views["Docket"] = recap
@@ -14958,8 +13567,7 @@ class _ScholarTextWindow:
             cite, pin, url_val = value, "", ""
         # A reporter's name the opinion's own year says which series it is:
         # "2 Wash. 298" in 1831 is Bushrod Washington's Virginia Reports.
-        cite = _cite_for_era(cite, (getattr(self, "_bb", None) or {}).get(
-            "year", ""))
+        cite = _cite_for_era(cite, self.citation.facts.get("year", ""))
         # The reporter interface follows a link to the report itself: the same
         # scan lookup a citation clicked on a *page* gets (see _open_pdf_cite),
         # so a case reached from the T side lands where one reached from the P
@@ -14985,11 +13593,9 @@ class _ScholarTextWindow:
                     ("cite", f"{cite}@{pin}" if pin else cite),
                     snippet or name, self._safe_status, fallback=as_text,
                     name=name,
-                    context_name=(getattr(self, "_bb", None) or {}).get(
-                        "name", ""),
+                    context_name=self.citation.facts.get("name", ""),
                     race=True, prefer_scan=True, scholar_url=scholar_page,
-                    context_year=(getattr(self, "_bb", None) or {}).get(
-                        "year", ""),
+                    context_year=self.citation.facts.get("year", ""),
                 ):
                     return
             except Exception as exc:
@@ -15312,7 +13918,7 @@ class _ScholarTextWindow:
                      + (" — nor has Google Scholar a copy." if scholar_absent
                         else "."))
         # The opinion the link is in, which no case it cites can postdate.
-        cited_by_year = str((getattr(self, "_bb", None) or {}).get("year")
+        cited_by_year = str(self.citation.facts.get("year")
                             or "").strip()[:4]
 
         def run() -> None:
@@ -15472,7 +14078,7 @@ class _ScholarTextWindow:
         wanted = opinion_location.parse_reporter_cite(cite)
         if wanted is not None:
             native_cite = opinion_location.parse_reporter_cite(
-                self._bb.get("cite", "")
+                self.citation.cite
             )
             mapped_cite = opinion_location.parse_reporter_cite(
                 getattr(self, "_mapped_copy_cite", "")
@@ -15644,8 +14250,8 @@ class _ScholarTextWindow:
         self._toggle_btn.configure(state="disabled")
         self._status_var.set("Fetching CourtListener text…")
         item = dict(self._item)
-        cite = self._bb["cite"]
-        case_name = self._bb.get("name", "")
+        cite = self.citation.cite
+        case_name = self.citation.facts.get("name", "")
 
         def run() -> None:
             try:
@@ -15738,7 +14344,7 @@ class _ScholarTextWindow:
         self._blocks = blocks
         self._scholar_text = text
         self._parts = segment_blocks(blocks)
-        self._refine_part_labels(self._parts)
+        self._writers.label_lead(self._parts)
         # Per-part starting pages, for pin cites when a single part is shown.
         self._part_start_pages = []
         page: Optional[int] = None
@@ -15978,8 +14584,8 @@ class _ScholarTextWindow:
             candidates = [
                 getattr(self, "_us_reports_cite", ""),
                 str(getattr(self, "_item", {}).get("_us_reports_cite") or ""),
-                getattr(self, "_bb", {}).get("cite", ""),
-                *(getattr(self, "_header_cites", []) or []),
+                self.citation.cite,
+                *self.citation.header_cites,
                 *cluster_citations_to_strings(
                     getattr(self, "_item", {}).get("citation", [])
                 ),
@@ -16532,8 +15138,8 @@ class _ScholarTextWindow:
             # A Scholar-only window may have no CourtListener item, but its
             # parsed/Bluebooked caption is still authoritative enough to pick
             # the right ``-01``/``-02`` CAP opinion on a shared reporter page.
-            item["caseName"] = self._bb.get("name", "")
-        if self._is_scotus:
+            item["caseName"] = self.citation.facts.get("name", "")
+        if self.citation.is_scotus:
             # Saved Scholar opinions often have no CourtListener result object.
             # Preserve the metadata the archive fallback needs from the parsed
             # opinion itself: court, exact decision date, and "No. 24-123".
@@ -16566,8 +15172,8 @@ class _ScholarTextWindow:
         # list several reporters above the case name).
         for c in (
             list(stored_cites)
-            + list(self._header_cites)
-            + [self._bb.get("cite", "")]
+            + list(self.citation.header_cites)
+            + [self.citation.cite]
         ):
             if c and c not in cites:
                 cites.append(c)
@@ -16617,9 +15223,9 @@ class _ScholarTextWindow:
     def _is_fed_appx(self) -> bool:
         """True if any known citation places this case in the Federal Appendix
         (a scan-only reporter that Google Scholar seldom has text for)."""
-        cites = list(self._header_cites)
-        if self._bb.get("cite"):
-            cites.append(self._bb["cite"])
+        cites = list(self.citation.header_cites)
+        if self.citation.cite:
+            cites.append(self.citation.cite)
         raw = self._item.get("citation") if self._item else None
         if raw:
             cites += raw if isinstance(raw, list) else [raw]
@@ -16746,7 +15352,7 @@ class _ScholarTextWindow:
         return bool(
             self._cl_parts or self._cl_text is not None
             or self._item.get("cluster_id") or self._item.get("id")
-            or (self._bb.get("cite") if getattr(self, "_bb", None) else "")
+            or self.citation.cite
         )
 
     def _show_cl_button(self) -> None:
@@ -17164,14 +15770,14 @@ class _ScholarTextWindow:
         """What to call a floating viewer showing this scan: the case in
         Bluebook form, cited to the reporter these pages actually print rather
         than to every parallel reporter the case carries."""
-        edited = getattr(self, "_base_citation_override", "")
+        edited = self.citation.edited
         if edited:
             return edited       # the reader's own citation, as written
         item = scan_citation_item(
-            case_citation.named_record(self._item, self._bb), url,
+            case_citation.named_record(self._item, self.citation.facts), url,
             self._shown_us_reports_cite())
         return (bluebook_display_name(item)
-                or self._title_citation() or self._win.title())
+                or self.citation.title() or self._win.title())
 
     def _embed_text_reader(self, host):
         """Render this opinion inside the floating viewer — what its T button
@@ -17342,16 +15948,15 @@ class _ScholarTextWindow:
         if kind == "cite":
             cite, at, pin = str(value).partition("@")
             action = ("cite", _cite_for_era(
-                cite, (getattr(self, "_bb", None) or {}).get("year", ""))
+                cite, self.citation.facts.get("year", ""))
                 + at + pin)
         opened = self._app.open_cited_case_pdf(
             parent, action, snippet, self._safe_status,
             fallback=lambda: _follow_brief_action(
                 self._app, parent, action, self._safe_status, snippet=snippet),
-            context_name=(getattr(self, "_bb", None) or {}).get(
-                "name", ""),
+            context_name=self.citation.facts.get("name", ""),
             race=True, prefer_scan=True,
-            context_year=(getattr(self, "_bb", None) or {}).get("year", ""),
+            context_year=self.citation.facts.get("year", ""),
         )
         if not opened:      # not a case citation — a statute, a rule, a docket
             _follow_brief_action(self._app, parent, action,
