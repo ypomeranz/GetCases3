@@ -219,6 +219,16 @@ def spotlight_query_kind(query: str) -> str:
     return "either"
 
 
+def has_meaning(query: str) -> bool:
+    """Whether *query* says something to search by the meaning of: not a
+    case's name or citation alone, which finds cases of no relation
+    ("Monroe v. Pape", Glossip v. Oklahoma), but a question that holds one
+    does ("when does Terry v. Ohio allow a frisk")."""
+    return (spotlight_query_kind(query) != "name"
+            or any(word.lower() in PHRASE_WORDS
+                   for word in QUERY_WORD_RE.findall(query)))
+
+
 def spotlight_phrase_page(scholar_page: list, rows_shown: int,
                           is_reporter_cite: bool,
                           top_listed: bool = False) -> list:

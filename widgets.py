@@ -265,11 +265,14 @@ def ui_label(parent, text: str = "", size: int = 13, weight: str = "normal",
                            text_color=color, fg_color="transparent",
                            textvariable=textvariable)
         if anchor:
-            lbl.configure(anchor=anchor)
+            # Lines of text start where the first does.
+            lbl.configure(anchor=anchor,
+                          justify="left" if anchor == "w" else "center")
         return lbl
     return tk.Label(parent, text=text, bg=UI["window"], fg=color,
                     font=("TkDefaultFont", size,
                           "bold" if weight == "bold" else "normal"),
+                    justify="left" if anchor == "w" else "center",
                     anchor=anchor or "center", textvariable=textvariable)
 
 
@@ -297,9 +300,10 @@ def ui_button(parent, text: str, command=None, primary: bool = False,
 
 
 def style_ui_button(button, primary: bool = False) -> None:
-    """Restyle an existing shared button as primary or secondary."""
+    """Restyle an existing shared button as primary or secondary.  A plain
+    one has no such colors."""
     try:
-        if CTK_AVAILABLE:
+        if CTK_AVAILABLE and not isinstance(button, ttk.Button):
             if primary:
                 button.configure(
                     fg_color=UI["accent"], hover_color=UI["accent_dim"],

@@ -29,8 +29,10 @@ from scholar_cases import (
 from search_ranking import (
     courtlistener_result_snippet,
     courtlistener_search_pages,
+    has_meaning,
     main_view_scotus_order,
 )
+from widgets import HoverTip
 
 #: CourtListener's columns: key, heading, width, least width, alignment.
 COLUMNS = (
@@ -47,6 +49,13 @@ SCHOLAR_COLUMNS = (
 #: How many of Google Scholar's results are asked for.
 SCHOLAR_LIMIT = 15
 
+MEANING_TIP = (
+    "Finds CourtListener's cases by what you describe, not by the words you "
+    "use: ask a question, or give the facts (\"can a landlord be liable when "
+    "a tenant's dog bites a visitor\"). Cases with any words you put in "
+    "quotation marks come first. A case's name or citation is still searched "
+    "for as typed.")
+
 
 class Search(NamedTuple):
     """What a search was asked for, as it stood when it started: Google
@@ -60,6 +69,8 @@ class Search(NamedTuple):
     date_to: Optional[str]
     #: The most of CourtListener's results to load, or None for all.
     limit: Optional[int]
+    #: Whether CourtListener goes by what the query means, not its words.
+    by_meaning: bool = False
 
 
 def _untagged(text) -> str:
@@ -116,6 +127,11 @@ class MainWindow:
         self._search_btn = ttk.Button(row, text="Search",
                                       command=self.search)
         self._search_btn.pack(side="left", padx=(0, 4))
+        self._by_meaning_var = tk.BooleanVar(value=False)
+        by_meaning = ttk.Checkbutton(row, text="By meaning",
+                                     variable=self._by_meaning_var)
+        by_meaning.pack(side="left", padx=4)
+        HoverTip(by_meaning, lambda: MEANING_TIP)
 
         row = ttk.Frame(frame)
         row.pack(fill="x")
@@ -368,7 +384,8 @@ class MainWindow:
         search = Search(
             self._number, query, frozenset(self._courts),
             self._date_from_var.get().strip() or None,
-            self._date_to_var.get().strip() or None, limit)
+            self._date_to_var.get().strip() or None, limit,
+            bool(self._by_meaning_var.get()) and has_meaning(query))
 
         self._clear()
         if scholar_access.AVAILABLE:
@@ -427,7 +444,8 @@ class MainWindow:
                     # Court ids, with spaces between them.
                     court=" ".join(sorted(search.courts)) or None,
                     date_filed_min=search.date_from,
-                    date_filed_max=search.date_to, highlight=True):
+                    date_filed_max=search.date_to, highlight=True,
+                    semantic=search.by_meaning):
                 post(self._page_came, page, done, exhausted)
         except CourtListenerError as exc:
             post(self._search_failed, str(exc))

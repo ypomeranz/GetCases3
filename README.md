@@ -278,6 +278,12 @@ and press Enter. Results from CourtListener appear on the left (with likely mino
 orders listed separately below them) and from Google Scholar on the right.
 Double-click a result to open it.
 
+Tick **By meaning** to have CourtListener go by what you describe instead of the
+words you use: ask a question or give the facts ("can a landlord be liable when a
+tenant's dog bites a visitor"). Cases containing any words you put in quotation
+marks come first. Google Scholar still searches the words, and a case's name or
+citation is always searched for as typed.
+
 Its menus:
 
 - **Look Up:** a U.S. Code or C.F.R. section (**Ctrl/Cmd+L**); **Open Citation
@@ -295,7 +301,8 @@ Its menus:
   local database (`data/opinions.jsonl` in the app folder), which makes it
   faster to reopen and available offline. **Find Opinion in Database…** searches
   it; **Merge In Database File…** adds someone else's.
-- **Settings:** the API token, the Spotlight shortcut, **Open Citations Clicked
+- **Settings:** the API token, **CourtListener Allowance…** (how many of the
+  requests your account may make have been used), the Spotlight shortcut, **Open Citations Clicked
   in Chrome Here** (see [The Chrome extension](#the-chrome-extension)), and
   **Check for Updates…**, which downloads the latest version, keeps your saved
   opinions and restarts.
@@ -591,7 +598,7 @@ automatic matching that can go wrong. In particular:
 | Ctrl+Space does nothing | Install `pynput`; on macOS, allow the terminal (or Python) under **System Settings → Privacy & Security → Accessibility** and **Input Monitoring** |
 | The scales aren't in the taskbar (Windows) | Windows 11 tucks new icons behind the **^** arrow. Drag the scales out onto the taskbar, or turn on Python (or your GetCases `.exe`) under **Settings → Personalization → Taskbar → Other system tray icons** |
 | Scans open in the browser instead of the app | Install `pypdfium2` and `Pillow` |
-| "CourtListener" results missing | Add your API token under **Settings → API Token…** |
+| "CourtListener" results missing | Add your API token under **Settings → API Token…**, or see whether your account's requests are used up under **Settings → CourtListener Allowance…** |
 | Google Scholar returns nothing, or says it is blocked | Allow the cooldown to finish. The background browser setting is under **Settings → Use GetCases Background Browser for Google Scholar**. For source installations where it is disabled, install `PySide6` and restart GetCases. |
 | English Reports ask you to pass a CloudFlare check | Click **Open in Chrome**, **Open in Edge** or **Open in Firefox** on the panel and let the check finish there; the scan then loads by itself. Chrome and Edge need the [extension](browser_extension/README.md), version 1.3 or later (1.5 or later to keep the page out of sight unless the check needs you) |
 | PDF export says LaTeX was not found | Install a [LaTeX distribution](#a-latex-distribution), or save the `.tex` source instead |

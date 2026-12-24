@@ -188,12 +188,21 @@ typed equally well, and right after the best one when it fits less well; an
 opened case of another court comes before the other saved ones, two at most,
 below the Court's. Each is marked "Opened before".
 
-## Stage 4: more from CourtListener
+## Stage 4: more from CourtListener — done
 
-- Meaning-based search (`semantic=true`) as a choice in the main window.
-- Show how much of the account's allowance is used (`api-usage/`).
-- Ask for only the fields used (`fields=`) in the calls that still fetch whole
-  records: 0.22 s against 1.06 s for one long opinion.
+- **By meaning** in the main window (`semantic=true`). A case's name or
+  citation is searched for by its words all the same: by meaning, "Monroe v.
+  Pape" finds Glossip v. Oklahoma.
+- **Settings ▸ CourtListener Allowance…** (`allowance_dialog.py`, from
+  `api-usage/`, which counts against no limit; a new token is checked with it
+  too).
+- A case's opinions are asked for together (`cluster_opinions`) and beside its
+  record, not one after another: Furman v. Georgia's eleven take one request
+  and 0.5 s, not eleven and 3.2 s; 33 cases took half the time in all.
+- Every call that takes `fields=` already named them. Search takes none, and
+  the citation lookup answers `fields=` with empty records.
+- A 502, 503 or 504 is asked once more, and its web page is no longer shown as
+  the error's message.
 
 ## Stage 5: a wider index
 

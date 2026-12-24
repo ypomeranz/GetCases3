@@ -95,6 +95,63 @@ class ClientTests(unittest.TestCase):
                     self.client.get_cluster(8)      # no such case: no trouble
                 self.assertEqual(self.client.notice(), "")
 
+    def test_a_server_in_trouble_is_asked_once_more(self):
+        self.get.side_effect = [_answer({}, status=502), _answer({"id": 7})]
+        self.assertEqual(self.client.get_cluster(7), {"id": 7})
+        self.assertEqual(self.slept, [1.0])
+        self.assertEqual(self.client.notice(), "")
+
+    def test_its_page_for_browsers_is_not_the_error_s_message(self):
+        page = _answer({}, status=502)
+        page.json = mock.Mock(side_effect=ValueError("no JSON"))
+        page.text = "<!DOCTYPE html>" + "<svg/>" * 5000
+        self.get.return_value = page
+        with self.assertRaisesRegex(
+                courtlistener.CourtListenerError,
+                "^HTTP 502: CourtListener's server is not answering"):
+            self.client.get_cluster(7)
+        self.assertEqual(self.get.call_count, 2)
+
+    def test_a_case_s_opinions_come_together_and_in_order(self):
+        def opinion(ident, key, kind):
+            return {"id": ident, "ordering_key": key, "type": kind}
+        self.get.side_effect = [
+            _answer({"next": "https://cl/page2", "results": [
+                opinion(5, None, "040dissent"), opinion(4, 2, "040dissent"),
+                opinion(3, None, "020lead")]}),
+            _answer({"next": None, "results": [
+                opinion(2, 1, "020lead"), opinion(1, None, "010combined"),
+                opinion(0, None, "010combined")]})]
+        found = self.client.cluster_opinions(7, "id,ordering_key,type")
+        self.assertEqual([each["id"] for each in found], [2, 4, 1, 0, 3, 5])
+        self.assertEqual(self.get.call_args_list[0].kwargs["params"],
+                         {"cluster": 7, "fields": "id,ordering_key,type",
+                          "page_size": 20})
+
+    def test_the_longest_kept_together_have_a_limit(self):
+        cache = courtlistener._AnswerCache()
+        with mock.patch.object(courtlistener, "_CACHE_TOTAL_CHARS", 10):
+            for key in "abc":
+                cache.put((key,), "12345")
+        self.assertEqual([cache.get((key,)) for key in "abc"],
+                         [None, "12345", "12345"])
+
+    def test_the_allowance_is_asked_while_it_is_used_up(self):
+        self.get.return_value = _answer(status=429,
+                                        **{"Retry-After": "1800"})
+        with self.assertRaises(RateLimitedError):
+            self.client.get_cluster(7)
+        self.get.return_value = _answer({"current_usage": []})
+        for _ in range(2):
+            self.assertEqual(self.client.api_usage(), {"current_usage": []})
+        self.assertEqual(self.get.call_count, 3)
+
+    def test_a_search_by_meaning_says_so(self):
+        for semantic, sent in ((True, "true"), (False, None)):
+            self.client.search("a dog bites", semantic=semantic)
+            self.assertEqual(
+                self.get.call_args.kwargs["params"].get("semantic"), sent)
+
     def test_an_error_is_not_kept(self):
         self.get.return_value = _answer({"detail": "no"}, status=404)
         for _ in range(2):

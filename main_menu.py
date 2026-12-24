@@ -6,6 +6,7 @@ from __future__ import annotations
 import tkinter as tk
 from functools import partial
 
+import allowance_dialog
 import app_updates
 import browser_clicks
 import lookup_dialogs
@@ -63,6 +64,8 @@ def _fill_settings(app, menu: tk.Menu) -> None:
     with_scholar = "normal" if scholar_access.AVAILABLE else "disabled"
     menu.add_command(label="API Token…",
                      command=partial(settings_dialogs.edit_token, app))
+    menu.add_command(label="CourtListener Allowance…",
+                     command=partial(allowance_dialog.show, app))
     menu.add_command(
         label="Google Scholar Browsers…", state=with_scholar,
         command=partial(settings_dialogs.choose_scholar_browsers, app))

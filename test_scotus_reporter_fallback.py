@@ -395,12 +395,10 @@ class HarvardScanTests(unittest.TestCase):
 
         def get_cluster(self, _cluster_id, fields=None):
             self.fields = fields
-            return {"sub_opinions": [
-                "https://www.courtlistener.com/api/rest/v4/opinions/5463621/"],
-                "filepath_pdf_harvard": self.harvard}
+            return {"filepath_pdf_harvard": self.harvard}
 
-        def _get_url(self, _url, _params=None):
-            return {"local_path": None, "download_url": None}
+        def cluster_opinions(self, _cluster_id, _fields):
+            return [{"local_path": None, "download_url": None}]
 
     def _resolve(self, client):
         item = {"cluster_id": 5618666, "caseName": "Pierson v. Post",

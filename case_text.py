@@ -7,6 +7,7 @@ one beside them, and each in whichever of several forms its source had.
 from __future__ import annotations
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
 from case_law_parse import split_embedded_writings
@@ -177,6 +178,23 @@ def combined_parts_cover_typed(opinions: list[dict], parts: list) -> bool:
     return all(actual[kind] >= count for kind, count in expected.items())
 
 
+def _case_record(client, item: dict) -> tuple[dict, list[dict]]:
+    """CourtListener's record of the case *item* names, and its opinions, both
+    asked for at once.  Every reading of the text asks the same, so that the
+    second has the first one's answer (see CourtListenerClient)."""
+    cluster_id = int(item.get("cluster_id") or item.get("id"))
+    with ThreadPoolExecutor(max_workers=1) as aside:
+        opinions = aside.submit(
+            client.cluster_opinions, cluster_id,
+            "ordering_key,type,author_str,per_curiam,html_with_citations,"
+            "html,plain_text")
+        cluster = client.get_cluster(
+            cluster_id,
+            fields="case_name,citations,judges,attorneys,syllabus,headnotes,"
+                   "headmatter,date_filed,docket")
+        return cluster, opinions.result()
+
+
 def assemble_case_parts(client, item: dict) -> tuple:
     """Fetch a case from CourtListener and build structured OpinionParts.
 
@@ -191,12 +209,7 @@ def assemble_case_parts(client, item: dict) -> tuple:
     except ImportError:
         return [], [], "", {}
 
-    cluster_id = item.get("cluster_id") or item.get("id")
-    cluster = client.get_cluster(
-        int(cluster_id),
-        fields="case_name,citations,judges,attorneys,syllabus,headnotes,"
-               "headmatter,sub_opinions,date_filed,docket",
-    )
+    cluster, opinions = _case_record(client, item)
 
     # The Bluebook date parenthetical needs the court, but citation-lookup
     # items don't carry it (the court lives on the docket).  Fill it in when
@@ -283,23 +296,6 @@ def assemble_case_parts(client, item: dict) -> tuple:
         header_blocks = header_blocks + hm_blocks
 
     # --- Sub-opinions ---
-    sub_urls = cluster.get("sub_opinions") or []
-    opinions: list[dict] = []
-    for url in sub_urls:
-        try:
-            op = client._get_url(
-                url,
-                {"fields": "ordering_key,type,author_str,per_curiam,"
-                           "html_with_citations,html,plain_text"},
-            )
-            opinions.append(op)
-        except Exception as exc:
-            print(f"[cl-parts] failed to fetch sub-opinion {url}: {exc}")
-
-    opinions.sort(key=lambda o: (
-        o.get("ordering_key") is None, o.get("ordering_key") or 0,
-    ))
-
     # When CourtListener carries a star-paginated "combined" opinion — the whole
     # case as one nicely-formatted document, the way Google Scholar serves it —
     # show only that, parsed through the Scholar pipeline so reporter page
@@ -490,10 +486,7 @@ def assemble_case_text(client, item: dict) -> str:
 
     cluster_id = item.get("cluster_id") or item.get("id")
     print(f"[text] fetching cluster {cluster_id}")
-    cluster = client.get_cluster(
-        int(cluster_id),
-        fields="case_name,citations,judges,attorneys,syllabus,headnotes,sub_opinions",
-    )
+    cluster, opinions = _case_record(client, item)
 
     # --- Header ---
     case_name = re.sub(
@@ -532,21 +525,6 @@ def assemble_case_text(client, item: dict) -> str:
             lines.append("")
 
     # --- Sub-opinions ---
-    sub_urls = cluster.get("sub_opinions") or []
-    opinions: list[dict] = []
-    for url in sub_urls:
-        try:
-            op = client._get_url(
-                url,
-                {"fields": "ordering_key,type,html_with_citations,html,plain_text"},
-            )
-            opinions.append(op)
-        except Exception as exc:
-            print(f"[text] failed to fetch sub-opinion {url}: {exc}")
-
-    # Sort by ordering_key ascending; None sorts last
-    opinions.sort(key=lambda o: (o.get("ordering_key") is None, o.get("ordering_key") or 0))
-
     for op in opinions:
         type_code = op.get("type") or ""
         label = OPINION_TYPE_LABELS.get(type_code, type_code or "Opinion")

@@ -381,10 +381,9 @@ class ScanFinder:
         load_step("Going through CourtListener's record of the case…")
         try:
             cluster = self.client.get_cluster(
-                int(cluster_id), fields="sub_opinions,filepath_pdf_harvard")
-            for address in cluster.get("sub_opinions") or []:
-                opinion = self.client._get_url(
-                    address, {"fields": "download_url,local_path"})
+                int(cluster_id), fields="filepath_pdf_harvard")
+            for opinion in self.client.cluster_opinions(
+                    int(cluster_id), "ordering_key,type,download_url,local_path"):
                 url = (self._stored(opinion.get("local_path"), "sub-opinion")
                        or self._court_copy(opinion, "sub-opinion"))
                 if url:

@@ -120,6 +120,22 @@ class SearchTests(_Case):
         self.assertEqual(scholar.call_args.kwargs["courts"],
                          {"scotus", "ca2"})
 
+    def test_by_meaning_unless_it_is_a_case_s_name(self):
+        for query, ticked, asked in (
+                ("can a tenant's dog bite make a landlord liable", True,
+                 True),
+                ("can a tenant's dog bite make a landlord liable", False,
+                 False),
+                ("when does Terry v. Ohio allow a frisk", True, True),
+                ("Terry v. Ohio", True, False), ("392 U.S. 1", True, False)):
+            with self.subTest(query=query, ticked=ticked):
+                win = self.window()
+                win._query_var.set(query)
+                win._by_meaning_var.set(ticked)
+                win.search()
+                self.assertIs(main_window.courtlistener_search_pages
+                              .call_args.kwargs["semantic"], asked)
+
     def test_a_count_that_is_no_number_is_asked_about(self):
         for typed in ("0", "-3", "many", ""):
             with self.subTest(typed=typed):

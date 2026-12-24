@@ -48,6 +48,7 @@ FILES = (
     "reader_font.py",
     "spotlight_hotkey.py",
     "settings_dialogs.py",
+    "allowance_dialog.py",
     "bookmarks.py",
     "bookmarks_menu.py",
     "bookmark_organizer.py",

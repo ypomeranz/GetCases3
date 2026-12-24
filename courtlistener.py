@@ -206,10 +206,16 @@ class RateLimitedError(CourtListenerError):
 #: search's answer again for ten minutes.
 _CACHE_FOR_S = 600.0
 _CACHE_ANSWERS = 128
-#: The longest answer kept: an opinion's whole text is asked for once.
-_CACHE_MAX_CHARS = 1_000_000
+#: The longest answer kept, and the most of them all together: a case's whole
+#: text is asked for once, and a long one's is two million characters.
+_CACHE_MAX_CHARS = 5_000_000
+_CACHE_TOTAL_CHARS = 30_000_000
 #: The longest a request over the limit waits to be sent again.
 _SHORT_PAUSE_S = 5.0
+#: What its server answers when it is overloaded or being restarted, and how
+#: long to wait before asking once more.
+_OVERLOADED = (502, 503, 504)
+_OVERLOADED_PAUSE_S = 1.0
 
 
 def _retry_after(response: Response) -> float:
@@ -245,7 +251,9 @@ class _AnswerCache:
         with self._lock:
             self._held[key] = (time.monotonic(), text)
             self._held.move_to_end(key)
-            while len(self._held) > _CACHE_ANSWERS:
+            while (len(self._held) > _CACHE_ANSWERS
+                   or sum(len(kept) for _at, kept in self._held.values())
+                   > _CACHE_TOTAL_CHARS):
                 self._held.popitem(last=False)
 
 
@@ -306,7 +314,7 @@ class CourtListenerClient:
         held = self._cache.get(key)
         if held is not None:
             return held
-        for _attempt in range(2):
+        for attempt in range(2):
             wait = self._limited_until - time.monotonic()
             if wait > _SHORT_PAUSE_S:
                 raise RateLimitedError(wait)
@@ -325,9 +333,13 @@ class CourtListenerClient:
                 if response.status_code in (401, 403)
                 else "CourtListener did not answer"
                 if response.status_code >= 500 else "")
-            if response.status_code != 429:
+            if response.status_code == 429:
+                self._limited_until = (time.monotonic()
+                                       + _retry_after(response))
+            elif response.status_code in _OVERLOADED and not attempt:
+                time.sleep(_OVERLOADED_PAUSE_S)
+            else:
                 break
-            self._limited_until = time.monotonic() + _retry_after(response)
         self._raise_for_status(response)
         self._cache.put(key, response.text)
         return response.text
@@ -341,7 +353,9 @@ class CourtListenerClient:
         try:
             detail = response.json().get("detail", response.text)
         except Exception:
-            detail = response.text
+            # A page for a browser, when the server itself is in trouble.
+            detail = ("CourtListener's server is not answering just now"
+                      if response.status_code >= 500 else response.text[:300])
         raise CourtListenerError(response.status_code, detail)
 
     @staticmethod
@@ -364,6 +378,7 @@ class CourtListenerClient:
         highlight: bool = False,
         cursor: str | None = None,
         page_size: int = 20,
+        semantic: bool = False,
         extra: dict[str, Any] | None = None,
     ) -> dict:
         """
@@ -372,7 +387,7 @@ class CourtListenerClient:
         Parameters
         ----------
         query:
-            Search query string. Supports keyword and semantic search.
+            Search query string.
         type:
             Result type. One of ``"o"`` (opinions, default), ``"oa"``
             (oral arguments), ``"p"`` (people/judges), ``"r"`` (RECAP
@@ -391,6 +406,11 @@ class CourtListenerClient:
             Cursor string for pagination (from a previous response).
         page_size:
             Number of results per page (default: 20, max: 20 for search).
+        semantic:
+            Find opinions by what the query means, not by its words: for a
+            question or a set of facts.  Case law only, and no use for a
+            case's name.  Opinions with the words in quotation marks, as
+            they stand, come first.
         extra:
             Any additional query parameters to pass through verbatim.
 
@@ -416,10 +436,26 @@ class CourtListenerClient:
             "court": court,
             "filed_after": date_filed_min,
             "filed_before": date_filed_max,
+            "semantic": "true" if semantic else None,
         }
         if extra:
             params.update(extra)
         return self._get("search/", self._clean_params(params))
+
+    # ------------------------------------------------------------------
+    # The account's allowance  (/api/rest/v4/api-usage/)
+    # ------------------------------------------------------------------
+
+    def api_usage(self) -> dict:
+        """What the account may ask and has asked: ``current_usage``, a row
+        for each limit; ``historical_usage``, the requests of each of the
+        last days; and ``membership``.  Asking counts against a limit of its
+        own, and works while the others are used up — so this passes by the
+        wait after a 429, and is never answered from the cache."""
+        response = self._session.get(
+            urljoin(BASE_URL, "api-usage/"), timeout=self._timeout)
+        self._raise_for_status(response)
+        return response.json()
 
     def lookup_citation(self, text: str) -> list[dict]:
         """Resolve the citation(s) in ``text`` to the exact matching clusters
@@ -551,6 +587,26 @@ class CourtListenerClient:
         """
         params = self._clean_params({"fields": fields})
         return self._get(f"opinions/{opinion_id}/", params or None)
+
+    def cluster_opinions(self, cluster_id: int, fields: str) -> list[dict]:
+        """The *fields* of every opinion of a case, in one request where
+        asking for each takes as many as there are: eleven for Furman v.
+        Georgia, and over three seconds.  In the order of ``ordering_key``,
+        those without one last, by what they are — a lead opinion ahead of a
+        dissent — and of one opinion's versions the latest first.  Ask for
+        ``ordering_key`` and ``type`` to have them so."""
+        page = self._get("opinions/", {
+            "cluster": cluster_id, "fields": fields, "page_size": 20})
+        opinions = list(page.get("results") or [])
+        while page.get("next"):
+            page = self._get_url(page["next"])
+            opinions += page.get("results") or []
+        # They come latest first, and stay so where the rest is equal.
+        opinions.sort(key=lambda opinion: (
+            opinion.get("ordering_key") is None,
+            opinion.get("ordering_key") or 0,
+            opinion.get("type") or ""))
+        return opinions
 
     def get_opinion_text(self, opinion_id: int) -> str:
         """

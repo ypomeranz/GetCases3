@@ -26,11 +26,10 @@ class _Client:
 
     def get_cluster(self, cluster_id, fields=""):
         return {"case_name": "Acad. of Allergy & Asthma in Primary Care v. "
-                             "Amerigroup Tenn., Inc.",
-                "sub_opinions": ["https://cl/opinions/1/"]}
+                             "Amerigroup Tenn., Inc."}
 
-    def _get_url(self, url, params=None):
-        return {"type": "010combined", "html_with_citations": self.html}
+    def cluster_opinions(self, cluster_id, fields):
+        return [{"type": "010combined", "html_with_citations": self.html}]
 
 
 class PreChunkParagraphTests(unittest.TestCase):

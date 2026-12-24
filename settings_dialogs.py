@@ -48,7 +48,7 @@ from window_front import force_foreground
 _TOKEN_SIGNUP_URL = "https://www.courtlistener.com/sign-in/"
 
 
-def _dialog(app, title: str, heading: str, blurb: str) -> tuple:
+def dialog_window(app, title: str, heading: str, blurb: str) -> tuple:
     """A dialog over the main window: ``(the window, the frame that is its
     body)``, with the heading and what is said under it."""
     dialog = ui_toplevel(app.root)
@@ -68,7 +68,7 @@ def _body(dialog, heading: str, blurb: str):
     return body
 
 
-def _buttons(dialog):
+def button_row(dialog):
     row = ui_frame(dialog)
     row.pack(fill="x", padx=16, pady=(0, 14))
     return row
@@ -77,7 +77,7 @@ def _buttons(dialog):
 def _save_or_reset(dialog, save: Callable[[], None],
                    reset: Callable[[], None]) -> None:
     """Save, Cancel and Reset to Default, and the keys for the first two."""
-    row = _buttons(dialog)
+    row = button_row(dialog)
     ui_button(row, "Save", command=save, primary=True, width=88).pack(
         side="right")
     ui_button(row, "Cancel", command=dialog.destroy, width=88).pack(
@@ -139,7 +139,7 @@ def _order_browsers(app, source: str, routes, names: dict, *, title: str,
     *builtin* is whether the app's own browser is installed; *saved* is
     called once the choice has been."""
     order, off = load_routes(source, routes)
-    dialog, body = _dialog(app, title, heading, blurb)
+    dialog, body = dialog_window(app, title, heading, blurb)
     on = {route: tk.BooleanVar(master=dialog, value=route not in off)
           for route in routes}
     rows = ui_frame(body)
@@ -204,7 +204,7 @@ def choose_margins(app) -> None:
     """Print & Download Margins…: how wide the margins of a cropped PDF are
     when it is saved or printed — the sides, and the top and foot — as
     multiples of the margin the viewer shows (see app_settings)."""
-    dialog, body = _dialog(
+    dialog, body = dialog_window(
         app, "Print & Download Margins", "Margins of saved and printed pages",
         "For PDFs cropped to their text: opinions, the U.S. Reports, "
         "the Statutes at Large.\nEach is a multiple of the margin the "
@@ -297,7 +297,7 @@ def choose_shortcut(app) -> None:
         app.tray.shortcut_changed()
         close()
 
-    row = _buttons(dialog)
+    row = button_row(dialog)
     ui_button(row, "Reset to Default", width=132, command=reset).pack(
         side="left")
     ui_button(row, "Cancel", command=close, width=88).pack(side="right")
@@ -311,11 +311,10 @@ def choose_shortcut(app) -> None:
 
 def token_problem(token: str) -> str:
     """Try *token* on CourtListener and say what is wrong with it, if
-    anything.  Called on a worker thread: the list of courts is the cheapest
-    answer the API gives that needs a token."""
+    anything.  Called on a worker thread.  Asking what the account has used
+    needs a token and counts against none of its limits."""
     try:
-        CourtListenerClient(api_token=token, timeout=15).list_courts(
-            page_size=1)
+        CourtListenerClient(api_token=token, timeout=15).api_usage()
         return ""
     except CourtListenerError as exc:
         if exc.status_code in (401, 403):
@@ -447,7 +446,7 @@ def edit_token(app, first_run: bool = False, wait: bool = False) -> None:
                 return
         commit(token)
 
-    row = _buttons(dialog)
+    row = button_row(dialog)
     save_button = ui_button(row, "Save & Close", primary=True, width=120,
                             command=save)
     save_button.pack(side="right")

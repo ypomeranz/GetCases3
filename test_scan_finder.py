@@ -150,9 +150,9 @@ class OtherCourtTests(_Case):
 
     def test_then_the_case_s_other_opinions(self):
         self.client.get_cluster.return_value = {
-            "sub_opinions": ["one", "two"], "filepath_pdf_harvard": "h.pdf"}
-        self.client._get_url.side_effect = lambda address, _fields: {
-            "local_path": f"pdf/{address}.pdf"}
+            "filepath_pdf_harvard": "h.pdf"}
+        self.client.cluster_opinions.return_value = [
+            {"local_path": f"pdf/{name}.pdf"} for name in ("one", "two")]
         holds = [STORED + "pdf/two.pdf", STORED + "h.pdf"]
         for left in (holds, holds[1:]):
             self.assertEqual(
