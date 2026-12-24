@@ -291,6 +291,15 @@ class Index:
         hi = bisect.bisect_right(self._places, (vol, page))
         return self.cases[lo:hi]
 
+    def running_over(self, vol: int, page: int) -> "Optional[Case]":
+        """The opinion a page of the U.S. Reports is likely in: the last to
+        begin before it, if another begins after it in the volume."""
+        i = bisect.bisect_right(self._places, (vol, page))
+        if 0 < i < len(self._places) and (
+                self._places[i - 1][0] == vol == self._places[i][0]):
+            return self.cases[i - 1]
+        return None
+
     def by_cite(self, cite: str) -> "list[Case]":
         """The cases at a citation in any of the Court's reporters."""
         m = _CITE_RE.search(cite or "")

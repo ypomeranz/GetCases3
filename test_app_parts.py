@@ -113,7 +113,7 @@ class BriefFilesTests(unittest.TestCase):
         self.brief_reader.extract_text.return_value = "See 410 U.S. 113."
         self.briefs.open_as_text(b"%PDF", "b.pdf")
         self.assertEqual(self.brief_windows.BriefTextWindow.call_args.args[2:],
-                         ("b.pdf", "See 410 U.S. 113."))
+                         ("b.pdf", "See 410 U.S. 113.", b"%PDF"))
 
     def test_a_scan_or_a_broken_file_says_why_not(self):
         self.brief_reader.extract_text.return_value = " \n"

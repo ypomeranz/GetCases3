@@ -2942,6 +2942,29 @@ class GoogleScholarFetcher:
             citation.strip(), self._usable_name(case_name))
         return cached if verdict == _NAME_MATCH else None
 
+    def kept_copy(self, citation: str, case_name: str = "",
+                  year: str = "") -> Optional[tuple[str, str]]:
+        """The (url, opinion_html) on this computer of the case at
+        *citation*, from the cache or the opinion database, or None; never
+        the network."""
+        cached = self.cached_by_citation(citation, case_name)
+        if cached:
+            return cached
+        kept, verdict = self._db_cited(
+            citation.strip(), self._usable_name(case_name),
+            str(year or "").strip()[:4])
+        return kept if verdict == _NAME_MATCH else None
+
+    @contextlib.contextmanager
+    def unseen(self):
+        """What this thread asks for within it is asked for quietly: with no
+        CAPTCHA shown and no retries."""
+        self._miss.unseen = True
+        try:
+            yield
+        finally:
+            self._miss.unseen = False
+
     def pick_cited_result(
         self, results: list["ScholarResult"], citation: str,
         case_name: str = "", year: str = "",
@@ -4249,6 +4272,8 @@ class GoogleScholarFetcher:
 
     def _get(self, url: str, referer: str = "", once: bool = False,
              quiet: bool = False):
+        if getattr(self._miss, "unseen", False):
+            once = quiet = True
         # Multiple workers can ask for a URL before any of them has cached it.
         # Keep stored-copy checks separate because they cannot prompt the user.
         key = (url, "quiet" if quiet else once)

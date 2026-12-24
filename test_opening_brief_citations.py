@@ -54,6 +54,19 @@ STAMP = "Case: 26-1507 Document: 11 Filed: 05/01/2026 Pages: 87"
 # Page furniture
 # ---------------------------------------------------------------------------
 
+class BillTests(unittest.TestCase):
+    """A table of authorities sets a bill after the page number that ends the
+    entry before it, and the two together looked like a case's citation."""
+
+    def test_a_bill_is_no_case(self):
+        for bill in ("H.R. 1554, 101st Cong. § 2 (1989)",
+                     "S. 1570, 103d Cong. § 3 (1993)",
+                     "H.J. Res. 114, 107th Cong. (2002)"):
+            self.assertEqual(
+                [a for _t, a in _links(f"Act ............ 13\n{bill}")
+                 if a[0] == "cite"], [], bill)
+
+
 class PageFurnitureTests(unittest.TestCase):
     """A citation broken across a page reads through the stamp and the page
     number between its halves."""

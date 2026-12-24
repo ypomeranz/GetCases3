@@ -338,6 +338,10 @@ Its menus:
     by its Bluebook citation.
   - **Import PDF & Link Citations** keeps the PDF's own pages and makes their
     citations clickable.
+  - **Check a Brief's Quotations and Citations** reads a draft (or any brief or
+    article) and compares it with the cases themselves; see
+    [Checking a brief](#checking-a-brief). **Check Quotations…** in either brief
+    window does the same for the brief you have open.
   - **Recent Briefs** reopens PDF briefs you have opened in the last 30 days.
 - **Database:** every opinion GetCases fetches from Google Scholar is saved in a
   local database (`data/opinions.jsonl` in the app folder), which makes it
@@ -350,6 +354,39 @@ Its menus:
   opinions and restarts.
 
 ---
+
+### Checking a brief
+
+**Brief → Check a Brief's Quotations and Citations** shows the brief on one side
+and what was found on the other, in the brief's order, with the problems first.
+For each citation of a case it looks at:
+
+- **the quotation:** whether the words are the opinion's, with both wordings
+  side by side and the differences marked. Changes the brief owns up to
+  (brackets, ellipses, "citation omitted") are not counted;
+- **the page:** whether the words are on the page cited, and which page they are
+  on if not;
+- **who wrote them:** a dissent, concurrence or syllabus quoted without saying
+  so;
+- **the citation itself:** whether there is such a case, and whether its name,
+  year and court are right.
+
+Click a passage in the brief to see what was found of it, or **Open the source**
+to see the case at the page. **Save Report…** writes it all to a Word-readable
+file. A brief usually takes 10 to 30 seconds, or longer with a new
+CourtListener account, which may ask only so often.
+
+It does not replace a cite check:
+
+- Where it has no text to compare with, or none with the right page numbers, it
+  says "could not be checked". That is common for the newest cases, and for
+  pages cited only to Westlaw or LEXIS.
+- Quotations with no case clearly beside them are not checked; it says how many
+  there were.
+- Texts of older cases were read from scans by machine and have mistakes. Look
+  at the printed page before changing a quotation.
+- It does not judge whether a case supports what it is cited for, or is still
+  good law. For that, see the warnings in **Citing cases**.
 
 ## Keyboard shortcuts
 
@@ -627,7 +664,9 @@ automatic matching that can go wrong. In particular:
 - **Your searches go to these services.** Queries and the citations you open are
   sent to CourtListener, Google Scholar and the other sources above. A brief you
   open is read on your computer; nothing from it leaves your computer except
-  the citations you follow or download.
+  the citations you follow, download or have checked. Checking a brief looks up
+  the cases it cites and compares its words with them here; its text is not
+  sent anywhere.
 - **Google Scholar pacing.** GetCases spaces direct requests apart and pauses
   when Scholar refuses a request or sends a retry delay. The pause survives
   an app restart. Browser access is described under [Firefox](#firefox).

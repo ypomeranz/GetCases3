@@ -282,9 +282,13 @@ class CourtListenerClient:
         """What to tell the reader where CourtListener's answers are missing —
         the account may not ask for a while, or the last request failed — or
         ""."""
-        wait = self._limited_until - time.monotonic()
+        wait = self.wait_s()
         return (RateLimitedError(wait).notice if wait > _SHORT_PAUSE_S
                 else self._trouble)
+
+    def wait_s(self) -> float:
+        """The seconds till the account may ask again; 0 when it may now."""
+        return max(0.0, self._limited_until - time.monotonic())
 
     # ------------------------------------------------------------------
     # Internal helpers

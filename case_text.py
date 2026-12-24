@@ -10,7 +10,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
-from case_law_parse import split_embedded_writings
+from case_law_parse import rejoin_narrated_writings, split_embedded_writings
 from cl_parse import parse_cl_html
 
 
@@ -450,7 +450,7 @@ def assemble_case_parts(client, item: dict) -> tuple:
     # A separate writing a source left inside another opinion gets a part of
     # its own (see case_law_parse.split_embedded_writings) — its blocks, as
     # the split leaves them, the case's too.
-    split = split_embedded_writings(parts)
+    split = split_embedded_writings(rejoin_narrated_writings(parts))
     if len(split) != len(parts):
         parts = split
         all_blocks = list(header_blocks) + [

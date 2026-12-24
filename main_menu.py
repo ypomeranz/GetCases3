@@ -113,6 +113,8 @@ def _fill_briefs(app, menu: tk.Menu) -> None:
                      accelerator=f"{ACCEL}+B", command=app.briefs.open)
     menu.add_command(label="Import PDF & Link Citations (on the page)…",
                      command=app.briefs.open_pages)
+    menu.add_command(label="Check a Brief’s Quotations and Citations…",
+                     command=app.briefs.check)
     recent = tk.Menu(menu, tearoff=0)
     recent.configure(postcommand=partial(app.briefs.fill_recent, recent))
     menu.add_cascade(label="Recent Briefs", menu=recent)

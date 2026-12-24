@@ -241,6 +241,15 @@ def ready() -> bool:
     return _index is not None
 
 
+def by_cite(cite: str) -> "list[Case]":
+    """The cases that begin at a Federal Reporter citation."""
+    m = _CITE_RE.fullmatch((cite or "").strip())
+    if not m or not m.group(3):
+        return []
+    return [case for case in index()._by_cite(m, 6)
+            if case.page == int(m.group(3))]
+
+
 def suggest(text: str, limit: int = 6) -> "list[Case]":
     """The likeliest cases, or none until the index has been read: typing
     does not wait for it."""

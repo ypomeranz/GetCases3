@@ -45,6 +45,7 @@ FILES = (
     "case_chooser.py",
     "slip_opinion_window.py",
     "brief_windows.py",
+    "brief_check_window.py",
     "cited_cases_download.py",
     "gc_timer.py",
     "reader_font.py",

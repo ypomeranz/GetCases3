@@ -601,10 +601,38 @@ _BRACKET_CLOSE_RE = re.compile(r"([.,]?)\s*\]\s*$")
 def _with_embedded_writings(parts: list, body: list) -> "tuple[list, list]":
     """``(parts, body)`` once :func:`split_embedded_writings` has run, the
     body read back off the parts (a split can make two blocks of one)."""
-    split = split_embedded_writings(parts)
+    split = split_embedded_writings(rejoin_narrated_writings(parts))
     if len(split) == len(parts):
         return parts, body
     return split, [b for p in split for b in p.blocks]
+
+
+#: A sentence of an opinion telling how a justice voted in another case.
+_NARRATED_VOTE_RE = re.compile(
+    r"^\s*(?:\*\d+\s*)?(?:(?:Mr|Mrs|Ms)\.\s+)?(?:Chief\s+)?(?:Justice|Judge)\s+"
+    r"[A-Z][\w.'’]+(?:,\s+[^.]{0,80}?,)?\s+(?:also\s+)?(?:dissented|concurred)\s+"
+    r"in\s+(?!No|Part)[A-Z]")
+
+
+def rejoin_narrated_writings(parts: list) -> list:
+    """*parts* with what was taken for a separate writing, but goes on with
+    the opinion before it, put back: Gertz v. Robert Welch, Inc., 418 U.S.
+    323, 333, is cut in two where a paragraph of the Court's opinion begins
+    "Mr. Justice Marshall dissented in Rosenbloom in an opinion joined by
+    Mr. Justice Stewart"."""
+    out: list = []
+    for part in parts:
+        if (out and out[-1].kind != "header"
+                and part.kind in ("concurrence", "dissent") and part.blocks
+                and _NARRATED_VOTE_RE.match(part.blocks[0].text())):
+            before = out[-1]
+            out[-1] = type(before)(
+                label=before.label, kind=before.kind,
+                blocks=[*before.blocks, *part.blocks],
+                footnotes=[*before.footnotes, *part.footnotes])
+        else:
+            out.append(part)
+    return out
 
 
 def split_embedded_writings(parts: list) -> list:

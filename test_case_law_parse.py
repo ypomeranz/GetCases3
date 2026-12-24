@@ -17,7 +17,9 @@ carries footnotes of its own, and files with pieces missing.
 
 import unittest
 
+import case_law_parse
 from case_law_parse import parse_case_law_html, parse_case_law_json
+from google_scholar import Block, OpinionPart, Span
 
 
 def _wrap(head: str = "", *articles: str) -> str:
@@ -115,6 +117,37 @@ class OpinionPartTests(unittest.TestCase):
             "Concurrence (TAMM, J., concurring)",
             "Dissent (ROE, J., dissenting)",
         ])
+
+    def test_the_opinion_goes_on_after_telling_of_another_vote(self):
+        # Gertz v. Robert Welch, Inc., 418 U.S. 323, 333, was cut in two here,
+        # and the rest of the Court's opinion called a dissent.
+        def writings(opening):
+            parts, _ = parse_case_law_html(_wrap("", _article(
+                '<p class="author">Mr. Justice Powell delivered the opinion '
+                "of the Court.</p><p>We begin with Rosenbloom.</p>"
+                f"<p>{opening}</p><p>The rest of it follows.</p>")))
+            joined = case_law_parse.split_embedded_writings(
+                case_law_parse.rejoin_narrated_writings(parts))
+            return [p.kind for p in joined if p.kind != "header"]
+
+        self.assertEqual(writings(
+            "Mr. Justice Marshall dissented in Rosenbloom in an opinion "
+            "joined by Mr. Justice Stewart."), ["majority"])
+        self.assertEqual(writings("Mr. Justice Marshall, dissenting."),
+                         ["majority", "dissent"])
+
+    def test_what_was_cut_off_there_is_put_back(self):
+        def part(kind, text):
+            return OpinionPart("", kind, [Block("para", [Span(text)])])
+
+        told = part("dissent", "Mr. Justice Marshall dissented in Rosenbloom "
+                               "in an opinion joined by Mr. Justice Stewart.")
+        real = part("dissent", "Mr. Justice Marshall, dissenting.")
+        [whole] = case_law_parse.rejoin_narrated_writings(
+            [part("majority", "We begin."), told])
+        self.assertEqual((whole.kind, len(whole.blocks)), ("majority", 2))
+        self.assertEqual(len(case_law_parse.rejoin_narrated_writings(
+            [part("majority", "We begin."), real])), 2)
 
     def test_a_writing_that_dissents_in_part_reads_as_a_dissent(self):
         # As Google Scholar's text of the same opinion has it — McCarthy v.

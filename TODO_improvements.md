@@ -269,6 +269,20 @@ of its own as the app warms up, 70 MB of memory, 5–50 ms a keystroke).
   Mac build. The extension would be one click to add if it were published in
   the Chrome Web Store and Edge Add-ons.
 
+- **Brief checker (2026-12-24):** `brief_quotes.py` finds a brief's quotations
+  and the citation each belongs to; `brief_library.py` finds what each citation
+  is and its text (a copy kept from Scholar, static.case.law, CourtListener,
+  the U.S. Reports scan, then Scholar unseen); `quote_match.py` compares the
+  words; `brief_check.py` decides what to say; `brief_report.py` words it;
+  `brief_check_window.py` shows it. Everything works without Scholar. Tried on
+  filed Supreme Court briefs. With mistakes planted in five of them, it caught
+  189 of 195 altered quotations, 43 of 43 wrong pages, 31 of 31 wrong names,
+  50 of 52 wrong years and 41 of 45 made-up citations (the rest were mostly
+  "could not be looked up"). In the briefs as filed it finds 0 to 6 slips
+  each, nearly all real. Weakest: the pages of cases since 2018 that no free
+  copy shows, quotations with no citation close by, and law reviews, books and
+  the record, which it does not look at.
+
 ## Upkeep
 
 - To publish an update: build it, then add `dist\GetCases.exe` to a new release

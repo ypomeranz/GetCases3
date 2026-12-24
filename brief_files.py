@@ -12,6 +12,7 @@ import time
 import tkinter as tk
 from tkinter import filedialog, messagebox
 
+import brief_check_window
 import brief_reader
 import brief_windows
 from pdf_fetch import normalize_pdf_bytes
@@ -28,12 +29,27 @@ class BriefFiles:
     def __init__(self, app) -> None:
         self._app = app
 
-    def open(self) -> None:
-        """Pick a brief and open its text, its citations highlighted.  PDF,
-        Word, RTF and text files are all read to text (a PDF's text layer: a
-        scan that has none has nothing to detect)."""
-        path = filedialog.askopenfilename(
-            title="Open a brief", parent=self._app.root,
+    def check(self) -> None:
+        """Pick a brief and check its quotations and citations against the
+        cases themselves."""
+        path = self._ask("Check a brief")
+        if path:
+            brief_check_window.BriefCheckWindow(
+                self._app.root, self._app, os.path.basename(path),
+                lambda: brief_reader.text_in_order(path), again=True)
+
+    def check_open(self, parent: tk.Misc, name: str, text: str,
+                   pdf: "bytes | None" = None) -> None:
+        """Check a brief that is open: the PDF it was read from, if it was,
+        since the pages say which words are footnotes."""
+        brief_check_window.BriefCheckWindow(
+            parent, self._app, name,
+            lambda: brief_reader.text_in_order(pdf) if pdf else text)
+
+    def _ask(self, title: str) -> str:
+        """The brief picked in a dialog of that *title*, or ""."""
+        return filedialog.askopenfilename(
+            title=title, parent=self._app.root,
             filetypes=[
                 ("Briefs", "*.pdf *.docx *.doc *.rtf *.txt"),
                 ("PDF", "*.pdf"),
@@ -42,6 +58,12 @@ class BriefFiles:
                 ("Text", "*.txt"),
                 ("All files", "*.*"),
             ])
+
+    def open(self) -> None:
+        """Pick a brief and open its text, its citations highlighted.  PDF,
+        Word, RTF and text files are all read to text (a PDF's text layer: a
+        scan that has none has nothing to detect)."""
+        path = self._ask("Open a brief")
         if not path:
             return
         name = os.path.basename(path)
@@ -144,7 +166,12 @@ class BriefFiles:
         if not text.strip():
             messagebox.showwarning(title, empty, parent=self._app.root)
             return False
-        brief_windows.BriefTextWindow(self._app.root, self._app, name, text)
+        pdf = None
+        if path.lower().endswith(".pdf"):
+            with open(path, "rb") as file:
+                pdf = file.read()
+        brief_windows.BriefTextWindow(self._app.root, self._app, name, text,
+                                      pdf)
         return True
 
     def _error(self, title: str, message: str) -> None:

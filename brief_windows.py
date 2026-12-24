@@ -46,9 +46,12 @@ class BriefTextWindow:
     the statute viewer; right-click opens any citation in the web browser."""
 
     def __init__(self, parent: tk.Misc, app,
-                 name: str, text: str) -> None:
+                 name: str, text: str,
+                 pdf: Optional[bytes] = None) -> None:
+        """*pdf*: the file the text was read from, if that is a PDF."""
         self._app = app
         self._name = name
+        self._pdf = pdf
         self._src = text
         self._link_actions: dict[str, tuple[str, str]] = {}
         self._link_n = 0
@@ -100,6 +103,10 @@ class BriefTextWindow:
             command=self._download_all_cases,
         )
         self._download_btn.pack(side="right", padx=(8, 0))
+        ui_button(bottom, "Check Quotations…", width=152,
+                  command=lambda: self._app.briefs.check_open(
+                      self._win, self._name, self._src, self._pdf)
+                  ).pack(side="right", padx=(8, 0))
         self._status_var = tk.StringVar(value="")
         install_status_label(bottom, self._status_var, padx=(0, 0))
 
@@ -278,6 +285,10 @@ class LinkedPdfWindow:
         btns.pack(fill="x", side="bottom", padx=12, pady=(0, 10))
         ui_button(btns, "Download Cropped PDF", primary=True, width=176,
                   command=self._download).pack(side="right")
+        ui_button(btns, "Check Quotations…", width=152,
+                  command=lambda: self._app.briefs.check_open(
+                      self._win, self._name, "", self._bytes)
+                  ).pack(side="right", padx=(0, 8))
         ui_button(btns, "−", width=42,
                   command=lambda: self._zoom(-1)).pack(side="left")
         ui_button(
