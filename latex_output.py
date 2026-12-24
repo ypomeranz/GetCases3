@@ -151,12 +151,13 @@ def strip_note_marker(paras: list[ExpPara]) -> tuple[str, str]:
 
 
 def section_body_ranges(
-    sec_start: str, sec_end: str, note_regions: list
+    sec_start: str, sec_end: str, notes: list
 ) -> list[tuple[str, str]]:
-    """The section's text ranges with its footnote-body regions cut out."""
+    """The section's text ranges with its footnotes, each of which begins
+    with where it starts and ends, cut out."""
     ranges: list[tuple[str, str]] = []
     cur = sec_start
-    for rs, rend, _num, _page in note_regions:
+    for rs, rend, *_rest in notes:
         if tk_ix(rs) > tk_ix(cur):
             ranges.append((cur, rs))
         if tk_ix(rend) > tk_ix(cur):

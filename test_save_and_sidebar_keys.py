@@ -120,13 +120,13 @@ class SaveKeyTests(unittest.TestCase):
         # Pages → the scan; text → the opinion as Rich Text.
         src = _method_source("FloatingPdfWindow", "_save")
         self.assertIn("if self.showing_text():", src)
-        self.assertIn("self._reader._export_rtf()", src)
+        self.assertIn("self._reader.exports.save_rtf()", src)
         self.assertIn("self._on_save(self._pane)", src)
 
     def test_an_opinion_in_a_window_of_its_own_saves_as_rich_text(self):
         src = _method_source("_ScholarTextWindow", "_build_ui")
         self.assertIn("<Control-s>", _bound_sequences(src))
-        self.assertIn("self._export_rtf()", src)
+        self.assertIn("self.exports.save_rtf()", src)
 
     def test_but_a_chromeless_one_leaves_the_key_to_its_viewer(self):
         # One owner per key: the viewer's own save already comes back here.
@@ -135,7 +135,7 @@ class SaveKeyTests(unittest.TestCase):
         self.assertIn('accel_sequences("s")', guarded)
 
     def test_the_export_menu_names_the_key(self):
-        src = _method_source("_ScholarTextWindow", "_post_export_menu")
+        src = _method_source("OpinionExports", "post_menu")
         self.assertIn("Rich Text (.rtf)", src)
         self.assertIn("{ACCEL}+S", src)
 
@@ -242,9 +242,10 @@ class SidePanelKeyTests(unittest.TestCase):
             self.assertIn("accel_sequences(\"s\")", src, f"{cls}.{name}")
 
     def test_the_key_yields_to_a_field_being_typed_in(self):
-        for cls, name in (("FloatingPdfWindow", "_details_shortcut"),
-                          ("_ScholarTextWindow", "_side_panel_key")):
-            self.assertIn("widget_accepts_typing", _method_source(cls, name))
+        self.assertIn("widget_accepts_typing(focused)",
+                      _method_source("FloatingPdfWindow", "_details_shortcut"))
+        self.assertIn("if typing_in(self._win)",
+                      _method_source("_ScholarTextWindow", "_side_panel_key"))
 
 
 if __name__ == "__main__":

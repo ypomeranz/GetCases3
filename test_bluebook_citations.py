@@ -3407,104 +3407,6 @@ class CopyWithCitationTests(unittest.TestCase):
                 ("text", self.after, "1.10"),
             ]
 
-    @staticmethod
-    def _window(mode: str):
-        win = object.__new__(_ScholarTextWindow)
-        win._text = Mock()
-        win._text.index.side_effect = ["2.0", "2.20"]
-        win._text.tag_ranges.return_value = ()
-        # The Copy menu's style, read through copy_mode().  It swallows an
-        # AttributeError and falls back to the default, so a window that never
-        # sets this silently copies *with* a citation whichever style the test
-        # meant to exercise.
-        win._copy_mode_var = Mock()
-        win._copy_mode_var.get.return_value = mode
-        win._omitted_footnote_tags = Mock(return_value=(set(), 0))
-        win._bluebook_citation = Mock(return_value=("Case, 1 F.4th 2.", "rtf"))
-        win._parts = []
-        win._rendered_parts = []
-        win._link_actions = {}
-        win._mode = "courtlistener"
-        win._win = Mock()
-        win._copy_preview = Mock()
-        win._status_var = Mock()
-        return win
-
-    def test_copy_with_citation_omits_inline_star_pagination(self):
-        win = self._window("cite")
-        with (
-            patch("rtf_output.dump_to_rtf", return_value="body") as dump,
-            patch("rtf_output.plain_without_layout_chars",
-                  return_value="quotation") as plain,
-            patch("rtf_output.rtf_document", return_value="document"),
-            patch("rtf_output.copy_rich_clipboard", return_value="rich text"),
-        ):
-            win._copy_formatted()
-
-        self.assertEqual(dump.call_args.kwargs["omit_tags"], {"pagenum"})
-        self.assertEqual(plain.call_args.kwargs["omit_tags"], {"pagenum"})
-
-    def test_parenthetical_copy_nests_the_footnote_note_in_the_quotation(self):
-        # "(footnote omitted)" describes the quoted passage, so in a
-        # parenthetical copy it goes inside the quotation's parenthetical
-        # (rule 1.5(b)), not after the case as the other styles have it.
-        win = self._window("parenthetical")
-        win._omitted_footnote_tags = Mock(return_value=(set(), 1))
-        win._bluebook_citation = Mock(
-            return_value=("Case, 1 F.4th 2 (“quotation” (footnote omitted)).",
-                          " rtf"))
-        with (
-            patch("rtf_output.dump_to_rtf", return_value="body\\par\n"),
-            patch("rtf_output.plain_without_layout_chars",
-                  return_value="quotation"),
-            patch("rtf_output.rtf_document", side_effect=lambda b: b)
-            as document,
-            patch("rtf_output.copy_rich_clipboard",
-                  return_value="rich text") as clip,
-        ):
-            win._copy_formatted()
-
-        args = win._bluebook_citation.call_args
-        self.assertEqual(args.args[2], ())
-        plain_q, rtf_q = args.kwargs["explanatory"]
-        self.assertEqual(plain_q, "“quotation” (footnote omitted)")
-        self.assertTrue(rtf_q.endswith(" (footnote omitted)"))
-        self.assertEqual(document.call_args.args[0], "rtf\\par\n")
-        self.assertEqual(
-            clip.call_args.args[2],
-            "Case, 1 F.4th 2 (“quotation” (footnote omitted)).",
-        )
-
-    def test_cited_copy_keeps_the_footnote_note_after_the_case(self):
-        win = self._window("cite")
-        win._omitted_footnote_tags = Mock(return_value=(set(), 2))
-        with (
-            patch("rtf_output.dump_to_rtf", return_value="body"),
-            patch("rtf_output.plain_without_layout_chars",
-                  return_value="quotation"),
-            patch("rtf_output.rtf_document", return_value="document"),
-            patch("rtf_output.copy_rich_clipboard", return_value="rich text"),
-        ):
-            win._copy_formatted()
-
-        args = win._bluebook_citation.call_args
-        self.assertEqual(args.args[2], ("footnotes omitted",))
-        self.assertEqual(args.kwargs["explanatory"], ("", ""))
-
-    def test_copy_without_citation_keeps_inline_star_pagination(self):
-        win = self._window("plain")
-        with (
-            patch("rtf_output.dump_to_rtf", return_value="body") as dump,
-            patch("rtf_output.plain_without_layout_chars",
-                  return_value="quotation") as plain,
-            patch("rtf_output.rtf_document", return_value="document"),
-            patch("rtf_output.copy_rich_clipboard", return_value="rich text"),
-        ):
-            win._copy_formatted()
-
-        self.assertEqual(dump.call_args.kwargs["omit_tags"], set())
-        self.assertEqual(plain.call_args.kwargs["omit_tags"], set())
-
     def test_omitted_pagination_collapses_two_surrounding_spaces(self):
         txt = self.DumpText()
 
@@ -5159,7 +5061,7 @@ class PublicDomainCitationTests(unittest.TestCase):
             "omit_parenthetical": "1", "pin_kind": "paragraph",
         }
 
-        plain, _rtf = win._bluebook_citation("¶ 12")
+        plain, _rtf = win._case_citation("¶ 12")
 
         self.assertEqual(
             plain,
@@ -5222,11 +5124,11 @@ class NotYetReportedCitationTests(unittest.TestCase):
         }
 
         self.assertEqual(
-            win._bluebook_citation(None)[0],
+            win._case_citation(None)[0],
             "Clark v. Sweeney, No. 25-52 (U.S. Nov. 24, 2025).",
         )
         self.assertEqual(
-            win._bluebook_citation(None, writer="per curiam")[0],
+            win._case_citation(None, writer="per curiam")[0],
             "Clark v. Sweeney, No. 25-52 (U.S. Nov. 24, 2025) (per curiam).",
         )
         self.assertEqual(
@@ -5245,7 +5147,7 @@ class NotYetReportedCitationTests(unittest.TestCase):
         }
 
         self.assertEqual(
-            win._bluebook_citation(None)[0],
+            win._case_citation(None)[0],
             "Carpenter v. United States, 585 U.S. 296 (2018).",
         )
 
@@ -5270,15 +5172,15 @@ class CitationParentheticalOrderTests(unittest.TestCase):
     def test_a_pin_on_the_first_page_repeats_it(self):
         # Rule 3.2(a): a passage on the case's first page is cited "338 U.S.
         # 25, 25", not left without a pin — as an edited citation is too.
-        self.assertEqual(self._window()._bluebook_citation("25")[0],
+        self.assertEqual(self._window()._case_citation("25")[0],
                          "Wolf v. Colorado, 338 U.S. 25, 25 (1949).")
-        self.assertEqual(self._window()._bluebook_citation("25-26")[0],
+        self.assertEqual(self._window()._case_citation("25-26")[0],
                          "Wolf v. Colorado, 338 U.S. 25, 25-26 (1949).")
         edited = self._window("Wolf v. Colorado, 338 U.S. 25 (1949)")
-        self.assertEqual(edited._bluebook_citation("25")[0],
+        self.assertEqual(edited._case_citation("25")[0],
                          "Wolf v. Colorado, 338 U.S. 25, 25 (1949).")
         # No selection, no pin: the case cited as a whole.
-        self.assertEqual(self._window()._bluebook_citation(None)[0],
+        self.assertEqual(self._window()._case_citation(None)[0],
                          "Wolf v. Colorado, 338 U.S. 25 (1949).")
 
     def test_en_banc_comes_first(self):
@@ -5289,8 +5191,8 @@ class CitationParentheticalOrderTests(unittest.TestCase):
                         "court_id": "ca7"})
         line = SimpleNamespace(text=lambda: "Argued En Banc May 20, 2010.")
         win._parts = [SimpleNamespace(kind="header", blocks=[line])]
-        plain, _rtf = win._bluebook_citation(
-            "640", "Sykes, J., dissenting", ("footnote omitted",))
+        plain, _rtf = win._case_citation(
+            "640", "Sykes, J., dissenting", omissions=("footnote omitted",))
         self.assertEqual(
             plain,
             "United States v. Skoien, 614 F.3d 638, 640 (7th Cir. 2010) "
@@ -5298,7 +5200,7 @@ class CitationParentheticalOrderTests(unittest.TestCase):
         # An edited citation is the user's own: nothing is added to it.
         win._base_citation_override = (
             "United States v. Skoien, 614 F.3d 638 (7th Cir. 2010)")
-        self.assertEqual(win._bluebook_citation(None)[0],
+        self.assertEqual(win._case_citation(None)[0],
                          "United States v. Skoien, 614 F.3d 638 "
                          "(7th Cir. 2010).")
 
@@ -5313,8 +5215,8 @@ class CitationParentheticalOrderTests(unittest.TestCase):
         lead = OpinionPart("Majority Opinion", "majority", [
             Block("para", [Span("CHIEF JUSTICE ROBERTS, Circuit Justice.")])])
         win._parts = [head, lead]
-        plain, _rtf = win._bluebook_citation(
-            "1303", "", ("footnote omitted",),
+        plain, _rtf = win._case_citation(
+            "1303", "", omissions=("footnote omitted",),
             explanatory=("granting a stay", "granting a stay"))
         self.assertEqual(
             plain,
@@ -5325,13 +5227,13 @@ class CitationParentheticalOrderTests(unittest.TestCase):
             "Maryland v. King, 567 U.S. 1301 (2012) (Roberts, C.J., in "
             "chambers)")
         self.assertEqual(
-            win._bluebook_citation("1303")[0],
+            win._case_citation("1303")[0],
             "Maryland v. King, 567 U.S. 1301, 1303 (2012) (Roberts, C.J., in "
             "chambers).")
 
     def test_writer_then_omission(self):
-        plain, rtf = self._window()._bluebook_citation(
-            "47", "Rutledge, J., dissenting", ("footnote omitted",))
+        plain, rtf = self._window()._case_citation(
+            "47", "Rutledge, J., dissenting", omissions=("footnote omitted",))
         self.assertEqual(
             plain,
             "Wolf v. Colorado, 338 U.S. 25, 47 (1949) "
@@ -5340,7 +5242,7 @@ class CitationParentheticalOrderTests(unittest.TestCase):
         self.assertIn("(Rutledge, J., dissenting) (footnote omitted).", rtf)
 
     def test_the_quotation_follows_the_writer(self):
-        plain, rtf = self._window()._bluebook_citation(
+        plain, rtf = self._window()._case_citation(
             "47", "Rutledge, J., dissenting", inline=True,
             explanatory=("“It’s so.” (footnote omitted)",
                          "\\u8220?It\\u8217?s so.\\u8221? (footnote omitted)"),
@@ -5359,7 +5261,7 @@ class CitationParentheticalOrderTests(unittest.TestCase):
         win = self._window(
             "Wolf v. Colorado, 338 U.S. 25 (1949), "
             "overruled by Mapp v. Ohio, 367 U.S. 643 (1961)")
-        plain, rtf = win._bluebook_citation(
+        plain, rtf = win._case_citation(
             "47", "Rutledge, J., dissenting",
             explanatory=("“So.”", "\\u8220?So.\\u8221?"),
         )
@@ -5377,7 +5279,7 @@ class CitationParentheticalOrderTests(unittest.TestCase):
         win = self._window(
             "Wolf v. Colorado, 338 U.S. 25 (1949), aff'g 187 P.2d 926 "
             "(Colo. 1947)")
-        plain, _rtf = win._bluebook_citation(None, "Rutledge, J., dissenting")
+        plain, _rtf = win._case_citation(None, "Rutledge, J., dissenting")
         self.assertEqual(
             plain,
             "Wolf v. Colorado, 338 U.S. 25 (1949) (Rutledge, J., dissenting), "
@@ -5402,8 +5304,8 @@ class MappedUsReportsCitationTests(unittest.TestCase):
         return win
 
     def test_copy_only_override_uses_us_reporter_and_pin(self):
-        plain, _rtf = self._window()._bluebook_citation(
-            "91", cite_override="590 U.S. 83",
+        plain, _rtf = self._window()._case_citation(
+            "91", report="590 U.S. 83",
         )
         self.assertEqual(
             plain, "Ramos v. Louisiana, 590 U.S. 83, 91 (2020)."
@@ -5414,59 +5316,11 @@ class MappedUsReportsCitationTests(unittest.TestCase):
         win._base_citation_override = (
             "Ramos v. Louisiana, 140 S. Ct. 1390 (2020)"
         )
-        plain, _rtf = win._bluebook_citation(
-            "1395", cite_override="590 U.S. 83",
+        plain, _rtf = win._case_citation(
+            "1395", report="590 U.S. 83",
         )
         self.assertEqual(
             plain, "Ramos v. Louisiana, 140 S. Ct. 1390, 1395 (2020)."
-        )
-
-    def test_restarted_note_number_uses_its_own_writings_page(self):
-        class Text:
-            marks = {
-                "majority-note": "10.0", "majority-end": "11.0",
-                "dissent-note": "20.0", "dissent-end": "21.0",
-            }
-
-            def index(self, value):
-                return self.marks.get(value, value)
-
-            def compare(self, left, operator, right):
-                def key(value):
-                    line, char = self.index(value).split(".")
-                    return int(line), int(char)
-
-                lhs, rhs = key(left), key(right)
-                return {
-                    "<": lhs < rhs, ">": lhs > rhs,
-                    "<=": lhs <= rhs, ">=": lhs >= rhs,
-                }[operator]
-
-            @staticmethod
-            def get(_start, _end):
-                return ""
-
-        win = self._window()
-        win._text = Text()
-        win._fn_regions = [
-            ("majority-note", "majority-end", "1", None),
-            ("dissent-note", "dissent-end", "1", None),
-        ]
-        win._fn_region_fids = {
-            "majority-note": "majority-fn-1",
-            "dissent-note": "dissent-fn-1",
-        }
-        win._mapped_us_note_pages = {
-            "majority-fn-1": 90,
-            "dissent-fn-1": 121,
-        }
-        win._mapped_copy_cite = "590 U.S. 83"
-
-        self.assertEqual(
-            win._pin_with_footnotes(
-                "20.0", "21.0", mapped_us=True
-            ),
-            "121 n.1",
         )
 
 
@@ -8099,7 +7953,7 @@ class WriterParentheticalTests(unittest.TestCase):
             "display_cite": "1 U.S. 10", "court": "", "year": "1800",
             "omit_parenthetical": "", "pin_kind": "page",
         }
-        plain, _rtf = win._bluebook_citation(
+        plain, _rtf = win._case_citation(
             None, win._writer_parenthetical(part))
         self.assertEqual(
             plain,

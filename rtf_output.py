@@ -104,7 +104,7 @@ def parenthetical_plain(passage: str, notes: tuple[str, ...] = ()) -> str:
 def parenthetical_rtf(passage: str, notes: tuple[str, ...] = ()) -> str:
     """RTF counterpart of :func:`parenthetical_plain`, for the paragraph
     fragment ``dump_to_rtf`` returns; the result runs on inside the
-    citation (``_bluebook_citation``'s ``explanatory``)."""
+    citation (``case_citation``'s ``explanatory``)."""
     body = flip_rtf_quotes(passage or "")
     tail = "\\par\n"
     if body.endswith(tail):

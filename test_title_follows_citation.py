@@ -25,6 +25,7 @@ from unittest.mock import Mock, patch
 
 os.environ["GETCASES_SKIP_DEPENDENCY_PROMPT"] = "1"
 
+import case_citation
 import courtlistener_gui as g
 import floating_pdf
 import view_hosts
@@ -141,26 +142,26 @@ class CitationFactsTests(unittest.TestCase):
         win = reader({"name": "Brown v. United States",
                       "cite": "524 F.2d 693", "court": "Ct. Cl.",
                       "court_id": "cc", "year": "1975"})
-        item = win._with_citation_facts(self.RECORD)
+        item = case_citation.with_citation_facts(self.RECORD, win._bb)
         self.assertEqual(cite_forms.bluebook_display_name(item),
                          "Brown v. United States, 524 F.2d 693 "
                          "(Ct. Cl. 1975)")
         self.assertEqual(self.RECORD["dateFiled"], "1976-01-09")  # a copy
 
     def test_a_court_the_item_names_is_left_alone(self):
-        win = reader({"court": "Ct. Cl.", "court_id": "cc", "year": "1975"})
-        item = win._with_citation_facts({"court_id": "ca2",
-                                         "dateFiled": "1975-10-22"})
+        bb = {"court": "Ct. Cl.", "court_id": "cc", "year": "1975"}
+        item = case_citation.with_citation_facts(
+            {"court_id": "ca2", "dateFiled": "1975-10-22"}, bb)
         self.assertEqual((item["court_id"], item["dateFiled"]),
                          ("ca2", "1975-10-22"))
 
     def test_the_court_is_rederived_for_the_reporter_on_screen(self):
         # Cited to the Atlantic Reporter, the court is named; to the
         # Maryland Reports, which name it themselves, it is not (rule 10.4).
-        win = reader({"court": "Md.", "court_id": "md", "year": "1986"})
-        regional = win._with_citation_facts(
+        bb = {"court": "Md.", "court_id": "md", "year": "1986"}
+        regional = case_citation.with_citation_facts(
             {"caseName": "Mercy Hosp. v. Jackson",
-             "citation": ["510 A.2d 562"]})
+             "citation": ["510 A.2d 562"]}, bb)
         official = dict(regional, citation=["306 Md. 556"])
         self.assertEqual(cite_forms.bluebook_display_name(regional),
                          "Mercy Hosp. v. Jackson, 510 A.2d 562 (Md. 1986)")
@@ -168,9 +169,9 @@ class CitationFactsTests(unittest.TestCase):
                          "Mercy Hosp. v. Jackson, 306 Md. 556 (1986)")
 
     def test_a_court_read_without_an_id(self):
-        win = reader({"court": "S.D.N.Y.", "court_id": "", "year": "2001"})
-        item = win._with_citation_facts({"caseName": "A v. B",
-                                         "citation": ["150 F. Supp. 2d 1"]})
+        bb = {"court": "S.D.N.Y.", "court_id": "", "year": "2001"}
+        item = case_citation.with_citation_facts(
+            {"caseName": "A v. B", "citation": ["150 F. Supp. 2d 1"]}, bb)
         self.assertEqual(cite_forms.bluebook_display_name(item),
                          "A v. B, 150 F. Supp. 2d 1 (S.D.N.Y. 2001)")
 
@@ -182,7 +183,8 @@ class CitationFactsTests(unittest.TestCase):
                            "citation": ["524 F.2d 693"],
                            "dateFiled": "1976-01-09"})
         self.assertEqual(
-            cite_forms.bluebook_display_name(win._filename_item()),
+            cite_forms.bluebook_display_name(
+                case_citation.named_record(win._item, win._bb)),
             "Brown v. United States, 524 F.2d 693 (Ct. Cl. 1975)")
 
 

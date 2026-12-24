@@ -32,6 +32,7 @@ from unittest import mock
 import requests
 
 import citations
+from opinion_notes import OpinionNotes
 from google_scholar import (
     GoogleScholarFetcher,
     ScholarError,
@@ -634,9 +635,7 @@ class ScholarLinkPiecesTests(unittest.TestCase):
         win._cur_page = None
         win._page_pos = {}
         win._new_page_mark = lambda index: index
-        win._fnref_pages = {}
-        win._fn_ref_pos = {}
-        win._fn_def_pos = {}
+        win._notes = OpinionNotes(win._text, win._link_actions)
         win._font_tag = lambda *args, **kwargs: "font"
         return win
 

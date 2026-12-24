@@ -43,7 +43,7 @@ Supreme Court cases saved in `data/opinions.jsonl` that it lists singly:
 - A keystroke takes 16 ms in the median and under 40 ms nine times in ten.
   Drawing the rows is a small part of it, so they are not reused.
 
-## Stage 3: break up `courtlistener_gui.py` (begun: 48,200 lines, now 21,900)
+## Stage 3: break up `courtlistener_gui.py` (begun: 48,200 lines, now 20,600)
 
 About 30 of the 116 test files read this file's source, so each move changes
 tests as well: they read it through `app_source.py`, whose list of files a new
@@ -90,14 +90,18 @@ window module must be added to. Move code without changing it, one commit each, 
    31 nested functions; their tests run them against `spotlight_fakes.py`
    instead of reading their source. The search field itself, about 500 lines,
    is still in the window's class;
-4. the reader, `_ScholarTextWindow` (11,000 lines, now 8,000), by feature.
+4. the reader, `_ScholarTextWindow` (11,000 lines, now 6,900), by feature.
    Done: `text_justify.py` (justified text), `reader_margins.py` (the page
    numbers and the parts beside the text), `reader_popups.py` (a footnote or
    a copy shown for a moment) and the side panel: `side_panel.py` (the panel
    itself), `panel_views.py`, `citing_view.py` and `outline_view.py` (what it
    can be set to), `panel_lines.py` (what they say), `panel_room.py` (widening
    the window for it) and `court_picker.py`. Each is a class the reader owns
-   and hands what it needs. Still to go: copying, links and citations, the
+   and hands what it needs. Copying and export are out too: `opinion_notes.py`
+   (where the footnotes on screen are), `pin_cites.py` (a passage's pages and
+   notes), `case_citation.py` (the citation's wording), `opinion_copy.py`,
+   `opinion_export.py` (the Rich Text and LaTeX documents) and
+   `export_dialogs.py`. Still to go: links and citations, the
    text's source, its PDF;
 5. the source fetching in `_CaseOpenRace` and `_resolve_pdf_url`.
 

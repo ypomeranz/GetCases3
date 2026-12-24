@@ -31,6 +31,14 @@ def widget_accepts_typing(widget) -> bool:
     return cls.endswith("Entry") or cls.endswith("Textbox")
 
 
+def typing_in(win: tk.Misc) -> bool:
+    """Whether the user is typing in a field of the window *win*."""
+    try:
+        return widget_accepts_typing(win.focus_get())
+    except (KeyError, tk.TclError):     # KeyError: a menu tkinter can't name
+        return False
+
+
 def reader_scroll_key_owns(widget) -> bool:
     """Whether a reader may consume an arrow key from the focused *widget*.
 

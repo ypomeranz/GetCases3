@@ -161,11 +161,7 @@ from bluebook_names import (
     settled_year,
     simplify_historical_entity_caption,
 )
-from bluebook_parentheticals import (
-    decided_en_banc,
-    join_parentheticals,
-    judges_named,
-)
+from bluebook_parentheticals import decided_en_banc, judges_named
 from scholar_caption import (
     scholar_body_text as _scholar_body_text,
     scholar_caption_name as _scholar_caption_name,
@@ -173,9 +169,7 @@ from scholar_caption import (
 from citation_overrides import (
     citation_identity_keys,
     clean_base_citation,
-    edited_citation_parts,
     find_override,
-    format_edited_citation,
     update_overrides,
 )
 import case_name_usage
@@ -210,7 +204,7 @@ import us_reports_pdf
 import brief_reader
 import browser_links
 from reader_margins import ReaderMargins
-from reader_popups import CopyPreview, FootnoteTip
+from reader_popups import FootnoteTip
 from text_justify import Justifier, padding_in
 from citing_view import CitingView
 from court_picker import CourtPickerDialog
@@ -240,6 +234,7 @@ from eng_rep_window import (
     open_eng_rep,
     open_eng_rep_case,
 )
+from export_dialogs import OpinionExports, save_rtf
 from floating_pdf import (
     DETAILS_PANEL_W,
     FloatingPdfWindow,
@@ -254,6 +249,9 @@ from load_window import (
 from open_links import (
     open_citation_in_browser,
 )
+from opinion_copy import OpinionCopier
+from opinion_export import OpinionDocument
+from opinion_notes import Note, OpinionNotes
 from pdf_window import (
     choose_case_law_page_opinion,
     client_for_window,
@@ -285,7 +283,7 @@ from reader_keys import (
     bind_reader_scroll_keys,
     bind_text_scroll_keys,
     forward_wheel,
-    widget_accepts_typing,
+    typing_in,
 )
 from strip_icons import folder_icon
 from text_find import (
@@ -327,6 +325,7 @@ from window_menus import (
 )
 import pdf_printing
 import case_records
+import pin_cites
 import print_citation
 import source_texts
 from case_records import (
@@ -376,32 +375,9 @@ from typed_citations import (
     parse_statute_query,
 )
 import rtf_output
-from latex_output import (
-    compile_latex,
-    dump_export_paragraphs,
-    ExpPara,
-    find_latex_engine,
-    FN_BODY_MARK_RE,
-    latex_escape,
-    latex_footnote_body,
-    latex_paragraphs,
-    LATEX_PREAMBLE,
-    section_body_ranges,
-    strip_note_marker,
-    tk_ix,
-)
-from rtf_output import (
-    dump_statute_rtf,
-    flip_quotes,
-    flip_rtf_quotes,
-    opinion_rtf_from_blocks,
-    parenthetical_plain,
-    parenthetical_rtf,
-    QUOTE_CLOSE,
-    QUOTE_OPEN,
-    rtf_escape,
-    RTF_HEADER,
-)
+from latex_output import FN_BODY_MARK_RE, tk_ix
+from rtf_output import dump_statute_rtf, opinion_rtf_from_blocks, rtf_escape
+import case_citation
 import case_text
 import us_reports_cites
 from bylines import (
@@ -415,9 +391,6 @@ from bylines import (
 from case_text import (
     assemble_case_text,
     strip_html,
-)
-from front_matter import (
-    front_matter_section_label,
 )
 from text_links import (
     federal_constitution_only,
@@ -504,23 +477,15 @@ from search_ranking import (
 )
 import app_settings
 from app_settings import (
-    COPY_MODE_LABELS,
-    COPY_MODES,
-    DEFAULT_COPY_MODE,
     default_spotlight_hotkey,
     display_hotkey,
     load_config,
-    load_copy_mode,
-    load_copy_preview,
     load_saved_spotlight_hotkey,
     load_saved_token,
-    next_copy_mode,
     OUTPUT_MARGIN_CHOICES,
     output_margins,
     OUTPUT_MARGINS_DEFAULT,
     save_config,
-    save_copy_mode,
-    save_copy_preview,
     save_output_margins,
     save_spotlight_hotkey,
     save_token,
@@ -1504,8 +1469,8 @@ def _recent_scotus_menu_rows(decisions, merits, orders, *,
                              most_opinions: int = 10,
                              most_orders: int = 5) -> "tuple[list, list]":
     """What a History menu lists of *decisions*, *merits* and *orders* (see
-    scotus_recent.latest_opinions): ``(opinions, orders)``, newest first, each row the
-    case name, the date as printed ("June 30, 2026") and what
+    scotus_recent.latest_opinions): ``(opinions, orders)``, newest first, each
+    row the case name, the date as printed ("June 30, 2026") and what
     CourtListenerGUI.open_supreme_court_pdf needs to open it.  Only what the
     Court has put a PDF up for can be opened, so only that is listed."""
     import scotus_recent
@@ -6163,9 +6128,8 @@ class CourtListenerGUI:
         # looked up since, the year it settled on.
         window = named.get("window")
         reader = getattr(window, "_reader", None) if window is not None else None
-        facts = getattr(reader, "_with_citation_facts", None)
-        if callable(facts):
-            item = facts(item)
+        if getattr(reader, "_bb", None):
+            item = case_citation.with_citation_facts(item, reader._bb)
         # Filed under the pages it actually prints, whichever reporter that
         # is: the U.S. cite among those known for a U.S. Reports scan, and for
         # any other the reporter its own file names.
@@ -9674,7 +9638,7 @@ class CourtListenerGUI:
         if messagebox.askyesno(
             "Download Complete", f"PDF saved to:\n{path}\n\nOpen it now?"
         ):
-            self._open_file(path)
+            open_links.open_file(path)
 
     def _on_text_download_done(self, path: str) -> None:
         self._status_var.set(f"Saved: {path}")
@@ -9682,16 +9646,7 @@ class CourtListenerGUI:
             "Text Saved",
             f"No PDF was available.\nOpinion text saved to:\n{path}\n\nOpen it now?",
         ):
-            self._open_file(path)
-
-    @staticmethod
-    def _open_file(path: str) -> None:
-        if sys.platform == "win32":
-            os.startfile(path)  # type: ignore[attr-defined]
-        elif sys.platform == "darwin":
-            subprocess.Popen(["open", path])
-        else:
-            subprocess.Popen(["xdg-open", path])
+            open_links.open_file(path)
 
 
 class _BookmarkOrganizer:
@@ -10376,94 +10331,6 @@ _CITE_ONLY_LINE_RE = re.compile(
 )
 
 
-def _ask_print_text(parent) -> Optional[str]:
-    """Print, on an opinion's text, where LaTeX is installed to typeset it:
-    make the PDF now ("pdf"), or save the LaTeX source to edit first and make
-    the PDF from that ("tex").  None when the dialog is put away."""
-    dlg = ui_toplevel(parent)
-    dlg.title("Print Opinion")
-    try:
-        if parent is not None and parent.winfo_viewable():
-            dlg.transient(parent)
-    except tk.TclError:
-        pass
-    dlg.resizable(False, False)
-    frame = ui_frame(dlg)
-    frame.pack(fill="both", expand=True, padx=16, pady=14)
-    ttk.Label(
-        frame, justify="left", wraplength=400,
-        text=("The opinion is typeset with LaTeX. Make the PDF now, or save "
-              "the LaTeX source first, to edit it before it is made into the "
-              "PDF?"),
-    ).pack(fill="x", pady=(0, 12))
-    buttons = ui_frame(frame)
-    buttons.pack(fill="x")
-    answer: list = [None]
-
-    def pick(choice: str) -> None:
-        answer[0] = choice
-        dlg.destroy()
-
-    ui_button(buttons, "Save as PDF…", command=lambda: pick("pdf"),
-              primary=True, width=120).pack(side="right")
-    ui_button(buttons, "Edit LaTeX First…", command=lambda: pick("tex"),
-              width=150).pack(side="right", padx=(0, 8))
-    ui_button(buttons, "Cancel", command=dlg.destroy, width=86).pack(
-        side="left")
-    dlg.bind("<Return>", lambda _e: pick("pdf"))
-    dlg.bind("<Escape>", lambda _e: dlg.destroy())
-    try:
-        dlg.focus_set()
-        dlg.grab_set()
-    except tk.TclError:
-        pass
-    dlg.wait_window()
-    return answer[0]
-
-
-def _latex_edit_window(parent, tex_path: str, make_pdf) -> None:
-    """A small window left up while the reader edits the LaTeX source saved
-    at *tex_path*: Make PDF typesets the file as it then stands (*make_pdf*),
-    and may be pressed again after further edits; Open Source opens it again
-    should the editor have been closed.  Not modal — the reader works in the
-    editor meanwhile — and gone with the window it was opened from."""
-    dlg = ui_toplevel(parent)
-    dlg.title("Edit the LaTeX, Then Make the PDF")
-    try:
-        if parent is not None and parent.winfo_viewable():
-            dlg.transient(parent)
-    except tk.TclError:
-        pass
-    dlg.resizable(False, False)
-    frame = ui_frame(dlg)
-    frame.pack(fill="both", expand=True, padx=16, pady=14)
-    pdf_name = os.path.splitext(os.path.basename(tex_path))[0] + ".pdf"
-    ttk.Label(
-        frame, justify="left", wraplength=420,
-        text=(f"The opinion's LaTeX source is saved to:\n{tex_path}\n\n"
-              "Edit it and save your changes, then press Make PDF. The PDF is "
-              f"written beside it, as {pdf_name}; press Make PDF again after "
-              "further edits to make it afresh."),
-    ).pack(fill="x", pady=(0, 12))
-    buttons = ui_frame(frame)
-    buttons.pack(fill="x")
-
-    def open_source() -> None:
-        try:
-            CourtListenerGUI._open_file(tex_path)
-        except OSError as exc:
-            messagebox.showerror("Could Not Open the Source", str(exc),
-                                 parent=dlg)
-
-    ui_button(buttons, "Make PDF", command=make_pdf, primary=True,
-              width=110).pack(side="right")
-    ui_button(buttons, "Open Source", command=open_source, width=110).pack(
-        side="right", padx=(0, 8))
-    ui_button(buttons, "Close", command=dlg.destroy, width=86).pack(
-        side="left")
-    dlg.bind("<Escape>", lambda _e: dlg.destroy())
-
-
 # Opinion-text font size (pt).  Remembered across windows *and* app restarts on
 # this computer (persisted to config), so a reader's A+/A− choice carries over
 # to the next case they open — this run or a future one.
@@ -10766,6 +10633,7 @@ class _ScholarTextWindow:
         self._primary_source_url = primary_source_url.strip()
         self._primary_source_kind = primary_source_kind
         self._history_pdf_url = history_pdf_url.strip()
+        self._rendered_parts: list = []     # those of the copy on screen
         self._header_cites: list[str] = []  # parallel reporter cites (PDF resolve)
         self._cl_primary = cl_parts is not None and not opinion_html
         if self._cl_primary:
@@ -10810,10 +10678,6 @@ class _ScholarTextWindow:
         # The minimal floating viewer this window's PDFs go to; reused for
         # every scan.
         self._pdf_float_win: "Optional[FloatingPdfWindow]" = None
-        # Footnote extents are bracketed by Tk marks (see _fn_region_mark);
-        # this keeps their names unique across re-renders.
-        self._fn_mark_seq = 0
-        self._fn_regions: list[tuple[str, str, str, Optional[int]]] = []
         self._pdf_url: Optional[str] = None
         self._pdf_bytes: Optional[bytes] = None
         # Background-prefetched PDF (data, url) so "PDF" is instant; set by
@@ -10873,7 +10737,6 @@ class _ScholarTextWindow:
         # The text's own star pages → marks on them (see _reset_page_marks).
         self._page_pos: dict[int, str] = {}
         self._mapped_us_note_pages: dict[str, int] = {}
-        self._fn_region_fids: dict[str, str] = {}
         self._mapped_copy_cite = ""
         # Reporter pagination recovered from an official scan in an earlier
         # session and saved with the opinion: a stand-in location map that is
@@ -10921,7 +10784,6 @@ class _ScholarTextWindow:
         # specs): each is linked only the first time the opinion cites it.
         self._const_linked: set[str] = set()
         self._fonts: dict[str, tkfont.Font] = {}
-        self._fn_text: dict[str, str] = {}  # footnote id → body text (for hover tips)
         self._is_scotus = False  # set by _compute_bluebook_parts
         self._bb = self._compute_bluebook_parts()
         # The copy of the opinion the citation was read from: another put on
@@ -10971,14 +10833,13 @@ class _ScholarTextWindow:
                 else "Google Scholar Opinion Text"
             )
         )
-        # The copy style the Copy menu offers, seeded from the last session.
-        # Created before the menubar, which binds its radio items to this var.
-        self._copy_mode_var = tk.StringVar(
-            master=self._win, value=load_copy_mode())
-        # Whether each copy shows a moment's preview of what it put on the
-        # clipboard.  Also bound by the menubar, so it is created here too.
-        self._copy_preview_var = tk.BooleanVar(
-            master=self._win, value=load_copy_preview())
+        self._status_var = tk.StringVar(master=self._win)
+        # Before the menu bar, whose Copy menu is the copier's.
+        self.copier = OpinionCopier(self._win, self._status_var,
+                                    self._cite_passage, self._cite_case)
+        self.exports = OpinionExports(
+            self._win, self._status_var, self._opinion_rtf,
+            self._opinion_latex, self._export_stem)
         # A chromeless reader has no menu bar to hang menus from — the viewer
         # it is embedded in offers the copy styles on its own Copy button.
         self._history_menubar = None if self._chromeless else (
@@ -11287,7 +11148,8 @@ class _ScholarTextWindow:
             return self._family, self._base_size
 
         self._fn_tip = FootnoteTip(txt, face)
-        self._copy_preview = CopyPreview(txt, self._copy_preview_var, face)
+        self._notes = OpinionNotes(txt, self._link_actions)
+        self.copier.copy_from(txt, self._notes, face)
         page_column = self._margins.pages.canvas
         parts_strip = self._margins.parts.canvas
         page_column.pack(side="left", fill="y")
@@ -11400,7 +11262,8 @@ class _ScholarTextWindow:
         # In text view this drops the export menu (RTF / PDF via LaTeX /
         # .tex source); in PDF view it becomes "Download PDF".
         self._export_btn = button(
-            btn_frame, "Export ▾", command=self._post_export_menu, width=104
+            btn_frame, "Export ▾", width=104,
+            command=lambda: self.exports.post_menu(self._export_btn)
         )
         self._export_btn.pack(side="right", padx=(6, 0))
         self._toggle_btn = button(
@@ -11467,7 +11330,8 @@ class _ScholarTextWindow:
             # already comes here (see FloatingPdfWindow._save).
             for seq in accel_sequences("s"):
                 try:
-                    win.bind(seq, lambda _e: self._export_rtf() or "break")
+                    win.bind(
+                        seq, lambda _e: self.exports.save_rtf() or "break")
                 except tk.TclError:
                     pass    # modifier not supported on this platform
         # Bare "s" toggles the side panel, except while a text field has focus.
@@ -11478,8 +11342,8 @@ class _ScholarTextWindow:
             win.bind("<KeyPress-s>", self._side_panel_key)
         # Bare "x" cycles the persistent Ctrl-C style. Like the side-panel
         # shortcut, it stays out of fields where the user is typing.
-        win.bind("<KeyPress-x>", self._cycle_copy_mode)
-        win.bind("<KeyPress-X>", self._cycle_copy_mode)
+        win.bind("<KeyPress-x>", self.copier.next_mode)
+        win.bind("<KeyPress-X>", self.copier.next_mode)
         txt.bind(
             "<Control-MouseWheel>",
             lambda e: self._zoom(+1 if e.delta > 0 else -1) or "break",
@@ -11492,11 +11356,10 @@ class _ScholarTextWindow:
         # copy since this is bound to the text widget only.
         for seq in accel_sequences("c"):
             try:
-                txt.bind(seq, lambda _e: self._copy_formatted() or "break")
+                txt.bind(seq, lambda _e: self.copier.copy() or "break")
             except tk.TclError:
                 pass  # modifier not supported on this platform
 
-        self._status_var = tk.StringVar()
         if self._chromeless:
             ttk.Label(btn_frame, textvariable=self._status_var).pack(
                 side="left")
@@ -11897,19 +11760,12 @@ class _ScholarTextWindow:
             fid = action[1]
             self._text.tag_bind(
                 tag, "<Enter>", lambda e, i=fid: self._fn_tip.show(
-                    e, self._fn_text.get(i, "")), add="+"
+                    e, self._notes.words.get(i, "")), add="+"
             )
             self._text.tag_bind(
                 tag, "<Leave>", lambda _e: self._fn_tip.hide(), add="+"
             )
         return tag
-
-    def on_copy_preview_toggled(self) -> None:
-        """The Copy menu's preview checkbutton was used."""
-        show = self._copy_preview_var.get()
-        save_copy_preview(show)
-        if not show:
-            self._copy_preview.hide()
 
     # ------------------------------------------------------------------
     # Text/PDF location-map marks
@@ -11942,7 +11798,6 @@ class _ScholarTextWindow:
         self._location_render_seq += 1
         self._location_block_marks = {}
         self._location_block_mark_names = []
-        self._fn_region_fids = {}
 
     def _new_location_mark(self, stem: str, index: str) -> Optional[str]:
         name = (
@@ -12171,9 +12026,10 @@ class _ScholarTextWindow:
 
             # A selected footnote is cited on the page where its in-text
             # reference appears, not the page where the note is rendered.
-            for fid in set(self._fn_region_fids.values()):
-                pos = self._fn_marker_pos("fnref", fid)
-                page = self._mapped_page_at_index(pos) if pos else None
+            for fid in {note.fid for note in self._notes.notes if note.fid}:
+                pos = self._notes.marker("fnref", fid)
+                page = (pin_cites.page_at(self._text, self._mapped_us_page_pos,
+                                          pos) if pos else None)
                 if page is not None:
                     self._mapped_us_note_pages[fid] = page
 
@@ -12189,69 +12045,6 @@ class _ScholarTextWindow:
         # …and so may a switch from a scan to this text, which cannot know
         # where in the opinion the pages were until the two are aligned.
         self._retry_pdf_viewport_request()
-
-    def _mapped_page_at_index(self, index: str) -> Optional[int]:
-        txt = self._text
-        before: list[tuple[int, str]] = []
-        after: list[tuple[int, str]] = []
-        for page, mark in self._mapped_us_page_pos.items():
-            try:
-                bucket = before if txt.compare(mark, "<=", index) else after
-                bucket.append((page, mark))
-            except tk.TclError:
-                continue
-        if before:
-            # The last boundary preceding the text controls its page.
-            return max(before, key=lambda item: (
-                self._tk_index_key(txt.index(item[1])),
-                item[0],
-            ))[0]
-        if after:
-            # Text before the first mapped boundary belongs to the first page.
-            return min(after, key=lambda item: (
-                self._tk_index_key(txt.index(item[1])),
-                item[0],
-            ))[0]
-        return None
-
-    @staticmethod
-    def _short_page_range(first: int, last: int) -> str:
-        if last <= first:
-            return str(first)
-        sa, sb = str(first), str(last)
-        if len(sa) == len(sb) and len(sa) > 2 and sa[:-2] == sb[:-2]:
-            sb = sb[-2:]
-        return f"{sa}-{sb}"
-
-    def _mapped_pin_for_range(self, start: str, end: str) -> Optional[str]:
-        first = self._mapped_page_at_index(start)
-        if first is None:
-            m = CITE_PARSE_RE.match(self._mapped_copy_cite)
-            first = int(m.group(3)) if m else None
-        if first is None:
-            return None
-        last = first
-        txt = self._text
-        ordered: list[tuple[str, int]] = []
-        for page, mark in self._mapped_us_page_pos.items():
-            try:
-                pos = txt.index(mark)
-                if txt.compare(pos, ">", start) and txt.compare(pos, "<", end):
-                    ordered.append((pos, page))
-            except tk.TclError:
-                continue
-        for _pos, page in sorted(ordered, key=lambda item: self._tk_index_key(
-                item[0])):
-            last = page
-        return self._short_page_range(first, last)
-
-    @staticmethod
-    def _tk_index_key(index: str) -> tuple[int, int]:
-        try:
-            line, char = str(index).split(".", 1)
-            return int(line), int(char)
-        except (TypeError, ValueError):
-            return (0, 0)
 
     def _restore_pending_text_location(self) -> None:
         address = self._pending_text_target
@@ -12308,10 +12101,6 @@ class _ScholarTextWindow:
             tags.append("pagenum")
             txt.insert("end", span.text, tuple(tags))
             return
-        if span.fnref and span.fnref not in self._fnref_pages:
-            # Page in effect where the footnote is referenced — that's the
-            # page a Bluebook "n.N" pin cite uses.
-            self._fnref_pages[span.fnref] = self._cur_page
         tags.append(self._font_tag(
             span.italic, span.bold, span.small, span.sup,
             family="Georgia" if neutral else None,
@@ -12320,13 +12109,13 @@ class _ScholarTextWindow:
             tags.append("underline")
         if span.fnref:
             # In-text footnote marker: click jumps to the footnote body
-            self._fn_ref_pos.setdefault(span.fnref, txt.index("end-1c"))
+            self._notes.called(span.fnref, self._cur_page)
             tags += ["citelink", self._new_link(("fnref", span.fnref))]
             txt.insert("end", span.text, tuple(tags))
             return
         if span.fndef:
             # Footnote-body marker: click jumps back to the reference
-            self._fn_def_pos[span.fndef] = txt.index("end-1c")
+            self._notes.headed(span.fndef)
             tags += ["citelink", self._new_link(("fndef", span.fndef))]
             txt.insert("end", span.text, tuple(tags))
             return
@@ -12685,57 +12474,32 @@ class _ScholarTextWindow:
             self._text.insert("end", text[pos:], tags)
 
     def _render_footnotes(self, footnotes: list, part_tag: Optional[str]) -> None:
-        """Insert a part's footnote blocks, recording each note's rendered
-        region and number so copied selections can be pin-cited (page n.N)."""
-        # [start_mark, note_number, native_page, footnote_id].  The public
-        # region tuple stays four-wide for export code; the id is kept in the
-        # side table because separate writings routinely restart at note 1.
-        open_region: Optional[list] = None
-
-        def close_region() -> None:
-            nonlocal open_region
-            if open_region is not None:
-                start_mark, number, page, fid = open_region
-                self._fn_regions.append(
-                    (start_mark, self._fn_region_mark("end", "end-1c"),
-                     number, page)
-                )
-                if fid:
-                    self._fn_region_fids[start_mark] = fid
-                open_region = None
-
-        last_fid: Optional[str] = None
+        """Insert a part's footnote blocks, noting where each note is and its
+        number, so a passage in one can be cited to it ("12 n.4")."""
+        notes = self._notes
+        fid = None      # the note the blocks now belong to
         for block in footnotes:
             first = block.spans[0] if block.spans else None
+            body = "".join(s.text for s in block.spans if not s.pagenum)
             num = ""
-            page: Optional[int] = None
-            if first is not None and first.fndef:
+            heads = first.fndef if first is not None else ""
+            if heads:
                 num = first.text.strip().strip("[]")
-                page = self._fnref_pages.get(first.fndef)
             else:
-                body_text = "".join(
-                    s.text for s in block.spans if not s.pagenum
-                ).lstrip()
-                m = FN_BODY_MARK_RE.match(body_text)
+                m = FN_BODY_MARK_RE.match(body.lstrip())
                 if m:
                     num = (m.group(1) or m.group(2) or "").strip()
-            # Record the note's text, keyed by its anchor id, for hover tips.
-            body = re.sub(
-                r"\s+", " ",
-                "".join(s.text for s in block.spans if not s.pagenum),
-            ).strip()
-            if first is not None and first.fndef:
-                last_fid = first.fndef
-                self._fn_text[last_fid] = body
-            elif last_fid is not None and body:
-                self._fn_text[last_fid] += " " + body
+            # Its words, for the tip over its marker.
+            body = re.sub(r"\s+", " ", body).strip()
+            if heads:
+                fid = heads
+                notes.words[fid] = body
+            elif fid is not None and body:
+                notes.words[fid] += " " + body
             if num:
-                close_region()
-                open_region = [self._fn_region_mark("start", "end-1c"),
-                               num, page,
-                               first.fndef if first is not None else ""]
+                notes.begin(num, heads)
             self._insert_block(block, part_tag)
-        close_region()
+        notes.finish()
 
     def _insert_block(self, block, part_tag: Optional[str]) -> None:
         self._record_location_block_start(block)
@@ -13212,15 +12976,11 @@ class _ScholarTextWindow:
         self._clear_part_region_marks()
         txt.delete("1.0", "end")
         self._fn_tip.hide()
-        self._copy_preview.hide()
+        self.copier.hide_preview()
         self._link_actions.clear()
-        self._fn_text.clear()
-        self._fnref_pages: dict[str, Optional[int]] = {}
-        self._reset_fn_regions()  # unsets the marks the old notes used
+        self._notes.clear()
         self._part_regions: list[tuple[str, str, int]] = []
         self._rendered_parts = self._parts  # parts list _part_regions indexes
-        self._fn_ref_pos: dict[str, str] = {}  # footnote id → in-text marker index
-        self._fn_def_pos: dict[str, str] = {}  # footnote id → body marker index
         self._reset_page_marks()   # star page → a mark on its marker
         self._cur_page: Optional[int] = None
         self._short_cite_index, self._recap_spec_index = text_indexes(
@@ -13279,7 +13039,6 @@ class _ScholarTextWindow:
         )
         self._hide_pdf_button()  # Scholar view uses the toggle for the PDF
         self._show_cl_button()   # …and offers a switch to the CourtListener text
-        self._export_btn.configure(text="Export ▾", command=self._post_export_menu)
         self._zoom_out_btn.configure(text="A−")
         self._zoom_in_btn.configure(text="A+")
         extra = f" | {self._note}" if self._note else ""
@@ -13330,15 +13089,11 @@ class _ScholarTextWindow:
         self._clear_part_region_marks()
         txt.delete("1.0", "end")
         self._fn_tip.hide()
-        self._copy_preview.hide()
+        self.copier.hide_preview()
         self._link_actions.clear()
-        self._fn_text.clear()
-        self._fnref_pages: dict[str, Optional[int]] = {}
-        self._reset_fn_regions()  # unsets the marks the old notes used
+        self._notes.clear()
         self._part_regions: list[tuple[str, str, int]] = []
         self._rendered_parts = parts  # parts list _part_regions indexes
-        self._fn_ref_pos: dict[str, str] = {}
-        self._fn_def_pos: dict[str, str] = {}
         self._reset_page_marks()
         self._cur_page: Optional[int] = None
         self._short_cite_index, self._recap_spec_index = text_indexes(
@@ -13390,7 +13145,6 @@ class _ScholarTextWindow:
             text="Scholar", command=self._toggle_source,
             state="normal" if self._scholar_url else "disabled",
         )
-        self._export_btn.configure(text="Export ▾", command=self._post_export_menu)
         self._zoom_out_btn.configure(text="A−")
         self._zoom_in_btn.configure(text="A+")
         char_count = len(self._cl_text or self._scholar_text or "")
@@ -13416,10 +13170,7 @@ class _ScholarTextWindow:
         txt.delete("1.0", "end")
         self._reset_page_marks()
         self._cur_page = None
-        self._fnref_pages = {}
-        self._fn_ref_pos = {}
-        self._fn_def_pos = {}
-        self._reset_fn_regions()
+        self._notes.clear()
         self._insert_text_with_document_links(
             self._cl_text or "(no text)", ()
         )
@@ -13436,7 +13187,6 @@ class _ScholarTextWindow:
             text="Scholar", command=self._toggle_source,
             state="normal" if self._scholar_url else "disabled",
         )
-        self._export_btn.configure(text="Export ▾", command=self._post_export_menu)
         self._zoom_out_btn.configure(text="A−")
         self._zoom_in_btn.configure(text="A+")
         self._hide_cl_button()
@@ -13656,7 +13406,7 @@ class _ScholarTextWindow:
         # Zackowitz", everyone else's as "New York v. Zackowitz".
         court_state = _state_of_court(court_id, str(item.get("court") or ""))
         # The name before it is abbreviated, for a textual sentence's form
-        # of it (see _text_case_name): abbreviations cannot all be read
+        # of it (see case_citation.name_in_text): not all abbreviations can be read
         # back ("Tr." is Trust or Trustee).
         caption_name = name
         # An ejectment party ("John Den, ex dem. James B. Murray") is cited
@@ -13792,11 +13542,12 @@ class _ScholarTextWindow:
             # _enrich_citation to settle; "" when there is no doubt.
             "_term_year": term_year,
             # The caption's name unabbreviated, and the state whose courts
-            # decided the case, for the textual form (_text_case_name).
+            # decided the case, for the textual form (see
+            # case_citation.name_in_text).
             "_caption_name": caption_name, "_court_state": court_state,
             # The court "court" was abbreviated from, for a title cited to
             # another reporter, whose parenthetical may need less of it
-            # (see _with_citation_facts); "" where there was no id.
+            # (see case_citation.with_citation_facts); "" where there was no id.
             "court_id": "" if is_scotus else court_id,
             "docket_cite": docket_cite, "docket_paren": docket_paren,
             "omit_parenthetical": omit_parenthetical, "pin_kind": pin_kind,
@@ -14574,7 +14325,7 @@ class _ScholarTextWindow:
                     or new_name != bb.get("name", "")):
                 # The court's id goes with its abbreviation, where one was
                 # learned: a title cited to another reporter re-derives the
-                # court from it (see _with_citation_facts).
+                # court from it (see case_citation.with_citation_facts).
                 learned = (court_id,) if need_court and court_id else ()
                 self._post(
                     self._apply_enriched_citation, new_court, new_year,
@@ -14763,680 +14514,92 @@ class _ScholarTextWindow:
         """Say the citation has changed to the windows that name themselves
         after this case's scan — this window's own scan viewer, and the
         viewer this opinion is built into — so their titles agree with the
-        citation Copy with citation gives (see _with_citation_facts)."""
+        citation Copy with citation gives (see
+        case_citation.with_citation_facts)."""
         self._retitle_pdf_float()
         host = self._win
         if isinstance(host, EmbeddedCaseHost):
             host.citation_changed()
 
-    def _citation_name(self) -> str:
-        """The party-name prefix of the Bluebook citation — the portion set
-        in italics (Bluebook rule 2/10).  For a manually edited citation the
-        name is parsed from the override, which can differ from the stored
-        caption; otherwise it is the case name."""
-        edited = getattr(self, "_base_citation_override", "")
-        if edited:
-            _plain, name = format_edited_citation(edited, None, ())
-            return name.replace("'", "’")
-        return (self._bb["name"] or "").replace("'", "’")
+    def _case_citation(self, pin: Optional[str] = None, writer: str = "",
+                       **wording) -> tuple[str, str]:
+        """This case's citation as (plain, RTF); *wording* is the rest of
+        what :func:`case_citation.case_citation` takes."""
+        return case_citation.case_citation(
+            self._bb, pin, edited=self._base_citation_override,
+            en_banc=self._decided_en_banc(),
+            # An opinion in chambers is cited so from anywhere in it, its
+            # caption and syllabus too.
+            writer=writer or self._in_chambers(), **wording)
 
-    @staticmethod
-    def _citation_rtf(
-        name: str, rest: str, inline: bool,
-        explanatory_rtf: str = "", history: str = "", end: str = ".",
-    ) -> str:
-        """The RTF for a citation, as its own paragraph or run on from the
-        text.  ``inline`` is the quotation style: the citation follows the
-        closing quote after a single space, the way a brief sets it.
-        ``explanatory_rtf`` (already RTF) is set in a parenthetical after
-        ``rest`` and before ``history``, which closes the citation, and
-        ``end`` after that: "" for one a sentence goes on around."""
-        italic = "{\\i " + rtf_escape(name) + "}" if name else ""
-        body = italic + rtf_escape(rest)
-        if explanatory_rtf:
-            body += (" (" if body else "(") + explanatory_rtf + ")"
-        body += rtf_escape(history + end)
-        if inline:
-            return " " + body
-        return "\\par\\pard\\sa120 " + body + "\\par\n"
+    def _cite_case(self, for_text: bool) -> tuple[str, str]:
+        """The case's citation by itself, or the form a textual sentence
+        gives it."""
+        name = None
+        if for_text:
+            # An edited citation has a name of its own.
+            name = "" if self._base_citation_override else (
+                case_citation.name_in_text(
+                    self._bb,
+                    (self._bb.get("cite", ""), *self._header_cites,
+                     *(self._item.get("citation") or [])), self._blocks))
+        return self._case_citation(inline=True, text_name=name)
 
-    def _bluebook_citation(
-        self, pin: Optional[str], writer: str = "",
-        extra_parens: tuple[str, ...] = (),
-        inline: bool = False,
-        cite_override: str = "",
-        explanatory: tuple[str, str] = ("", ""),
-        textual: bool = False,
-    ) -> tuple[str, str]:
-        """Return (plain, rtf-fragment) forms of the Bluebook citation.
-        The writer parenthetical and `extra_parens` — e.g. "footnote
-        omitted" (Bluebook rule 5.2(d)) — follow the date in rule 1.5(b)'s
-        order, among any parentheticals an edited citation has of its own.
-        ``explanatory`` is an explanatory parenthetical's contents as
-        (plain, rtf), set after all of them and before any subsequent
-        history.  ``inline`` runs the citation on from the quotation instead
-        of giving it a paragraph of its own.  ``textual`` gives the case
-        the name a textual sentence gives it (see _text_case_name), and no
-        closing period: the sentence goes on around it."""
-        # An opinion in chambers is cited so from anywhere in it — its
-        # caption and syllabus too (see _in_chambers).
-        writer = writer or self._in_chambers()
-        edited = getattr(self, "_base_citation_override", "")
-        if edited:
-            name, rest, history = edited_citation_parts(
-                edited, pin, (writer, *extra_parens))
-        else:
-            bb = self._bb
-            name = self._text_case_name() if textual else bb["name"]
-            cite = cite_override or bb.get("display_cite") or bb["cite"]
-            court, year = bb["court"], bb["year"]
-            if not cite and bb.get("docket_cite"):
-                # Not reported yet: docket number and exact date (rule
-                # 10.8.1(b)).
-                cite, court, year = bb["docket_cite"], bb["docket_paren"], ""
-            rest = ""
-            if cite:
-                if pin and bb.get("pin_kind") == "paragraph" and ", " in cite:
-                    first, parallels = cite.split(", ", 1)
-                    rest = f", {first}, {pin}, {parallels}"
-                else:
-                    # A pin on the case's first page repeats it (rule
-                    # 3.2(a)): "104 U.S. 203, 203 (1957)".
-                    rest = f", {cite}"
-                    if pin:
-                        rest += f", {pin}"
-            paren_inner = "" if bb.get("omit_parenthetical") else " ".join(
-                p for p in (court, year) if p
-            )
-            if paren_inner:
-                rest += f" ({paren_inner})"
-            if bb.get("fedcas_no") and FED_CAS_CITE_RE.search(cite or ""):
-                # The Federal Cases number (table T1), after the date.
-                rest += f" (No. {fed_cas.bluebook_number(bb['fedcas_no'])})"
-            en_banc = "en banc" if self._decided_en_banc() else ""
-            rest += join_parentheticals((en_banc, writer, *extra_parens))
-            history = ""
-        # Bluebook abbreviations ("Ass'n", "Int'l", "Dep't", "F. App'x"),
-        # possessives, and names like O'Connor take a typographic apostrophe
-        # (right single quotation mark) when copied or exported.  Not the
-        # explanatory parenthetical's: a quotation keeps its own characters.
-        name = name.replace("'", "’")
-        rest = rest.replace("'", "’")
-        history = history.replace("'", "’")
-        if not name:
-            rest = rest.lstrip(", ")
-        explanatory_plain, explanatory_rtf = explanatory
-        if explanatory_plain:
-            explanatory_plain = (
-                f" ({explanatory_plain})" if name or rest
-                else f"({explanatory_plain})")
-        end = "" if textual else "."
-        plain = f"{name}{rest}{explanatory_plain}{history}{end}"
-        return plain, self._citation_rtf(
-            name, rest, inline, explanatory_rtf, history, end)
+    def _cite_passage(self, passage: Optional[tuple[str, str]],
+                      **wording) -> tuple[str, str]:
+        """The citation for a *passage* of the text, given as where it starts
+        and ends: with its page, and whose opinion it is from.  None is the
+        text on screen as a whole, which has a writer if it is one part by
+        itself."""
+        pages = self._pages_on_screen()
+        pin = None
+        if passage and pages is not None:
+            pin = pin_cites.pin_cite(self._text, self._notes, pages, *passage)
+        parts = self._rendered_parts or self._parts
+        which = self._current_part
+        if which is None and passage:
+            within = self._text.compare
+            which = next((part for start, end, part
+                          in self._part_region_indices()
+                          if within(passage[0], ">=", start)
+                          and within(passage[0], "<", end)), None)
+        writer = ""
+        if which is not None and which < len(parts):
+            writer = self._writer_parenthetical(parts[which])
+        return self._case_citation(
+            pin, writer,
+            report=(pages.cite if isinstance(pages, pin_cites.ScanPages)
+                    else ""), **wording)
 
-    def _text_case_name(self) -> str:
-        """The case's name as a textual sentence gives it (rule 10.2.1(c)):
-        the citation's name, but with only widely known acronyms and eight
-        words abbreviated — "Guaranty Trust Co. v. York", not "Guar. Tr.
-        Co. v. York".  Read from the caption's own words, not undone from
-        the citation's abbreviations, which cannot all be read back ("Tr."
-        is Trust or Trustee); the citation settled the rest — which case of
-        a group, which form of an ejectment party, a word's capitals."""
-        bb = self._bb
-        cited = bb.get("name", "")
-        caption = bb.get("_caption_name") or ""
-        if not caption:
-            return cited
-        cites = (bb.get("cite", ""), *getattr(self, "_header_cites", ()),
-                 *(self._item.get("citation") or []))
-        group = group_case_name(*cites)
-        if group:
-            return group
-        court_state = bb.get("_court_state", "")
-        body = _scholar_body_text(self._blocks)
-        name = abbreviate_case_name(caption, court_state=court_state,
-                                    body_text=body, textual=True)
-        # The ejectment party in the form the citation has settled on.
-        forms = ejectment_case_names(caption, court_state=court_state,
-                                     body_text=body)
-        if forms is not None:
-            form = next((f for f, n in forms.names.items() if n == cited),
-                        None)
-            if form is not None:
-                name = ejectment_case_names(
-                    caption, court_state=court_state, body_text=body,
-                    textual=True).names.get(form, name)
-        name = settled_case_name(name, *cites) or name
-        # A word's capitals as the citation has them ("NBCUniversal").
-        cased = {w.lower(): w for w in re.findall(r"[\w'’.&-]+", cited)}
-        return re.sub(r"[\w'’.&-]+",
-                      lambda m: cased.get(m.group(0).lower(), m.group(0)),
-                      name)
-
-    @staticmethod
-    def _page_num_from(s: str) -> Optional[int]:
-        m = re.search(r"\d+", s)
-        return int(m.group(0)) if m else None
-
-    def _pin_for_range(self, start: str, end: str) -> Optional[str]:
-        """Pinpoint page(s) for the text between *start* and *end*, derived
-        from the star-pagination markers (Bluebook-style range, e.g. 120-21)."""
-        txt = self._text
-        if self._bb.get("pin_kind") == "paragraph":
-            # Public-domain opinions print paragraph markers in the text.
-            # Use those markers and never silently substitute a reporter page
-            # for a jurisdiction that requires paragraph pinpoints.
-            marker_re = re.compile(r"(?:¶\s*|\[\s*¶\s*)(\d{1,5})\s*\]?")
-            before = txt.get("1.0", start)
-            selected = txt.get(start, end)
-            prior = list(marker_re.finditer(before))
-            through = list(marker_re.finditer(before + selected))
-            if not through:
-                return None
-            first = int((prior[-1] if prior else through[0]).group(1))
-            last = int(through[-1].group(1))
-            if last <= first:
-                return f"¶ {first}"
-            return f"¶¶ {first}–{last}"
-        start_page: Optional[int] = None
-        prev = txt.tag_prevrange("pagenum", start)
-        if prev:
-            start_page = self._page_num_from(txt.get(*prev))
-        else:
-            # No star marker on screen before the selection: in a part view
-            # use the page in effect where the part begins; otherwise the
-            # text sits on the cite's first page.
-            if self._current_part is not None and self._part_start_pages:
-                start_page = self._part_start_pages[self._current_part]
-            if start_page is None:
-                start_page = self._first_page_cited()
-        if start_page is None:
+    def _pages_on_screen(self):
+        """The pages to cite the text on screen to, if it has any: the U.S.
+        Reports' found from its scan, or else its own star pages — whichever
+        source the text came from, so long as it prints them."""
+        found = self._active_text_location_map
+        if (self._mapped_copy_cite and found is not None
+                and self._mapped_copy_is_us(found)):
+            return pin_cites.ScanPages(
+                self._text, self._mapped_copy_cite, self._mapped_us_page_pos,
+                self._mapped_us_note_pages)
+        if self._mode != "scholar" and not self._text.tag_ranges("pagenum"):
             return None
-        end_page = start_page
-        idx = start
-        while True:
-            rng = txt.tag_nextrange("pagenum", idx, end)
-            if not rng:
-                break
-            p = self._page_num_from(txt.get(*rng))
-            if p is not None:
-                end_page = p
-            idx = rng[1]
-        if end_page <= start_page:
-            return str(start_page)
-        sa, sb = str(start_page), str(end_page)
-        if len(sa) == len(sb) and len(sa) > 2 and sa[:-2] == sb[:-2]:
-            sb = sb[-2:]  # Bluebook: drop repetitious digits, keep last two
-        return f"{sa}-{sb}"
-
-    def _first_page_cited(self) -> Optional[int]:
-        """The first page of the report the citation names — the page a pin
-        falls back on where no star page comes before the passage.
-
-        The citation's own form, which can name another report than the one
-        its pages are counted in: a copy without star pages is cited to the
-        official reports its header prints, though read against the regional
-        one (see _compute_bluebook_parts) — and a pin to 519 A.2d 820's first
-        page after "105 N.J. 95" cites a page of another book.  A citation of
-        several reports at once (Wisconsin's public-domain form) leaves that
-        to the one its pages are counted in."""
-        bb = self._bb
-        for cite in (bb.get("display_cite") or "", bb.get("cite") or ""):
-            m = CITE_PARSE_RE.match(cite) if "," not in cite else None
-            if m:
-                return int(m.group(3))
-        return None
-
-    @staticmethod
-    def _format_note_numbers(nums: list[str]) -> str:
-        """Bluebook note pins: n.4 / nn.4-5 (consecutive) / nn.4 & 6."""
-        runs: list[list[str]] = []
-        for n in nums:
-            if (
-                runs
-                and n.isdigit()
-                and runs[-1][-1].isdigit()
-                and int(n) == int(runs[-1][-1]) + 1
-            ):
-                runs[-1].append(n)
-            else:
-                runs.append([n])
-        parts = [f"{r[0]}-{r[-1]}" if len(r) > 1 else r[0] for r in runs]
-        prefix = "nn." if len(nums) > 1 else "n."
-        return prefix + " & ".join(parts)
-
-    def _pin_with_footnotes(
-        self, start: str, end: str, mapped_us: bool = False,
-    ) -> Optional[str]:
-        """
-        Pinpoint for the selection, footnote-aware (Bluebook rule 3.2(b)):
-        material in a footnote cites as "page n.N"; several notes as
-        "nn.4-5" / "nn.4 & 6"; text plus a note on the same page as
-        "page & n.N".
-        """
-        txt = self._text
-        regions = [
-            r for r in self._fn_regions
-            if txt.compare(r[0], "<", end) and txt.compare(r[1], ">", start)
-        ]
-        if not regions:
-            return (
-                self._mapped_pin_for_range(start, end)
-                if mapped_us else self._pin_for_range(start, end)
-            )
-
-        fallback_page: Optional[int] = None
-        if mapped_us:
-            m = CITE_PARSE_RE.match(self._mapped_copy_cite)
-            if m:
-                fallback_page = int(m.group(3))
-        else:
-            fallback_page = self._first_page_cited()
-
-        # Group selected notes by the page they're cited on (document order)
-        page_groups: dict[Optional[int], list[str]] = {}
-        for region_start, _re, num, page in regions:
-            if mapped_us:
-                fid = getattr(self, "_fn_region_fids", {}).get(region_start)
-                page = self._mapped_us_note_pages.get(fid) if fid else None
-            page_groups.setdefault(page, []).append(num)
-        note_strs = []
-        for page, nums in page_groups.items():
-            p = page if page is not None else fallback_page
-            s = self._format_note_numbers(nums)
-            note_strs.append(f"{p} {s}" if p is not None else s)
-        notes = ", ".join(note_strs)
-
-        # Does the selection also cover opinion text before the notes?
-        first_rs = regions[0][0]
-        text_before = (
-            txt.compare(start, "<", first_rs)
-            and txt.get(start, first_rs).strip() != ""
-        )
-        if not text_before:
-            return notes
-        text_pin = (
-            self._mapped_pin_for_range(start, first_rs)
-            if mapped_us else self._pin_for_range(start, first_rs)
-        )
-        if text_pin is None:
-            return notes
-        if len(page_groups) == 1:
-            (page, nums), = page_groups.items()
-            p = page if page is not None else fallback_page
-            if p is not None and text_pin == str(p):
-                return f"{text_pin} & {self._format_note_numbers(nums)}"
-        return f"{text_pin}, {notes}"
+        begins_on = None
+        if self._current_part is not None and self._part_start_pages:
+            begins_on = self._part_start_pages[self._current_part]
+        return pin_cites.StarPages(self._text, self._bb, begins_on)
 
     # ------------------------------------------------------------------
     # Actions
     # ------------------------------------------------------------------
 
-    def copy_mode(self) -> str:
-        """The copy style in force — see :data:`COPY_MODES`."""
-        try:
-            mode = self._copy_mode_var.get()
-        except (AttributeError, tk.TclError):
-            return DEFAULT_COPY_MODE
-        return mode if mode in COPY_MODES else DEFAULT_COPY_MODE
-
-    def on_copy_mode_chosen(self) -> None:
-        """A Copy-menu item was picked: remember the style for next session,
-        and, when there is a selection, copy it that way straight away — the
-        reader chose the style in order to use it."""
-        save_copy_mode(self.copy_mode())
-        try:
-            self._text.index("sel.first")
-        except tk.TclError:
-            return  # nothing selected; the choice was a preference only
-        self._copy_formatted()
-
-    def _cycle_copy_mode(self, _event=None):
-        """Advance to the next Ctrl-C style and briefly identify it."""
-        if widget_accepts_typing(self._focused_widget()):
-            return None
-        current = self.copy_mode()
-        mode = next_copy_mode(current)
-        self._copy_mode_var.set(mode)
-        save_copy_mode(mode)
-        label = dict(COPY_MODE_LABELS).get(mode, mode)
-        prior = self._status_var.get()
-        message = f"Copy mode: {label}"
-        self._status_var.set(message)
-
-        def restore() -> None:
-            try:
-                if self._status_var.get() == message:
-                    self._status_var.set(prior)
-            except tk.TclError:
-                pass
-
-        self._win.after(1800, restore)
-        return "break"
-
-    def _copy_citation_to_clipboard(self) -> None:
-        """Copy only this case's Bluebook citation, independent of selection."""
-        plain, fragment = self._bluebook_citation(None, inline=True)
-        if not plain:
-            self._status_var.set("No case citation is available to copy.")
-            return
-        fragment = fragment[1:] if fragment.startswith(" ") else fragment
-        rtf = rtf_output.rtf_document("\\pard\\sa120 " + fragment + "\\par\n")
-        how = rtf_output.copy_rich_clipboard(
-            self._win, rtf, plain
-        )
-        self._status_var.set(f"Copied the case citation as {how}.")
-        self._copy_preview.show(
-            rtf, self._copy_preview_caption(how, "Case citation"))
-
-    def _copy_text_citation_to_clipboard(self) -> None:
-        """Copy this case's citation as a textual sentence sets it — the
-        name with only "&", "Ass'n", "Bros.", "Co.", "Corp.", "Inc.",
-        "Ltd.", "No." and well-known acronyms abbreviated (rule 10.2.1(c)),
-        and no closing period — independent of selection."""
-        plain, fragment = self._bluebook_citation(
-            None, inline=True, textual=True)
-        if not plain:
-            self._status_var.set("No case citation is available to copy.")
-            return
-        fragment = fragment[1:] if fragment.startswith(" ") else fragment
-        rtf = rtf_output.rtf_document("\\pard\\sa120 " + fragment + "\\par\n")
-        how = rtf_output.copy_rich_clipboard(self._win, rtf, plain)
-        self._status_var.set(f"Copied the case citation for use in text as "
-                             f"{how}.")
-        self._copy_preview.show(
-            rtf, self._copy_preview_caption(how, "Case citation for text"))
-
-    def _copy_preview_caption(self, how: str, label: str = "") -> str:
-        """The preview's one-line heading: which copy style produced it, and
-        a word of warning when the clipboard could only take plain text — the
-        formatting on show below would not survive that paste."""
-        label = label or dict(COPY_MODE_LABELS).get(
-            self.copy_mode(), "Copied")
-        return label if how.startswith("formatted") else f"{label} · plain text only"
-
-    def _copy_formatted(self) -> None:
-        txt = self._text
-        try:
-            start, end = txt.index("sel.first"), txt.index("sel.last")
-            selected = True
-        except tk.TclError:
-            start, end = "1.0", "end-1c"
-            selected = False
-        # The Copy menu styles: the selection alone, the selection with the
-        # citation under it, a brief-ready quotation, or a parenthetical quote.
-        mode = self.copy_mode()
-        quote = mode == "quote"
-        parenthetical = mode == "parenthetical"
-        with_cite = mode in ("cite", "quote", "parenthetical")
-        plain_cite, rtf_cite = "", ""
-        omit_tags: set[str] = set()
-        n_omitted = 0
-        if with_cite and selected:
-            # Footnote references inside the copied body text: a quote-ready
-            # copy drops the marker and says so in the citation ("(footnote
-            # omitted)") — unless the note's own text is inside the selection
-            # (then it is being copied, not omitted).
-            omit_tags, n_omitted = self._omitted_footnote_tags(start, end)
-        if with_cite:
-            # The appended citation already carries the reporter-page pin.
-            # Keeping inline ``*123`` markers in the quotation duplicates that
-            # pagination and interrupts the copied prose.  A copy without a
-            # citation deliberately retains the markers.
-            omit_tags.add("pagenum")
-        body = rtf_output.dump_to_rtf(txt, start, end, fn_links=self._fn_link_map(),
-                                      omit_tags=omit_tags)
-        plain = rtf_output.plain_without_layout_chars(txt, start, end,
-                                                      omit_tags=omit_tags).strip()
-        if with_cite:
-            # Pin cites and the writer parenthetical apply whenever the opinion
-            # on screen actually carries reporter page markers — the Google
-            # Scholar view and any CourtListener opinion assembled with page
-            # numbers (REST API included) — regardless of how the window was
-            # opened.  Check the live text, not a flag fixed at open time (which
-            # goes stale across a source toggle or a late Scholar match).
-            scholar_like = (
-                self._mode == "scholar" or bool(self._text.tag_ranges("pagenum"))
-            )
-            mapped_us = bool(
-                getattr(self, "_mapped_copy_cite", "")
-                and getattr(self, "_active_text_location_map", None) is not None
-                and self._mapped_copy_is_us(self._active_text_location_map)
-            )
-            pin = (
-                self._pin_with_footnotes(
-                    start, end, mapped_us=mapped_us
-                )
-                if (selected and (scholar_like or mapped_us))
-                else None
-            )
-            # The writer parenthetical ("Brandeis, J., dissenting") applies in
-            # every parts-aware view — the CourtListener sub-opinion view knows
-            # each part's type and author even without star pagination.
-            writer = ""
-            parts = getattr(self, "_rendered_parts", None) or self._parts
-            if parts:
-                pi = self._current_part
-                if pi is None and selected:
-                    for rs, rend, p in self._part_region_indices():
-                        if txt.compare(start, ">=", rs) and txt.compare(start, "<", rend):
-                            pi = p
-                            break
-                if pi is not None and pi < len(parts):
-                    writer = self._writer_parenthetical(parts[pi])
-            extras: tuple[str, ...] = ()
-            if n_omitted:
-                extras = ("footnote omitted" if n_omitted == 1
-                          else "footnotes omitted",)
-            explanatory = ("", "")
-            if parenthetical:
-                # The quotation is the citation's explanatory parenthetical,
-                # last of its parentheticals (after the writer's) and ahead
-                # of any subsequent history; a note about the quotation —
-                # "(footnote omitted)" — nests inside it (Bluebook rule
-                # 1.5(b)) rather than following the case.
-                explanatory = (parenthetical_plain(plain, extras),
-                               parenthetical_rtf(body, extras))
-                extras = ()
-            plain_cite, rtf_cite = self._bluebook_citation(
-                pin, writer, extras, inline=(quote or parenthetical),
-                cite_override=self._mapped_copy_cite if mapped_us else "",
-                explanatory=explanatory,
-            )
-        if parenthetical:
-            plain = plain_cite
-            cite = rtf_cite[1:] if rtf_cite.startswith(" ") else rtf_cite
-            rtf = rtf_output.rtf_document(cite + "\\par\n")
-        elif quote:
-            # A quotation: the passage's own quotation marks drop a level, the
-            # whole thing goes inside double quotes, and the citation follows
-            # the closing quote after one space.  The flip runs first, so the
-            # quotes added here are not themselves demoted.
-            body = flip_rtf_quotes(body)
-            plain = QUOTE_OPEN + flip_quotes(plain) + QUOTE_CLOSE
-            if plain_cite:
-                plain += " " + plain_cite
-            # The closing quote and the citation belong to the passage's last
-            # paragraph, so they go before the break the dump ends on.
-            closing = rtf_escape(QUOTE_CLOSE) + rtf_cite
-            tail = "\\par\n"
-            if body.endswith(tail):
-                body = body[:-len(tail)] + closing + tail
-            else:
-                body += closing
-            body = rtf_escape(QUOTE_OPEN) + body
-            rtf = rtf_output.rtf_document(body)
-        else:
-            rtf = rtf_output.rtf_document(body + rtf_cite)
-            if plain_cite:
-                plain += "\n\n" + plain_cite + "\n"
-        how = rtf_output.copy_rich_clipboard(self._win, rtf, plain)
-        what = "selection" if selected else "full text"
-        styled = {"plain": ".", "cite": "; citation appended.",
-                  "quote": "; quoted with citation.",
-                  "parenthetical": "; copied as a parenthetical quote."}[mode]
-        self._status_var.set(f"Copied {what} as {how}{styled}")
-        self._copy_preview.show(rtf, self._copy_preview_caption(how))
-
-    def _fn_link_map(self) -> dict[str, tuple[str, str]]:
-        """Link tags that anchor footnote jumps, for RTF bookmarks."""
-        return {t: a for t, a in self._link_actions.items()
-                if a[0] in ("fnref", "fndef")}
-
-    # Footnote bookkeeping has to survive justification.  Padding spaces and
-    # soft hyphens are inserted into the text every time the window is resized,
-    # which shifts every character index recorded after them — so a position
-    # noted while rendering points somewhere else by the time it is used.  Tags
-    # and marks both move with the characters around them, and are used instead:
-    # a marker's own link tag locates it, and a note's extent is bracketed by a
-    # pair of marks.
-
-    def _fn_region_mark(self, side: str, index: str) -> str:
-        """A uniquely named mark at *index* bracketing a footnote's text.
-
-        Both marks use left gravity.  In particular, a finished note's end
-        sits at ``end-1c``, the same boundary where the full-opinion renderer
-        appends the next part.  Right gravity there would make the note grow
-        across the following concurrence or dissent.  Reflow edits within the
-        note still move the marks with their surrounding text.
-        """
-        name = f"__fnreg_{side}_{self._fn_mark_seq}"
-        self._fn_mark_seq += 1
-        txt = self._text
-        try:
-            txt.mark_set(name, index)
-            txt.mark_gravity(name, "left")
-        except tk.TclError:
-            return index  # marks unavailable — the raw index is still better
-        return name
-
-    def _reset_fn_regions(self) -> None:
-        """Drop the recorded notes and the marks bracketing them, before a
-        re-render lays the text out again."""
-        txt = getattr(self, "_text", None)
-        for region in getattr(self, "_fn_regions", []) or []:
-            for name in region[:2]:
-                if isinstance(name, str) and name.startswith("__fnreg_"):
-                    try:
-                        txt.mark_unset(name)
-                    except (AttributeError, tk.TclError):
-                        pass
-        self._fn_regions = []
-        self._fn_region_fids = {}
-
-    def _fn_marker_pos(self, side: str, fid: str) -> Optional[str]:
-        """Where a footnote's marker sits now: the in-text reference
-        (``side="fnref"``) or the number heading its note (``"fndef"``).
-
-        Read from the marker's own link tag, which Tk keeps on the same
-        characters however the text is re-laid-out, rather than from the index
-        recorded when it was rendered."""
-        txt = self._text
-        for tag, (tag_side, tag_fid) in self._fn_link_map().items():
-            if tag_side != side or tag_fid != fid:
-                continue
-            try:
-                ranges = txt.tag_ranges(tag)
-            except tk.TclError:
-                continue
-            if ranges:
-                return str(ranges[0])
-        # Never rendered as a link: fall back to the recorded index.
-        stored = self._fn_ref_pos if side == "fnref" else self._fn_def_pos
-        return stored.get(fid)
-
-    def _omitted_footnote_tags(self, start: str, end: str) -> tuple[set[str], int]:
-        """Footnote-reference marker tags inside [start, end) whose notes a
-        quote-ready copy omits, with the count of distinct omitted notes.
-        A reference is omitted unless its note's body is also selected (the
-        note is then being copied along, not dropped); markers inside a
-        footnote body (a note citing another note) are left alone."""
-        txt = self._text
-        fn_regions = getattr(self, "_fn_regions", []) or []
-        omit: set[str] = set()
-        fids: set[str] = set()
-        for tag, (side, fid) in self._fn_link_map().items():
-            if side != "fnref":
-                continue
-            ranges = txt.tag_ranges(tag)
-            for i in range(0, len(ranges), 2):
-                rs, rend = str(ranges[i]), str(ranges[i + 1])
-                if not (txt.compare(rs, "<", end)
-                        and txt.compare(rend, ">", start)):
-                    continue
-                if any(txt.compare(rs, ">=", fr[0])
-                       and txt.compare(rs, "<", fr[1]) for fr in fn_regions):
-                    continue  # marker sits inside a note body
-                body_pos = self._fn_marker_pos("fndef", fid)
-                if body_pos and txt.compare(body_pos, ">=", start) \
-                        and txt.compare(body_pos, "<", end):
-                    continue  # the note itself is selected too
-                omit.add(tag)
-                fids.add(fid)
-        return omit, len(fids)
-
-    def _filename_item(self) -> dict:
-        """What names this case — for the window title, and for a file saved
-        or printed from it.
-
-        The opinion's own caption, read off the page it was loaded from and
-        put through the Bluebook abbreviator, is the name to use: a search
-        result carries the docket caption the court filed under ("Manuel v.
-        City of Joliet, Illinois") where the reports print the case ("Manuel
-        v. City of Joliet").  Everything else about it — the court, the date,
-        the parallel citations — still comes from the result when there is
-        one; only the name is the opinion's to give, and only when it gave
-        one (a window opened on a scan has no caption to read).
-        """
-        bb = self._bb
-        if self._item:
-            item = dict(self._item)
-            name = bb.get("name") or ""
-            if name:
-                item["caseName"] = name
-                item.pop("case_name", None)
-            return self._with_citation_facts(item)
-        return {
-            "caseName": bb["name"],
-            "citation": [bb["cite"]] if bb["cite"] else [],
-            "dateFiled": f"{bb['year']}-01-01" if bb["year"] else "",
-            "court_id": (bb.get("court_id")
-                         or ("scotus" if not bb["court"] else "")),
-            "court": bb["court"],
-        }
-
-    def _with_citation_facts(self, item: dict) -> dict:
-        """*item* with the court and year this case's citation gives — the
-        ones Copy with citation uses, read off the opinion or looked up since
-        (see _enrich_citation) — where they say more than the item does: a
-        court it names none of, a year other than its own (a search result
-        can carry a rehearing's date, or an amendment's, as the decision's).
-        A window or file named from the item then agrees with the citation
-        copied from it.  The court goes by the id it was abbreviated from,
-        where there is one, so a title cited to another reporter takes only
-        what that reporter does not already say (rule 10.4)."""
-        bb = self._bb
-        out = dict(item)
-        year = str(bb.get("year") or "")
-        date = str(out.get("dateFiled") or out.get("date_filed") or "")
-        if year and date[:4] != year:
-            out["dateFiled"] = f"{year}-01-01"
-            out.pop("date_filed", None)
-        court = str(bb.get("court") or "")
-        if court and not (out.get("court_id") or out.get("court")):
-            out["court_id"] = str(bb.get("court_id") or "") or court
-            out["court"] = court
-        return out
-
     def _pdf_filename_item(self) -> dict:
-        """:meth:`_filename_item` for the PDF on screen, which is filed under
-        the reporter it actually shows.  Google Scholar hands a SCOTUS case
-        only its S. Ct. cite often enough, and naming a U.S. Reports scan after
-        the Supreme Court Reporter misdescribes every page in it.  The text
-        exports keep :meth:`_filename_item` — they carry the Scholar text, and
-        its star pagination, not these pages."""
-        item = self._filename_item()
+        """What names the PDF on screen, which is filed under the reporter
+        it actually shows.  Google Scholar hands a SCOTUS case only its
+        S. Ct. cite often enough, and naming a U.S. Reports scan after the
+        Supreme Court Reporter misdescribes every page in it.  The text
+        exports go without — they carry the Scholar text, and its star
+        pagination, not these pages."""
+        item = case_citation.named_record(self._item, self._bb)
         us_cite = self._shown_us_reports_cite()
         if us_cite:
             item = dict(item)
@@ -15464,162 +14627,38 @@ class _ScholarTextWindow:
             return us_cite
         return ""
 
-    def _export_section_list(self) -> list[tuple[str, str, str, str]]:
-        """
-        Sections for a full-document export, as (running-head label, start,
-        end, kind): front matter the report names — a syllabus, headnotes,
-        the arguments of counsel — leads as a section of its own, the header
-        and majority share the next one, and each concurrence/dissent follows
-        as its own.  Without parts (a plain text view) the whole widget is
-        one section.
-        """
-        txt = self._text
-        parts = getattr(self, "_rendered_parts", None) or self._parts
-        regions = self._part_region_indices()
-        if not parts or not regions:
-            return [("", "1.0", txt.index("end-1c"), "majority")]
-        main_end = -1
-        for i, (_rs, _re, pi) in enumerate(regions):
-            if parts[pi].kind in ("header", "majority"):
-                main_end = i
-            else:
-                break
-        main_regions = regions[: main_end + 1]
-        rest_regions = regions[main_end + 1:]
+    def _export_document(self) -> OpinionDocument:
+        """The text on screen, to be laid out as a document."""
+        def byline(part) -> str:
+            return (self._majority_author(part) if part.kind == "majority"
+                    else self._writer_parenthetical(part))
 
-        # (author label, start, end, kind)
-        sections: list[tuple[str, str, str, str]] = []
-        # A syllabus (or, in the early reports, the statement of the case and
-        # the arguments of counsel) leads on a page of its own, under its own
-        # running head, the way the reports print it.  An opinion has to
-        # follow it here: a run of header parts with nothing after it is the
-        # whole document, and then there is no front for it to be in front of.
-        head_run = 0
-        while (head_run < len(main_regions)
-               and parts[main_regions[head_run][2]].kind == "header"):
-            head_run += 1
-        front_label = ""
-        if 0 < head_run < len(main_regions):
-            front_label = front_matter_section_label(
-                [parts[pi] for _rs, _rend, pi in main_regions[:head_run]]
-            )
-        if front_label:
-            front_regions = main_regions[:head_run]
-            main_regions = main_regions[head_run:]
-            sections.append((front_label, front_regions[0][0],
-                             front_regions[-1][1], "frontmatter"))
-        if main_regions:
-            maj = next(
-                (parts[pi] for _rs, _re, pi in main_regions
-                 if parts[pi].kind == "majority"),
-                None,
-            )
-            label = self._majority_author(maj) if maj is not None else ""
-            sections.append((label, main_regions[0][0], main_regions[-1][1],
-                             "majority"))
-        for rs, rend, pi in rest_regions:
-            sections.append((self._writer_parenthetical(parts[pi]), rs,
-                             rend, parts[pi].kind))
-        return sections
+        return OpinionDocument(
+            text=self._text, notes=self._notes,
+            citation=self._case_citation()[0],
+            name=case_citation.citation_name(self._bb,
+                                             self._base_citation_override),
+            cite=self._bb["cite"], parts=self._rendered_parts or self._parts,
+            regions=self._part_region_indices(), byline=byline)
 
-    def _build_export_rtf(self) -> str:
-        """
-        Two-column RTF of the full opinion, one section per separate
-        opinion: front matter the report names (a syllabus, the arguments of
-        counsel) leads, the header and majority share the next section, and
-        each concurrence/dissent starts a new page (numbering continues).
-        Every section carries a page-number footer and a running head with
-        the Bluebook citation and the opinion's author — or the front
-        matter's name.  The running head is coloured by opinion kind
-        (dissent red, concurrence green); the body text is black.
-        """
-        txt = self._text
-        case_line = self._bluebook_citation(None)[0].rstrip(".")
-        sections = self._export_section_list()
-
-        # Colour only the running heading by opinion kind (dissent red,
-        # concurrence green, unresolved separate opinion neutral slate); the
-        # body text of every opinion stays black.
-        head_cf = {
-            "dissent": "\\cf2 ", "concurrence": "\\cf3 ",
-            "separate": "\\cf4 ",
-        }
-        out: list[str] = []
-        for i, (label, rs, rend, kind) in enumerate(sections):
-            out.append(
-                "\\sectd\\sbknone\\cols2\\colsx432\n"
-                if i == 0
-                else "\\sect\\sectd\\sbkpage\\cols2\\colsx432\n"
-            )
-            head = f"{case_line} — {label}" if label else case_line
-            out.append(
-                "{\\header\\pard\\qc\\fs18\\i " + head_cf.get(kind, "")
-                + rtf_escape(head) + "\\par}\n"
-            )
-            out.append("{\\footer\\pard\\qc\\fs18\\chpgn\\par}\n")
-            out.append(rtf_output.dump_to_rtf(txt, rs, rend, part_colors=False,
-                                              fn_links=self._fn_link_map()))
-        return RTF_HEADER + "".join(out) + "}"
-
-    def _export_rtf(self) -> None:
+    def _opinion_rtf(self) -> str:
+        """The opinion in Rich Text: all of it, for Google Scholar's copy,
+        and for another the text as it is on screen."""
         if self._mode == "scholar" and self._parts:
-            # Export the full opinion even from a single-part view
-            prev = self._current_part
-            if prev is not None:
-                self._current_part = None
-                self._render_scholar()
-            try:
-                rtf = self._build_export_rtf()
-            finally:
-                if prev is not None:
-                    self._current_part = prev
-                    self._render_scholar()
-        else:
-            body = rtf_output.dump_to_rtf(self._text, "1.0", "end-1c",
-                                          fn_links=self._fn_link_map())
-            rtf = rtf_output.rtf_document(body, two_columns=True, page_footer=True)
-        default = build_default_filename(self._filename_item())
-        path = filedialog.asksaveasfilename(
-            defaultextension=".rtf",
-            filetypes=[("Rich Text Format", "*.rtf"), ("All files", "*.*")],
-            initialfile=f"{default}.rtf",
-            title="Export Opinion as RTF (two columns)",
-            parent=self._win,
-        )
-        if not path:
-            return
-        with open(path, "w", encoding="ascii", errors="replace") as f:
-            f.write(rtf)
-        self._status_var.set(f"Exported RTF: {path}")
-        if messagebox.askyesno(
-            "Export Complete", f"RTF saved to:\n{path}\n\nOpen it now?", parent=self._win
-        ):
-            CourtListenerGUI._open_file(path)
+            return self._with_full_view(lambda: self._export_document().rtf())
+        return self._export_document().rtf_undivided()
 
-    # ------------------------------------------------------------------
-    # LaTeX export: typeset to PDF, or saved as editable .tex
-    # ------------------------------------------------------------------
+    def _opinion_latex(self) -> str:
+        return self._with_full_view(lambda: self._export_document().latex())
 
-    def _post_export_menu(self) -> None:
-        """Drop the export-format menu under the Export button."""
-        menu = tk.Menu(self._win, tearoff=0)
-        menu.add_command(
-            label=f"Rich Text (.rtf) — two columns…\t{ACCEL}+S",
-            command=self._export_rtf)
-        menu.add_command(label="PDF (.pdf) — typeset with LaTeX…",
-                         command=self._export_pdf_latex)
-        menu.add_command(label="LaTeX source (.tex) — edit, then typeset…",
-                         command=self._export_latex_source)
-        btn = self._export_btn
-        try:
-            menu.tk_popup(btn.winfo_rootx(),
-                          btn.winfo_rooty() + btn.winfo_height())
-        finally:
-            menu.grab_release()
+    def _export_stem(self) -> str:
+        """The name to file an export of the text under."""
+        return build_default_filename(
+            case_citation.named_record(self._item, self._bb))
 
     def _with_full_view(self, build):
         """Run *build* with the full opinion rendered, restoring a
-        single-part view afterwards (the same dance _export_rtf does)."""
+        single-part view afterwards."""
         prev = self._current_part
         rerender = None
         if prev is not None:
@@ -15639,328 +14678,6 @@ class _ScholarTextWindow:
         finally:
             self._current_part = prev
             rerender()
-
-    def _section_note_map(
-        self,
-        sec_start: str,
-        sec_end: str,
-        fn_links: dict[str, tuple[str, str]],
-    ) -> tuple[list, list[tuple[str, str, list[ExpPara]]]]:
-        """
-        The footnote-body regions inside a section, plus each note parsed
-        into (anchor id, label, body paragraphs) with its leading marker
-        stripped — used by the LaTeX writer.
-        """
-        txt = self._text
-        # A region's endpoints are Tk *marks* (see _fn_region_mark), not raw
-        # "line.char" indices, so tk_ix cannot parse them and neither can the
-        # caller's section_body_ranges.  Resolve each through the widget once,
-        # here, and hand back regions whose endpoints are real indices — the
-        # note bodies are still dumped from the live marks first, so a mark
-        # that has drifted is read where it actually sits.
-        def canon(index: str) -> str:
-            try:
-                return str(txt.index(index))
-            except tk.TclError:
-                return index
-
-        lo, hi = tk_ix(canon(sec_start)), tk_ix(canon(sec_end))
-        in_section = sorted(
-            (r for r in getattr(self, "_fn_regions", []) or []
-             if lo <= tk_ix(canon(r[0])) < hi),
-            key=lambda r: tk_ix(canon(r[0])),
-        )
-        regions: list = []
-        parsed: list[tuple[str, str, list[ExpPara]]] = []
-        for nrs, nre, num, page in in_section:
-            paras = dump_export_paragraphs(txt, [(nrs, nre)], fn_links)
-            fid, disp = strip_note_marker(paras)
-            label = (num or disp).strip().strip("[]").rstrip(".") or "*"
-            parsed.append((fid, label, paras))
-            regions.append((canon(nrs), canon(nre), num, page))
-        return regions, parsed
-
-    def _build_export_latex(self) -> str:
-        """
-        A complete LaTeX document of the opinion: two columns, justified,
-        Century Schoolbook (or the closest installed face), footnotes at
-        the foot of the column that cites them, star pagination kept inline
-        and echoed as a reporter page range in the running head, a page
-        number in the footer, and each separate opinion — and any front
-        matter the report names, such as the syllabus — starting on a fresh
-        page under its own running head.
-        """
-        txt = self._text
-        fn_links = self._fn_link_map()
-        case_line = self._bluebook_citation(None)[0].rstrip(".")
-        sections = self._export_section_list()
-
-        has_marks = bool(txt.tag_ranges("pagenum"))
-        reporter_prefix = ""
-        first_page: Optional[int] = None
-        m = CITE_PARSE_RE.match(self._bb["cite"] or "")
-        if m:
-            reporter_prefix = f"{m.group(1)} {m.group(2)}"
-            first_page = int(m.group(3))
-        if has_marks and first_page is None:
-            rng = txt.tag_nextrange("pagenum", "1.0")
-            if rng:
-                pm = re.search(r"\d+", txt.get(*rng))
-                if pm:
-                    marker_page = int(pm.group(0))
-                    first_page = (
-                        max(1, marker_page - 1)
-                        if txt.get("1.0", rng[0]).strip()
-                        else marker_page
-                    )
-
-        doc: list[str] = [LATEX_PREAMBLE]
-        if has_marks and reporter_prefix:
-            doc.append("\\renewcommand{\\reporterhead}{%s \\reporterrange}\n"
-                       % latex_escape(reporter_prefix))
-        doc.append("\\begin{document}\n\\thispagestyle{plain}%\n")
-        if has_marks and first_page is not None:
-            doc.append("\\opfirstreporterpage=%d\\relax%%\n" % first_page)
-            doc.append("\\markboth{%d}{%d}%%\n" % (first_page, first_page))
-        # Bluebook rule 2/10: only the party names are italicized; the rest
-        # of the citation (comma onward — reporter, court, year) is upright.
-        head_name = self._citation_name()
-        if head_name and case_line.startswith(head_name):
-            head_cite = ("\\textit{%s}%s"
-                         % (latex_escape(head_name),
-                            latex_escape(case_line[len(head_name):])))
-        else:
-            head_cite = latex_escape(case_line)
-        for i, (label, rs, rend, _kind) in enumerate(sections):
-            if i:
-                doc.append("\\clearpage\n")
-            head = head_cite
-            if label:
-                head += " --- " + latex_escape(label)
-            doc.append("\\renewcommand{\\opinionhead}{%s}%%\n" % head)
-            doc.append(self._latex_section_body(
-                rs, rend, fn_links, title_block=(i == 0)))
-        doc.append("\\end{document}\n")
-        return "".join(doc)
-
-    def _latex_section_body(
-        self,
-        sec_start: str,
-        sec_end: str,
-        fn_links: dict[str, tuple[str, str]],
-        title_block: bool,
-    ) -> str:
-        """One export section as LaTeX: its text with each footnote moved
-        inline (as a real \\footnote) at its in-text reference."""
-        txt = self._text
-        regions, parsed = self._section_note_map(sec_start, sec_end, fn_links)
-        notes: dict[str, tuple[str, str]] = {}
-        ordered: list[tuple[str, str, str]] = []
-        for fid, label, paras in parsed:
-            body = latex_footnote_body(paras)
-            if fid and fid not in notes:
-                notes[fid] = (label, body)
-            ordered.append((fid, label, body))
-
-        body_paras = dump_export_paragraphs(
-            txt, section_body_ranges(sec_start, sec_end, regions), fn_links
-        )
-        used: set[str] = set()
-        out = [latex_paragraphs(body_paras, notes, used,
-                                 title_block=title_block)]
-        leftovers = [(label, body) for fid, label, body in ordered
-                     if (not fid or fid not in used) and body]
-        if leftovers:
-            # Notes that were never referenced in this section's text (or
-            # whose in-text anchor wasn't found) stay at the section's end.
-            out.append(
-                "\\bigskip\\noindent\\rule{2in}{0.4pt}\\par\\smallskip\n"
-                "\\begin{footnotesize}\n"
-            )
-            for label, body in leftovers:
-                out.append("\\noindent\\textsuperscript{%s} %s\\par\\smallskip\n"
-                           % (latex_escape(label), body))
-            out.append("\\end{footnotesize}\n")
-        return "".join(out)
-
-    def _print_text(self) -> None:
-        """Print, on the opinion's text (the viewer's print button and its
-        Ctrl/Cmd+P): the opinion is typeset with LaTeX — and where LaTeX is
-        installed, the reader chooses how: the PDF now, or the LaTeX source
-        first, to edit and then make the PDF from (see
-        _edit_latex_then_typeset).  Where it is not, the PDF export says so
-        and offers the source alone."""
-        engine = find_latex_engine()
-        if engine is None:
-            self._no_latex_found()
-            return
-        choice = _ask_print_text(self._win)
-        if choice == "pdf":
-            self._export_pdf_latex(engine)
-        elif choice == "tex":
-            self._edit_latex_then_typeset(engine)
-
-    def _no_latex_found(self) -> None:
-        """No LaTeX here to typeset with: say so, and offer the source."""
-        if messagebox.askyesno(
-            "LaTeX Not Found",
-            "Exporting to PDF needs a LaTeX installation (pdflatex, "
-            "xelatex, lualatex or tectonic), and none was found on "
-            "this system.\n\nSave the LaTeX source (.tex) instead?  It "
-            "will typeset anywhere LaTeX is installed.",
-            parent=self._win,
-        ):
-            self._save_latex_source()
-
-    def _export_pdf_latex(
-        self, engine: "Optional[tuple[str, str]]" = None,
-    ) -> None:
-        engine = engine or find_latex_engine()
-        if engine is None:
-            self._no_latex_found()
-            return
-        tex = self._with_full_view(self._build_export_latex)
-        default = build_default_filename(self._filename_item())
-        path = filedialog.asksaveasfilename(
-            defaultextension=".pdf",
-            filetypes=[("PDF", "*.pdf"), ("All files", "*.*")],
-            initialfile=f"{default}.pdf",
-            title="Export Opinion as PDF (typeset with LaTeX)",
-            parent=self._win,
-        )
-        if not path:
-            return
-        self._status_var.set(f"Typesetting PDF with {engine[0]}…")
-        try:
-            self._win.update_idletasks()
-        except tk.TclError:
-            pass
-        ok, err = compile_latex(tex, engine, path)
-        if not ok:
-            tex_path = os.path.splitext(path)[0] + ".tex"
-            try:
-                with open(tex_path, "w", encoding="utf-8") as f:
-                    f.write(tex)
-            except OSError:
-                tex_path = ""
-            self._status_var.set("PDF export failed.")
-            messagebox.showerror(
-                "PDF Export Failed",
-                f"{engine[0]} could not build the PDF."
-                + (f"\n\nThe LaTeX source was saved to:\n{tex_path}"
-                   if tex_path else "")
-                + (f"\n\n{err.strip()}" if err.strip() else ""),
-                parent=self._win,
-            )
-            return
-        self._status_var.set(f"Exported PDF: {path}")
-        if messagebox.askyesno(
-            "Export Complete", f"PDF saved to:\n{path}\n\nOpen it now?",
-            parent=self._win,
-        ):
-            CourtListenerGUI._open_file(path)
-
-    def _export_latex_source(self) -> None:
-        """The Export menu's LaTeX source, to edit and then typeset: where
-        LaTeX is installed, the same edit-then-make-the-PDF the print button
-        offers; where it is not, the source alone."""
-        engine = find_latex_engine()
-        if engine is None:
-            self._save_latex_source()
-        else:
-            self._edit_latex_then_typeset(engine)
-
-    def _write_latex_source(self, title: str) -> str:
-        """Ask where, and save the LaTeX document the PDF export typesets
-        there; the path written, or "" when nothing was."""
-        tex = self._with_full_view(self._build_export_latex)
-        default = build_default_filename(self._filename_item())
-        path = filedialog.asksaveasfilename(
-            defaultextension=".tex",
-            filetypes=[("LaTeX source", "*.tex"), ("All files", "*.*")],
-            initialfile=f"{default}.tex",
-            title=title,
-            parent=self._win,
-        )
-        if not path:
-            return ""
-        try:
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(tex)
-        except OSError as exc:
-            self._status_var.set("LaTeX export failed.")
-            messagebox.showerror("Export Failed", str(exc), parent=self._win)
-            return ""
-        self._status_var.set(f"Exported LaTeX source: {path}")
-        return path
-
-    def _edit_latex_then_typeset(self, engine: tuple[str, str]) -> None:
-        """Save the LaTeX source the PDF would be typeset from, open it for
-        editing, and leave up a small window whose Make PDF typesets it — as
-        edited, read back from the file — into a PDF of the same name beside
-        it, as often as the reader edits and asks again."""
-        path = self._write_latex_source(
-            "Save LaTeX Source to Edit, Then Make the PDF")
-        if not path:
-            return
-        try:
-            CourtListenerGUI._open_file(path)
-        except OSError as exc:
-            # No editor for .tex files: the window names the file to open.
-            print(f"[export] opening the LaTeX source failed: {exc}")
-        _latex_edit_window(self._win, path,
-                           lambda: self._typeset_source(path, engine))
-
-    def _typeset_source(self, tex_path: str, engine: tuple[str, str]) -> None:
-        """Typeset the LaTeX source at *tex_path*, as it now stands on disk,
-        into the PDF of the same name beside it."""
-        pdf_path = os.path.splitext(tex_path)[0] + ".pdf"
-        try:
-            with open(tex_path, encoding="utf-8") as f:
-                tex = f.read()
-        except (OSError, UnicodeDecodeError) as exc:
-            messagebox.showerror(
-                "PDF Export Failed",
-                f"The LaTeX source could not be read (it must be saved as "
-                f"UTF-8):\n{tex_path}\n\n{exc}",
-                parent=self._win,
-            )
-            return
-        self._status_var.set(f"Typesetting PDF with {engine[0]}…")
-        try:
-            self._win.update_idletasks()
-        except tk.TclError:
-            pass
-        ok, err = compile_latex(tex, engine, pdf_path)
-        if not ok:
-            self._status_var.set("PDF export failed.")
-            messagebox.showerror(
-                "PDF Export Failed",
-                f"{engine[0]} could not build the PDF from:\n{tex_path}"
-                + (f"\n\n{err.strip()}" if err.strip() else ""),
-                parent=self._win,
-            )
-            return
-        self._status_var.set(f"Exported PDF: {pdf_path}")
-        if messagebox.askyesno(
-            "Export Complete", f"PDF saved to:\n{pdf_path}\n\nOpen it now?",
-            parent=self._win,
-        ):
-            CourtListenerGUI._open_file(pdf_path)
-
-    def _save_latex_source(self) -> None:
-        """Save the LaTeX document the PDF export typesets, without typesetting
-        it.  Same source, so it builds to the same PDF — but the reader can edit
-        it first, and it needs no LaTeX installed here to be worth having."""
-        path = self._write_latex_source("Export Opinion as LaTeX Source")
-        if not path:
-            return
-        if messagebox.askyesno(
-            "Export Complete",
-            f"LaTeX source saved to:\n{path}\n\nOpen it now?",
-            parent=self._win,
-        ):
-            CourtListenerGUI._open_file(path)
 
     # ------------------------------------------------------------------
     # The side panel: the case's details, the cases citing it, its docket…
@@ -16061,17 +14778,10 @@ class _ScholarTextWindow:
         self._app.open_supreme_court_pdf(
             self._win, url, name, status=self._status_var.set, **found)
 
-    def _focused_widget(self):
-        """The widget holding keyboard focus in this window, or None."""
-        try:
-            return self._win.focus_get()
-        except (KeyError, tk.TclError):
-            return None
-
     def _side_panel_key(self, _event=None):
         """The bare "s" key opens the side panel, or closes it — unless focus
         is in a field that takes typing, such as the Find bar's."""
-        if widget_accepts_typing(self._focused_widget()):
+        if typing_in(self._win):
             return None
         self._panel_on.set(not self._panel_on.get())
         self._toggle_side_panel()
@@ -16163,12 +14873,12 @@ class _ScholarTextWindow:
             return
         kind, value = action
         if kind == "fnref":
-            pos = self._fn_marker_pos("fndef", value)
+            pos = self._notes.marker("fndef", value)
             if pos:
                 self._jump_to(pos)
             return
         if kind == "fndef":
-            pos = self._fn_marker_pos("fnref", value)
+            pos = self._notes.marker("fnref", value)
             if pos:
                 self._jump_to(pos)
             return
@@ -16791,41 +15501,36 @@ class _ScholarTextWindow:
         wanted = {str(n).strip().strip("[]().") for n in notes if str(n).strip()}
         if not wanted:
             return None
-        regions = getattr(self, "_fn_regions", None) or []
         mapped = positions is getattr(self, "_mapped_us_page_pos", None)
-        candidates: list[tuple[tuple, Optional[int], Optional[str]]] = []
-        for region in regions:
-            start_mark, end_mark, number, native_page = region
-            if str(number).strip().strip("[]().") not in wanted:
+        found: list[tuple[Note, Optional[int], Optional[str]]] = []
+        for note in self._notes.notes:
+            if note.number.strip().strip("[]().") not in wanted:
                 continue
-            fid = getattr(self, "_fn_region_fids", {}).get(start_mark, "")
-            ref_pos = self._fn_marker_pos("fnref", fid) if fid else None
-            note_page = native_page
+            ref_pos = (self._notes.marker("fnref", note.fid) if note.fid
+                       else None)
+            called_on = note.page
             if mapped:
-                note_page = getattr(self, "_mapped_us_note_pages", {}).get(fid)
-                if note_page is None and ref_pos:
-                    note_page = self._mapped_page_at_index(ref_pos)
-            candidates.append((region, note_page, ref_pos))
-        if not candidates:
+                called_on = self._mapped_us_note_pages.get(note.fid)
+                if called_on is None and ref_pos:
+                    called_on = pin_cites.page_at(txt, positions, ref_pos)
+            found.append((note, called_on, ref_pos))
+        if not found:
             return None
-        if len(candidates) > 1 and page is not None:
-            exact = [c for c in candidates if c[1] == page]
-            if exact:
-                candidates = exact
-            else:
+        if len(found) > 1 and page is not None:
+            there = [f for f in found if f[1] == page]
+            if there:
+                found = there
+            elif positions.get(page):
                 # No note recorded on that page: take the note referenced
                 # closest to where the page itself begins.
-                page_pos = positions.get(page)
-                if page_pos:
-                    with_ref = [c for c in candidates if c[2]]
-                    if with_ref:
-                        anchor = self._tk_index_key(txt.index(page_pos))
-                        candidates = [min(with_ref, key=lambda c: abs(
-                            self._tk_index_key(txt.index(c[2]))[0] - anchor[0]
-                        ))]
-        region = candidates[0][0]
+                line = tk_ix(txt.index(positions[page]))[0]
+                found = sorted(
+                    (f for f in found if f[2]),
+                    key=lambda f: abs(tk_ix(txt.index(f[2]))[0] - line)
+                ) or found
+        note = found[0][0]
         try:
-            return txt.index(region[0]), txt.index(region[1])
+            return txt.index(note.start), txt.index(note.end)
         except tk.TclError:
             return None
 
@@ -17682,11 +16387,11 @@ class _ScholarTextWindow:
                 continue
         if preceding:
             anchor = max(
-                preceding, key=lambda item: self._tk_index_key(item[0])
+                preceding, key=lambda item: tk_ix(item[0])
             )[1]
         elif following:
             anchor = min(
-                following, key=lambda item: self._tk_index_key(item[0])
+                following, key=lambda item: tk_ix(item[0])
             )[1]
         else:
             return
@@ -18463,7 +17168,8 @@ class _ScholarTextWindow:
         if edited:
             return edited       # the reader's own citation, as written
         item = scan_citation_item(
-            self._filename_item(), url, self._shown_us_reports_cite())
+            case_citation.named_record(self._item, self._bb), url,
+            self._shown_us_reports_cite())
         return (bluebook_display_name(item)
                 or self._title_citation() or self._win.title())
 
@@ -21695,23 +20401,8 @@ class _StatuteWindow:
         rtf = rtf_output.rtf_document(head + body)
         default = (title if unit is not None
                    else self._doc.label.replace("§", "Sec."))
-        path = filedialog.asksaveasfilename(
-            defaultextension=".rtf",
-            filetypes=[("Rich Text Format", "*.rtf"), ("All files", "*.*")],
-            initialfile=f"{default}.rtf",
-            title="Export Statute as RTF",
-            parent=self._win,
-        )
-        if not path:
-            return
-        with open(path, "w", encoding="ascii", errors="replace") as f:
-            f.write(rtf)
-        self._status_var.set(f"Exported RTF: {path}")
-        if messagebox.askyesno(
-            "Export Complete", f"RTF saved to:\n{path}\n\nOpen it now?",
-            parent=self._win,
-        ):
-            CourtListenerGUI._open_file(path)
+        save_rtf(self._win, self._status_var, rtf, default,
+                 "Export Statute as RTF")
 
     def _zoom(self, delta: int) -> None:
         global _OPINION_FONT_PT

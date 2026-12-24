@@ -1503,7 +1503,7 @@ class FloatingPdfWindow:
     def _save(self) -> None:
         if self.showing_text():
             try:
-                self._reader._export_rtf()
+                self._reader.exports.save_rtf()
             except (AttributeError, tk.TclError) as exc:
                 print(f"[pdf-window] exporting the text failed: {exc}")
             return
@@ -1515,7 +1515,7 @@ class FloatingPdfWindow:
     def _print(self) -> None:
         if self.showing_text():
             try:
-                self._reader._print_text()
+                self._reader.exports.print_text()
             except (AttributeError, tk.TclError) as exc:
                 print(f"[pdf-window] typesetting the text failed: {exc}")
             return

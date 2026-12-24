@@ -21,6 +21,7 @@ import ast
 import re
 import sys
 import textwrap
+import types
 import typing
 import unittest
 from unittest import mock
@@ -282,6 +283,9 @@ class _FakeReader:
         self.scrolled = []
         self.turned = []
         self.exported = []
+        self.exports = types.SimpleNamespace(
+            save_rtf=lambda: self.exported.append("rtf"),
+            print_text=lambda: self.exported.append("print"))
         # A chromeless reader can be switched to a scan of its own; in the
         # text it has no pages to turn.
         self.pdf_showing = False
@@ -307,15 +311,6 @@ class _FakeReader:
         # scan; in the text it has none, and says so.
         self.turned.append(direction)
         return bool(self.pdf_showing)
-
-    def _export_rtf(self):
-        self.exported.append("rtf")
-
-    def _export_pdf_latex(self):
-        self.exported.append("latex")
-
-    def _print_text(self):
-        self.exported.append("print")
 
     def _show_text_at_pdf_viewport(self, url, viewport):
         return False
@@ -730,7 +725,7 @@ class CopyMenuTests(unittest.TestCase):
         self.assertEqual(kinds["Preview what was copied"], "checkbutton")
         preview = next(kw for kind, kw in menu.items
                        if kw.get("label") == "Preview what was copied")
-        self.assertIs(preview["variable"], reader._copy_preview_var)
+        self.assertIs(preview["variable"], reader.copier.preview_on)
 
     def test_editing_the_citation_leads(self):
         # Everything below it copies *this* citation, so correcting it is the

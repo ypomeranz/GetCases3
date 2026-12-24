@@ -4,14 +4,16 @@ there — "&", "Ass'n", "Bros.", "Co.", "Corp.", "Inc.", "Ltd.", "No." — and
 the sentence goes on after it, so no period closes it."""
 
 import os
+import tkinter as tk
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 os.environ["GETCASES_SKIP_DEPENDENCY_PROMPT"] = "1"
 
 from bluebook_names import abbreviate_case_name
 from courtlistener_gui import _ScholarTextWindow
 from google_scholar import Block, Span
+from opinion_copy import OpinionCopier
 
 
 def textual(name, **kw):
@@ -70,6 +72,7 @@ class TextViewTests(unittest.TestCase):
     def _window(cite_line, caption, cites=()):
         win = object.__new__(_ScholarTextWindow)
         win._item = {}
+        win._base_citation_override = ""
         win._header_cites = list(cites)
         win._decided_en_banc = lambda: False
         win._blocks = [
@@ -82,15 +85,21 @@ class TextViewTests(unittest.TestCase):
         win._bb = win._compute_bluebook_parts()
         return win
 
+    @staticmethod
+    def _text_name(win):
+        """The name in its form for a sentence, up to the citation."""
+        plain, _rtf = win._cite_case(for_text=True)
+        return plain[:plain.index(f", {win._bb['cite']}")]
+
     def test_guaranty_trust(self):
         win = self._window("326 U.S. 99 (1945)", "GUARANTY TRUST CO. v. YORK.")
         self.assertEqual(win._bb["name"], "Guar. Tr. Co. v. York")
-        plain, rtf = win._bluebook_citation(None, inline=True, textual=True)
+        plain, rtf = win._cite_case(for_text=True)
         self.assertEqual(plain, "Guaranty Trust Co. v. York, 326 U.S. 99 (1945)")
         self.assertIn("{\\i Guaranty Trust Co. v. York}", rtf)
         self.assertFalse(rtf.rstrip().endswith("."))
         # The citation itself is as it was.
-        self.assertEqual(win._bluebook_citation(None, inline=True)[0],
+        self.assertEqual(win._cite_case(for_text=False)[0],
                          "Guar. Tr. Co. v. York, 326 U.S. 99 (1945).")
 
     def test_the_name_the_citation_settled(self):
@@ -99,27 +108,34 @@ class TextViewTests(unittest.TestCase):
             "59 U.S. 272 (1855)",
             "JOHN DEN, ex dem. JAMES B. MURRAY AND JOHN C. KAYSER, "
             "PLAINTIFFS, v. THE HOBOKEN LAND AND IMPROVEMENT COMPANY.")
-        self.assertEqual(win._text_case_name(),
-                         "Murray's Lessee v. Hoboken Land & Improvement Co.")
+        self.assertEqual(self._text_name(win),
+                         "Murray’s Lessee v. Hoboken Land & Improvement Co.")
         # A group of cases by the group's name.
         win = self._window("109 U.S. 3 (1883)",
                            "UNITED STATES v. STANLEY. UNITED STATES v. RYAN.")
-        self.assertEqual(win._text_case_name(), "Civil Rights Cases")
+        self.assertEqual(self._text_name(win), "Civil Rights Cases")
 
     def test_an_edited_citation_is_the_users(self):
         win = self._window("326 U.S. 99 (1945)", "GUARANTY TRUST CO. v. YORK.")
         win._base_citation_override = "Guaranty Trust v. York, 326 U.S. 99 (1945)"
-        plain, _rtf = win._bluebook_citation(None, inline=True, textual=True)
+        plain, _rtf = win._cite_case(for_text=True)
         self.assertEqual(plain, "Guaranty Trust v. York, 326 U.S. 99 (1945)")
 
     def test_the_copy_command(self):
         win = self._window("326 U.S. 99 (1945)", "GUARANTY TRUST CO. v. YORK.")
-        win._win = Mock()
-        win._status_var = Mock()
-        win._copy_preview = Mock()
+        try:
+            root = tk.Tk()
+        except tk.TclError:
+            self.skipTest("no display")
+        self.addCleanup(root.destroy)
+        root.withdraw()
+        copier = OpinionCopier(root, tk.StringVar(root), win._cite_passage,
+                               win._cite_case)
+        copier.copy_from(tk.Text(root), None, None)
+        copier.preview_on.set(False)
         with patch("rtf_output.copy_rich_clipboard",
                    return_value="formatted text") as copy:
-            win._copy_text_citation_to_clipboard()
+            copier.copy_citation(for_text=True)
         rtf, plain = copy.call_args.args[1:]
         self.assertEqual(plain, "Guaranty Trust Co. v. York, 326 U.S. 99 (1945)")
         self.assertIn("{\\i Guaranty Trust Co. v. York}", rtf)

@@ -9,6 +9,8 @@ import unittest
 
 import app_source
 import opinion_location
+import pin_cites
+from latex_output import tk_ix
 
 
 def _load_methods(class_name, names):
@@ -29,6 +31,8 @@ def _load_methods(class_name, names):
         "Optional": typing.Optional,
         "tk": types.SimpleNamespace(TclError=Exception),
         "opinion_location": opinion_location,
+        "pin_cites": pin_cites,
+        "tk_ix": tk_ix,
         "US_CITE_RE": re.compile(r"\b\d+\s+U\.\s*S\.\s+\d+\b", re.I),
     }
     for name in names:
@@ -158,7 +162,6 @@ class SwitchReadinessTests(unittest.TestCase):
         reader._live_location_anchors = [
             ("first", first), ("current", current), ("later", later)
         ]
-        reader._tk_index_key = staticmethod(_index_key)
 
         reader._begin_pdf_switch("case.pdf")
 
@@ -195,7 +198,6 @@ class SwitchReadinessTests(unittest.TestCase):
                 pdf_page=91, y_pt=12.0, address="same-text-address"
             ),
         )]
-        reader._tk_index_key = staticmethod(_index_key)
 
         reader._begin_pdf_switch("selected.pdf")
 
@@ -362,46 +364,18 @@ class ReverseSwitchTests(unittest.TestCase):
 
 
 class MappedPinTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        names = (
-            "_tk_index_key", "_short_page_range",
-            "_mapped_page_at_index", "_mapped_pin_for_range",
-        )
-        ns = _load_methods("_ScholarTextWindow", names)
-        cls.Reader = type("Reader", (), {
-            name: (
-                staticmethod(ns[name])
-                if name in ("_tk_index_key", "_short_page_range")
-                else ns[name]
-            )
-            for name in names
-        })
-
     def test_selection_crossing_inferred_pages_gets_us_page_range(self):
-        reader = self.Reader()
-        reader._text = _FakeText({
-            "p83": "2.0", "p84": "5.0", "p85": "10.0",
-        })
-        reader._mapped_us_page_pos = {
-            83: "p83", 84: "p84", 85: "p85",
-        }
-        reader._mapped_copy_cite = "590 U.S. 83"
+        text = _FakeText({"p83": "2.0", "p84": "5.0", "p85": "10.0"})
+        pages = pin_cites.ScanPages(
+            text, "590 U.S. 83", {83: "p83", 84: "p84", 85: "p85"}, {})
 
-        self.assertEqual(
-            reader._mapped_pin_for_range("3.0", "11.0"), "83-85"
-        )
+        self.assertEqual(pages.pin("3.0", "11.0"), "83-85")
 
     def test_coincident_boundaries_use_the_later_page_after_the_mark(self):
-        reader = self.Reader()
-        reader._text = _FakeText({
-            "p10": "5.0", "p11": "5.0",
-        })
-        reader._mapped_us_page_pos = {
-            10: "p10", 11: "p11",
-        }
+        text = _FakeText({"p10": "5.0", "p11": "5.0"})
 
-        self.assertEqual(reader._mapped_page_at_index("6.0"), 11)
+        self.assertEqual(
+            pin_cites.page_at(text, {10: "p10", 11: "p11"}, "6.0"), 11)
 
 
 class PdfFirstSwitchTests(unittest.TestCase):

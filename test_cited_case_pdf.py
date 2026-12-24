@@ -35,6 +35,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import app_source
+import case_citation
 import citations
 import cite_forms
 import pdf_printing
@@ -1889,10 +1890,10 @@ class StoredUsCiteTests(unittest.TestCase):
 # 4. What names the case: its own caption, not the docket one
 # ---------------------------------------------------------------------------
 
-NAME_NS = _load("_ScholarTextWindow", ["_filename_item", "_scan_window_title",
-                                       "_pdf_filename_item",
-                                       "_with_citation_facts"],
-                {"scan_citation_item": scan_citation_item,
+NAME_NS = _load("_ScholarTextWindow", ["_scan_window_title",
+                                       "_pdf_filename_item"],
+                {"case_citation": case_citation,
+                 "scan_citation_item": scan_citation_item,
                  "bluebook_display_name": lambda item: (
                      f"{item.get('caseName')} | "
                      f"{(item.get('_us_reports_cite') or item.get('_scan_cite') or (item.get('citation') or [''])[0])}")})
@@ -1902,8 +1903,7 @@ class _NamedReader:
     def __init__(self, item, caption):
         self._item = item
         self._bb = {"name": caption, "cite": "137 S. Ct. 911"}
-        for name in ("_filename_item", "_scan_window_title",
-                     "_pdf_filename_item", "_with_citation_facts"):
+        for name in ("_scan_window_title", "_pdf_filename_item"):
             setattr(self, name, NAME_NS[name].__get__(self))
 
     def _shown_us_reports_cite(self):
@@ -1995,7 +1995,7 @@ class CaseNameTests(unittest.TestCase):
 
     def test_the_opinion_s_own_caption_names_the_case(self):
         reader = _NamedReader(DOCKET_ITEM, CAPTION)
-        self.assertEqual(reader._filename_item()["caseName"], CAPTION)
+        self.assertEqual(reader._pdf_filename_item()["caseName"], CAPTION)
 
     def test_and_names_the_window_the_scan_opens_in(self):
         reader = _NamedReader(DOCKET_ITEM, CAPTION)
@@ -2013,32 +2013,32 @@ class CaseNameTests(unittest.TestCase):
         self.assertEqual(reader._pdf_filename_item()["caseName"], CAPTION)
 
     def test_everything_else_about_the_case_still_comes_from_the_result(self):
-        item = _NamedReader(DOCKET_ITEM, CAPTION)._filename_item()
+        item = _NamedReader(DOCKET_ITEM, CAPTION)._pdf_filename_item()
         self.assertEqual(item["dateFiled"], "2017-03-21")
         self.assertEqual(item["court_id"], "scotus")
         self.assertEqual(item["citation"], ["137 S. Ct. 911"])
 
     def test_the_result_itself_is_not_rewritten(self):
-        _NamedReader(DOCKET_ITEM, CAPTION)._filename_item()
+        _NamedReader(DOCKET_ITEM, CAPTION)._pdf_filename_item()
         self.assertEqual(DOCKET_ITEM["caseName"],
                          "Manuel v. City of Joliet, Illinois")
 
     def test_no_caption_to_read_leaves_the_result_s_name(self):
         # A window opened straight onto a scan has no opinion text to ask.
         reader = _NamedReader(DOCKET_ITEM, "")
-        self.assertEqual(reader._filename_item()["caseName"],
+        self.assertEqual(reader._pdf_filename_item()["caseName"],
                          "Manuel v. City of Joliet, Illinois")
 
     def test_a_stale_case_name_key_does_not_outvote_it(self):
         item = dict(DOCKET_ITEM, case_name="Manuel v. City of Joliet, Ill.")
         self.assertNotIn("case_name",
-                         _NamedReader(item, CAPTION)._filename_item())
+                         _NamedReader(item, CAPTION)._pdf_filename_item())
 
     def test_a_reader_with_no_result_behind_it_is_unchanged(self):
         reader = _NamedReader(None, CAPTION)
         reader._bb = {"name": CAPTION, "cite": "137 S. Ct. 911",
                       "year": "2017", "court": ""}
-        self.assertEqual(reader._filename_item()["caseName"], CAPTION)
+        self.assertEqual(reader._pdf_filename_item()["caseName"], CAPTION)
 
 
 # ---------------------------------------------------------------------------

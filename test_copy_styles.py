@@ -319,7 +319,7 @@ class CopyMenuLayoutTests(unittest.TestCase):
         menu = self.source.index('label="Copy citation to clipboard"')
         radios = self.source.index("for value, label in COPY_MODE_LABELS")
         self.assertLess(menu, radios)
-        self.assertIn('bind("<KeyPress-x>", self._cycle_copy_mode)', self.source)
+        self.assertIn('bind("<KeyPress-x>", self.copier.next_mode)', self.source)
 
 
 if __name__ == "__main__":

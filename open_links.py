@@ -1,12 +1,26 @@
-"""Opening a citation in the user's web browser."""
+"""Opening things outside the app: a citation in the user's web browser, a
+saved file in whatever program handles it."""
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 import tkinter as tk
 import webbrowser
 
 import browser_links
 import sec_decisions
+
+
+def open_file(path: str) -> None:
+    """Open the file at *path* in the program that handles its kind."""
+    if sys.platform == "win32":
+        os.startfile(path)  # type: ignore[attr-defined]
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", path])
+    else:
+        subprocess.Popen(["xdg-open", path])
 
 
 def open_sec(parent: tk.Misc, spec: str,

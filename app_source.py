@@ -42,6 +42,12 @@ FILES = (
     "citing_view.py",
     "outline_view.py",
     "court_picker.py",
+    "opinion_notes.py",
+    "pin_cites.py",
+    "case_citation.py",
+    "opinion_copy.py",
+    "opinion_export.py",
+    "export_dialogs.py",
 )
 
 SRC = "\n\n".join(

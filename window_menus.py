@@ -133,8 +133,9 @@ def build_copy_menu(master: tk.Misc, reader) -> "Optional[tk.Menu]":
 
     Shared by the case window's menu bar and the floating PDF viewer's Copy
     button, which is that window's whole menu bar."""
-    if reader is None or not hasattr(reader, "on_copy_mode_chosen"):
+    if reader is None or not hasattr(reader, "copier"):
         return None
+    copier = reader.copier
     copy_menu = tk.Menu(master, tearoff=0)
     # First, because everything below it copies *this* citation: correcting it
     # is the thing to do before, not after.  In the PDF viewer, where the
@@ -145,28 +146,28 @@ def build_copy_menu(master: tk.Misc, reader) -> "Optional[tk.Menu]":
     copy_menu.add_separator()
     copy_menu.add_command(
         label="Copy citation to clipboard",
-        command=reader._copy_citation_to_clipboard,
+        command=copier.copy_citation,
     )
     # …and as a textual sentence names it (rule 10.2.1(c)).
     copy_menu.add_command(
         label="Copy citation for use in text",
-        command=reader._copy_text_citation_to_clipboard,
+        command=lambda: copier.copy_citation(for_text=True),
     )
     copy_menu.add_separator()
     for value, label in COPY_MODE_LABELS:
         copy_menu.add_radiobutton(
-            label=label, value=value, variable=reader._copy_mode_var,
-            command=reader.on_copy_mode_chosen,
+            label=label, value=value, variable=copier.mode,
+            command=copier.mode_chosen,
         )
     copy_menu.add_separator()
     copy_menu.add_checkbutton(
         label="Preview what was copied",
-        variable=reader._copy_preview_var,
-        command=reader.on_copy_preview_toggled,
+        variable=copier.preview_on,
+        command=copier.preview_toggled,
     )
     copy_menu.add_separator()
     copy_menu.add_command(
-        label=f"Copy now \t{ACCEL}+C", command=reader._copy_formatted)
+        label=f"Copy now \t{ACCEL}+C", command=copier.copy)
     return copy_menu
 
 

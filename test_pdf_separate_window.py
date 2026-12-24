@@ -22,6 +22,7 @@ import unittest
 from unittest import mock
 
 import app_source
+import case_citation
 TREE = app_source.TREE
 
 
@@ -473,6 +474,7 @@ READER_NS = _load(
      "FloatingPdfWindow": _FakeFloatingWindow,
      "_ScholarTextWindow": _FakeEmbeddedReader,
      "EmbeddedCaseHost": type("EmbeddedCaseHost", (), {}),
+     "case_citation": case_citation,
      "is_us_reports_pdf": lambda url: "usrep" in (url or "").lower(),
      "scan_citation_item": lambda item, url, printed="": dict(
          item, **({"_us_reports_cite": printed} if printed else {})),
@@ -552,8 +554,8 @@ class _Reader:
     def _title_citation(self):
         return "Roe v. Wade, 410 U.S. 113 (1973)"
 
-    def _filename_item(self):
-        return {"bluebook": "Roe v. Wade, 410 U.S. 113 (1973)"}
+    _item = {"bluebook": "Roe v. Wade, 410 U.S. 113 (1973)"}
+    _bb = {}
 
     def _shown_us_reports_cite(self):
         return ""

@@ -33,6 +33,8 @@ from unittest.mock import Mock, patch
 os.environ["GETCASES_SKIP_DEPENDENCY_PROMPT"] = "1"
 
 import courtlistener_gui as g
+import pin_cites
+from opinion_notes import Note, OpinionNotes
 from google_scholar import Block, Span
 
 
@@ -102,7 +104,7 @@ class ReloadedWithScholarTests(unittest.TestCase):
     def test_the_window_opened_cited_to_courtlistener_s_pages(self):
         win = reader()
         self.assertEqual(win._bb["cite"], "105 N.J. 95")
-        self.assertEqual(win._bluebook_citation("96")[0],
+        self.assertEqual(win._case_citation("96")[0],
                          "State v. Novembrino, 105 N.J. 95, 96 (1987).")
 
     def test_scholar_s_pages_give_the_title_and_the_copied_citation(self):
@@ -113,7 +115,7 @@ class ReloadedWithScholarTests(unittest.TestCase):
         win._win.title.assert_called_with(
             "State v. Novembrino, 519 A.2d 820, 105 N.J. 95 (N.J. 1987)")
         # The regional reporter names no court: the parenthetical does.
-        self.assertEqual(win._bluebook_citation("821")[0],
+        self.assertEqual(win._case_citation("821")[0],
                          "State v. Novembrino, 519 A.2d 820, 821 "
                          "(N.J. 1987).")
 
@@ -227,7 +229,7 @@ class WhatStaysTests(unittest.TestCase):
         # A.2d now cited, which does.
         win._apply_enriched_citation("", "1987", "", "nj")
         self.assertEqual(win._bb["court"], "N.J.")
-        self.assertTrue(win._bluebook_citation("821")[0].endswith(
+        self.assertTrue(win._case_citation("821")[0].endswith(
             ", 519 A.2d 820, 821 (N.J. 1987)."))
 
     def test_a_citation_the_reader_edited_still_names_the_window(self):
@@ -314,8 +316,13 @@ class PinBeforeAnyStarPageTests(unittest.TestCase):
         win._text = txt
         win._current_part = None
         win._part_start_pages = []
-        win._fn_regions = [(start, end, "1", None)] if note else []
-        return win._pin_with_footnotes(start, end)
+        win._active_text_location_map = None    # no scan matched to it
+        win._mapped_copy_cite = ""
+        win._notes = OpinionNotes(txt, {})
+        if note:
+            win._notes.notes.append(Note(start, end, "1", None))
+        return pin_cites.pin_cite(txt, win._notes, win._pages_on_screen(),
+                                  start, end)
 
     def starless(self):
         win = reader(opened_on=copy("105 N.J. 95 (1987)", "519 A.2d 820",
@@ -328,7 +335,7 @@ class PinBeforeAnyStarPageTests(unittest.TestCase):
     def test_a_copy_without_star_pages_pins_the_reports_it_is_cited_to(self):
         win = self.starless()
         pin = self.pin(win)
-        self.assertEqual(win._bluebook_citation(pin)[0],
+        self.assertEqual(win._case_citation(pin)[0],
                          "State v. Novembrino, 105 N.J. 95, 95 (1987).")
 
     def test_so_does_a_note(self):
@@ -345,7 +352,7 @@ class PinBeforeAnyStarPageTests(unittest.TestCase):
         win = reader()
         win._bb.update(cite="622 N.W.2d 449",
                        display_cite="2001 WI 1, 240 Wis. 2d 1, 622 N.W.2d 449")
-        self.assertEqual(win._first_page_cited(), 449)
+        self.assertEqual(pin_cites.first_page_cited(win._bb), 449)
 
 
 class EveryCopyGoesThroughItTests(unittest.TestCase):

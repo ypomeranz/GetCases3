@@ -10,7 +10,6 @@ itself "Case No. 16,612.", a number volume 28 holds; volume 26 runs 15,244 to
 
 import os
 import unittest
-from types import SimpleNamespace
 
 import fed_cas
 
@@ -51,13 +50,13 @@ class CitationTests(unittest.TestCase):
                       "cite": cite, "court": "C.C.D. Va.", "year": "1818",
                       "fedcas_no": number}
         reader._decided_en_banc = lambda: False
-        reader._citation_rtf = lambda *a: ""
+        reader._base_citation_override = ""
         return reader
 
     def test_the_number_follows_the_date(self):
         reader = self._reader("26 F. Cas. 979", "15612")
         self.assertEqual(
-            reader._bluebook_citation(None)[0],
+            reader._case_citation(None)[0],
             "United States v. The Little Charles, 26 F. Cas. 979 "
             "(C.C.D. Va. 1818) (No. 15,612).")
         self.assertEqual(
@@ -67,8 +66,8 @@ class CitationTests(unittest.TestCase):
 
     def test_only_with_the_federal_cases(self):
         reader = self._reader("26 F. Cas. 979", "15612")
-        plain = reader._bluebook_citation(
-            None, cite_override="1 Brock. 347")[0]
+        plain = reader._case_citation(
+            None, report="1 Brock. 347")[0]
         self.assertNotIn("No.", plain)
 
 

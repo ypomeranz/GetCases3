@@ -26,7 +26,10 @@ from unittest import mock
 import app_source
 import citations
 import opinion_location
+import pin_cites
+from latex_output import tk_ix
 from opinion_db import OpinionDB, extract_record
+from opinion_notes import Note
 
 
 def _load_methods(class_name, names, **extra):
@@ -49,6 +52,8 @@ def _load_methods(class_name, names, **extra):
         "threading": threading,
         "tk": types.SimpleNamespace(TclError=Exception),
         "opinion_location": opinion_location,
+        "pin_cites": pin_cites,
+        "tk_ix": tk_ix,
         "_split_note_pin": citations.split_note_pin,
         "_pin_display": citations.pin_display,
         **extra,
@@ -332,14 +337,13 @@ class InstalledPageTrackTests(unittest.TestCase):
         reader._mapped_us_page_pos = {}
         reader._mapped_us_note_pages = {}
         reader._mapped_copy_cite = ""
-        reader._fn_region_fids = {}
+        reader._notes = types.SimpleNamespace(notes=[])
         reader._current_part = None
         reader._clear_location_map_marks = lambda: None
         reader._justifier = mock.Mock()
         reader._margins = mock.Mock()
         reader._retry_pending_pin_jump = lambda: None
         reader._retry_pdf_viewport_request = lambda: None
-        reader._fn_marker_pos = lambda _side, _fid: None
         reader._location_index_for_address = lambda address: "1.0"
         reader._new_location_mark = lambda stem, _index: stem
         return reader
@@ -432,28 +436,23 @@ class FootnoteJumpTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         names = ("_note_jump_range", "jump_to_cite_page",
-                 "_retry_pending_pin_jump", "_tk_index_key")
+                 "_retry_pending_pin_jump")
         ns = _load_methods("_ScholarTextWindow", names)
         cls.Reader = type("Reader", (), {
             "_note_jump_range": ns["_note_jump_range"],
             "jump_to_cite_page": ns["jump_to_cite_page"],
             "_retry_pending_pin_jump": ns["_retry_pending_pin_jump"],
-            "_tk_index_key": staticmethod(ns["_tk_index_key"]),
         })
 
     def _reader(self):
         reader = self.Reader()
         # Two writings, each with its own note 4: the majority's is called on
         # page 13, the dissent's on page 20.
-        reader._fn_regions = [
-            ("maj4.start", "maj4.end", "4", 13),
-            ("dis4.start", "dis4.end", "4", 20),
-        ]
-        reader._fn_region_fids = {"maj4.start": "fmaj4", "dis4.start": "fdis4"}
-        reader._fn_ref_positions = {"fmaj4": "4.0", "fdis4": "30.0"}
-        reader._fn_marker_pos = (
-            lambda side, fid: reader._fn_ref_positions.get(fid)
-        )
+        called = {"fmaj4": "4.0", "fdis4": "30.0"}
+        reader._notes = types.SimpleNamespace(
+            notes=[Note("maj4.start", "maj4.end", "4", 13, "fmaj4"),
+                   Note("dis4.start", "dis4.end", "4", 20, "fdis4")],
+            marker=lambda side, fid: called.get(fid))
         reader._mapped_us_page_pos = {}
         reader._mapped_us_note_pages = {}
         reader._text = _FakeText({
@@ -491,8 +490,8 @@ class FootnoteJumpTests(unittest.TestCase):
 
     def test_one_set_of_notes_needs_no_page_to_disambiguate(self):
         reader = self._reader()
-        reader._fn_regions = [("maj4.start", "maj4.end", "4", None)]
-        reader._fn_region_fids = {"maj4.start": "fmaj4"}
+        reader._notes.notes = [
+            Note("maj4.start", "maj4.end", "4", None, "fmaj4")]
 
         reader.jump_to_cite_page("200 U.S. 12", "13n4")
 
@@ -502,9 +501,9 @@ class FootnoteJumpTests(unittest.TestCase):
         # Neither note records the page it is called on; the pin page's own
         # position in the document picks the writing.
         reader = self._reader()
-        reader._fn_regions = [
-            ("maj4.start", "maj4.end", "4", None),
-            ("dis4.start", "dis4.end", "4", None),
+        reader._notes.notes = [
+            Note("maj4.start", "maj4.end", "4", None, "fmaj4"),
+            Note("dis4.start", "dis4.end", "4", None, "fdis4"),
         ]
 
         reader.jump_to_cite_page("200 U.S. 12", "20n4")
@@ -520,8 +519,7 @@ class FootnoteJumpTests(unittest.TestCase):
 
     def test_a_missing_note_is_reported_rather_than_jumped_to(self):
         reader = self._reader()
-        reader._fn_regions = []
-        reader._fn_region_fids = {}
+        reader._notes.notes = []
         reader._page_pos = {}
         reader._pin_page_positions = lambda _cite: {}
 
@@ -534,8 +532,7 @@ class FootnoteJumpTests(unittest.TestCase):
         # The inferred U.S. pages arrive after the first render; the pin cite
         # the window was opened for must not be silently dropped.
         reader = self._reader()
-        reader._fn_regions = []
-        reader._fn_region_fids = {}
+        reader._notes.notes = []
         reader._pin_page_positions = lambda _cite: {}
 
         reader.jump_to_cite_page("608 U. S. 1", "5")

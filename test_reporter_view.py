@@ -21,6 +21,7 @@ import typing
 import unittest
 
 import app_source
+import case_citation
 import panel_room
 from cite_forms import bluebook_display_name
 
@@ -733,14 +734,13 @@ class ScanTitleTests(unittest.TestCase):
         self.assertIn("self._retitle_from_text(source)", discovered)
 
     def test_named_from_the_opinion_s_caption_not_its_docket_one(self):
-        for cls, name in (("PdfWindow", "_retitle_from_text"),
-                          ("_ScholarTextWindow", "_filename_item")):
-            src = _source_of(cls, name)
-            self.assertIn('item.pop("case_name", None)', src)
+        src = _source_of("PdfWindow", "_retitle_from_text")
+        self.assertIn('item.pop("case_name", None)', src)
+        named = case_citation.named_record(
+            {"caseName": "Docket", "case_name": "Docket"}, {"name": "Caption"})
+        self.assertEqual(named, {"caseName": "Caption"})
         self.assertIn("scholar_caption_name(list(source.blocks or ()))",
                       _source_of("PdfWindow", "_retitle_from_text"))
-        self.assertIn('name = bb.get("name") or ""',
-                      _source_of("_ScholarTextWindow", "_filename_item"))
 
     def test_the_reporter_the_scan_names_beats_the_usual_order(self):
         src = _source_of("CourtListenerGUI", "_show_cited_case_pdf")
