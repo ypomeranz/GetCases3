@@ -12,12 +12,15 @@ Johnson both — opened the first of them when nothing came with it to say
 which, clicked in Chrome or in a case on screen.  The reader is now asked.
 """
 
+import contextlib
 import json
 import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from citation_fakes import citation
+from link_fakes import follower
+from link_follower import Cited
+import case_search
 import citations
 import courtlistener as cl
 
@@ -448,21 +451,22 @@ class CasesAtAPageTests(unittest.TestCase):
                     "parent")
 
     def test_a_link_clicked_in_a_case_asks_too(self):
-        win = object.__new__(gui._ScholarTextWindow)
-        win.citation = citation({})
-        win._app = mock.Mock()
-        win._app._get_client.return_value = "client"
-        win._status_var = mock.Mock()
-        win._post = mock.Mock()
-        patches = self._nothing_opens()
-        with patches[0], patches[1], patches[2], patches[3], patches[4], \
-                mock.patch.object(case_law_files, "official_series_for",
-                                  return_value=[]), \
-                mock.patch.object(gui.threading, "Thread", _NowThread):
-            win._follow_cite_via_cl("1 Cranch 299", "301",
-                                    scholar_absent=True)
-        win._post.assert_called_once_with(win._ask_cases_at, "1 Cranch 299",
-                                          "301", self.CASES)
+        following = follower(client="client")
+        case = Cited("1 Cranch 299", "301")
+        with contextlib.ExitStack() as scope:
+            for patch in (*self._nothing_opens(),
+                          mock.patch.object(
+                              case_search, "cl_item_for_citation",
+                              return_value=None),
+                          mock.patch.object(
+                              case_law_files, "official_series_for",
+                              return_value=[]),
+                          mock.patch.object(gui.threading, "Thread",
+                                            _NowThread)):
+                scope.enter_context(patch)
+            following.seek_elsewhere(case, scholar_absent=True)
+        following._post.assert_called_once_with(
+            following._ask_cases_at, case, self.CASES)
 
 
 if __name__ == "__main__":

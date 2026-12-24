@@ -22,6 +22,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from link_fakes import follower
 import app_source
 import courtlistener_gui as gui
 import load_window
@@ -33,7 +34,7 @@ import legislative_history as lh
 import us_reports_pdf
 from load_watch import load_bytes, load_step, load_watched, reporting_to
 from load_window import LoadWatch
-from courtlistener_gui import CourtListenerGUI, _ScholarTextWindow
+from courtlistener_gui import CourtListenerGUI
 
 try:
     import pypdfium2  # noqa: F401
@@ -581,36 +582,29 @@ class TextFallbackReportingTests(unittest.TestCase):
                                  lambda _s: None)
         app.claim_text_load.assert_not_called()
 
-    def text_window(self):
-        win = object.__new__(_ScholarTextWindow)
-        win._app = mock.Mock()
-        win._win = mock.Mock()
-        win._status_var = mock.Mock()
-        win._live_parent = lambda: win._win
-        return win
-
     def test_the_text_window_hears_how_its_lookup_ended(self):
-        win = self.text_window()
-        waiting = win._app.claim_text_load.return_value
-        win._claim_text_load("5 Johns. 37")
-        win._on_cl_link_error("No match for 5 Johns. 37.", "5 Johns. 37")
-        win._app.end_text_load.assert_called_once_with(
+        following = follower()
+        app = following._app
+        waiting = app.claim_text_load.return_value = object()
+        following._claim_load("5 Johns. 37")
+        following._cl_failed("No match for 5 Johns. 37.", "5 Johns. 37")
+        app.end_text_load.assert_called_once_with(
             waiting, "No match for 5 Johns. 37.")
         # Told once: the load is no longer this window's to tell.
-        win._on_cl_link_error("again", "5 Johns. 37")
-        self.assertEqual(win._app.end_text_load.call_count, 1)
+        following._cl_failed("again", "5 Johns. 37")
+        self.assertEqual(app.end_text_load.call_count, 1)
 
     def test_a_lookup_nobody_waits_on_tells_the_reader(self):
-        win = self.text_window()
-        win._on_cl_link_error("No match.", "5 Johns. 37")
-        win._app.end_text_load.assert_not_called()
-        win._app._notify_lookup_miss.assert_called_once_with(
-            "Couldn't open 5 Johns. 37. No match.", win._win)
+        following = follower()
+        following._cl_failed("No match.", "5 Johns. 37")
+        following._app.end_text_load.assert_not_called()
+        following._app._notify_lookup_miss.assert_called_once_with(
+            "Couldn't open 5 Johns. 37. No match.", following._win)
 
     def test_one_that_opened_tells_nobody(self):
-        win = self.text_window()
-        win._end_text_load("5 Johns. 37")
-        win._app._notify_lookup_miss.assert_not_called()
+        following = follower()
+        following._end_load("5 Johns. 37")
+        following._app._notify_lookup_miss.assert_not_called()
 
     def test_a_brief_s_lookup_nobody_waits_on_tells_the_reader(self):
         app = mock.Mock()

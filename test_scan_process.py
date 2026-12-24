@@ -17,6 +17,8 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+import opinion_links
+from link_fakes import links
 import app_source
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 
@@ -157,47 +159,40 @@ class LinkSliceTests(unittest.TestCase):
     """Linking a long opinion in place is spread over slices of the Tk
     thread's time, and stops if the opinion is drawn again meanwhile."""
 
-    def _reader(self, slice_s=0.0):
-        linked, scheduled = [], []
-        reader = SimpleNamespace(
-            _location_render_seq=1, _text=object(),
-            _LINK_SLICE_S=slice_s,
-            _location_block_marks={b: f"m{b}" for b in range(5)},
-            _link_block_in_place=lambda txt, mark, block, ranges:
-                linked.append(block),
-            _win=SimpleNamespace(after=lambda ms, fn, *a:
-                                 scheduled.append((fn, a))),
-        )
-        reader._link_slice = gui._ScholarTextWindow._link_slice.__get__(reader)
-        return reader, linked, scheduled
+    def setUp(self):
+        self.linked, self.scheduled = [], []
+        text = SimpleNamespace(after=lambda _ms, fn, *args:
+                               self.scheduled.append((fn, args)))
+        self.links = links(text)
+        self.links._link_block = self.linked.append
+        self.blocks = [f"block{n}" for n in range(5)]
 
-    def _run(self, reader, scheduled):
-        while scheduled:
-            fn, args = scheduled.pop(0)
-            fn(*args)
+    def _link(self, slice_s=0.0):
+        with mock.patch.object(opinion_links, "_SLICE_S", slice_s):
+            self.links._link_slice(self.blocks, self.links._drawing)
+
+    def _run(self):
+        with mock.patch.object(opinion_links, "_SLICE_S", 0.0):
+            while self.scheduled:
+                fn, args = self.scheduled.pop(0)
+                fn(*args)
 
     def test_every_block_is_linked_in_order(self):
-        reader, linked, scheduled = self._reader()
-        blocks = {b: f"block{b}" for b in range(5)}
-        reader._link_slice(list(range(5)), blocks, {}, 1)
-        self.assertTrue(scheduled)          # not all in one go
-        self._run(reader, scheduled)
-        self.assertEqual(linked, [f"block{b}" for b in range(5)])
+        self._link()
+        self.assertTrue(self.scheduled)     # not all in one go
+        self._run()
+        self.assertEqual(self.linked, self.blocks)
 
     def test_a_new_drawing_stops_it(self):
-        reader, linked, scheduled = self._reader()
-        blocks = {b: f"block{b}" for b in range(5)}
-        reader._link_slice(list(range(5)), blocks, {}, 1)
-        reader._location_render_seq = 2    # drawn again: it linked them all
-        self._run(reader, scheduled)
-        self.assertEqual(linked, ["block0"])
+        self._link()
+        self.links.start([], "")            # drawn again: it linked them all
+        self._run()
+        self.assertEqual(self.linked, ["block0"])
 
     def test_a_short_opinion_is_linked_at_once(self):
-        reader, linked, scheduled = self._reader(slice_s=60.0)
-        blocks = {b: f"block{b}" for b in range(5)}
-        reader._link_slice(list(range(5)), blocks, {}, 1)
-        self.assertEqual(len(linked), 5)
-        self.assertEqual(scheduled, [])
+        self._link(slice_s=60.0)
+        self.assertEqual(self.linked, self.blocks)
+        self.assertEqual(self.scheduled, [])
 
 
 if __name__ == "__main__":

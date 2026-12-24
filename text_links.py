@@ -190,7 +190,7 @@ TEXT_LINK_SCANS_KEPT = 6
 
 
 #: A text longer than this not yet scanned is shown before its citations
-#: are read (see _ScholarTextWindow._prepare_text_link_ranges): reading them
+#: are read (see OpinionLinks.start): reading them
 #: takes the better part of a second on a long opinion.
 LINKS_LATER_CHARS = 30_000
 

@@ -23,6 +23,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from link_fakes import links
 import courtlistener_gui as gui
 import pdf_pane
 import case_records
@@ -1272,7 +1273,7 @@ class LinkScanCacheTests(unittest.TestCase):
 class LinkInPlaceTests(unittest.TestCase):
     """A long opinion shown before its citations are read: they are linked
     where they lie afterwards, past the justification's padding, with
-    nothing drawn again (see _ScholarTextWindow._link_block_in_place)."""
+    nothing drawn again (see OpinionLinks._link_block)."""
 
     PAD = "justify-pad"
     HIDE = "justify-hide"
@@ -1287,17 +1288,7 @@ class LinkInPlaceTests(unittest.TestCase):
         self.addCleanup(self.root.destroy)
         self.txt = tk.Text(self.root)
         self.txt.tag_configure(self.HIDE, elide=True)
-        win = SimpleNamespace(_link_actions={}, _link_n=0)
-
-        def new_link(action):
-            win._link_n += 1
-            name = f"lnk{win._link_n}"
-            win._link_actions[name] = action
-            return name
-
-        win._new_link = new_link
-        win._scholar_link_action = lambda text, href: ("url", href)
-        self.win = win
+        self.links = links(self.txt, mark_of=lambda _block: "blk")
 
     def _block(self, *spans):
         from google_scholar import Span
@@ -1310,8 +1301,8 @@ class LinkInPlaceTests(unittest.TestCase):
         return block
 
     def _link(self, block, ranges):
-        gui._ScholarTextWindow._link_block_in_place(
-            self.win, self.txt, "blk", block, ranges)
+        self.links._ranges = {id(block): ranges}
+        self.links._link_block(block)
 
     def _linked(self, name):
         """The opinion's own text under *name*, padding left out."""
@@ -1327,7 +1318,7 @@ class LinkInPlaceTests(unittest.TestCase):
     def test_a_citation_is_linked_on_its_own_characters(self):
         block = self._block({"text": "See Roe v. Wade, 410 U.S. 113 (1973)."})
         self._link(block, [(4, 29, ("cite", "410 U.S. 113"))])
-        name, = self.win._link_actions
+        name, = self.links.actions
         self.assertEqual(self._linked(name), "Roe v. Wade, 410 U.S. 113")
 
     def test_past_the_justification_s_padding(self):
@@ -1337,7 +1328,7 @@ class LinkInPlaceTests(unittest.TestCase):
         self.txt.insert("blk + 4 chars", "  ", (self.PAD,))
         self.txt.insert("blk + 2 chars", " ", (self.PAD,))
         self._link(block, [(4, 29, ("cite", "410 U.S. 113"))])
-        name, = self.win._link_actions
+        name, = self.links.actions
         self.assertEqual(self._linked(name), "Roe v. Wade, 410 U.S. 113")
         # The padding spaces themselves are not underlined as the link.
         for a, b in zip(*[iter(self.txt.tag_ranges(self.PAD))] * 2):
@@ -1349,7 +1340,7 @@ class LinkInPlaceTests(unittest.TestCase):
         self.txt.insert("blk + 4 chars", "Wak-\n", (self.PAD,))
         self.txt.tag_add(self.HIDE, "blk + 9 chars", "blk + 12 chars")
         self._link(block, [(4, 31, ("cite", "6 Binn. 316"))])
-        name, = self.win._link_actions
+        name, = self.links.actions
         self.assertEqual(self._linked(name), "Wakely v. Hart, 6 Binn. 316")
         self.assertIn(name, self.txt.tag_names("blk + 4 chars"))
 
@@ -1359,9 +1350,9 @@ class LinkInPlaceTests(unittest.TestCase):
             {"text": "Roe v. Wade, 410 U.S. 113", "link": "https://s/roe"},
             {"text": " (1973)."})
         self._link(block, [(17, 29, ("cite", "410 U.S. 113"))])
-        actions = set(self.win._link_actions.values())
+        actions = set(self.links.actions.values())
         self.assertEqual(actions, {("cite", "410 U.S. 113")})
-        name, = self.win._link_actions
+        name, = self.links.actions
         self.assertEqual(self._linked(name), "Roe v. Wade, 410 U.S. 113")
 
     def test_one_no_citation_touches_is_a_link_of_its_own(self):
@@ -1370,8 +1361,9 @@ class LinkInPlaceTests(unittest.TestCase):
             {"text": "Doe v. Bolton", "link": "https://s/doe"},
             {"text": ", supra."})
         self._link(block, [])
-        name, = self.win._link_actions
-        self.assertEqual(self.win._link_actions[name], ("url", "https://s/doe"))
+        name, = self.links.actions
+        self.assertEqual(self.links.actions[name], (
+            "url", "https://s/doe\tname=Doe v. Bolton"))
         self.assertEqual(self._linked(name), "Doe v. Bolton")
 
 

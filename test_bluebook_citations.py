@@ -10,6 +10,8 @@ from unittest.mock import ANY, Mock, call, patch
 
 os.environ["GETCASES_SKIP_DEPENDENCY_PROMPT"] = "1"
 
+from link_fakes import follower, one_link
+from link_follower import Cited
 from bluebook_names import (
     apply_caption_case_reference,
     abbreviate_case_name,
@@ -91,6 +93,7 @@ from courtlistener_gui import (
     detect_brief_links,
     CourtListenerGUI,
     _ScholarTextWindow,
+    _open_authority,
     _open_statute_action,
     _scholar_caption_name,
     _spotlight_case_action,
@@ -3286,26 +3289,15 @@ class NominativeCitationSearchTests(unittest.TestCase):
         )
 
     def test_opinion_text_click_preserves_highlighted_case_name(self):
-        win = cited_reader({})
-        win._link_actions = {"lnk1": ("cite", "243 F. 797@799")}
-        win._text = Mock()
-        win._text.tag_ranges.return_value = ("1.0", "1.52")
-        win._text.get.return_value = (
-            "The Buena Ventura, 243 F. 797, 799 (S.D.N.Y. 1916)"
-        )
-        win._app = Mock()
-        win._app._get_scholar.return_value = None
-        # The scan-first lookup declines, leaving the text path to follow it.
-        win._app.open_cited_case_pdf.return_value = False
-        win._following_as_text = False
-        win._follow_cite_via_cl = Mock()
-        win._status_var = Mock()
+        following = follower()      # no scan, and no Google Scholar
+        following.seek_elsewhere = Mock()
+        words = "The Buena Ventura, 243 F. 797, 799 (S.D.N.Y. 1916)"
 
-        win._follow_link("lnk1")
+        following.follow(
+            one_link(("cite", "243 F. 797@799"), words), "lnk1")
 
-        win._follow_cite_via_cl.assert_called_once_with(
-            "243 F. 797", "799", name="The Buena Ventura",
-        )
+        following.seek_elsewhere.assert_called_once_with(
+            Cited("243 F. 797", "799", "The Buena Ventura", words=words))
 
     def test_direct_lookup_retries_us_reports_alias_after_scholar_miss(self):
         win = object.__new__(CourtListenerGUI)
@@ -4898,19 +4890,15 @@ class OpinionUnpublishedCaseLinkTests(unittest.TestCase):
         self.assertEqual(spec["docket"], "23-1971")
         self.assertEqual(spec["court"], "ca4")
 
-    def test_opinion_recap_action_uses_brief_reader_opener(self):
-        win = object.__new__(_ScholarTextWindow)
+    def test_an_unpublished_opinion_is_opened_from_recap(self):
+        app, parent, status = Mock(), Mock(), Mock()
         spec = json.dumps({"docket": "23-1971", "court": "ca4"})
-        win._link_actions = {"link": ("recap", spec)}
-        win._app = Mock()
-        win._win = Mock()
-        win._status_var = Mock()
 
         with patch("courtlistener_gui._open_recap_citation") as opener:
-            win._follow_link("link")
+            self.assertTrue(_open_authority(
+                app, parent, ("recap", spec), status))
 
-        opener.assert_called_once_with(
-            win._app, win._win, spec, win._status_var.set)
+        opener.assert_called_once_with(app, parent, spec, status)
 
 
 class HistoricalFederalCourtTests(unittest.TestCase):

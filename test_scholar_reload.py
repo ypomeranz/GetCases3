@@ -11,6 +11,7 @@ across.
 import tkinter as tk
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 import courtlistener_gui as gui
 
@@ -104,7 +105,7 @@ class ShowScholarInPlaceTests(_TkCase):
             _scholar_url="https://scholar.google.com/scholar_case?case=1"
             if scholar else "",
             _scholar_text="text" if scholar else "",
-            _pending_pin_jump=("1 U.S. 1", "5"), forgot=[],
+            _jumps=mock.Mock(), forgot=[],
             _render_scholar=render_scholar,
             _margins=SimpleNamespace(text_scrolled=lambda: None))
         reader._forget_pdf_viewport_request = lambda: reader.forgot.append(1)
@@ -119,7 +120,7 @@ class ShowScholarInPlaceTests(_TkCase):
         self.assertEqual(reader._mode, "scholar")
         self.assertEqual(self.txt.index("@0,0"), "43.0")
         # Nothing left queued for the old text to move the view with.
-        self.assertIsNone(reader._pending_pin_jump)
+        reader._jumps.forget.assert_called_once_with()
         self.assertEqual(reader.forgot, [1])
 
     def test_a_passage_not_found_keeps_the_same_way_down(self):

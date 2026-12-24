@@ -23,6 +23,11 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+import link_follower
+from link_fakes import follower
+from link_follower import Cited
+import source_texts
+import case_search
 import app_source
 import case_law_files
 from scan_names import case_law_reporter_cite
@@ -388,30 +393,60 @@ class CitationListTests(unittest.TestCase):
 class FollowedCitationTests(unittest.TestCase):
     """And so does a citation followed out of the opinion text."""
 
-    @staticmethod
-    def _src(name):
-        return app_source.segment(next(
-            n for c in TREE.body if isinstance(c, ast.ClassDef)
-            and c.name == "_ScholarTextWindow"
-            for n in c.body
-            if isinstance(n, ast.FunctionDef) and n.name == name
-        ))
+    CASE = Cited("5 Johns. 37", "40", "Kilburn v. Woodworth")
+
+    def _seek(self, *, report=None, scan="", client=None, **known):
+        """Seek the case where only these are to be had; the CourtListener
+        lookup is kept as ``self.asked``."""
+        following = follower(client=client, at_once=True)
+        self.asked = mock.Mock(return_value=None)
+        with mock.patch.object(source_texts, "case_law_text_source",
+                               return_value=report), \
+                mock.patch.object(case_law_files, "case_law_pdf_for_cite",
+                                  return_value=scan), \
+                mock.patch.object(case_search, "cl_item_for_citation",
+                                  self.asked), \
+                mock.patch.object(link_follower, "open_case_law_pdf"
+                                  ) as opened, \
+                mock.patch.object(link_follower.threading, "Thread",
+                                  _AtOnce):
+            following.seek_elsewhere(self.CASE, **known)
+        self.scan_opened = opened
+        return following
+
+    REPORT = SimpleNamespace(
+        item={"caseName": "Kilburn v. Woodworth"}, text="text", parts=[],
+        blocks=[], source_label="static.case.law", source_url="u",
+        kind="caselaw")
 
     def test_static_case_law_is_asked_before_courtlistener(self):
-        src = self._src("_follow_cite_via_cl")
-        self.assertLess(src.index("case_law_text_source"),
-                        src.index("cl_item_for_citation"))
+        following = self._seek(report=self.REPORT, client=object())
+        self.asked.assert_not_called()
+        following._open_reader.assert_called_once()
 
     def test_without_a_token_the_case_law_scan_is_still_reachable(self):
-        src = self._src("_follow_cite_via_cl")
-        after = src[src.index("if client is None:"):]
-        self.assertIn("_try_case_law_link_pdf(cite, pin, name)", after)
+        self._seek(scan="https://static.case.law/x.pdf")
+        self.assertEqual(self.scan_opened.call_args.args[1:3],
+                         ("https://static.case.law/x.pdf",
+                          "5 Johns. 37 at 40"))
 
     def test_the_window_says_where_the_text_came_from(self):
-        src = self._src("_on_case_law_link_ready")
-        self.assertIn("primary_source_kind=source.kind", src)
-        self.assertIn("primary_source_label=source.source_label", src)
-        self.assertIn("win.jump_to_cite_page(cite, pin)", src)
+        reader = self._seek(report=self.REPORT, retry=3)._open_reader
+        known = reader.call_args.kwargs
+        self.assertEqual(known["primary_source_kind"], "caselaw")
+        self.assertEqual(known["primary_source_label"], "static.case.law")
+        # … opened at its page, and Google Scholar asked again behind it.
+        reader.return_value.jump_to_cite_page.assert_called_once_with(
+            "5 Johns. 37", "40")
+        reader.return_value._retry_scholar_link.assert_called_once_with(
+            "5 Johns. 37", "40", "", "Kilburn v. Woodworth", 3)
+
+
+class _AtOnce:
+    """A thread whose work is done when it is started."""
+
+    def __init__(self, *, target, daemon=None):
+        self.start = target
 
 
 if __name__ == "__main__":

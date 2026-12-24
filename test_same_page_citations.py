@@ -21,7 +21,7 @@ from types import SimpleNamespace
 from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
-from citation_fakes import citation
+from link_fakes import follower, one_link
 from google_scholar import (
     GoogleScholarFetcher,
     ScholarError,
@@ -482,34 +482,22 @@ class WhatTheAppPassesAlongTests(unittest.TestCase):
                 fetcher.close_cache()
 
     def test_a_link_s_caption_goes_with_its_citation_to_scholar(self):
-        win = object.__new__(gui._ScholarTextWindow)
-        win.citation = citation({})
-        win._link_actions = {"lnk1": ("cite", f"{SCT}@2659")}
-        win._text = mock.Mock()
-        win._text.tag_ranges.return_value = ("1.0", "1.40")
-        win._text.get.return_value = f"NetChoice, LLC v. Fitch, {SCT}, 2659"
         fetcher = mock.Mock()
         fetcher.fetch_by_citation.return_value = None
-        win._app = mock.Mock()
-        win._app._get_scholar.return_value = fetcher
-        win._app.open_cited_case_pdf.return_value = False
-        win._following_as_text = False
-        win._status_var = mock.Mock()
-        win._post = mock.Mock()
+        following = follower(scholar=fetcher)
 
         class _Inline:
             def __init__(self, target=None, daemon=None):
-                self.target = target
-
-            def start(self):
-                self.target()
+                self.start = target
 
         with mock.patch.object(gui.threading, "Thread", _Inline):
-            win._follow_link("lnk1")
+            following.follow(one_link(
+                ("cite", f"{SCT}@2659"),
+                f"NetChoice, LLC v. Fitch, {SCT}, 2659"), "lnk1")
 
         # The scan lookup was told the name, and so was Scholar.
         self.assertEqual(
-            win._app.open_cited_case_pdf.call_args.kwargs["name"],
+            following._app.open_cited_case_pdf.call_args.kwargs["name"],
             "NetChoice, LLC v. Fitch")
         fetcher.fetch_by_citation.assert_called_once_with(
             SCT, case_name="NetChoice, LLC v. Fitch")

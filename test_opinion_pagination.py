@@ -23,6 +23,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from pin_jumps import PageTracks, PinJumps
 from citation_fakes import citation
 import app_source
 import citations
@@ -209,12 +210,11 @@ class StoredPaginationReaderTests(unittest.TestCase):
         reader._active_pdf_analysis_key = None
         reader._stored_location_maps = {}
         reader._saved_pagination_json = None
-        reader._pending_pin_jump = None
         reader._app = None
         reader._parts = []
         reader._scholar_url = _URL
         reader._install_current_location_map = lambda: None
-        reader._retry_pending_pin_jump = lambda: None
+        reader._jumps = mock.Mock()
         reader._comparable_pdf_url = lambda url: url
         return reader
 
@@ -342,7 +342,7 @@ class InstalledPageTrackTests(unittest.TestCase):
         reader._clear_location_map_marks = lambda: None
         reader._justifier = mock.Mock()
         reader._margins = mock.Mock()
-        reader._retry_pending_pin_jump = lambda: None
+        reader._jumps = mock.Mock()
         reader._retry_pdf_viewport_request = lambda: None
         reader._location_index_for_address = lambda address: "1.0"
         reader._new_location_mark = lambda stem, _index: stem
@@ -394,155 +394,116 @@ class InstalledPageTrackTests(unittest.TestCase):
 class PinPageTrackTests(unittest.TestCase):
     """A pin cite is looked up in the track its own reporter paginates."""
 
-    @classmethod
-    def setUpClass(cls):
-        ns = _load_methods("_ScholarTextWindow", ("_pin_page_positions",))
-        cls.Reader = type(
-            "Reader", (), {"_pin_page_positions": ns["_pin_page_positions"]},
-        )
-
-    def _reader(self, native_cite, mapped_cite=""):
-        reader = self.Reader()
-        reader.citation = citation({"cite": native_cite})
-        reader._page_pos = {1131: "5.0", 1132: "9.0"}
-        reader._mapped_us_page_pos = {1: "5.0", 2: "9.0"}
-        reader._mapped_copy_cite = mapped_cite
-        return reader
+    @staticmethod
+    def _tracks(printed_cite, mapped_cite="", mapped=((1, "5.0"),)):
+        return PageTracks({1131: "5.0", 1132: "9.0"}, dict(mapped),
+                          printed_cite, mapped_cite, {})
 
     def test_a_us_pin_uses_the_inferred_us_pages(self):
-        reader = self._reader("146 S. Ct. 1131", "608 U. S. 1")
-        self.assertIs(
-            reader._pin_page_positions("608 U. S. 1"),
-            reader._mapped_us_page_pos,
-        )
+        tracks = self._tracks("146 S. Ct. 1131", "608 U. S. 1")
+        self.assertIs(tracks.of("608 U. S. 1"), tracks.mapped)
 
     def test_a_reporter_pin_uses_the_printed_star_pages(self):
-        reader = self._reader("146 S. Ct. 1131", "608 U. S. 1")
-        self.assertIs(
-            reader._pin_page_positions("146 S. Ct. 1131"), reader._page_pos,
-        )
+        tracks = self._tracks("146 S. Ct. 1131", "608 U. S. 1")
+        self.assertIs(tracks.of("146 S. Ct. 1131"), tracks.printed)
 
     def test_the_printed_pages_are_used_when_nothing_was_inferred(self):
-        reader = self._reader("146 S. Ct. 1131")
-        reader._mapped_us_page_pos = {}
-        self.assertIs(
-            reader._pin_page_positions("608 U. S. 1"), reader._page_pos,
-        )
+        tracks = self._tracks("146 S. Ct. 1131", mapped=())
+        self.assertIs(tracks.of("608 U. S. 1"), tracks.printed)
 
 
 class FootnoteJumpTests(unittest.TestCase):
     """A footnote pin opens the note, and the page says whose note it is."""
 
-    @classmethod
-    def setUpClass(cls):
-        names = ("_note_jump_range", "jump_to_cite_page",
-                 "_retry_pending_pin_jump")
-        ns = _load_methods("_ScholarTextWindow", names)
-        cls.Reader = type("Reader", (), {
-            "_note_jump_range": ns["_note_jump_range"],
-            "jump_to_cite_page": ns["jump_to_cite_page"],
-            "_retry_pending_pin_jump": ns["_retry_pending_pin_jump"],
-        })
-
-    def _reader(self):
-        reader = self.Reader()
+    def setUp(self):
         # Two writings, each with its own note 4: the majority's is called on
         # page 13, the dissent's on page 20.
         called = {"fmaj4": "4.0", "fdis4": "30.0"}
-        reader._notes = types.SimpleNamespace(
+        self.notes = types.SimpleNamespace(
             notes=[Note("maj4.start", "maj4.end", "4", 13, "fmaj4"),
                    Note("dis4.start", "dis4.end", "4", 20, "fdis4")],
             marker=lambda side, fid: called.get(fid))
-        reader._mapped_us_page_pos = {}
-        reader._mapped_us_note_pages = {}
-        reader._text = _FakeText({
+        text = _FakeText({
             "maj4.start": "20.0", "maj4.end": "22.0",
             "dis4.start": "48.0", "dis4.end": "50.0",
         })
-        reader._pending_pin_jump = None
-        reader.citation = citation({"cite": "200 U.S. 12"})
-        reader._page_pos = {13: "3.0", 20: "29.0"}
-        reader._mapped_copy_cite = ""
-        reader._flashed = []
-        reader._flash_range = lambda a, b: reader._flashed.append((a, b))
-        reader._status = []
-        reader._status_var = types.SimpleNamespace(
-            set=lambda msg: reader._status.append(msg)
-        )
-        reader._win = types.SimpleNamespace(
-            after=lambda _ms, fn, *args: fn(*args)
-        )
-        reader._pin_page_positions = lambda _cite: reader._page_pos
-        return reader
+        text.after = lambda _ms, fn, *args: fn(*args)
+        self.pages = {13: "3.0", 20: "29.0"}
+        self.said, self.flashed = [], []
+        self.jumps = PinJumps(
+            text, self.notes, types.SimpleNamespace(set=self.said.append),
+            lambda: PageTracks(self.pages, {}, "200 U.S. 12", "", {}))
+        self.jumps.flash = lambda *ends: self.flashed.append(ends)
+
+    def test_a_second_jump_keeps_its_highlight(self):
+        text = mock.Mock()
+        text.after.side_effect = ["first", "second"]
+        jumps = PinJumps(text, self.notes, mock.Mock(), mock.Mock())
+        jumps.flash("1.0", "2.0")
+        text.after_cancel.assert_not_called()
+        jumps.flash("5.0", "6.0")
+        text.after_cancel.assert_called_once_with("first")
 
     def test_the_majority_note_is_chosen_by_its_page(self):
-        reader = self._reader()
-        reader.jump_to_cite_page("200 U.S. 12", "13n4")
+        self.jumps.to_pin("200 U.S. 12", "13n4")
 
-        self.assertEqual(reader._flashed, [("20.0", "22.0")])
-        self.assertEqual(reader._status, ["Jumped to 13 n.4."])
+        self.assertEqual(self.flashed, [("20.0", "22.0")])
+        self.assertEqual(self.said, ["Jumped to 13 n.4."])
 
     def test_the_dissent_note_is_chosen_by_its_page(self):
-        reader = self._reader()
-        reader.jump_to_cite_page("200 U.S. 12", "20n4")
+        self.jumps.to_pin("200 U.S. 12", "20n4")
 
-        self.assertEqual(reader._flashed, [("48.0", "50.0")])
+        self.assertEqual(self.flashed, [("48.0", "50.0")])
 
     def test_one_set_of_notes_needs_no_page_to_disambiguate(self):
-        reader = self._reader()
-        reader._notes.notes = [
+        self.notes.notes = [
             Note("maj4.start", "maj4.end", "4", None, "fmaj4")]
 
-        reader.jump_to_cite_page("200 U.S. 12", "13n4")
+        self.jumps.to_pin("200 U.S. 12", "13n4")
 
-        self.assertEqual(reader._flashed, [("20.0", "22.0")])
+        self.assertEqual(self.flashed, [("20.0", "22.0")])
 
     def test_an_unrecorded_page_falls_back_to_the_nearest_reference(self):
         # Neither note records the page it is called on; the pin page's own
         # position in the document picks the writing.
-        reader = self._reader()
-        reader._notes.notes = [
+        self.notes.notes = [
             Note("maj4.start", "maj4.end", "4", None, "fmaj4"),
             Note("dis4.start", "dis4.end", "4", None, "fdis4"),
         ]
 
-        reader.jump_to_cite_page("200 U.S. 12", "20n4")
+        self.jumps.to_pin("200 U.S. 12", "20n4")
 
-        self.assertEqual(reader._flashed, [("48.0", "50.0")])
+        self.assertEqual(self.flashed, [("48.0", "50.0")])
 
     def test_a_page_pin_still_flashes_the_page(self):
-        reader = self._reader()
-        reader.jump_to_cite_page("200 U.S. 12", "13")
+        self.jumps.to_pin("200 U.S. 12", "13")
 
-        self.assertEqual(reader._flashed, [("3.0", "29.0")])
-        self.assertEqual(reader._status, ["Jumped to page *13."])
+        self.assertEqual(self.flashed, [("3.0", "29.0")])
+        self.assertEqual(self.said, ["Jumped to page *13."])
 
     def test_a_missing_note_is_reported_rather_than_jumped_to(self):
-        reader = self._reader()
-        reader._notes.notes = []
-        reader._page_pos = {}
-        reader._pin_page_positions = lambda _cite: {}
+        self.notes.notes = []
+        self.pages = {}
 
-        reader.jump_to_cite_page("200 U.S. 12", "13n4")
+        self.jumps.to_pin("200 U.S. 12", "13n4")
 
-        self.assertEqual(reader._flashed, [])
-        self.assertEqual(reader._status[-1], "Note 4 not found in this text.")
+        self.assertEqual(self.flashed, [])
+        self.assertEqual(self.said[-1], "Note 4 not found in this text.")
 
     def test_a_jump_with_nothing_to_land_on_is_kept_for_a_retry(self):
         # The inferred U.S. pages arrive after the first render; the pin cite
         # the window was opened for must not be silently dropped.
-        reader = self._reader()
-        reader._notes.notes = []
-        reader._pin_page_positions = lambda _cite: {}
+        self.notes.notes = []
+        self.pages = {}
 
-        reader.jump_to_cite_page("608 U. S. 1", "5")
-        self.assertEqual(reader._pending_pin_jump, ("608 U. S. 1", "5"))
+        self.jumps.to_pin("608 U. S. 1", "5")
+        self.assertEqual(self.jumps._pending, ("608 U. S. 1", "5"))
 
-        reader._pin_page_positions = lambda _cite: {5: "7.0"}
-        reader._retry_pending_pin_jump()
+        self.pages = {5: "7.0"}
+        self.jumps.retry()
 
-        self.assertEqual(reader._flashed[-1][0], "7.0")
-        self.assertIsNone(reader._pending_pin_jump)
+        self.assertEqual(self.flashed[-1][0], "7.0")
+        self.assertIsNone(self.jumps._pending)
 
 
 if __name__ == "__main__":

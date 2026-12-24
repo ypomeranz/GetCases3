@@ -34,7 +34,8 @@ LEGAL_TENDER = [{"name": "Legal Tender Cases", "year": "1871",
                  "url": "u-legal-tender"}]
 
 
-from citation_fakes import citation
+from link_fakes import follower
+from link_follower import Cited
 class _NowThread:
     """threading.Thread, run where it is started."""
 
@@ -102,6 +103,8 @@ class AskedTests(unittest.TestCase):
                                   return_value=None),
                 mock.patch.object(gui, "cl_item_for_citation",
                                   return_value=None),
+                mock.patch.object(case_search, "cl_item_for_citation",
+                                  return_value=None),
                 mock.patch.object(case_law_files, "case_law_pdf_for_cite", self.pdf),
                 mock.patch.object(case_law_files, "case_law_page_cases",
                                   return_value=[]),
@@ -153,17 +156,12 @@ class AskedTests(unittest.TestCase):
 
     def test_a_link_clicked_in_a_case(self):
         self._nothing_opens()
-        win = object.__new__(gui._ScholarTextWindow)
-        win.citation = citation({})
-        win._app = mock.Mock()
-        win._app._get_client.return_value = "client"
-        win._status_var = mock.Mock()
-        win._post = mock.Mock()
+        following = follower(client="client")
+        case = Cited(CITE, name="Knox v. Lee")
         with mock.patch.object(gui.threading, "Thread", _NowThread):
-            win._follow_cite_via_cl(CITE, "", name="Knox v. Lee",
-                                    scholar_absent=True)
-        win._post.assert_called_once_with(win._ask_cases_at, CITE, "",
-                                          LEGAL_TENDER, "Knox v. Lee")
+            following.seek_elsewhere(case, scholar_absent=True)
+        following._post.assert_called_once_with(
+            following._ask_cases_at, case, LEGAL_TENDER, "Knox v. Lee")
         self.pdf.assert_not_called()
 
     def test_the_case_picked_opens_by_its_own_name(self):

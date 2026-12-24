@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import brief_compiler
+from citation_reader import CitationReader
 import citations
 import app_source
 import courtlistener_gui
@@ -240,48 +241,13 @@ class GuiTests(unittest.TestCase):
                          ["https://babel.hathitrust.org/cgi/pt?id=osu.32435056042609&seq=218"])
 
 
-class _Text:
-    """Just enough of a Tk Text widget to watch the linker write into it."""
-
-    def __init__(self):
-        self.runs = []
-
-    def insert(self, _index, text, tags=()):
-        self.runs.append((text, tags))
-
-    def index(self, _what):
-        return "1.0"
-
-    def tag_add(self, *_args):
-        pass
-
-
 class TextWindowLinkerTests(unittest.TestCase):
     """The text window's own per-span linker (used where the whole-opinion
     pass can't run) links the same way."""
 
     def links(self, text):
-        win = object.__new__(courtlistener_gui._ScholarTextWindow)
-        win._text = _Text()
-        win._pending_id = None
-        win._recap_spec_index = {}
-        win._short_cite_index = {}
-        win._const_linked = set()
-        win._last_cite_action = None
-        actions = []
-
-        def new_link(action):
-            actions.append(action)
-            return f"link{len(actions) - 1}"
-
-        win._new_link = new_link
-        win._insert_plain_with_links(text, ())
-        out = []
-        for run, tags in win._text.runs:
-            tag = next((t for t in tags if t.startswith("link")), None)
-            if tag is not None:
-                out.append((run, actions[int(tag[4:])]))
-        return out
+        return [(text[start:end], action) for start, end, action
+                in CitationReader({}, {}).read(text).links]
 
     def test_chenery_and_an_id_after_it(self):
         self.assertEqual(self.links(CHENERY + " Id., at 205."), [
@@ -297,13 +263,14 @@ SRC = app_source.SRC
 class GuiWiringTests(unittest.TestCase):
     def test_every_window_opens_it(self):
         # The text window, the statute viewer's cross-references, briefs and
-        # scans (via _follow_brief_action), Spotlight, History.
-        self.assertGreaterEqual(SRC.count("open_sec("), 6)
-        self.assertIn("sec_decisions.parse_query(query)", SRC)
+        # scans.
+        with patch.object(open_links, "open_sec") as opened:
+            self.assertTrue(courtlistener_gui._open_authority(
+                "app", "parent", ("sec", "spec"), "status"))
+        opened.assert_called_once_with("parent", "spec", "status", app="app")
 
-    def test_the_text_windows_own_linker_knows_it(self):
-        self.assertIn("sec_decisions.iter_cites(text)", SRC)
-        self.assertIn("sec_decisions.with_page(la[1], pin)", SRC)
+    def test_spotlight_reads_it(self):
+        self.assertIn("sec_decisions.parse_query(query)", SRC)
 
 
 if __name__ == "__main__":

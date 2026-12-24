@@ -17,7 +17,6 @@ Token lookup order:
 
 from __future__ import annotations
 
-import contextlib
 import gc
 import heapq
 import json
@@ -184,7 +183,7 @@ import brief_reader
 import browser_links
 from reader_margins import ReaderMargins
 from reader_popups import FootnoteTip
-from text_justify import Justifier, padding_in
+from text_justify import Justifier
 from citing_view import CitingView
 from court_picker import CourtPickerDialog
 from outline_view import OutlineView
@@ -219,6 +218,7 @@ from floating_pdf import (
     DETAILS_PANEL_W,
     FloatingPdfWindow,
 )
+from link_follower import LinkFollower
 from leghist_window import (
     LegHistPdfWindow,
     open_leghist,
@@ -229,17 +229,20 @@ from load_window import (
 from open_links import (
     open_citation_in_browser,
 )
+from case_facts import is_state_case
 from opinion_citation import OpinionCitation
 from opinion_copy import OpinionCopier
 from opinion_export import OpinionDocument
+from opinion_links import OpinionLinks
+from opinion_notes import OpinionNotes
 from opinion_writers import OpinionWriters
-from opinion_notes import Note, OpinionNotes
 from pdf_window import (
     choose_case_law_page_opinion,
     client_for_window,
     open_case_law_pdf,
     stat_cite_from_url,
 )
+from pin_jumps import PageTracks, PinJumps
 from print_dialog import (
     print_pdf_file,
 )
@@ -310,11 +313,7 @@ import case_records
 import pin_cites
 import print_citation
 import source_texts
-from case_records import (
-    caption_in_link,
-    item_docket_text,
-    scotus_docket_tokens,
-)
+from case_records import item_docket_text, scotus_docket_tokens
 from scan_names import (
     build_default_filename,
     case_law_reporter_cite,
@@ -366,16 +365,9 @@ from case_text import (
     strip_html,
 )
 from text_links import (
-    federal_constitution_only,
     federal_constitution_only_pages,
-    id_pin_in_range,
     parsed_opinion,
-    recap_citation_ranges,
     scan_opinion_links_ahead,
-    scholar_anchors,
-    special_citation_ranges,
-    text_indexes,
-    text_opinion_link_ranges,
 )
 from us_reports_cites import us_reports_cite_via_courtlistener
 import case_law_files
@@ -427,11 +419,9 @@ from case_search import (
     answers_to_name,
     cases_by_another_name,
     cl_item_for_citation,
-    cl_item_for_name,
     cl_name_search,
 )
 from court_hints import (
-    scholar_court_id,
     scholar_header_court,
     scholar_source_year,
     SCOTUS_COURT_ID,
@@ -470,7 +460,6 @@ from cite_forms import (
     fed_appx_cite,
     FED_APPX_RE,
     item_is_fed_appx,
-    link_cite,
     normalized_us_cite,
     official_series_cites,
     pick_citation,
@@ -509,22 +498,9 @@ from pdf_text import (
     extract_pdf_text_and_style,
 )
 from citations import (
-    TEXT_CITE_RE as _TEXT_CITE_RE,
-    NOMINATIVE_PARALLEL_RE as _NOMINATIVE_PARALLEL_RE,
-    US_NOMINATIVE_PARALLEL_RE as _US_NOMINATIVE_PARALLEL_RE,
-    NOMINATIVE_CITE_RE as _NOMINATIVE_TEXT_CITE_RE,
     cite_for_era as _cite_for_era,
-    EARLY_FED_CITE_RE as _EARLY_FED_CITE_RE,
-    early_fed_cite_text as _early_fed_cite_text,
-    SHORT_CITE_RE as _SHORT_CITE_RE,
-    ID_CITE_RE as _ID_CITE_RE,
-    join_note_pin as _join_note_pin,
-    note_pin_after_page as _note_pin_after_page,
-    pin_after as _pin_after,
     pin_display as _pin_display,
-    split_note_pin as _split_note_pin,
     reporter_key as _canonical_reporter_key,
-    case_match_text as _case_match_text,
     scan_text as _scan_text,
     docket_numbers_in as _docket_numbers_in,
 )
@@ -10569,9 +10545,6 @@ class _ScholarTextWindow:
         # Settled once the host is known, below: a reader built into another
         # window's body is chromeless whether or not the caller said so.
         self._standalone_embed = False
-        # Set while a citation that has no scan is being re-followed as text,
-        # so the reporter hook in _follow_link doesn't look for it twice.
-        self._following_as_text = False
         self._app = app
         self._item = item or {}
         self._scholar_url = url
@@ -10704,33 +10677,7 @@ class _ScholarTextWindow:
         # map was ready at the click, this remains None and preserves the
         # historical top-of-text behavior.
         self._pending_text_target = initial_text_target
-        self._link_actions: dict[str, tuple[str, str]] = {}
-        self._link_n = 0
         self._part_region_marks: list[str] = []
-        # (volume, reporter) → first pages, so short forms ("410 U.S. at 152")
-        # link back to the full citation's case.  Rebuilt on each render.
-        self._short_cite_index: dict[tuple[str, str], list[int]] = {}
-        # WL/LEXIS cite → RECAP spec, built over the whole opinion so a docket
-        # printed once also powers links on later short-form occurrences.
-        self._recap_spec_index: dict[str, str] = {}
-        # Whole-opinion citation detections mapped back to styled source blocks.
-        # The key makes part-only re-renders reuse the same document scan.
-        self._text_link_cache_key: tuple[int, ...] = ()
-        self._text_block_links: dict[int, list] = {}
-        # The most recently emitted citation's action — a case ("cite", base),
-        # a statute/publication ("usc"/"cfr"/"rule"/"const"/"statpdf"/
-        # "frpdf"/…), etc. — so an "Id."
-        # links back to whatever was last cited.  Reset per render.
-        self._last_cite_action: Optional[tuple[str, str]] = None
-        # A bare "Id." whose pin ("at N") sits in a following span — (link tag,
-        # base cite) — so the pin can be attached when that span arrives.
-        self._pending_id: Optional[tuple[str, str]] = None
-        # A (cite, pin) this window was opened to jump to but could not reach
-        # yet — the inferred U.S. Reports pages arrive after the first render.
-        self._pending_pin_jump: Optional[tuple[str, str]] = None
-        # Provisions of the Constitution linked already in this render (their
-        # specs): each is linked only the first time the opinion cites it.
-        self._const_linked: set[str] = set()
         self._fonts: dict[str, tkfont.Font] = {}
         self.citation = OpinionCitation(self._blocks, self._item,
                                         self._scholar_url)
@@ -11084,7 +11031,20 @@ class _ScholarTextWindow:
             return self._family, self._base_size
 
         self._fn_tip = FootnoteTip(txt, face)
-        self._notes = OpinionNotes(txt, self._link_actions)
+        self.links = OpinionLinks(
+            txt, self._follow_link, self._post,
+            lambda block: self._location_block_marks.get(id(block)))
+        self._notes = OpinionNotes(txt, self.links.actions)
+        self._jumps = PinJumps(txt, self._notes, self._status_var,
+                               self._page_tracks)
+        self._follower = LinkFollower(
+            self._app, self._win, self._status_var, post=self._post,
+            parent=self._live_parent, say=self._safe_status,
+            citing=lambda: self.citation.facts,
+            open_authority=lambda action: _open_authority(
+                self._app, self._win, action, self._status_var.set),
+            open_reader=lambda url, html, **known: _ScholarTextWindow(
+                self._win, self._app, url, html, **known))
         self.copier.copy_from(txt, self._notes, face)
         page_column = self._margins.pages.canvas
         parts_strip = self._margins.parts.canvas
@@ -11590,25 +11550,6 @@ class _ScholarTextWindow:
                 return fam
         return families[0]
 
-    def _new_link(self, action: tuple[str, str]) -> str:
-        self._link_n += 1
-        tag = f"lnk{self._link_n}"
-        self._link_actions[tag] = action
-        self._text.tag_bind(
-            tag, "<Button-1>", lambda _e, t=tag: self._follow_link(t)
-        )
-        if action[0] == "fnref":
-            # Hovering an in-text footnote marker previews the note's text.
-            fid = action[1]
-            self._text.tag_bind(
-                tag, "<Enter>", lambda e, i=fid: self._fn_tip.show(
-                    e, self._notes.words.get(i, "")), add="+"
-            )
-            self._text.tag_bind(
-                tag, "<Leave>", lambda _e: self._fn_tip.hide(), add="+"
-            )
-        return tag
-
     # ------------------------------------------------------------------
     # Text/PDF location-map marks
     # ------------------------------------------------------------------
@@ -11798,7 +11739,7 @@ class _ScholarTextWindow:
         location_map = self._location_map_for(self._mode)
         if location_map is None:
             self._margins.redraw_soon()
-            self._retry_pending_pin_jump()
+            self._jumps.retry()
             return
         # Justification inserts display-only characters. Remove them while
         # translating source offsets, then let the normal reflow put them back;
@@ -11883,7 +11824,7 @@ class _ScholarTextWindow:
         self._margins.redraw_soon()
         # A pin cite followed into this window may have been waiting for these
         # inferred reporter pages to exist.
-        self._retry_pending_pin_jump()
+        self._jumps.retry()
         # …and so may a switch from a scan to this text, which cannot know
         # where in the opinion the pages were until the two are aligned.
         self._retry_pdf_viewport_request()
@@ -11927,8 +11868,8 @@ class _ScholarTextWindow:
         self._win.after_idle(restore)
 
     def _insert_span(self, span, block_tags: tuple, neutral: bool = False,
-                     link_tag: Optional[str] = None,
-                     detect_plain: bool = True) -> None:
+                     link: str = "") -> None:
+        """Add *span* to the text, with the tag of the *link* it is in."""
         txt = self._text
         tags = list(block_tags)
         if span.pagenum:
@@ -11950,370 +11891,29 @@ class _ScholarTextWindow:
         if span.underline:
             tags.append("underline")
         if span.fnref:
-            # In-text footnote marker: click jumps to the footnote body
-            self._notes.called(span.fnref, self._cur_page)
-            tags += ["citelink", self._new_link(("fnref", span.fnref))]
-            txt.insert("end", span.text, tuple(tags))
-            return
-        if span.fndef:
-            # Footnote-body marker: click jumps back to the reference
+            # A footnote's marker in the text: a click goes to the note, and
+            # the pointer over it shows the note's words.
+            fid = span.fnref
+            self._notes.called(fid, self._cur_page)
+            link = self.links.new(("fnref", fid))
+            txt.tag_bind(link, "<Enter>", lambda event: self._fn_tip.show(
+                event, self._notes.words.get(fid, "")))
+            txt.tag_bind(link, "<Leave>", lambda _event: self._fn_tip.hide())
+        elif span.fndef:
+            # The number heading a note: a click goes back to its marker.
             self._notes.headed(span.fndef)
-            tags += ["citelink", self._new_link(("fndef", span.fndef))]
-            txt.insert("end", span.text, tuple(tags))
-            return
-        if span.link:
-            # A Google Scholar case hyperlink.  Its click action is computed
-            # from the *whole* reference (see _scholar_link_action); when the
-            # link is split across several styled spans (italic case name, roman
-            # reporter cite, …), _insert_block hands every span the one shared
-            # *link_tag* so clicking the case name, the reporter, the year — any
-            # part — does the same thing and the same CourtListener / case.law
-            # fallback applies if Google Scholar fails.
-            if link_tag is None:
-                link_tag = self._new_link(
-                    self._scholar_link_action(span.text, span.link)
-                )
-            tags += ["citelink", link_tag]
-            txt.insert("end", span.text, tuple(tags))
-            return
-        # Plain text: make recognizable citations clickable.  A block covered
-        # by the whole-opinion scan has already reconciled every overlap and
-        # deliberately unlinked authority, so do not run the legacy per-span
-        # detector over its leftover pieces.
-        if detect_plain:
-            self._insert_plain_with_links(span.text, tuple(tags))
-        else:
-            txt.insert("end", span.text, tuple(tags))
+            link = self.links.new(("fndef", span.fndef))
+        if link:
+            tags += ["citelink", link]
+        txt.insert("end", span.text, tuple(tags))
 
-    def _scholar_link_action(self, full_text: str, href: str) -> tuple[str, str]:
-        """The click action for a Google Scholar case hyperlink whose text is
-        *full_text* (the whole reference — case name through reporter cite).
-
-        Reading the cite and case name from the full text (not a styled
-        fragment) means a link split across spans still resolves, and lets a
-        Federal Appendix or English Reports cite be rerouted to its own better
-        source.  Records this as the last cited case so a following "Id."
-        resolves to it.  A short form ("Quinn, 8 F.4th at 565") is resolved back
-        to the full cite via the document index; old nominative SCOTUS cites
-        ("3 Dall. 386") are captured too, so a link Google can't open still
-        falls back to CourtListener / case.law instead of dead-ending."""
-        ref, pin = link_cite(full_text, self._short_cite_index)
-        if ref:
-            self._last_cite_action = ("cite", ref)
-        # Federal Appendix cite Scholar hyperlinked (often to the wrong
-        # scholar_case page) — open the official static.case.law PDF instead.
-        if ref and FED_APPX_RE.search(ref):
-            self._last_cite_action = ("cite", ref)
-            return ("cite", ref + (f"@{pin}" if pin else ""))
-        # An English Reports cite we hold → our CommonLII scan (Scholar's copy
-        # of these old English cases is usually missing or a poor scan) —
-        # the reprint's own cite or the nominate report's ("9 Exch. 341"),
-        # opened at the pin page it gives.  Only on a real index match, so
-        # an unknown E.R. cite keeps Scholar's link, and a U.S. cite that
-        # merely looks nominate is never claimed.
-        for _s, _e, er_spec in eng_rep.iter_cites(
-                re.sub(r"<[^>]+>", "", full_text)):
-            if eng_rep.resolve(er_spec):
-                self._last_cite_action = ("engrep", er_spec)
-                return ("engrep", er_spec)
-        # A CourtListener opinion link whose reporter cite we recognize: prefer
-        # our own citation handling (Google Scholar first, then CourtListener /
-        # case.law) over CourtListener's bare /opinion/N/ link, so where CL's
-        # link and ours would conflict, ours wins.  This routes the click the
-        # same way a citation we detected in plain text would go.  A cite we
-        # can't parse keeps CourtListener's link, so nothing stops working.
-        if ref and "courtlistener.com/opinion/" in href:
-            return ("cite", f"{ref}@{pin}" if pin else ref)
-        # Open the Scholar opinion, carrying the pincite (so it jumps to the
-        # right page), the reporter cite, and the case name so a failed/blocked
-        # fetch still locates the case on CourtListener (by cite, or by name
-        # when no cite parses) / case.law.
-        value = href
-        if pin:
-            value += f"\tpin={pin}"
-        if ref:
-            value += f"\tcite={ref}"
-        link_name = caption_in_link(full_text)
-        if link_name:
-            value += f"\tname={link_name}"
-        return ("url", value)
-
-    def _const_link_action(self, spec: str, matched_text: str):
-        """Action for a reference to the Constitution, or None to leave it as
-        plain text.  Only a citation is linked ("U.S. Const. amend. I", or one
-        pinning a section, "Article I, Section 8") — never a mention in prose,
-        "the First Amendment", "Article III standing" (see
-        constitution.is_citation) — and each provision only the first time
-        the opinion cites it."""
-        if not constitution.is_citation(matched_text) or spec in self._const_linked:
-            return None
-        self._const_linked.add(spec)
-        return ("const", spec)
-
-    def _insert_plain_with_links(self, text: str, tags: tuple) -> None:
-        """Insert text, turning case citations, U.S. Code citations, and
-        C.F.R. citations into clickable links (Scholar lookup / OLRC and
-        eCFR statute viewers)."""
-        txt = self._text
-        # A bare "Id." in the previous span may have its pin ("at N") here —
-        # Scholar italicizes "Id." into its own span, splitting it from the
-        # page.  Link "Id. … at N" (the already-rendered "Id." retroactively,
-        # plus the pin here) only when N is a page of that reporter, not a
-        # record page (see id_pin_in_range); otherwise leave it as plain text.
-        pend = self._pending_id
-        self._pending_id = None
-        if pend:
-            id_start, id_end, ref = pend
-            mp = re.match(r"\s*,?\s*at\s+(\d{1,5})\b", text)
-            if mp and id_pin_in_range(ref, mp.group(1)):
-                # A footnote pinpoint on that page ("at 160 n.4") belongs to
-                # the same link and decides where it lands.
-                notes, note_end = _note_pin_after_page(text, mp.end())
-                pin_end = note_end if notes else mp.end()
-                link_tag = self._new_link(
-                    ("cite", f"{ref}@{_join_note_pin(mp.group(1), notes)}"))
-                txt.tag_add("citelink", id_start, id_end)
-                txt.tag_add(link_tag, id_start, id_end)
-                txt.insert("end", text[:pin_end], tags + ("citelink", link_tag))
-                text = text[pin_end:]
-                if not text:
-                    return
-        matches: list[tuple[int, int, str, re.Match]] = []
-        for start, end, action in recap_citation_ranges(
-                text, self._recap_spec_index):
-            matches.append((start, end, "recap", action[1]))
-        for m in _TEXT_CITE_RE.finditer(text):
-            matches.append((m.start(), m.end(), "cite", m))
-        # Early-SCOTUS nominative cites, with or without the interpolated
-        # parallel U.S. volume ("4 Wheat. [17 U. S.] 438", "9 Wall. (76
-        # U. S.) 136", "76 U.S. (9 Wall.) 136", bare "1 Cranch 137") —
-        # pre-normalized to the two-part cite the resolvers know
-        # ("4 Wheat. 438"), whose modern U.S. volume the lookup paths
-        # already try via citation_search_variants.
-        for pat in (_NOMINATIVE_PARALLEL_RE, _US_NOMINATIVE_PARALLEL_RE,
-                    _NOMINATIVE_TEXT_CITE_RE):
-            for m in pat.finditer(text):
-                if any(m.start() < e and s < m.end()
-                       for s, e, _k, _v in matches):
-                    continue
-                matches.append((m.start(), m.end(), "cite",
-                                _case_match_text(m)))
-        # Early lower-federal reporters ("1 Sumner, 73" -> "1 Sumn. 73",
-        # "35 Fed. Rep. 665" -> "35 F. 665"), the forms CourtListener knows.
-        for m in _EARLY_FED_CITE_RE.finditer(text):
-            if any(m.start() < e and s < m.end()
-                   for s, e, _k, _v in matches):
-                continue
-            matches.append((m.start(), m.end(), "cite",
-                            _early_fed_cite_text(m)))
-        for m in us_code.USC_CITE_RE.finditer(text):
-            matches.append((m.start(), m.end(), "usc", m))
-        for m in ecfr.CFR_CITE_RE.finditer(text):
-            matches.append((m.start(), m.end(), "cfr", m))
-        for m in fed_rules.RULE_CITE_RE.finditer(text):
-            matches.append((m.start(), m.end(), "rule", m))
-        for m in constitution.CONST_CITE_RE.finditer(text):
-            matches.append((m.start(), m.end(), "const", m))
-        # Short-form citations ("Roe, 410 U.S. at 152"): resolve to the case's
-        # full citation (indexed from the opinion) so the link opens it and
-        # jumps to the pin page.
-        for m in _SHORT_CITE_RE.finditer(text):
-            pages = self._short_cite_index.get(
-                (m.group(1), _canonical_reporter_key(m.group(2))))
-            if not pages:
-                continue
-            pin = int(m.group(3))
-            below = [p for p in pages if p <= pin]
-            first = max(below) if below else pages[0]
-            rep = re.sub(r"\s+", " ", m.group(2)).strip().replace("U. S.", "U.S.")
-            cite = f"{m.group(1)} {rep} {first}"
-            notes, _note_end = _note_pin_after_page(text, m.end())
-            if pin != first or notes:
-                cite += "@" + _join_note_pin(str(pin), notes)
-            matches.append((m.start(), m.end(), "shortcite", cite))
-        # "Id. at 152" — refers to the previous citation; resolved in document
-        # order in the processing loop below.
-        for m in _ID_CITE_RE.finditer(text):
-            matches.append((m.start(), m.end(), "idcite", m))
-        for c in state_statutes.iter_cites(text):
-            matches.append((c.start, c.end, "statestat", c))
-        for m in statutes_at_large.STAT_CITE_RE.finditer(text):
-            if statutes_at_large.url_for(m):  # only link volumes GovInfo has
-                matches.append((m.start(), m.end(), "stat", m))
-        for m in federal_register.FR_CITE_RE.finditer(text):
-            if federal_register.url_for(m):
-                matches.append((m.start(), m.end(), "fr", m))
-        for s, e, spec in eng_rep.iter_cites(text):
-            matches.append((s, e, "engrep", spec))
-        # Federal Cases cited by case number ("Cole v. The Atlantic, Case
-        # No. 2,976"; chained "The Chusan, Id. 2,717") — resolved at click
-        # time via the CourtListener API from the printed name and number.
-        # The span outranks the bare "Id." match at the same start.
-        for s, e, spec in fed_cas.iter_cites(text):
-            matches.append((s, e, "fedcas", spec))
-        # Legislative history — the Record, a report, the Globe … — and the
-        # SEC's Decisions and Reports ahead of the case cites, which would
-        # read "116 Cong. Rec. 36481" and "8 S.E.C. 893" as a reporter's (a
-        # tie goes to the match listed first).
-        matches = ([(s, e, "leghist", spec) for s, e, spec
-                    in legislative_history.iter_cites(text)]
-                   + [(s, e, "sec", spec) for s, e, spec
-                      in sec_decisions.iter_cites(text)] + matches)
-        matches.sort(key=lambda t: (t[0], -t[1]))
-        pos = 0
-        for start, end, kind, m in matches:
-            if start < pos:
-                continue  # overlapping match — first/longest wins
-            if start > pos:
-                txt.insert("end", text[pos:start], tags)
-            cite_base = ""  # set for case cites, to track the last citation
-            if kind == "cite":
-                # m is a regex match, or a pre-normalized string for the
-                # nominative-SCOTUS pass above.
-                if isinstance(m, str):
-                    cite = m
-                else:
-                    cite = re.sub(r"\s+", " ", m.group(0)).replace("U. S.", "U.S.")
-                    cite = cite.replace("’", "'")  # straight apostrophe for the search query
-                cite_base = cite  # base for a following "Id. at N"
-                # A pincite right after ("365 U.S. 167, 171") rides along
-                # so the opened case can jump to that page — and a footnote
-                # pinpoint on it ("167, 171 n.4") rides along with it, so the
-                # link opens the note.  A number that opens a parallel cite
-                # ("556, 510 A.2d 562") is excluded by the capital letter that
-                # follows it.
-                pin, _pin_end = _pin_after(text, end)
-                if pin:
-                    cite += "@" + pin
-                action = ("cite", cite)
-            elif kind == "recap":
-                action = ("recap", m)  # m is the pre-built JSON spec
-            elif kind == "usc":
-                action = ("usc", us_code.cite_spec(m))
-            elif kind == "rule":
-                action = ("rule", fed_rules.cite_spec(m))
-            elif kind == "const":
-                action = self._const_link_action(
-                    constitution.cite_spec(m), m.group(0))
-            elif kind == "shortcite":
-                action = ("cite", m)  # m is the pre-built "vol rep page@pin"
-                cite_base = m.split("@")[0]
-            elif kind == "idcite":
-                # "Id., at N" → the case last cited, pinned to N — but only when
-                # N is plausibly a page of that reporter (within ID_PIN_WINDOW
-                # of its start), so an "Id., at 45" into the trial record isn't
-                # linked to the wrong page.  A bare "Id." with no page is never
-                # linked here; when its "at N" sits in the next span (Scholar
-                # splits them), it's resolved by the _pending_id path above.
-                la = self._last_cite_action
-                pin = m.group(1)
-                id_notes, _note_end = _note_pin_after_page(text, m.end())
-                if pin is None or not la:
-                    action = None
-                elif la[0] == "cite":
-                    action = (
-                        ("cite", f"{la[1]}@{_join_note_pin(pin, id_notes)}")
-                        if id_pin_in_range(la[1], pin) else None
-                    )
-                elif la[0] == "leghist":
-                    # Another page of the Record volume, report or Globe
-                    # session last cited.
-                    action = ("leghist",
-                              legislative_history.with_page(la[1], pin))
-                elif la[0] == "sec":
-                    # Another page of the SEC decision last cited, if it
-                    # can run to it.
-                    action = (("sec", sec_decisions.with_page(la[1], pin))
-                              if sec_decisions.pin_in_range(la[1], pin)
-                              else None)
-                else:
-                    action = la  # statute/regulation/rule → reopen (no pin page)
-            elif kind == "leghist":
-                action = ("leghist", m)  # m is legislative_history's spec
-            elif kind == "sec":
-                action = ("sec", m)  # m is sec_decisions' spec
-            elif kind == "statestat":
-                # In-app for priority states (once a parser exists), else a
-                # browser link-out.  `m` here is a state_statutes.Cite record.
-                action = state_statutes.action_for(m)
-            elif kind == "stat":
-                # Statutes at Large → free GovInfo scan, shown in the in-app
-                # PDF viewer (with a Download option).
-                action = ("statpdf", statutes_at_large.url_for(m))
-            elif kind == "fr":
-                action = ("frpdf", federal_register.url_for(m))
-            elif kind == "engrep":
-                # English Reports cite ("156 Eng. Rep. 145", "9 Exch. 341") →
-                # the CommonLII scan; m is eng_rep's spec, pin page and all.
-                action = ("engrep", m)
-            elif kind == "fedcas":
-                # Federal Cases case number → CourtListener lookup at click
-                # time; m is the pre-built JSON spec ({"no", "name"}).
-                action = ("fedcas", m)
-            else:
-                action = ("cfr", ecfr.cite_spec(m))
-            if action is None:
-                id_start = txt.index("end-1c")
-                txt.insert("end", text[start:end], tags)  # plain text
-                if kind == "const" and constitution.is_citation(m.group(0)):
-                    # Cited, though linked above already: still the
-                    # authority a following "Id." means, not a case before it.
-                    self._last_cite_action = ("const", constitution.cite_spec(m))
-                la = self._last_cite_action
-                if (kind == "idcite" and m.group(1) is None
-                        and la and la[0] == "cite"):
-                    # A bare "Id." pointing at a case: render it plain for now
-                    # and remember where, so it's linked from here only if its
-                    # "at N" (in the next span) is in range (see _pending_id).
-                    self._pending_id = (id_start, txt.index("end-1c"), la[1])
-                else:
-                    self._pending_id = None
-            else:
-                link_tag = self._new_link(action)
-                txt.insert("end", text[start:end], tags + ("citelink", link_tag))
-                self._pending_id = None
-                # Remember this citation so a following "Id." points to it.
-                if kind in ("cite", "shortcite"):
-                    self._last_cite_action = ("cite", cite_base)
-                elif kind != "idcite":
-                    self._last_cite_action = action
-            pos = end
-        if pos < len(text):
-            tail = text[pos:]
-            txt.insert("end", tail, tags)
-            # Real text after a pin-less "Id." means its pin isn't coming.
-            if re.search(r"[A-Za-z0-9]", tail):
-                self._pending_id = None
-
-    def _insert_text_with_document_links(self, text: str, tags: tuple) -> None:
-        """Insert an unstyled opinion through the whole-document detector.
-
-        Parsed text opinions use :func:`text_opinion_link_ranges` so their
-        formatting survives.  CourtListener's rare plain-text fallback is
-        already one contiguous string, so apply those ranges directly.  If
-        the shared detector ever fails, retain the older local implementation
-        rather than preventing the opinion from rendering.
-        """
-        try:
-            ranges = detect_brief_links(text)
-        except Exception:
-            self._insert_plain_with_links(text, tags)
-            return
-        if self._is_state_case():
-            ranges = federal_constitution_only(ranges, text)
-        pos = 0
-        for start, end, action in ranges:
-            if start < pos:
-                continue
-            if start > pos:
-                self._text.insert("end", text[pos:start], tags)
-            link_tag = self._new_link(action)
-            self._text.insert(
-                "end", text[start:end], tags + ("citelink", link_tag)
-            )
-            pos = end
-        if pos < len(text):
-            self._text.insert("end", text[pos:], tags)
+    def _insert_plain_text(self, text: str) -> None:
+        """Add an opinion that is one unstyled *text*, its citations
+        linked."""
+        for piece, link in self.links.plain_pieces(
+                text, self._is_state_case()):
+            self._text.insert("end", piece,
+                              ("citelink", link) if link else ())
 
     def _render_footnotes(self, footnotes: list, part_tag: Optional[str]) -> None:
         """Insert a part's footnote blocks, noting where each note is and its
@@ -12365,397 +11965,13 @@ class _ScholarTextWindow:
                        "".join(s.text for s in block.spans if not s.pagenum)).strip()
             )
         )
-        # Parts-aware text views use the same whole-document detector as PDFs,
-        # mapped back to this block.  Besides overriding Scholar links where
-        # our destination is better, this preserves cross-paragraph short/Id.
-        # context and gives every pin page its own link.
-        if id(block) in getattr(self, "_links_waiting", ()):
-            # Its citations are being read (see _prepare_text_link_ranges):
-            # unlinked for now, footnote marks apart, and linked in place.
-            for span in block.spans:
-                if span.link and not (span.pagenum or span.fnref
-                                      or span.fndef):
-                    span = _dc_replace(span, link="")
-                self._insert_span(span, block_tags, neutral=neutral,
-                                  detect_plain=False)
-            self._text.insert("end", "\n\n", block_tags)
-            return
-        scanned = id(block) in self._text_block_links
-        link_ranges = self._text_block_links.get(id(block), [])
-        if not scanned:
-            # Legacy fallback for an ad-hoc block that was not part of the
-            # prepared document scan.
-            link_ranges = special_citation_ranges(
-                block.spans, self._recap_spec_index)
-        if link_ranges:
-            self._insert_spans_with_links(
-                block, block_tags, neutral, link_ranges,
-                detect_plain=not scanned,
-            )
-        else:
-            self._insert_spans_grouped(
-                block.spans, block_tags, neutral,
-                detect_plain=not scanned,
-            )
+        for span, link in self.links.pieces(block):
+            self._insert_span(span, block_tags, neutral=neutral, link=link)
         self._text.insert("end", "\n\n", block_tags)
 
-    def _insert_spans_grouped(self, spans, block_tags: tuple,
-                              neutral: bool,
-                              detect_plain: bool = True) -> None:
-        """Render a block's spans, giving every span of one Google Scholar case
-        hyperlink — which Scholar often splits across italic/roman runs ("<i>
-        Calder</i> v. <i>Bull,</i> 3 Dall. 386") — a single shared click action
-        computed from the whole link text, so clicking the case name, the
-        reporter, or anywhere in the link follows it and falls back identically.
-        A star page inside the link does not break it (see scholar_anchors).
-        Non-link spans render one at a time as before."""
-        anchors = scholar_anchors(spans)
-        anchor_tag: dict = {}
-        pos = 0
-        for span in spans:
-            start, pos = pos, pos + len(span.text or "")
-            ai = None
-            if span.link and not (span.pagenum or span.fnref or span.fndef):
-                if not span.text:
-                    continue
-                ai = next((k for k, (a0, a1, _h, _t) in enumerate(anchors)
-                           if a0 <= start < a1), None)
-            if ai is None:
-                self._insert_span(span, block_tags, neutral=neutral,
-                                  detect_plain=detect_plain)
-                continue
-            if ai not in anchor_tag:
-                _a0, _a1, href, full_text = anchors[ai]
-                anchor_tag[ai] = self._new_link(
-                    self._scholar_link_action(full_text, href))
-            self._insert_span(span, block_tags, neutral=neutral,
-                              link_tag=anchor_tag[ai],
-                              detect_plain=detect_plain)
-
-    def _insert_spans_with_links(self, block, block_tags: tuple,
-                                 neutral: bool, ranges: list,
-                                 detect_plain: bool = True) -> None:
-        """Render a block whose text contains citation runs we link ourselves
-        (English Reports → CommonLII scan, Federal Appendix → case.law PDF): text
-        inside a run gets one shared link (Scholar links dropped); everything
-        outside renders as it normally would.
-
-        What is left over of a Google Scholar link one of our runs overlaps —
-        its parenthetical, "(concurring opinion)", or a comma between parallel
-        cites — goes with that run, since it is the same reference: clicking
-        it opens the case at the run's page, not at its first.  A Scholar link
-        no run touches is one link however many styled pieces it is set in,
-        its action read off its whole text."""
-        range_tag: list = [None] * len(ranges)  # one link tag per run
-        anchors = scholar_anchors(block.spans)
-        anchor_tag: dict = {}                    # anchor → its one link
-
-        def run_tag(ri: int) -> str:
-            if range_tag[ri] is None:
-                range_tag[ri] = self._new_link(ranges[ri][2])
-            return range_tag[ri]
-
-        def leftover_tag(at: int) -> "tuple[Optional[str], bool]":
-            """The link a piece of a Scholar link outside our runs takes, and
-            whether it is one of the runs'."""
-            ai = next((k for k, (a0, a1, _h, _t) in enumerate(anchors)
-                       if a0 <= at < a1), None)
-            if ai is None:
-                return None, False
-            a0, a1, href, full_text = anchors[ai]
-            inside = [k for k, (rs, re_, _a) in enumerate(ranges)
-                      if rs < a1 and a0 < re_]
-            if inside:
-                before = [k for k in inside if ranges[k][0] <= at]
-                ri = (max(before, key=lambda k: ranges[k][0]) if before
-                      else min(inside, key=lambda k: ranges[k][0]))
-                return run_tag(ri), True
-            if ai not in anchor_tag:
-                anchor_tag[ai] = self._new_link(
-                    self._scholar_link_action(full_text, href))
-            return anchor_tag[ai], False
-
-        pos = 0
-        for span in block.spans:
-            s_start = pos
-            s_end = pos + len(span.text)
-            pos = s_end
-            # Page/footnote markers never overlap a citation run — render whole.
-            if span.pagenum or span.fnref or span.fndef or not span.text:
-                self._insert_span(
-                    span, block_tags, neutral=neutral,
-                    detect_plain=detect_plain,
-                )
-                continue
-            cur = s_start
-            while cur < s_end:
-                ri = next((i for i, (rs, re_, _a) in enumerate(ranges)
-                           if rs <= cur < re_), None)
-                if ri is None:
-                    nxt = min([s_end] + [rs for rs, _e, _a in ranges
-                                         if rs > cur])
-                    seg = span.text[cur - s_start: nxt - s_start]
-                    if seg:
-                        tag, of_run = (leftover_tag(cur) if span.link
-                                       else (None, False))
-                        if of_run:
-                            self._insert_linked_segment(seg, span, block_tags,
-                                                        neutral, tag)
-                        else:
-                            self._insert_span(_dc_replace(span, text=seg),
-                                              block_tags, neutral=neutral,
-                                              link_tag=tag,
-                                              detect_plain=detect_plain)
-                    cur = nxt
-                else:
-                    rs, re_, action = ranges[ri]
-                    seg_end = min(s_end, re_)
-                    seg = span.text[cur - s_start: seg_end - s_start]
-                    if seg:
-                        self._insert_linked_segment(seg, span, block_tags,
-                                                    neutral, run_tag(ri))
-                    cur = seg_end
-
-    def _insert_linked_segment(self, text: str, span, block_tags: tuple,
-                               neutral: bool, link_tag: str) -> None:
-        """Insert one piece of a citation run with the shared link, preserving
-        the span's own formatting."""
-        tags = list(block_tags)
-        tags.append(self._font_tag(
-            span.italic, span.bold, span.small, span.sup,
-            family="Georgia" if neutral else None,
-        ))
-        if span.underline:
-            tags.append("underline")
-        tags += ["citelink", link_tag]
-        self._text.insert("end", text, tuple(tags))
-        # Preserve a clean antecedent for the legacy fallback.  Pin-specific
-        # links must not produce a later "base@23@24" chain.
-        action = self._link_actions.get(link_tag)
-        if action and action[0] == "cite":
-            self._last_cite_action = ("cite", action[1].split("@", 1)[0])
-        elif action:
-            self._last_cite_action = action
-
-    def _prepare_text_link_ranges(self, parts) -> None:
-        """Cache one whole-document citation scan for repeated part renders."""
-        block_ids = tuple(
-            id(block)
-            for part in parts or []
-            for group in (
-                getattr(part, "blocks", None) or [],
-                getattr(part, "footnotes", None) or [],
-            )
-            for block in group
-        )
-        if block_ids == self._text_link_cache_key:
-            return
-        self._text_link_cache_key = block_ids
-        self._links_waiting = set()
-        state_court = self._is_state_case()
-        links = text_opinion_link_ranges(parts, state_court=state_court,
-                                          defer_long=True)
-        if links is not None:
-            self._text_block_links = links
-            return
-        # A long opinion not read for citations yet: shown now, unlinked —
-        # Google Scholar's own links too, our reading being what decides
-        # them — its citations read on a worker once the window is up, and
-        # linked where they lie when that is done (_link_text_in_place).  The
-        # text is not drawn again.
-        self._text_block_links = {block_id: [] for block_id in block_ids}
-        self._links_waiting = set(block_ids)
-        blocks = {
-            id(block): block
-            for part in parts or []
-            for group in (getattr(part, "blocks", None) or [],
-                          getattr(part, "footnotes", None) or [])
-            for block in group
-        }
-
-        def run() -> None:
-            yield_to_ui()          # the text first: it is being drawn
-            try:
-                found = text_opinion_link_ranges(parts,
-                                                  state_court=state_court)
-            except Exception as exc:
-                print(f"[links] reading the opinion's citations failed: {exc}")
-                found = {}
-            self._post(self._link_text_in_place, block_ids, blocks, found)
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _link_text_in_place(self, block_ids: tuple, blocks: dict,
-                            links: dict) -> None:
-        """The citations of the opinion on screen, read on a worker (see
-        _prepare_text_link_ranges): linked where they lie — with Google
-        Scholar's links where our reading found nothing — exactly as
-        _insert_block would have linked them, and nothing drawn again.
-        Dropped if the window has since shown other text: that render read
-        them for itself."""
-        if block_ids != self._text_link_cache_key:
-            return
-        try:
-            if not self._text.winfo_exists():
-                return
-        except tk.TclError:
-            return
-        self._text_block_links = links
-        waiting, self._links_waiting = self._links_waiting, set()
-        # In document order, a slice at a time (see _link_slice).
-        self._link_slice([b for b in block_ids if b in waiting], blocks,
-                         links, self._location_render_seq)
-
-    #: The longest one slice of linking the opinion in place holds the Tk
-    #: thread.  A long opinion has a few hundred citations, and linking them
-    #: all at once was a noticeable hitch in a scroll that met it.
-    _LINK_SLICE_S = 0.008
-
-    def _link_slice(self, order: list, blocks: dict, links: dict,
-                    render: int, start: int = 0) -> None:
-        """Link the blocks in *order* from *start* for _LINK_SLICE_S, then
-        hand the Tk thread back and carry on from there.  Stopped by the
-        opinion being drawn again (*render* is the drawing it was for): that
-        drawing linked every block itself."""
-        if render != self._location_render_seq:
-            return
-        txt = self._text
-        deadline = time.perf_counter() + self._LINK_SLICE_S
-        i = start
-        try:
-            while i < len(order):
-                block_id = order[i]
-                i += 1
-                mark = self._location_block_marks.get(block_id)
-                block = blocks.get(block_id)
-                if mark and block is not None:
-                    self._link_block_in_place(txt, mark, block,
-                                              links.get(block_id) or [])
-                if time.perf_counter() >= deadline:
-                    break
-            if i < len(order):
-                self._win.after(1, self._link_slice, order, blocks, links,
-                                render, i)
-        except tk.TclError:
-            return
-
-    def _link_block_in_place(self, txt, mark: str, block,
-                             ranges: list) -> None:
-        """Tag one block's links where its text lies, by the rules of
-        _insert_spans_with_links: a citation run takes over any Google
-        Scholar link it overlaps, the whole of it; a Scholar link no run
-        touches is one link of its own; page and footnote marks stay as they
-        are.  Counted past the justification's padding, a hyphenated word's
-        visible copy linked with the rest of it, its spaces not."""
-        anchors = scholar_anchors(block.spans)
-        linked = [span for span in block.spans
-                  if span.link and not (span.pagenum or span.fnref
-                                        or span.fndef)]
-        if not ranges and not linked:
-            return                  # nothing in it to link
-        # The padding matters only as far as the last thing linked.
-        upto = max([re_ for _rs, re_, _a in ranges]
-                   + [a1 for _a0, a1, _h, _t in anchors]
-                   + [sum(len(span.text or "") for span in block.spans)
-                      if linked else 0])
-        pads = padding_in(txt, mark, upto)
-
-        def at(offset: int) -> str:
-            return (f"{mark} + "
-                    f"{offset + sum(n for p, n, _sp in pads if p < offset)}"
-                    f" chars")
-
-        def tag(lo: int, hi: int, name: str) -> None:
-            if lo >= hi:
-                return
-            start, end = at(lo), at(hi)
-            txt.tag_add("citelink", start, end)
-            txt.tag_add(name, start, end)
-            before = 0
-            for stands, length, spaces in pads:
-                if spaces and lo <= stands < hi:
-                    p0 = f"{mark} + {stands + before} chars"
-                    p1 = f"{mark} + {stands + before + length} chars"
-                    txt.tag_remove("citelink", p0, p1)
-                    txt.tag_remove(name, p0, p1)
-                before += length
-
-        taken = [k for k, (a0, a1, _h, _t) in enumerate(anchors)
-                 if any(rs < a1 and a0 < re_ for rs, re_, _a in ranges)]
-        run_tags: list = [None] * len(ranges)
-        anchor_tags: dict = {}
-
-        def run_tag(ri: int) -> str:
-            if run_tags[ri] is None:
-                run_tags[ri] = self._new_link(ranges[ri][2])
-            return run_tags[ri]
-
-        def anchor_tag(k: int) -> str:
-            if k not in anchor_tags:
-                _a0, _a1, href, full_text = anchors[k]
-                anchor_tags[k] = self._new_link(
-                    self._scholar_link_action(full_text, href))
-            return anchor_tags[k]
-
-        def anchor_at(cur: int) -> "Optional[int]":
-            return next((k for k, (a0, a1, _h, _t) in enumerate(anchors)
-                         if a0 <= cur < a1), None)
-
-        def leftover_run(k: int, cur: int) -> int:
-            a0, a1 = anchors[k][0], anchors[k][1]
-            inside = [i for i, (rs, re_, _a) in enumerate(ranges)
-                      if rs < a1 and a0 < re_]
-            before = [i for i in inside if ranges[i][0] <= cur]
-            return (max(before, key=lambda i: ranges[i][0]) if before
-                    else min(inside, key=lambda i: ranges[i][0]))
-
-        pos = 0
-        for span in block.spans:
-            s_start, s_end = pos, pos + len(span.text or "")
-            pos = s_end
-            if span.pagenum or span.fnref or span.fndef or not span.text:
-                continue
-            cur = s_start
-            while cur < s_end:
-                ri = next((i for i, (rs, re_, _a) in enumerate(ranges)
-                           if rs <= cur < re_), None)
-                if ri is not None:
-                    seg_end = min(s_end, ranges[ri][1])
-                    tag(cur, seg_end, run_tag(ri))
-                    cur = seg_end
-                    continue
-                nxt = min([s_end] + [rs for rs, _e, _a in ranges if rs > cur])
-                if span.link:
-                    k = anchor_at(cur)
-                    if k is None:
-                        # A Scholar link in no gathered reference: its own.
-                        seg = span.text[cur - s_start: nxt - s_start]
-                        tag(cur, nxt, self._new_link(
-                            self._scholar_link_action(seg, span.link)))
-                    elif k in taken:
-                        tag(cur, nxt, run_tag(leftover_run(k, cur)))
-                    else:
-                        tag(cur, nxt, anchor_tag(k))
-                cur = nxt
-
     def _is_state_case(self) -> bool:
-        """Whether this is a state court's opinion — where a Constitution
-        citation not naming the United States ("Article I, § 7") is as likely
-        the state's own, and is not linked (see federal_constitution_only).
-        Read from the court, else the case's own citations."""
-        item = getattr(self, "_item", None) or {}
-        court_id = str(item.get("court_id") or "").strip().lower()
-        court_name = str(item.get("court") or "")
-        if not court_id and getattr(self, "_blocks", None):
-            try:
-                court_id = scholar_court_id(self._blocks)
-            except Exception:
-                court_id = ""
-        if court_id or court_name:
-            return bool(_state_of_court(court_id, court_name))
-        cites = [str(c) for c in item.get("citation") or []]
-        cites += [str(c) for c in self.citation.header_cites]
-        return any(state_court_cite(c) for c in cites)
+        return is_state_case(self._item, self._blocks,
+                             self.citation.header_cites)
 
     def _clear_part_region_marks(self) -> None:
         txt = getattr(self, "_text", None)
@@ -12820,18 +12036,13 @@ class _ScholarTextWindow:
         txt.delete("1.0", "end")
         self._fn_tip.hide()
         self.copier.hide_preview()
-        self._link_actions.clear()
         self._notes.clear()
         self._part_regions: list[tuple[str, str, int]] = []
         self._rendered_parts = self._parts  # parts list _part_regions indexes
         self._reset_page_marks()   # star page → a mark on its marker
         self._cur_page: Optional[int] = None
-        self._short_cite_index, self._recap_spec_index = text_indexes(
-            self._scholar_text)
-        self._prepare_text_link_ranges(self._parts)
-        self._last_cite_action = None
-        self._pending_id = None
-        self._const_linked = set()
+        self.links.start(self._parts, self._scholar_text,
+                         self._is_state_case())
         if (self._current_part is not None
                 and self._current_part >= len(self._parts)):
             # The Scholar parts can differ from the CourtListener ones when this
@@ -12933,22 +12144,15 @@ class _ScholarTextWindow:
         txt.delete("1.0", "end")
         self._fn_tip.hide()
         self.copier.hide_preview()
-        self._link_actions.clear()
         self._notes.clear()
         self._part_regions: list[tuple[str, str, int]] = []
         self._rendered_parts = parts  # parts list _part_regions indexes
         self._reset_page_marks()
         self._cur_page: Optional[int] = None
-        self._short_cite_index, self._recap_spec_index = text_indexes(
-            self._scholar_text or self._cl_text or "")
-        self._prepare_text_link_ranges(parts)
-        self._last_cite_action = None
-        self._pending_id = None
-        self._const_linked = set()
+        self.links.start(parts, self._scholar_text or self._cl_text or "",
+                         self._is_state_case())
         if not parts:
-            self._insert_text_with_document_links(
-                self._cl_text or "(no text)", ()
-            )
+            self._insert_plain_text(self._cl_text or "(no text)")
         else:
             if self._current_part is None:
                 shown = list(enumerate(parts))
@@ -13014,9 +12218,8 @@ class _ScholarTextWindow:
         self._reset_page_marks()
         self._cur_page = None
         self._notes.clear()
-        self._insert_text_with_document_links(
-            self._cl_text or "(no text)", ()
-        )
+        self.links.start((), self._cl_text or "")
+        self._insert_plain_text(self._cl_text or "(no text)")
         txt.config(state="disabled")
         self._mode = "courtlistener"
         source = self._primary_source_url or (
@@ -13320,9 +12523,10 @@ class _ScholarTextWindow:
         citing = CitingView(panel, around, scholar=self._scholar_fetcher)
         briefs = ScotusDocketView(panel, around)
         recent = RecentScotusView(panel, around, self._open_court_opinion)
-        related = RelatedCasesView(panel, around, self._open_related_case)
+        related = RelatedCasesView(
+            panel, around, lambda case: self._follower.open_related(case))
         self._outline = OutlineView(panel, self._text, self._rendered_regions,
-                                    self._jump_to)
+                                    lambda at: self._jumps.to_line(at))
 
         def offer() -> None:
             views = {"Case details": details, "Citing cases": citing}
@@ -13416,36 +12620,6 @@ class _ScholarTextWindow:
         except tk.TclError:
             pass
 
-    def _open_related_case(self, rc) -> None:
-        """Open a related case in a new opinion window — straight from its
-        CourtListener cluster when known, else by citation, else its
-        courtlistener.com page in the browser."""
-        client = self._app._get_client()
-        if rc.cluster_id and client is not None:
-            item = {"cluster_id": rc.cluster_id, "court_id": rc.court_id,
-                    "caseName": rc.case_name, "dateFiled": rc.date}
-            if rc.citation:
-                item["citation"] = [rc.citation]
-            self._status_var.set(
-                f"Fetching {rc.case_name} from CourtListener…")
-
-            def run() -> None:
-                try:
-                    parts, blocks, plain, _cluster = case_text.assemble_case_parts(
-                        client, item)
-                    self._post(self._on_cl_link_ready, parts, blocks,
-                               plain, item)
-                except Exception as exc:
-                    self._post(self._on_cl_link_error, str(exc))
-
-            threading.Thread(target=run, daemon=True).start()
-            return
-        if rc.citation:
-            self._follow_cite_via_cl(rc.citation, name=rc.case_name)
-        elif rc.url:
-            webbrowser.open(rc.url)
-            self._status_var.set("Opened on CourtListener in your browser.")
-
     # ------------------------------------------------------------------
     # Citation links
     # ------------------------------------------------------------------
@@ -13456,777 +12630,25 @@ class _ScholarTextWindow:
         except tk.TclError:
             pass  # window closed while a background fetch was running
 
-    def _jump_to(self, pos: str) -> None:
-        txt = self._text
-        txt.see(pos)
-        txt.tag_remove("jumpflash", "1.0", "end")
-        txt.tag_add("jumpflash", f"{pos} linestart", f"{pos} lineend")
-        self._win.after(
-            1400, lambda: txt.tag_remove("jumpflash", "1.0", "end")
-        )
-
-    def _flash_range(self, start: str, end: str) -> None:
-        """Scroll to *start* and briefly highlight everything in ``[start,
-        end)`` — used to flash a whole pin-cited page, not just its line."""
-        txt = self._text
-        txt.see(start)
-        txt.tag_remove("jumpflash", "1.0", "end")
-        txt.tag_add("jumpflash", start, end)
-        self._win.after(
-            1400, lambda: txt.tag_remove("jumpflash", "1.0", "end")
-        )
-
     def _follow_link(self, tag: str) -> None:
-        action = self._link_actions.get(tag)
-        if not action:
-            return
-        kind, value = action
-        if kind == "fnref":
-            pos = self._notes.marker("fndef", value)
-            if pos:
-                self._jump_to(pos)
-            return
-        if kind == "fndef":
-            pos = self._notes.marker("fnref", value)
-            if pos:
-                self._jump_to(pos)
-            return
-        if kind in _STATUTE_SOURCES:
-            self._open_statute(kind, value)
-            return
-        if kind == "browse":
-            # Link-out to an external source (e.g. a state statute we don't
-            # render in-app); open it in the user's browser.
-            webbrowser.open(value)
-            self._status_var.set("Opened in your browser.")
-            return
-        if kind in ("statpdf", "frpdf"):
-            pdf_window.open_statute_pdf(
-                self._win, value, self._status_var.set, app=self._app
-            )
-            return
-        if kind == "leghist":
-            open_leghist(self._win, value, self._status_var.set,
-                         app=self._app)
-            return
-        if kind == "sec":
-            open_links.open_sec(self._win, value, self._status_var.set, app=self._app)
-            return
-        if kind == "engrep":
-            open_eng_rep(self._win, value, self._status_var.set,
-                         app=self._app)
-            return
-        if kind == "recap":
-            _open_recap_citation(
-                self._app, self._win, value, self._status_var.set)
-            return
-        if kind == "fedcas":
-            _open_fedcas_citation(
-                self._app, self._win, value, self._status_var.set)
-            return
-        if kind == "scotus":
-            _open_scotus_citation(
-                self._app, self._win, value, self._status_var.set)
-            return
-        # A case link the reader clicked is a new request: browsers that all
-        # failed an earlier one are tried again for it.  Its text sought once
-        # its scan was not found (as_text, below) is that request's still.
-        follow_up = getattr(self, "_following_as_text", False)
-        if not follow_up:
-            new_scholar_request(getattr(self._app, "_scholar", None))
-        # A Scholar case URL may carry a pincite, a reporter cite, and the case
-        # name ("<url>\tpin=565\tcite=…\tname=…") so a failed/blocked fetch can
-        # still be located on CourtListener.
-        name = ""
-        snippet = ""
-        if kind == "url":
-            pieces = value.split("\t")
-            url_val = pieces[0]
-            pin = ""
-            cite = ""
-            for piece in pieces[1:]:
-                if piece.startswith("pin="):
-                    pin = piece[4:]
-                elif piece.startswith("cite="):
-                    cite = piece[5:]
-                elif piece.startswith("name="):
-                    name = piece[5:]
-        elif kind == "cite":
-            cite, _, pin = value.partition("@")
-            url_val = ""
-            # The citation detector deliberately highlights the caption along
-            # with the reporter cite.  Preserve that text as a disambiguator:
-            # CourtListener can have two short opinions at the same first page.
-            try:
-                ranges = self._text.tag_ranges(tag)
-                snippet = self._text.get(ranges[0], ranges[-1]) if ranges else ""
-            except tk.TclError:
-                snippet = ""
-            name = citation_link_name(snippet, cite)
+        kind, value = self.links.actions.get(tag) or ("", "")
+        if kind in ("fnref", "fndef"):
+            self._jumps.to_note("fndef" if kind == "fnref" else "fnref",
+                                value)
         else:
-            cite, pin, url_val = value, "", ""
-        # A reporter's name the opinion's own year says which series it is:
-        # "2 Wash. 298" in 1831 is Bushrod Washington's Virginia Reports.
-        cite = _cite_for_era(cite, self.citation.facts.get("year", ""))
-        # The reporter interface follows a link to the report itself: the same
-        # scan lookup a citation clicked on a *page* gets (see _open_pdf_cite),
-        # so a case reached from the T side lands where one reached from the P
-        # side would.  Federal Appendix keeps its own case.law route below, and
-        # a citation with no scan anywhere falls back to the text as always.
-        if (cite and not FED_APPX_RE.search(cite)
-                and not self._following_as_text):
-            def as_text() -> None:
-                self._following_as_text = True
-                try:
-                    self._follow_link(tag)
-                finally:
-                    self._following_as_text = False
+            self._follower.follow(self.links, tag)
 
-            try:
-                # The scan first, its text sought at once beside it (see
-                # _CaseOpenRace) — by the Scholar page the link names, where
-                # it names one.
-                scholar_page = (url_val if "scholar_case?case=" in url_val
-                                else "")
-                if self._app.open_cited_case_pdf(
-                    self._live_parent(),
-                    ("cite", f"{cite}@{pin}" if pin else cite),
-                    snippet or name, self._safe_status, fallback=as_text,
-                    name=name,
-                    context_name=self.citation.facts.get("name", ""),
-                    race=True, prefer_scan=True, scholar_url=scholar_page,
-                    context_year=self.citation.facts.get("year", ""),
-                ):
-                    return
-            except Exception as exc:
-                print(f"[reporter] following {cite!r} to its scan failed: {exc}")
-        # A case whose scan could not be found: its load waits on the text
-        # this finds (see LoadWatch.to_text), and hears how the lookup ends.
-        if self._following_as_text and cite:
-            self._claim_text_load(cite)
-        # CourtListener opinion URL: fetch structured text from CL directly
-        if kind == "url" and "courtlistener.com/opinion/" in url_val:
-            self._follow_cl_link(url_val)
-            return
-        # Federal Appendix citations are scans Google Scholar lacks — open the
-        # official static.case.law PDF straight from the citation rather than
-        # fetching (often the wrong) Scholar text.  Covers both plain-text
-        # F. App'x cites and Scholar links we rewrote to ("cite", …).
-        if kind == "cite" and FED_APPX_RE.search(cite):
-            appx = static_case_law_url(cite)
-            if appx:
-                self._status_var.set(f"Opening {cite} (case.law)…")
-                open_case_law_pdf(
-                    self._win, appx,
-                    cite + (f" at {_pin_display(pin)}" if pin else ""),
-                    self._status_var.set, app=self._app,
-                )
-                return
-        # A "How cited" link: Scholar matched the citation to no opinion it
-        # holds, and its page is never the opinion — the case may still be
-        # there under another record, found by searching its citation (read
-        # off Scholar's page when the link's own text gives none).
-        how_cited = kind == "url" and _is_how_cited_url(url_val)
-        if how_cited and not cite:
-            self._follow_how_cited(tag, url_val, pin, name)
-            return
-        fetcher = self._app._get_scholar()
-        label = cite if kind == "cite" or how_cited else "cited case"
-        if fetcher is None:
-            # No Google Scholar — go straight to CourtListener / case.law if we
-            # have anything to locate the case with.
-            if cite or name:
-                self._follow_cite_via_cl(cite, pin, name=name)
-            else:
-                self._status_var.set("Google Scholar is not available.")
-            return
-        self._status_var.set(f"Fetching {label} from Google Scholar…")
-        if how_cited:
-            url_val = ""  # not to be asked for again, by any retry
-
-        def run() -> None:
-            # Any Google Scholar failure — a None result *or* an exception from
-            # a blocked/erroring request — routes to the same CourtListener /
-            # case.law fallback via _on_link_ready, told whether Scholar
-            # answered that it has no copy (no use asking it again) or could
-            # not be asked.
-            absent = False
-            mates: list = []
-            scope = (scholar_follow_up(fetcher) if follow_up
-                     else contextlib.nullcontext())
-            try:
-                with scope:
-                    if url_val:
-                        result = fetcher.fetch_by_url(url_val)
-                    else:
-                        # The caption highlighted with the cite picks the
-                        # case when more than one begins on the cited page.
-                        result = fetcher.fetch_by_citation(cite,
-                                                           case_name=name)
-                        mates = take_page_mates(fetcher)
-                    absent = not result and fetcher.last_fetch_absent()
-            except Exception as exc:
-                print(f"[scholar] link fetch failed: {exc}")
-                result = None
-            if mates:
-                # No caption came with it to pick the case: the reader does.
-                self._post(self._ask_page_mates, cite, pin, mates)
-                return
-            self._post(self._on_link_ready, result, cite, pin, url_val, name,
-                       absent)
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _ask_page_mates(self, cite: str, pin: str, mates: list) -> None:
-        """Several cases begin at a citation clicked here with no caption to
-        say which: ask, as Spotlight does (see
-        CourtListenerGUI._ask_which_scholar_case)."""
-        self._status_var.set(f"{len(mates)} cases begin at {cite} — "
-                             "choose one.")
-        self._end_text_load(cite)       # the load ends in the question
-        app = self._app
-        client = app._get_client() if app._token_var.get().strip() else None
-        app._ask_which_scholar_case(self._live_parent(), cite, pin, mates,
-                                    app._get_scholar(), client)
-
-    def _ask_cases_at(self, cite: str, pin: str, cases: list,
-                      name: str = "") -> None:
-        """Several cases begin at a citation clicked here, and none of the
-        sources could say which was meant — or none answers to the link's
-        *name*, though one may be its case by another name: ask (see
-        CourtListenerGUI._ask_which_case_at)."""
-        self._status_var.set(
-            f"No exact match for {name} at {cite} — choose a case." if name
-            else f"{len(cases)} cases begin at {cite} — choose one.")
-        self._end_text_load(cite)       # the load ends in the question
-        app = self._app
-        client = app._get_client() if app._token_var.get().strip() else None
-        app._ask_which_case_at(self._live_parent(), cite, pin, cases,
-                               app._get_scholar(), client, name=name)
-
-    def _claim_text_load(self, cite: str) -> None:
-        """Take up the load waiting on the text of *cite* — its scan could not
-        be found — so that the lookup starting now can tell it how it ends
-        (_end_text_load)."""
-        claim = getattr(self._app, "claim_text_load", None)
-        if claim is None:
-            return
-        watch = claim(self._live_parent(), cite)
-        if watch is not None:
-            loads = getattr(self, "_text_loads", None)
-            if loads is None:
-                loads = self._text_loads = {}
-            loads[cite] = watch
-
-    def _end_text_load(self, cite: str, failure: str = "") -> None:
-        """The text lookup for *cite* is over: it opened, or — *failure*
-        says why — it found nothing.  Told to the load waiting on it, if one
-        is (see _claim_text_load); a failure no load waits on is told the
-        reader directly, as a load's own would be (see LoadWatch.fail)."""
-        loads = getattr(self, "_text_loads", None)
-        watch = loads.pop(cite, None) if loads and cite else None
-        if watch is not None:
-            self._app.end_text_load(watch, failure)
-        elif failure:
-            label = f"Couldn't open {cite}. " if cite else ""
-            self._app._notify_lookup_miss(f"{label}{failure}",
-                                          self._live_parent())
-
-    def _follow_how_cited(self, tag: str, url: str, pin: str,
-                          name: str) -> None:
-        """Follow a "How cited" link whose own text gives no citation the
-        reader can read ("13 Ib., 441", a reporter it doesn't know): take the
-        case's citation from Scholar's page — "Commonwealth v. Pierce, 138
-        Mass. 165 - 1884" — and follow the link as that citation.  The page is
-        read once; it is never the opinion, so it is not asked for again."""
-        fetcher = self._app._get_scholar()
-        if fetcher is None:
-            self._on_how_cited_heading(tag, url, pin, name, "")
-            return
-        self._status_var.set(
-            f"Reading Google Scholar's citation for {name or 'the cited case'}…")
-
-        def run() -> None:
-            try:
-                heading = fetcher.how_cited_heading(url)
-            except Exception as exc:
-                print(f"[scholar] reading {url!r} failed: {exc}")
-                heading = ""
-            self._post(self._on_how_cited_heading, tag, url, pin, name,
-                       heading)
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _on_how_cited_heading(self, tag: str, url: str, pin: str, name: str,
-                              heading: str) -> None:
-        # "Commonwealth v. Pierce, 138 Mass. 165 - 1884": the name and the
-        # citation, then the year after the dash.
-        record = re.sub(r"\s+-\s+[^-]*$", "", heading or "")
-        cite, _pin = link_cite(record, {}) if record else ("", "")
-        name = name or caption_in_link(record)
-        if cite:
-            # Scholar's heading gives the page the case begins on; a pin the
-            # link's own words set after it rides along.
-            pin = pin or self._pin_from_link_text(tag, cite)
-            # The link, followed as a citation from now on.
-            self._link_actions[tag] = ("url", "\t".join(
-                [url]
-                + ([f"pin={pin}"] if pin else [])
-                + [f"cite={cite}"]
-                + ([f"name={name}"] if name else [])))
-            self._follow_link(tag)
-        elif name and self._app._get_client() is not None:
-            self._follow_cite_via_cl("", pin, name=name, scholar_absent=True)
-        else:
-            self._status_var.set(
-                f"Google Scholar has no opinion for {name or 'this case'}.")
-
-    def _pin_from_link_text(self, tag: str, cite: str) -> str:
-        """The pin a link's own words set after the page *cite* begins on:
-        "Wakely v. Hart, 6 Binney 316, 318 (Pa. 1814)" pins 318 once Scholar
-        has said the case is 6 Binn. 316 — a reporter name the reader didn't
-        know, so the link carried no pin of its own."""
-        page = (cite.split() or [""])[-1]
-        if not page.isdigit():
-            return ""
-        try:
-            ranges = self._text.tag_ranges(tag)
-            text = self._text.get(ranges[0], ranges[-1]) if ranges else ""
-        except (AttributeError, tk.TclError):
-            return ""
-        m = re.search(rf"(?<!\d){page}(?!\d)", text)
-        return _pin_after(text, m.end())[0] if m else ""
-
-    def _follow_cl_link(self, url: str) -> None:
-        """Open a CourtListener opinion URL with structured block rendering."""
-        client = self._app._get_client()
-        if client is None:
-            return
-        m = re.search(r"/opinion/(\d+)/", url)
-        if not m:
-            return
-        opinion_id = m.group(1)
-        self._status_var.set("Fetching opinion from CourtListener…")
-
-        def run() -> None:
-            try:
-                op = client.get_opinion(
-                    int(opinion_id),
-                    fields="cluster,html_with_citations,html,plain_text",
-                )
-                cluster_url = op.get("cluster") or ""
-                cm = re.search(r"/(\d+)/", cluster_url)
-                if cm:
-                    item = {"cluster_id": cm.group(1)}
-                    parts, blocks, plain, cluster = case_text.assemble_case_parts(
-                        client, item,
-                    )
-                    self._post(self._on_cl_link_ready, parts, blocks, plain, item)
-                else:
-                    self._post(self._on_cl_link_error, "Could not resolve cluster.")
-            except Exception as exc:
-                self._post(self._on_cl_link_error, str(exc))
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _on_cl_link_ready(self, parts, blocks, plain, item, retry=None,
-                          cite: str = "") -> None:
-        self._status_var.set("Cited case loaded from CourtListener.")
-        win = _ScholarTextWindow(
-            self._win, self._app, "", "",
-            item=item, cl_text=plain,
-            cl_parts=parts, cl_blocks=blocks,
-        )
-        self._end_text_load(cite)
-        if retry:
-            # A Google Scholar link failed; keep retrying it and light up the
-            # new window's "Scholar" button if it comes through.
-            win._retry_scholar_link(*retry)
-
-    def _on_case_law_link_ready(
-        self, source: "CasePdfTextSource", cite: str = "", pin: str = "",
-        retry=None,
-    ) -> None:
-        """Open a cited case on static.case.law's report — the same window a
-        CourtListener-primary case opens in, named for where its text came
-        from, and jumped to the pin cite: this text is paginated to the very
-        reporter the citation names."""
-        self._status_var.set("Cited case loaded from static.case.law.")
-        win = _ScholarTextWindow(
-            self._win, self._app, "", "", item=dict(source.item),
-            cl_text=source.text, cl_parts=list(source.parts),
-            cl_blocks=list(source.blocks),
-            primary_source_label=source.source_label,
-            primary_source_url=source.source_url,
-            primary_source_kind=source.kind,
-        )
-        self._end_text_load(cite)
-        if pin:
-            win.jump_to_cite_page(cite, pin)
-        if retry:
-            # A Google Scholar link failed; keep retrying it and light up the
-            # new window's "Scholar" button if it comes through.
-            win._retry_scholar_link(*retry)
-
-    def _on_cl_link_error(self, msg: str, cite: str = "") -> None:
-        self._status_var.set(f"CourtListener: {msg}")
-        self._end_text_load(cite, msg)
-
-    def _try_case_law_link_pdf(self, cite: str, pin: str = "",
-                               name: str = "") -> bool:
-        if not cite:
-            return False
-        pdf = case_law_files.case_law_pdf_for_cite(cite, name)
-        if not pdf:
-            return False
-        self._post(self._open_cited_case_pdf, pdf, cite, pin, name)
-        return True
-
-    def _follow_cite_via_cl(self, cite: str, pin: str = "", name: str = "",
-                            retry=None, scholar_absent: bool = False) -> None:
-        """Follow a cited-case link Google Scholar can't supply — whether it is
-        missing, flaky, or blocking.  Resolve in order of how surely each
-        source is the opinion *at* the clicked cite: static.case.law's own
-        report, which is filed under that very citation and paginated to that
-        very reporter; then CourtListener by citation; then the
-        citation-keyed static.case.law PDF; and only then a (fuzzy)
-        CourtListener name search — so a cite the first three lack never opens
-        a same-party namesake (clicking "5 Johns. 37", Kilburn v. Woodworth,
-        must never open Kilbourn v. Thompson).
-
-        ``retry`` (cite, pin, url, name[, attempts]) keeps trying Google
-        Scholar in the background after the other view opens (used when a
-        Scholar link failed rather than Scholar being absent).
-        ``scholar_absent`` says Scholar answered that it has no copy of the
-        case: the view that opens tries only the case's parallel citations on
-        it (``attempts`` 0), and when nothing opens, Scholar is not asked
-        again."""
-        client = self._app._get_client()
-        if client is None and not cite:
-            return  # nothing to look the case up with anywhere
-        label = name or cite or "cited case"
-        self._status_var.set(
-            f"Google Scholar has no copy of {label} — looking elsewhere…"
-            if scholar_absent
-            else f"Google Scholar busy — looking for {label}…"
-            if retry else f"Fetching {label}…"
-        )
-        # What to do when nothing else has the case either: ask Scholar again
-        # if it could not be asked before; else say so.
-        ask_again = None if scholar_absent else retry
-        not_found = (f"No match for {label}"
-                     + (" — nor has Google Scholar a copy." if scholar_absent
-                        else "."))
-        # The opinion the link is in, which no case it cites can postdate.
-        cited_by_year = str(self.citation.facts.get("year")
-                            or "").strip()[:4]
-
-        def run() -> None:
-            try:
-                cap = (source_texts.case_law_text_source([cite], name)
-                       if cite else None)
-                if cap is not None:
-                    self._post(self._on_case_law_link_ready, cap, cite, pin,
-                               retry)
-                    return
-                if client is None:
-                    # No token, so no CourtListener to ask: the case.law scan
-                    # is the last thing keyed to this citation.
-                    if self._try_case_law_link_pdf(cite, pin, name):
-                        return
-                    if ask_again:
-                        self._post(self._retry_scholar_only, *ask_again)
-                    else:
-                        self._post(self._on_cl_link_error, not_found, cite)
-                    return
-                # CourtListener by the cite as printed and — for an old
-                # nominative SCOTUS cite — by its modern "U.S." form; then the
-                # citation-keyed case.law PDF; and only as a last resort the
-                # (fuzzy) case name.
-                target = (cl_item_for_citation(client, cite, name=name)
-                          if cite else None)
-                for alt in (case_law_files.official_series_for(cite, name)
-                            if target is None and cite else ()):
-                    target = cl_item_for_citation(client, alt, name=name)
-                    if target is not None:
-                        break
-                cases = None
-                if target is None and cite and name:
-                    # Nothing at the citation answers to the name, though a
-                    # case there may be it by another name (see
-                    # cases_by_another_name): the reader picks, rather than
-                    # that case opening unasked, or another of the name.
-                    cases = us_reports_cites.cases_beginning_at(client, cite)
-                    if cases_by_another_name(name, cases,
-                                              latest=cited_by_year):
-                        self._post(self._ask_cases_at, cite, pin, cases, name)
-                        return
-                if target is None and cite:
-                    # CourtListener has no cluster at this exact citation.
-                    # Prefer the citation-keyed static.case.law PDF — the
-                    # opinion *at* that cite — over the name search below, which
-                    # ranks by party name and can surface a different case:
-                    # clicking "5 Johns. 37" (Kilburn v. Woodworth) must not
-                    # open the unrelated "Kilbourn v. Thompson, 103 U.S. 168".
-                    pdf = case_law_files.case_law_pdf_for_cite(cite, name)
-                    if pdf:
-                        self._post(
-                            self._open_cited_case_pdf, pdf, cite, pin, name)
-                        return
-                if target is None and name:
-                    target = cl_item_for_name(client, name, cited_by_year)
-                if not target and cite:
-                    # Several cases begin at the cite and nothing here said
-                    # which: the reader picks, rather than hearing that
-                    # nothing was found.
-                    if cases is None:
-                        cases = us_reports_cites.cases_beginning_at(client, cite)
-                    if len(cases) > 1:
-                        self._post(self._ask_cases_at, cite, pin, cases)
-                        return
-                if not target:
-                    # Nothing keyed to the cite and no name match — keep
-                    # retrying Google Scholar and open it if it comes through,
-                    # else report nothing found.
-                    if ask_again:
-                        self._post(self._retry_scholar_only, *ask_again)
-                    else:
-                        self._post(self._on_cl_link_error, not_found, cite)
-                    return
-                parts, blocks, plain, cluster = case_text.assemble_case_parts(
-                    client, target,
-                )
-                self._post(
-                    self._on_cl_link_ready, parts, blocks, plain, target, retry,
-                    cite,
-                )
-            except Exception as exc:
-                if self._try_case_law_link_pdf(cite, pin, name):
-                    return
-                if ask_again:
-                    self._post(self._retry_scholar_only, *ask_again)
-                else:
-                    self._post(self._on_cl_link_error, str(exc), cite)
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _open_cited_case_pdf(self, url: str, cite: str, pin: str = "",
-                             expected_name: str = "") -> None:
-        """Open a cited case's static.case.law PDF (the fallback when neither
-        Google Scholar nor CourtListener has the opinion)."""
-        self._end_text_load(cite)
-        self._status_var.set(f"Opening {cite} (case.law PDF)…")
-        open_case_law_pdf(
-            self._win, url, cite + (f" at {_pin_display(pin)}" if pin else ""),
-            self._status_var.set, app=self._app,
-            expected_name=expected_name,
-        )
-
-    def _on_link_ready(self, result: Optional[tuple[str, str]],
-                       cite: str = "", pin: str = "", url_val: str = "",
-                       name: str = "", absent: bool = False) -> None:
-        if not result:
-            self._link_scholar_failed(cite, pin, url_val, name, absent)
-            return
-        url, html = result
-        self._status_var.set("Cited case loaded.")
-        win = _ScholarTextWindow(self._win, self._app, url, html, item=None)
-        self._end_text_load(cite)
-        if pin:  # cite or Scholar-URL pincite — jump once the window lays out
-            win.jump_to_cite_page(cite, pin)
-
-    def _link_scholar_failed(self, cite: str, pin: str, url_val: str,
-                             name: str = "", absent: bool = False) -> None:
-        """A Google Scholar opinion link failed — Scholar answered that it has
-        no copy of the case (*absent*), or it could not be asked (flaky,
-        blocking).  Show the next-best view now if the case can be located by
-        citation or by name — static.case.law's report, CourtListener's text,
-        else the case.law PDF.  Where Scholar could not be asked, keep asking
-        in the background; if it comes through, the window's "Scholar" button
-        lights up so the reader can switch to it.  Where it answered, asking
-        again gets the same answer: the case's parallel citations are tried
-        once, and that is all."""
-        client = self._app._get_client()
-        fetcher = self._app._get_scholar()
-        if cite or (name and client is not None):
-            # Open case.law / CourtListener now; retry Scholar in the background.
-            self._follow_cite_via_cl(
-                cite, pin, name=name,
-                retry=(cite, pin, url_val, name, 0 if absent else 3),
-                scholar_absent=absent,
-            )
-        elif fetcher is not None and (url_val or cite) and not absent:
-            # Nothing to locate the case with — just keep retrying Google
-            # Scholar, and open it if it comes through.
-            self._retry_scholar_only(cite, pin, url_val, name)
-        else:
-            message = ("Google Scholar has no copy of the cited case." if absent
-                       else "Google Scholar: cited case not found (or blocked).")
-            self._status_var.set(message)
-            self._end_text_load(cite, message)
-
-    def _pin_page_positions(self, cite: str) -> "dict[int, str]":
-        """The page → mark track a pin cite written in *cite*'s reporter should
-        be looked up in.
-
-        An opinion can carry two: the star pagination Google Scholar printed
-        (whatever reporter that is — for recent SCOTUS cases, usually S. Ct.)
-        and the U.S. Reports pages inferred from the official scan.  A pin cite
-        names a reporter, so use the track that reporter paginates."""
-        native = getattr(self, "_page_pos", None) or {}
-        mapped = getattr(self, "_mapped_us_page_pos", None) or {}
-        wanted = opinion_location.parse_reporter_cite(cite)
-        if wanted is not None:
-            native_cite = opinion_location.parse_reporter_cite(
-                self.citation.cite
-            )
-            mapped_cite = opinion_location.parse_reporter_cite(
-                getattr(self, "_mapped_copy_cite", "")
-            )
-            if native_cite and native_cite.reporter_key == wanted.reporter_key \
-                    and native:
-                return native
-            if mapped_cite and mapped_cite.reporter_key == wanted.reporter_key \
-                    and mapped:
-                return mapped
-        return native or mapped
-
-    def _note_jump_range(
-        self, notes: "list[str]", page: "Optional[int]",
-        positions: "dict[int, str]",
-    ) -> "Optional[tuple[str, str]]":
-        """The rendered extent of the footnote a pin cite names, or ``None``.
-
-        Separate writings in one report each start their notes at 1, so the
-        note number alone can be ambiguous.  The page the note is *called on* —
-        which is what a Bluebook "13 n.4" pin gives — resolves it: prefer the
-        note recorded on that page, else the candidate whose in-text reference
-        sits nearest the page's position in the document.
-        """
-        txt = self._text
-        wanted = {str(n).strip().strip("[]().") for n in notes if str(n).strip()}
-        if not wanted:
-            return None
-        mapped = positions is getattr(self, "_mapped_us_page_pos", None)
-        found: list[tuple[Note, Optional[int], Optional[str]]] = []
-        for note in self._notes.notes:
-            if note.number.strip().strip("[]().") not in wanted:
-                continue
-            ref_pos = (self._notes.marker("fnref", note.fid) if note.fid
-                       else None)
-            called_on = note.page
-            if mapped:
-                called_on = self._mapped_us_note_pages.get(note.fid)
-                if called_on is None and ref_pos:
-                    called_on = pin_cites.page_at(txt, positions, ref_pos)
-            found.append((note, called_on, ref_pos))
-        if not found:
-            return None
-        if len(found) > 1 and page is not None:
-            there = [f for f in found if f[1] == page]
-            if there:
-                found = there
-            elif positions.get(page):
-                # No note recorded on that page: take the note referenced
-                # closest to where the page itself begins.
-                line = tk_ix(txt.index(positions[page]))[0]
-                found = sorted(
-                    (f for f in found if f[2]),
-                    key=lambda f: abs(tk_ix(txt.index(f[2]))[0] - line)
-                ) or found
-        note = found[0][0]
-        try:
-            return txt.index(note.start), txt.index(note.end)
-        except tk.TclError:
-            return None
+    def _page_tracks(self) -> PageTracks:
+        """The reporter pages marked in the text, for a pin cite to go to."""
+        return PageTracks(
+            printed=self._page_pos, printed_cite=self.citation.cite,
+            mapped=self._mapped_us_page_pos,
+            mapped_cite=self._mapped_copy_cite,
+            mapped_notes=self._mapped_us_note_pages)
 
     def jump_to_cite_page(self, cite: str, pin: str) -> None:
-        """Scroll to what a pin cite names and briefly flash it.
-
-        A page pin flashes the *whole* page — from its star-pagination marker to
-        the next page's marker (or, on the last page, to the footnotes / end of
-        the opinion) — so the cited passage stands out rather than just the
-        marker's line.  A footnote pin ("200 U.S. 12, 13 n.4") flashes that
-        note instead, since the note, not the page carrying its reference, is
-        what the citation points at.
-
-        Deferred until the window has laid out (an immediate ``see`` on an
-        unmapped widget does nothing), with retries while the text is still
-        rendering.  The pin is also remembered: the U.S. Reports page track can
-        arrive later, from the stored pagination or from the official scan, and
-        :meth:`_retry_pending_pin_jump` replays the jump when it does.
-        """
-        page_text, notes = _split_note_pin(pin or "")
-        m_page = re.match(r"\d+", page_text)
-        if not (m_page or notes):
-            return
-        page = int(m_page.group(0)) if m_page else None
-        self._pending_pin_jump = (cite, pin)
-
-        def do(attempt: int = 0) -> None:
-            try:
-                positions = self._pin_page_positions(cite)
-            except tk.TclError:
-                return
-            if notes:
-                span = self._note_jump_range(notes, page, positions)
-                if span:
-                    self._pending_pin_jump = None
-                    self._flash_range(*span)
-                    self._status_var.set(
-                        f"Jumped to {_pin_display(pin)}."
-                    )
-                    return
-            pos = positions.get(page) if page is not None else None
-            if pos:
-                self._pending_pin_jump = None
-                txt = self._text
-                # End of the flash: the nearest later page marker, else
-                # the start of the footnotes, else the end of the text.
-                later = [txt.index(p) for p in positions.values()
-                         if txt.compare(p, ">", pos)]
-                if later:
-                    end = min(later,
-                              key=lambda ix: tuple(map(int, ix.split("."))))
-                else:
-                    fn = txt.tag_nextrange("fnhead", pos)
-                    end = fn[0] if fn else "end-1c"
-                self._flash_range(pos, end)
-                self._status_var.set(
-                    # The note itself wasn't found; say where this actually
-                    # landed rather than claim the note was reached.
-                    f"Note {notes[0]} not found; jumped to page *{page}."
-                    if notes else f"Jumped to page *{page}."
-                )
-            elif attempt < 2:
-                self._win.after(250, lambda: do(attempt + 1))
-            elif notes:
-                self._status_var.set(
-                    f"Note {notes[0]} not found in this text."
-                )
-            else:
-                self._status_var.set(f"Page *{page} not marked in this text.")
-
-        self._win.after(200, do)
-
-    def _retry_pending_pin_jump(self) -> None:
-        """Replay a pin jump that had nothing to land on when it was asked for.
-
-        The inferred U.S. Reports pages — and the footnote regions that go with
-        a re-render — appear after the window is already on screen, so a pin
-        cite followed into a fresh window would otherwise report the page
-        missing and stay put."""
-        pending = getattr(self, "_pending_pin_jump", None)
-        if not pending:
-            return
-        self._pending_pin_jump = None
-        self.jump_to_cite_page(*pending)
-
-    def _open_statute(self, kind: str, spec: str) -> None:
-        """Fetch a U.S. Code (OLRC) or C.F.R. (eCFR) section and show it."""
-        _fetch_statute_window(
-            self._win, kind, spec, self._status_var.set, app=self._app
-        )
+        """Go to what a pin cite names (see PinJumps.to_pin)."""
+        self._jumps.to_pin(cite, pin)
 
     # ------------------------------------------------------------------
     # CourtListener toggle
@@ -14402,7 +12824,7 @@ class _ScholarTextWindow:
         # Nothing queued for the old text may move the view off that passage
         # once the new one is up.
         self._forget_pdf_viewport_request()
-        self._pending_pin_jump = None
+        self._jumps.forget()
         self._render_scholar()
         index = _find_reading_anchor(txt, runs, fraction)
         mark = "__scholar_reload_place"
@@ -14501,60 +12923,6 @@ class _ScholarTextWindow:
         def run() -> None:
             # Follow-ups of the link's request: given up on, not taken
             # through every browser again, once they have all failed it.
-            with scholar_follow_up(fetcher):
-                ask()
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _retry_scholar_only(
-        self, cite: str, pin: str, url_val: str, name: str = "",
-        attempts: int = 3, delay: float = 4.0,
-    ) -> None:
-        """The last resort for a link nothing else could locate (a Google
-        Scholar URL with no citation or name, or one CourtListener and case.law
-        both lacked): retry Google Scholar a few times and open the opinion if
-        it comes through — or stop, if it answers that it has no copy."""
-        fetcher = self._app._get_scholar()
-        if fetcher is None:
-            self._status_var.set("Google Scholar: cited case not found.")
-            self._end_text_load(cite, "Google Scholar: cited case not found.")
-            return
-        self._status_var.set("Google Scholar busy — retrying this link…")
-
-        def gave_up(message: str) -> None:
-            self._status_var.set(message)
-            self._end_text_load(cite, message)
-
-        def ask() -> None:
-            for _ in range(attempts):
-                if scholar_gave_up(fetcher):
-                    break
-                time.sleep(delay)
-                try:
-                    result = (fetcher.fetch_by_url(url_val) if url_val
-                              else fetcher.fetch_by_citation(
-                                  cite, case_name=name))
-                except Exception:
-                    result = None
-                if result:
-                    self._post(
-                        self._on_link_ready, result, cite, pin, url_val, name,
-                    )
-                    return
-                if fetcher.last_fetch_absent():
-                    self._post(
-                        gave_up,
-                        "Google Scholar has no copy of the cited case.",
-                    )
-                    return
-            self._post(
-                gave_up,
-                "Google Scholar could not be reached in any browser — "
-                "gave up on this link." if scholar_gave_up(fetcher)
-                else "Google Scholar still unavailable for this link.",
-            )
-
-        def run() -> None:
             with scholar_follow_up(fetcher):
                 ask()
 
@@ -14890,7 +13258,7 @@ class _ScholarTextWindow:
         if self._mode == "scholar":
             self._install_current_location_map()
         else:
-            self._retry_pending_pin_jump()
+            self._jumps.retry()
 
     def _store_scholar_pagination(self, location_map) -> None:
         """Save a fresh alignment's reporter pages with the opinion.
@@ -16167,6 +14535,29 @@ def _open_statute_action(parent: tk.Misc, action: tuple[str, str],
                           on_missing=on_missing, **extra)
 
 
+def _open_authority(app: "CourtListenerGUI", parent: tk.Misc,
+                    action: tuple[str, str], status=lambda _s: None) -> bool:
+    """Open what a citation's *action* names, over *parent*, unless it is a
+    case in the reporters; whether it was opened."""
+    kind, value = action
+    if kind in _STATUTE_SOURCES or kind in ("browse", "statpdf", "frpdf",
+                                            "leghist"):
+        _open_statute_action(parent, action, status, app=app)
+    elif kind == "sec":
+        open_links.open_sec(parent, value, status, app=app)
+    elif kind == "engrep":
+        open_eng_rep(parent, value, status, app=app)
+    elif kind == "recap":
+        _open_recap_citation(app, parent, value, status)
+    elif kind == "fedcas":
+        _open_fedcas_citation(app, parent, value, status)
+    elif kind == "scotus":
+        _open_scotus_citation(app, parent, value, status)
+    else:
+        return False
+    return True
+
+
 def _choose_cited_case(parent: tk.Misc, cite: str,
                        cases: "list[dict]",
                        bring_to_front=None, name: str = "") -> "Optional[dict]":
@@ -17083,24 +15474,7 @@ def _follow_brief_action(app: "CourtListenerGUI", parent: tk.Misc,
         Appendix scans, then the CourtListener text), with the pincite jump.
     """
     kind, value = action
-    if kind in _STATUTE_SOURCES or kind in ("browse", "statpdf", "frpdf",
-                                            "leghist"):
-        _open_statute_action(parent, action, status, app=app)
-        return
-    if kind == "sec":
-        open_links.open_sec(parent, value, status, app=app)
-        return
-    if kind == "engrep":
-        open_eng_rep(parent, value, status, app=app)
-        return
-    if kind == "recap":
-        _open_recap_citation(app, parent, value, status)
-        return
-    if kind == "fedcas":
-        _open_fedcas_citation(app, parent, value, status)
-        return
-    if kind == "scotus":
-        _open_scotus_citation(app, parent, value, status)
+    if _open_authority(app, parent, action, status):
         return
     if kind != "cite":
         status("Don't know how to open that citation.")
@@ -18833,27 +17207,7 @@ class _StatuteWindow:
         if kind == "usc-unit":
             self._open_unit_entry(int(value))
             return
-        if kind == "browse":
-            # Cross-reference to a source we don't render in-app (e.g. a state
-            # statute) — open it in the user's browser.
-            webbrowser.open(value)
-            self._status_var.set("Opened in your browser.")
-            return
-        if kind in ("statpdf", "frpdf"):
-            pdf_window.open_statute_pdf(
-                self._win, value, self._status_var.set, app=self._app
-            )
-            return
-        if kind == "leghist":
-            open_leghist(self._win, value, self._status_var.set,
-                         app=self._app)
-            return
-        if kind == "sec":
-            open_links.open_sec(self._win, value, self._status_var.set, app=self._app)
-            return
-        _fetch_statute_window(
-            self._win, kind, value, self._status_var.set, app=self._app
-        )
+        _open_authority(self._app, self._win, action, self._status_var.set)
 
     # ------------------------------------------------------------------
     # Previous/next provision

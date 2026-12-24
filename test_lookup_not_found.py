@@ -269,20 +269,16 @@ class WhereALinkIsClickedTests(unittest.TestCase):
                     if isinstance(n, ast.FunctionDef) and n.name == name)
         return app_source.segment(node)
 
-    def test_a_link_in_a_case_read_as_text(self):
-        src = self._source("_ScholarTextWindow", "_open_statute")
-        self.assertIn("_fetch_statute_window(", src)
-        self.assertIn("app=self._app", src)
-
-    def test_a_link_in_a_scan_or_a_brief(self):
-        src = self._source(None, "_follow_brief_action")
+    def test_a_link_in_a_case_a_scan_a_brief_or_a_statute(self):
+        src = self._source(None, "_open_authority")
         self.assertIn("_open_statute_action(parent, action, status, app=app)",
                       src)
-
-    def test_a_cross_reference_in_a_statute(self):
-        src = self._source("_StatuteWindow", "_follow_link")
-        self.assertIn("_fetch_statute_window(", src)
-        self.assertIn("app=self._app", src)
+        for window, method in ((None, "_follow_brief_action"),
+                               ("_StatuteWindow", "_follow_link"),
+                               ("_ScholarTextWindow", "_build_ui")):
+            with self.subTest(method=method):
+                self.assertIn("_open_authority(",
+                              self._source(window, method))
 
     def test_none_of_them_silences_the_notice(self):
         src = self._source(None, "_open_statute_action")

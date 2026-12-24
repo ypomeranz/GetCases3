@@ -11,8 +11,9 @@ import app_source
 
 #: Classes that inherit nothing the source does not show, so that all they
 #: have can be read off it.
-CLASSES = ("CourtListenerGUI", "_ScholarTextWindow", "OpinionCitation",
-           "OpinionCopier", "OpinionExports", "OpinionWriters")
+CLASSES = ("CourtListenerGUI", "_ScholarTextWindow", "CitationReader",
+           "LinkFollower", "OpinionCitation", "OpinionCopier",
+           "OpinionExports", "OpinionLinks", "OpinionWriters", "PinJumps")
 
 
 def _self_attributes(tree, context):

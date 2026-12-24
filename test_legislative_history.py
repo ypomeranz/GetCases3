@@ -15,6 +15,7 @@ import citations
 import app_source
 import courtlistener_gui
 import legislative_history as lh
+from citation_reader import CitationReader
 import leghist_fetch
 import pdf_range
 
@@ -485,9 +486,12 @@ LINKS_SRC = (pathlib.Path(courtlistener_gui.__file__).with_name("browser_links.p
 
 class GuiWiringTests(unittest.TestCase):
     def test_every_dispatch_opens_legislative_history(self):
-        # The text window, briefs and scans (via the statute dispatcher), the
-        # statute viewer's cross-references, the browser fallback, Spotlight.
-        self.assertGreaterEqual(SRC.count("open_leghist("), 5)
+        # The text window, the statute viewer's cross-references, briefs and
+        # scans.
+        with patch.object(courtlistener_gui, "open_leghist") as opened:
+            self.assertTrue(courtlistener_gui._open_authority(
+                "app", "parent", ("leghist", "spec"), "status"))
+        opened.assert_called_once_with("parent", "spec", "status", app="app")
         # The browser fallback is browser_links', shared with the extension.
         self.assertIn("url = browser_links.browser_url(action, text)", SRC)
         self.assertIn('if kind == "leghist":\n        return leghist_fetch.browser_url(value)',
@@ -498,7 +502,12 @@ class GuiWiringTests(unittest.TestCase):
         self.assertEqual(SRC.count('if kind == "leghist":\n            spec = str(payload.get("spec") or "")'), 2)
 
     def test_an_id_after_a_record_cite_in_the_text_window(self):
-        self.assertIn("legislative_history.with_page(la[1], pin)", SRC)
+        text = "See 116 Cong. Rec. 36481 (1970). Id., at 36482."
+        links = CitationReader({}, {}).read(text).links
+        spec = links[0][2][1]
+        self.assertEqual([action for _start, _end, action in links], [
+            ("leghist", spec),
+            ("leghist", lh.with_page(spec, "36482"))])
 
 
 if __name__ == "__main__":

@@ -27,6 +27,7 @@ from bluebook_names import (
     settled_year,
     simplify_historical_entity_caption,
 )
+from case_matching import state_court_cite
 from citations import TEXT_CITE_RE
 from cite_forms import (
     CITE_PARSE_RE,
@@ -427,3 +428,18 @@ def read_facts(blocks: list, item: dict) -> dict:
         "_header_cites": printed,
         "_is_scotus": is_scotus,
     }
+
+
+def is_state_case(item: dict, blocks: list, header_cites: list) -> bool:
+    """Whether an opinion is a state court's, where a Constitution citation
+    that does not name the United States ("Article I, § 7") is as likely the
+    state's own: by the court its record (*item*) or its *blocks* name, or
+    failing both by its citations."""
+    court_id = str(item.get("court_id") or "").strip().lower()
+    court_name = str(item.get("court") or "")
+    if not court_id and blocks:
+        court_id = scholar_court_id(blocks)
+    if court_id or court_name:
+        return bool(state_of_court(court_id, court_name))
+    cites = [*(item.get("citation") or []), *header_cites]
+    return any(state_court_cite(str(cite)) for cite in cites)

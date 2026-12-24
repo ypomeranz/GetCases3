@@ -31,9 +31,13 @@ from unittest import mock
 
 import requests
 
+import link_follower
+from link_fakes import follower, links, one_link
+from link_follower import Cited
+from citation_reader import CitationReader, url_action
+import case_law_files
 from citation_fakes import citation
 import citations
-from opinion_notes import OpinionNotes
 from google_scholar import (
     GoogleScholarFetcher,
     ScholarError,
@@ -258,14 +262,13 @@ class NashLinkActionTests(unittest.TestCase):
     """What clicking the Pierce and Chance links in Nash sets off."""
 
     def _actions(self):
-        win = object.__new__(gui._ScholarTextWindow)
-        win._short_cite_index = {}
+        reader = CitationReader({}, {})
         links: dict[str, str] = {}
         for block in parse_opinion_blocks(NASH):
             for span in block.spans:
                 if span.link:
                     links[span.link] = links.get(span.link, "") + span.text
-        return [win._scholar_link_action(text, href)
+        return [reader.scholar_link(text, href)
                 for href, text in links.items()]
 
     def test_each_link_carries_its_citation_pin_and_name(self):
@@ -390,17 +393,11 @@ class AbsentOrUnreachableTests(_FetcherFixture):
 @unittest.skipIf(gui is None, "courtlistener_gui needs tkinter")
 class FollowingHowCitedLinksTests(unittest.TestCase):
 
-    def _window(self, action, fetcher):
-        win = object.__new__(gui._ScholarTextWindow)
-        win.citation = citation({})
-        win._link_actions = {"lnk1": action}
-        win._app = mock.Mock()
-        win._app._get_scholar.return_value = fetcher
-        win._app.open_cited_case_pdf.return_value = False  # no scan: text
-        win._following_as_text = False
-        win._status_var = mock.Mock()
-        win._post = mock.Mock()
-        return win
+    CASE = Cited("138 Mass. 165", name="Commonwealth v. Pierce")
+
+    def _follow(self, following, links):
+        with mock.patch.object(link_follower.threading, "Thread", _Inline):
+            following.follow(links, "lnk1")
 
     def _scholar(self, absent=True):
         fetcher = mock.Mock()
@@ -411,35 +408,34 @@ class FollowingHowCitedLinksTests(unittest.TestCase):
 
     def test_the_link_is_looked_up_by_its_citation(self):
         fetcher = self._scholar()
-        win = self._window(("url", "\t".join([
-            PIERCE_URL, "pin=178", "cite=138 Massachusetts 165",
-            "name=Commonwealth v. Pierce"])), fetcher)
-        with mock.patch.object(gui.threading, "Thread", _Inline):
-            win._follow_link("lnk1")
+        following = follower(scholar=fetcher)
+        self._follow(following, one_link(url_action(
+            PIERCE_URL, pin="178", cite="138 Massachusetts 165",
+            name="Commonwealth v. Pierce")))
         # The scan first, by the citation …
-        self.assertEqual(win._app.open_cited_case_pdf.call_args.args[1],
-                         ("cite", "138 Massachusetts 165@178"))
+        self.assertEqual(
+            following._app.open_cited_case_pdf.call_args.args[1],
+            ("cite", "138 Massachusetts 165@178"))
         # … then Scholar, searched by it — never the "How cited" page.
         fetcher.fetch_by_url.assert_not_called()
         fetcher.fetch_by_citation.assert_called_once_with(
             "138 Massachusetts 165", case_name="Commonwealth v. Pierce")
-        win._post.assert_called_once_with(
-            win._on_link_ready, None, "138 Massachusetts 165", "178", "",
-            "Commonwealth v. Pierce", True)
+        following._post.assert_called_once_with(
+            following._scholar_answered, None,
+            Cited("138 Massachusetts 165", "178", "Commonwealth v. Pierce"),
+            True)
 
     def test_scholar_s_citation_is_read_when_the_link_gives_none(self):
         fetcher = self._scholar()
         fetcher.how_cited_heading.return_value = (
             "Commonwealth v. Pierce, 138 Mass. 165 - 1884")
-        win = self._window(("url", PIERCE_URL), fetcher)
-        win._post = lambda fn, *args: fn(*args)
-        win._link_scholar_failed = mock.Mock()
-        with mock.patch.object(gui.threading, "Thread", _Inline):
-            win._follow_link("lnk1")
+        following = follower(scholar=fetcher, at_once=True)
+        following._scholar_failed = mock.Mock()
+        links = one_link(("url", PIERCE_URL))
+        self._follow(following, links)
         fetcher.how_cited_heading.assert_called_once_with(PIERCE_URL)
-        self.assertEqual(win._link_actions["lnk1"], ("url", "\t".join([
-            PIERCE_URL, "cite=138 Mass. 165",
-            "name=Commonwealth v. Pierce"])))
+        self.assertEqual(links.actions["lnk1"], url_action(
+            PIERCE_URL, cite="138 Mass. 165", name="Commonwealth v. Pierce"))
         fetcher.fetch_by_url.assert_not_called()
         fetcher.fetch_by_citation.assert_called_once_with(
             "138 Mass. 165", case_name="Commonwealth v. Pierce")
@@ -451,71 +447,61 @@ class FollowingHowCitedLinksTests(unittest.TestCase):
         fetcher = self._scholar()
         fetcher.how_cited_heading.return_value = (
             "Wakely v. Hart, 6 Binn. 316 - Pa: Supreme Court 1814")
-        win = self._window(("url", WAKELY_URL), fetcher)
-        win._text = mock.Mock()
-        win._text.tag_ranges.return_value = ("1.0", "1.44")
-        win._text.get.return_value = (
-            "Wakely v. Hart, 6 Binney 316, 318 (Pa. 1814)")
-        win._post = lambda fn, *args: fn(*args)
-        win._link_scholar_failed = mock.Mock()
-        with mock.patch.object(gui.threading, "Thread", _Inline):
-            win._follow_link("lnk1")
-        self.assertEqual(win._link_actions["lnk1"], ("url", "	".join([
-            WAKELY_URL, "pin=318", "cite=6 Binn. 316",
-            "name=Wakely v. Hart"])))
+        following = follower(scholar=fetcher, at_once=True)
+        following._scholar_failed = mock.Mock()
+        links = one_link(("url", WAKELY_URL),
+                         "Wakely v. Hart, 6 Binney 316, 318 (Pa. 1814)")
+        self._follow(following, links)
+        self.assertEqual(links.actions["lnk1"], url_action(
+            WAKELY_URL, pin="318", cite="6 Binn. 316",
+            name="Wakely v. Hart"))
 
     def test_an_answer_opens_the_next_best_copy_without_retrying(self):
-        win = self._window(("cite", "138 Mass. 165"), self._scholar())
-        win._app._get_client.return_value = object()
-        win._follow_cite_via_cl = mock.Mock()
-        win._retry_scholar_only = mock.Mock()
-        win._link_scholar_failed(
-            "138 Mass. 165", "178", "", "Commonwealth v. Pierce", absent=True)
-        win._follow_cite_via_cl.assert_called_once_with(
-            "138 Mass. 165", "178", name="Commonwealth v. Pierce",
-            retry=("138 Mass. 165", "178", "", "Commonwealth v. Pierce", 0),
-            scholar_absent=True)
+        following = follower(scholar=self._scholar(), client=object())
+        following.seek_elsewhere = mock.Mock()
+        following._ask_scholar_again = mock.Mock()
+        following._scholar_failed(self.CASE, absent=True)
+        following.seek_elsewhere.assert_called_once_with(
+            self.CASE, retry=0, scholar_absent=True)
         # With nothing to look the case up by, it is left at that.
-        win._app._get_client.return_value = None
-        win._link_scholar_failed("", "", PIERCE_URL, "", absent=True)
-        win._retry_scholar_only.assert_not_called()
+        following._scholar_failed(Cited(url=PIERCE_URL), absent=True)
+        following._ask_scholar_again.assert_not_called()
 
     def test_a_failure_to_ask_still_retries(self):
-        win = self._window(("cite", "138 Mass. 165"), self._scholar(False))
-        win._app._get_client.return_value = object()
-        win._follow_cite_via_cl = mock.Mock()
-        win._link_scholar_failed("138 Mass. 165", "", "", "Pierce")
+        following = follower(scholar=self._scholar(False), client=object())
+        following.seek_elsewhere = mock.Mock()
+        following._scholar_failed(self.CASE, absent=False)
         self.assertEqual(
-            win._follow_cite_via_cl.call_args.kwargs["retry"][-1], 3)
+            following.seek_elsewhere.call_args.kwargs["retry"], 3)
 
     def test_nothing_found_elsewhere_does_not_send_it_back_to_scholar(self):
-        win = self._window(("cite", "138 Mass. 165"), self._scholar())
-        win._app._get_client.return_value = None
-        win._try_case_law_link_pdf = mock.Mock(return_value=False)
-        win._retry_scholar_only = mock.Mock()
-        win._on_cl_link_error = mock.Mock()
-        win._post = lambda fn, *args: fn(*args)
+        following = follower(scholar=self._scholar(), at_once=True)
+        following._ask_scholar_again = mock.Mock()
         with mock.patch.object(source_texts, "case_law_text_source",
                                return_value=None), \
-                mock.patch.object(gui.threading, "Thread", _Inline):
-            win._follow_cite_via_cl(
-                "138 Mass. 165", "", name="Commonwealth v. Pierce",
-                retry=("138 Mass. 165", "", "", "Commonwealth v. Pierce", 0),
-                scholar_absent=True)
-        win._retry_scholar_only.assert_not_called()
+                mock.patch.object(case_law_files, "case_law_pdf_for_cite",
+                                  return_value=""), \
+                mock.patch.object(link_follower.threading, "Thread",
+                                  _Inline):
+            following.seek_elsewhere(self.CASE, retry=0, scholar_absent=True)
+        following._ask_scholar_again.assert_not_called()
         self.assertIn("nor has Google Scholar a copy",
-                      win._on_cl_link_error.call_args.args[0])
+                      following._status.set.call_args.args[0])
 
     def test_retrying_stops_at_scholar_s_answer(self):
         fetcher = self._scholar()
-        win = self._window(("cite", "138 Mass. 165"), fetcher)
-        win._post = lambda fn, *args: fn(*args)
-        with mock.patch.object(gui.threading, "Thread", _Inline), \
-                mock.patch.object(gui.time, "sleep"):
-            win._retry_scholar_only("138 Mass. 165", "", "", "Pierce")
+        following = follower(scholar=fetcher, at_once=True)
+        self._ask_again(following)
         self.assertEqual(fetcher.fetch_by_citation.call_count, 1)
-        win._status_var.set.assert_called_with(
+        following._status.set.assert_called_with(
             "Google Scholar has no copy of the cited case.")
+
+    def _ask_again(self, following, *attempts):
+        """The waits left out; how many there were."""
+        with mock.patch.object(link_follower.threading, "Thread", _Inline), \
+                mock.patch.object(link_follower.time, "sleep") as sleep:
+            following._ask_scholar_again(self.CASE, *attempts)
+        return sleep.call_count
 
     # Every browser failed the link's request: its follow-ups give up, and a
     # new request of the reader's tries the browsers again.
@@ -540,84 +526,65 @@ class FollowingHowCitedLinksTests(unittest.TestCase):
 
     def test_a_clicked_link_is_a_new_request(self):
         fetcher, scope = self._recording_scholar()
-        win = self._window(("cite", "138 Mass. 165"), fetcher)
-        win._app._scholar = fetcher
-        win._text = mock.Mock()
-        win._text.tag_ranges.return_value = ()
-        with mock.patch.object(gui.threading, "Thread", _Inline):
-            win._follow_link("lnk1")
+        self._follow(follower(scholar=fetcher),
+                     one_link(("cite", "138 Mass. 165")))
         fetcher.new_request.assert_called_once_with()
         self.assertEqual(scope["seen"], [False])
 
     def test_its_text_sought_after_the_scan_is_a_follow_up(self):
         fetcher, scope = self._recording_scholar()
-        win = self._window(("cite", "138 Mass. 165"), fetcher)
-        win._app._scholar = fetcher
-        win._following_as_text = True
-        win._text = mock.Mock()
-        win._text.tag_ranges.return_value = ()
-        win._claim_text_load = mock.Mock()
-        with mock.patch.object(gui.threading, "Thread", _Inline):
-            win._follow_link("lnk1")
+        following = follower(scholar=fetcher)
+        app = following._app
+        # Its scan is looked for, and in the end not found.
+        app.open_cited_case_pdf.return_value = True
+        self._follow(following, one_link(("cite", "138 Mass. 165")))
+        fetcher.fetch_by_citation.assert_not_called()
+        fetcher.new_request.reset_mock()
+        with mock.patch.object(link_follower.threading, "Thread", _Inline):
+            app.open_cited_case_pdf.call_args.kwargs["fallback"]()
         fetcher.new_request.assert_not_called()
         self.assertEqual(scope["seen"], [True])
+        # The load waiting on the text is taken up, and the scan not looked
+        # for again.
+        app.claim_text_load.assert_called_once()
+        app.open_cited_case_pdf.assert_called_once()
 
-    def test_retries_are_follow_ups(self):
-        fetcher, scope = self._recording_scholar()
-        win = self._window(("cite", "138 Mass. 165"), fetcher)
+    def _retry_behind(self, fetcher, *attempts):
+        """A reader open on another copy goes on asking for Scholar's."""
+        win = object.__new__(gui._ScholarTextWindow)
+        win._app = mock.Mock()
+        win._app._get_scholar.return_value = fetcher
+        win._status_var = mock.Mock()
         win._post = lambda fn, *args: fn(*args)
         win._item = {}
-        with mock.patch.object(gui.threading, "Thread", _Inline), \
-                mock.patch.object(gui.time, "sleep"), \
-                mock.patch.object(gui, "scholar_parallel_cites",
-                                  return_value=["16 Mass. 1"]):
-            win._retry_scholar_link("138 Mass. 165", "", "", "Pierce",
-                                    attempts=2)
-            win._retry_scholar_only("138 Mass. 165", "", "", "Pierce",
-                                    attempts=1)
-        self.assertEqual(scope["seen"], [True, True, True, True])
-
-    def test_retries_give_up_once_every_browser_failed(self):
-        fetcher, scope = self._recording_scholar(gave_up=True)
-        win = self._window(("cite", "138 Mass. 165"), fetcher)
-        win._post = lambda fn, *args: fn(*args)
-        win._item = {}
-        win._end_text_load = mock.Mock()
+        win.citation = citation({})
         with mock.patch.object(gui.threading, "Thread", _Inline), \
                 mock.patch.object(gui.time, "sleep") as sleep, \
                 mock.patch.object(gui, "scholar_parallel_cites",
                                   return_value=["16 Mass. 1"]):
-            win._retry_scholar_link("138 Mass. 165", "", "", "Pierce")
-            win._retry_scholar_only("138 Mass. 165", "", "", "Pierce")
+            win._retry_scholar_link("138 Mass. 165", "", "", "Pierce",
+                                    *attempts)
+        return sleep.call_count
+
+    def test_retries_are_follow_ups(self):
+        fetcher, scope = self._recording_scholar()
+        self._retry_behind(fetcher, 2)
+        self._ask_again(follower(scholar=fetcher), 1)
+        self.assertEqual(scope["seen"], [True, True, True, True])
+
+    def test_retries_give_up_once_every_browser_failed(self):
+        fetcher, _scope = self._recording_scholar(gave_up=True)
+        following = follower(scholar=fetcher, at_once=True)
+        waits = self._retry_behind(fetcher) + self._ask_again(following)
         fetcher.fetch_by_citation.assert_not_called()
-        sleep.assert_not_called()
+        self.assertEqual(waits, 0)
         self.assertIn("could not be reached in any browser",
-                      win._status_var.set.call_args.args[0])
+                      following._status.set.call_args.args[0])
 
 
 # ---------------------------------------------------------------------------
 # One Scholar link, however it was set
 # ---------------------------------------------------------------------------
-
-class _TextStub:
-    """Just enough of a Tk Text to render spans into: what was inserted,
-    and with which tags."""
-
-    def __init__(self):
-        self.runs: list = []
-
-    def insert(self, _index, text, tags=()):
-        self.runs.append((text, tuple(tags)))
-
-    def index(self, _spec):
-        return f"1.{sum(len(t) for t, _tags in self.runs)}"
-
-    def tag_bind(self, *_args, **_kwargs):
-        pass
-
-    def tag_add(self, *_args):
-        pass
-
 
 @unittest.skipIf(gui is None, "courtlistener_gui needs tkinter")
 class ScholarLinkPiecesTests(unittest.TestCase):
@@ -626,45 +593,23 @@ class ScholarLinkPiecesTests(unittest.TestCase):
     nobody, and "(concurring opinion)" opened its case at the first page."""
 
     @staticmethod
-    def _reader():
-        win = object.__new__(gui._ScholarTextWindow)
-        win._text = _TextStub()
-        win._link_n = 0
-        win._link_actions = {}
-        win._short_cite_index = {}
-        win._last_cite_action = None
-        win._pending_id = None
-        win._cur_page = None
-        win._page_pos = {}
-        win._new_page_mark = lambda index: index
-        win._notes = OpinionNotes(win._text, win._link_actions)
-        win._font_tag = lambda *args, **kwargs: "font"
-        return win
-
-    @staticmethod
-    def _links(win):
-        """(text, tag, action) for each piece rendered as a link."""
-        out = []
-        for text, tags in win._text.runs:
-            tag = next((t for t in tags if t.startswith("lnk")), None)
-            if tag:
-                out.append((text, tag, win._link_actions[tag]))
-        return out
+    def _links(spans, ranges):
+        """(text, tag, action) for each piece rendered as a link, where our
+        own reading of the block found the citations *ranges*."""
+        block, made = SimpleNamespace(spans=spans), links()
+        made._ranges = {id(block): ranges}
+        return [(piece.text, tag, made.actions[tag])
+                for piece, tag in made.pieces(block) if tag]
 
     def test_what_is_left_of_a_link_goes_where_its_citation_goes(self):
         # Manuel v. City of Joliet, 903 F.3d 667, 669 (7th Cir. 2018).
         href = "https://scholar.google.com/scholar_case?case=4716794293588309059"
         cite = "Turley v. Rednour, 729 F.3d 645, 654-55 (7th Cir. 2013)"
-        block = SimpleNamespace(spans=[
+        links = self._links([
             Span("Turley v. Rednour", italic=True, link=href),
             Span(", 729 F.3d 645, 654-55 (7th Cir. 2013) (concurring opinion)",
                  link=href),
-        ])
-        win = self._reader()
-        gui._ScholarTextWindow._insert_spans_with_links(
-            win, block, (), False,
-            [(0, len(cite), ("cite", "729 F.3d 645@654"))], detect_plain=False)
-        links = self._links(win)
+        ], [(0, len(cite), ("cite", "729 F.3d 645@654"))])
         self.assertEqual("".join(t for t, _g, _a in links),
                          cite + " (concurring opinion)")
         self.assertEqual({(g, a) for _t, g, a in links},
@@ -682,12 +627,9 @@ class ScholarLinkPiecesTests(unittest.TestCase):
         ]
         text = "".join(s.text for s in spans)
         start = text.index("10 Johns. 263")
-        win = self._reader()
-        gui._ScholarTextWindow._insert_spans_with_links(
-            win, SimpleNamespace(spans=spans), (), False,
-            [(start, start + len("10 Johns. 263"), ("cite", "10 Johns. 263"))],
-            detect_plain=False)
-        wakely = [(t, g, a) for t, g, a in self._links(win) if a[0] == "url"]
+        found = self._links(spans, [
+            (start, start + len("10 Johns. 263"), ("cite", "10 Johns. 263"))])
+        wakely = [(t, g, a) for t, g, a in found if a[0] == "url"]
         self.assertEqual("".join(t for t, _g, _a in wakely),
                          "Wakely v. Hart, 6 Binney 316, 318 (Pa. 1814)")
         self.assertEqual(len({g for _t, g, _a in wakely}), 1)
@@ -699,10 +641,7 @@ class ScholarLinkPiecesTests(unittest.TestCase):
         spans = [Span("California v. Carney, 471 ", link=href),
                  Span("*583", pagenum=True),
                  Span(" U. S. 386 (1985)", link=href)]
-        win = self._reader()
-        gui._ScholarTextWindow._insert_spans_grouped(
-            win, spans, (), False, detect_plain=False)
-        links = self._links(win)
+        links = self._links(spans, [])
         self.assertEqual([t for t, _g, _a in links],
                          ["California v. Carney, 471 ", " U. S. 386 (1985)"])
         self.assertEqual(len({g for _t, g, _a in links}), 1)

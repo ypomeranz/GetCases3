@@ -19,7 +19,9 @@ import re
 import sys
 import typing
 import unittest
+from unittest import mock
 
+from link_fakes import follower, one_link
 import app_source
 import case_citation
 import panel_room
@@ -290,18 +292,24 @@ class WhereItIsAskedTests(unittest.TestCase):
         self.assertIn("_following_as_text", src)
 
     def test_and_a_link_clicked_in_the_opinion_text(self):
-        src = _source_of("_ScholarTextWindow", "_follow_link")
-        self.assertIn("self._app.open_cited_case_pdf(", src)
-        self.assertIn("fallback=as_text", src)
+        following = follower()
+        following._app.open_cited_case_pdf.return_value = True
+        following._open_text = mock.Mock()
+        following.follow(one_link(("cite", "410 U.S. 113@152")), "lnk1")
+        asked = following._app.open_cited_case_pdf.call_args
+        self.assertEqual(asked.args[1], ("cite", "410 U.S. 113@152"))
+        following._open_text.assert_not_called()
+        # Not found, the citation is followed to its text.
+        asked.kwargs["fallback"]()
+        following._open_text.assert_called_once()
+        following._app.open_cited_case_pdf.assert_called_once()
 
     def test_but_federal_appendix_keeps_its_own_scan_route(self):
-        src = _source_of("_ScholarTextWindow", "_follow_link")
-        self.assertIn("not FED_APPX_RE.search(cite)", src)
-
-    def test_and_a_citation_re_followed_as_text_is_not_asked_twice(self):
-        src = _source_of("_ScholarTextWindow", "_follow_link")
-        self.assertIn("not self._following_as_text", src)
-        self.assertIn("self._following_as_text = True", src)
+        following = follower()
+        following._open_text = mock.Mock()
+        following.follow(one_link(("cite", "93 F. App'x 1")), "lnk1")
+        following._app.open_cited_case_pdf.assert_not_called()
+        following._open_text.assert_called_once()
 
 
 # ---------------------------------------------------------------------------
