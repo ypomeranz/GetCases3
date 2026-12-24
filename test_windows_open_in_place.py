@@ -21,8 +21,10 @@ from unittest import mock
 
 os.environ["GETCASES_SKIP_DEPENDENCY_PROMPT"] = "1"
 
-import courtlistener_gui as gui
-from courtlistener_gui import CourtListenerGUI
+import floating_pdf
+import load_window
+from bookmark_organizer import BookmarkOrganizer
+from bookmarks import Bookmarks
 
 
 def _display_available() -> bool:
@@ -76,42 +78,36 @@ class WindowsOpenInPlaceTests(unittest.TestCase):
         self.assertTrue(win.winfo_ismapped())      # and it does go up
 
     def test_a_case_opens_in_its_place(self):
-        viewer = gui._FloatingPdfWindow(self.root, None, "", "Roe v. Wade",
+        viewer = floating_pdf.FloatingPdfWindow(self.root, None, "", "Roe v. Wade",
                                         anchor=self.reader)
         self.assertOpensInPlace(viewer._win)
         viewer.close()
 
     def test_and_where_a_slow_documents_window_stood(self):
-        viewer = gui._FloatingPdfWindow(self.root, None, "", "Roe v. Wade",
+        viewer = floating_pdf.FloatingPdfWindow(self.root, None, "", "Roe v. Wade",
                                         anchor=self.reader,
                                         geometry="700x800+123+45")
         self.assertOpensInPlace(viewer._win)
         viewer.close()
 
     def test_a_slow_documents_window_opens_in_its_place(self):
-        app = SimpleNamespace(root=self.root, _load_watches=[],
-                              _load_watch_ended=lambda w: None)
-        watch = gui._LoadWatch(app, self.reader, "Roe v. Wade, 410 U.S. 113")
+        app = SimpleNamespace(root=self.root, load_watches=[],
+                              load_watch_ended=lambda w: None)
+        watch = load_window.LoadWatch(app, self.reader, "Roe v. Wade, 410 U.S. 113")
         watch._show()
         self.assertOpensInPlace(watch._win)
         watch.finish()
 
     def test_the_bookmarks_organizer_opens_in_its_place(self):
         config = Path(tempfile.mkdtemp()) / "config.json"
-        patcher = mock.patch("courtlistener_gui._CONFIG_PATH", config)
+        patcher = mock.patch("app_settings.CONFIG_PATH", config)
         patcher.start()
         self.addCleanup(patcher.stop)
-        app = object.__new__(CourtListenerGUI)
-        app.root = self.root
-        app._root_hidden = False
-        app._open_case_views = {}
-        app._document_windows = []
-        app._bookmark_listeners = []
-        app._bookmark_organizer = None
-        app._folder_icon_image = False      # no artwork to draw here
-        app._bookmark_folders = app._load_bookmark_folders()
-        app._bookmarks = app._load_bookmarks()
-        organizer = gui._BookmarkOrganizer(app, self.reader)
+        app = SimpleNamespace(
+            root=self.root, bookmarks=Bookmarks(),
+            window_master=lambda parent: self.root)
+        menu = mock.Mock(folder_icon=lambda: None)
+        organizer = BookmarkOrganizer(app, menu, self.reader)
         self.assertOpensInPlace(organizer._win)
         organizer._win.destroy()
 

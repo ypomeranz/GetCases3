@@ -58,6 +58,7 @@ import bluebook_names
 import citations
 import scholar_pages
 import scholar_window
+from smart_quotes import educate_quotes
 
 try:
     import requests
@@ -756,16 +757,19 @@ class CitingPage:
 def citing_url(cites_id: str, *, by_date: bool = False,
                year_from: Optional[int] = None,
                year_to: Optional[int] = None, courts=(),
-               start: int = 0) -> Optional[str]:
+               start: int = 0, words: str = "") -> Optional[str]:
     """The page of Scholar's list of the cases citing the case it lists under
     *cites_id*, starting at the *start*-th: newest first when *by_date*
     (Scholar's own order otherwise, by relevance), decided from *year_from*
-    to *year_to*, by the *courts* given (CourtListener ids).  None when no
-    court asked for is one Scholar carries."""
+    to *year_to*, by the *courts* given (CourtListener ids), and holding
+    *words*, a search as Scholar's own box takes it.  None when no court
+    asked for is one Scholar carries."""
     jurisdiction = scholar_jurisdiction_value(courts)
     if jurisdiction is None:
         return None
     url = f"{SCHOLAR_BASE}/scholar?cites={cites_id}&as_sdt={jurisdiction}&hl=en"
+    if words:
+        url += f"&scipsc=1&q={quote_plus(words)}"
     if by_date:
         url += "&scisbd=2"
     if year_from:
@@ -910,81 +914,6 @@ _BLOCK_TAGS = _H_TAGS | {
     "tr", "ul", "ol", "li", "dl", "dt", "dd",
 }
 _FMT_KEYS = ("italic", "bold", "underline", "small", "sup")
-
-_D_OPEN, _D_CLOSE = "“", "”"   # " "
-_S_OPEN, _S_CLOSE = "‘", "’"   # ' '
-# Characters that typically precede an opening quote: start of text,
-# whitespace, opening brackets, dashes, or another (already-curled) quote.
-_QUOTE_OPENERS = set(" \t\n\r\f([{-–—" + _D_OPEN + _S_OPEN + "'\"")
-
-
-def educate_quotes(text: str) -> str:
-    """
-    Convert straight quotes to typographic open/close quotes
-    (SmartyPants-style heuristics).
-
-    A quote is treated as opening when it follows the start of the text,
-    whitespace, an opening bracket, a dash, or another opening quote
-    (covering nested quotes like "'…'"); otherwise it closes.  A single
-    quote between/after letters is an apostrophe (don't, Jones'), and one
-    before a digit is a decade contraction ('70s).  Typewriter-style
-    backtick openers — GPO statute text quotes terms as `term' (``…'' for
-    doubles) — become proper opening quotes so they pair with the curled
-    close instead of showing as grave accents.
-    """
-    text = (text.replace("``", _D_OPEN).replace("''", _D_CLOSE)
-            .replace("`", _S_OPEN))
-    out = list(text)
-    double_depth = 0
-    for i, ch in enumerate(text):
-        if ch == _D_OPEN:
-            double_depth += 1
-            continue
-        if ch == _D_CLOSE:
-            double_depth = max(0, double_depth - 1)
-            continue
-        if ch == '"':
-            prev = out[i - 1] if i else ""
-            nxt = text[i + 1] if i + 1 < len(text) else ""
-            # Whitespace normally introduces an opening quotation, but it can
-            # also sit between nested closing marks: ``... Nation.' " Brief``.
-            # In that position the following whitespace/end (or closing
-            # punctuation) is stronger evidence than the preceding space.  If
-            # the immediate look-ahead is itself ambiguous (the opening outer
-            # quote may also be followed by a space), the unmatched double-
-            # quote depth decides whether this mark opens or closes the pair.
-            visible_text_follows = bool(
-                nxt and not nxt.isspace() and nxt not in ".,;:!?)]}"
-            )
-            j = i - 1
-            while j >= 0 and out[j].isspace():
-                j -= 1
-            nested_single_just_closed = bool(
-                j >= 0 and out[j] == _S_CLOSE and double_depth > 0
-            )
-            opens = (
-                not prev
-                or (prev in _QUOTE_OPENERS and not prev.isspace())
-                or (prev.isspace() and (
-                    not nested_single_just_closed
-                    and (visible_text_follows or double_depth == 0)
-                ))
-            )
-            out[i] = _D_OPEN if opens else _D_CLOSE
-            double_depth = double_depth + 1 if opens else max(
-                0, double_depth - 1)
-        elif ch == "'":
-            prev = out[i - 1] if i else ""
-            nxt = text[i + 1] if i + 1 < len(text) else ""
-            if prev and prev.isalnum():
-                out[i] = _S_CLOSE      # apostrophe: don't, Jones', App'x
-            elif nxt.isdigit():
-                out[i] = _S_CLOSE      # decade contraction: '70s
-            elif (not prev or prev in _QUOTE_OPENERS) and nxt and not nxt.isspace():
-                out[i] = _S_OPEN
-            else:
-                out[i] = _S_CLOSE
-    return "".join(out)
 
 
 def _educate_block_quotes(block: "Block") -> None:
@@ -2577,6 +2506,8 @@ class GoogleScholarFetcher:
         self._name_scorer = name_scorer
         self._name_min = name_min
         self._opinion_db_backfill_started = False
+        self._opinion_db_backfill: Optional[threading.Thread] = None
+        self._cache_closing = threading.Event()
 
         # Browser personas (TLS fingerprint + matching UA). Restore the
         # direct session's selection from the state file when available.
@@ -2768,6 +2699,8 @@ class GoogleScholarFetcher:
                 return
             added = 0
             for url in urls:
+                if self._cache_closing.is_set():
+                    return
                 sid = scholar_id_from_url(url or "")
                 if not sid or self._opinion_db.get_by_scholar_id(sid) is not None:
                     continue  # no id, or already backed up — no HTML parse
@@ -2779,12 +2712,14 @@ class GoogleScholarFetcher:
                     ).fetchone()
                     if row and row[0] and self._opinion_db.add_opinion(url, row[0]):
                         added += 1
-                except Exception:
+                except Exception as exc:
+                    print(f"[scholar] keeping {url} in the database: {exc}")
                     continue
             if added:
                 print(f"[scholar] backed up {added} cached opinions into the database")
 
-        threading.Thread(target=run, daemon=True).start()
+        self._opinion_db_backfill = threading.Thread(target=run, daemon=True)
+        self._opinion_db_backfill.start()
 
     # ------------------------------------------------------------------
     # Public API
@@ -3006,6 +2941,29 @@ class GoogleScholarFetcher:
         cached, verdict = self._cached_cited(
             citation.strip(), self._usable_name(case_name))
         return cached if verdict == _NAME_MATCH else None
+
+    def kept_copy(self, citation: str, case_name: str = "",
+                  year: str = "") -> Optional[tuple[str, str]]:
+        """The (url, opinion_html) on this computer of the case at
+        *citation*, from the cache or the opinion database, or None; never
+        the network."""
+        cached = self.cached_by_citation(citation, case_name)
+        if cached:
+            return cached
+        kept, verdict = self._db_cited(
+            citation.strip(), self._usable_name(case_name),
+            str(year or "").strip()[:4])
+        return kept if verdict == _NAME_MATCH else None
+
+    @contextlib.contextmanager
+    def unseen(self):
+        """What this thread asks for within it is asked for quietly: with no
+        CAPTCHA shown and no retries."""
+        self._miss.unseen = True
+        try:
+            yield
+        finally:
+            self._miss.unseen = False
 
     def pick_cited_result(
         self, results: list["ScholarResult"], citation: str,
@@ -3338,23 +3296,26 @@ class GoogleScholarFetcher:
     def citing_page(self, cites_id: str, *, by_date: bool = False,
                     year_from: Optional[int] = None,
                     year_to: Optional[int] = None, courts=(),
-                    start: int = 0) -> CitingPage:
+                    start: int = 0, words: str = "",
+                    quiet: bool = False) -> CitingPage:
         """A page of the cases citing the case Scholar lists under
-        *cites_id* (see :func:`citing_url` for the options).
+        *cites_id* (see :func:`citing_url` for the options).  *quiet* is for
+        one the reader did not ask for: no CAPTCHA is put to them for it.
 
         Raises when Scholar cannot be reached or answers with no results page
         (a challenge): an empty page is Scholar's answer that nothing cites
         the case — under those options — and is not to be confused with
         Scholar not answering."""
         url = citing_url(cites_id, by_date=by_date, year_from=year_from,
-                         year_to=year_to, courts=courts, start=start)
+                         year_to=year_to, courts=courts, start=start,
+                         words=words)
         if url is None:
             return CitingPage([], start=start, total=0)
         cached = self._citing_cache.get(url)
         if cached is not None:
             return cached
         print(f"[scholar] citing cases: {url}")
-        resp = self._get(url)
+        resp = self._get(url, once=quiet, quiet=quiet)
         if not _RESULTS_PAGE_RE.search(resp.text):
             raise ScholarError("Google Scholar sent no results page")
         page = parse_citing_page(resp.text, start)
@@ -3825,7 +3786,10 @@ class GoogleScholarFetcher:
             with open(_COOKIE_STORE, "r", encoding="utf-8") as fh:
                 data = json.load(fh)
             return data if isinstance(data, dict) else {}
-        except Exception:
+        except FileNotFoundError:
+            return {}               # none kept yet
+        except Exception as exc:
+            print(f"[scholar] reading the cookies kept: {exc}")
             return {}
 
     def _save_state(self) -> None:
@@ -3850,8 +3814,9 @@ class GoogleScholarFetcher:
                     "browser_first_until_wall": self._browser_first_wall,
                     "quick_hop_off_until_wall": self._quick_hop_off_wall,
                 }, fh)
-        except Exception:
-            pass  # persistence is best-effort
+        except Exception as exc:
+            # persistence is best-effort
+            print(f"[scholar] keeping the cookies: {exc}")
 
     def close(self) -> None:
         """Release the browsers the app started. Safe to call again on shutdown."""
@@ -3862,6 +3827,15 @@ class GoogleScholarFetcher:
                 browser.close()
             except Exception:
                 pass
+
+    def close_cache(self) -> None:
+        """Close the cache's database file, once the backfill has let go of
+        it: SQLite crashes the process when a connection is closed while
+        another thread is reading from it."""
+        self._cache_closing.set()
+        if self._opinion_db_backfill is not None:
+            self._opinion_db_backfill.join()
+        self._db.close()
 
     @staticmethod
     def _looks_blocked(resp) -> bool:
@@ -4089,7 +4063,8 @@ class GoogleScholarFetcher:
                           f"{time.monotonic() - began:.1f}s")
                     try:
                         results = self._parse_results(resp.text, bare=True)
-                    except Exception:
+                    except Exception as exc:
+                        print(f"[scholar] reading a page of results: {exc}")
                         results = []
                     if any(r.url for r in results):
                         self._search_cache.setdefault((query, ()), results)
@@ -4188,14 +4163,19 @@ class GoogleScholarFetcher:
             return None
         return _BrowserResponse(html, final_url)
 
-    def _route_fetch(self, route: str, once: bool):
+    def _route_fetch(self, route: str, once: bool, quiet: bool = False):
         """How *route* fetches a page now: None when it cannot, False when it
         is usable but sits this request out.  A stored-copy check (*once*)
         puts no CAPTCHA to the reader, and so does not use the extension,
-        which may show one."""
+        which may show one — unless it is *quiet*, when an extension that
+        takes errands it closes rather than show is sent it as one."""
         if route == "builtin" and self._builtin_usable():
             return lambda url: self._builtin_get(url, solve=not once)
         if route == "extension" and self._extension_usable():
+            if quiet:
+                import scholar_extension
+                return (scholar_extension.listening(quiet=True)
+                        and self._extension_get_quietly)
             return not once and self._extension_get
         if route == "firefox" and self._browser_usable():
             return lambda url: self._browser_get(url, solve=not once)
@@ -4290,10 +4270,13 @@ class GoogleScholarFetcher:
                 for name, value in ident.cookies.items()]
         print(f"[scholar] received Scholar cookies and headers from {ident.browser}")
 
-    def _get(self, url: str, referer: str = "", once: bool = False):
+    def _get(self, url: str, referer: str = "", once: bool = False,
+             quiet: bool = False):
+        if getattr(self._miss, "unseen", False):
+            once = quiet = True
         # Multiple workers can ask for a URL before any of them has cached it.
         # Keep stored-copy checks separate because they cannot prompt the user.
-        key = (url, once)
+        key = (url, "quiet" if quiet else once)
         with self._pending_lock:
             self._asked += 1
             pending = self._pending_requests.get(key)
@@ -4305,7 +4288,7 @@ class GoogleScholarFetcher:
             return pending.result()
         try:
             with self._request_lock:
-                response = self._get_serialized(url, referer, once)
+                response = self._get_serialized(url, referer, once, quiet)
             pending.set_result(response)
             return response
         except BaseException as exc:
@@ -4315,7 +4298,8 @@ class GoogleScholarFetcher:
             with self._pending_lock:
                 del self._pending_requests[key]
 
-    def _get_serialized(self, url: str, referer: str, once: bool):
+    def _get_serialized(self, url: str, referer: str, once: bool,
+                        quiet: bool = False):
         """Fetch through the browsers, in the reader's order (``routes``),
         or with the browser the startup search found to answer first
         (:meth:`find_route`) until that one fails.
@@ -4330,7 +4314,8 @@ class GoogleScholarFetcher:
         lookups wait out the cooldown — unless the reader has made a new
         request since (:meth:`new_request`), which tries the browsers again.
         Direct requests serve installations without a browser route.  A
-        stored-copy check (*once*) skips CAPTCHA prompts and retries.
+        stored-copy check (*once*) skips CAPTCHA prompts and retries;
+        a *quiet* one may go through Chrome or Edge too, unseen.
         """
         now = time.monotonic()
         if not once and self._browser_failed:
@@ -4360,7 +4345,7 @@ class GoogleScholarFetcher:
         tried = False
         caseless = None
         for route in self._route_order():
-            fetch = self._route_fetch(route, once)
+            fetch = self._route_fetch(route, once, quiet)
             if fetch is None:
                 continue
             # A usable browser keeps Scholar off the direct route, even when
@@ -4857,7 +4842,7 @@ if __name__ == "__main__":  # pragma: no cover - offline smoke test
         except ScholarError as exc:
             check("cooling down" in str(exc), f"cooldown fails fast: {exc}")
         check(calls["n"] == before, "cooldown makes no network attempts")
-        f._db.close()
+        f.close_cache()
 
     # CourtListener marks reporter page breaks with
     # <span class="star-pagination">*N</span>, sometimes twice in a row.
@@ -5094,8 +5079,8 @@ if __name__ == "__main__":  # pragma: no cover - offline smoke test
         check(bool(n2) and n2.endswith("case=222"),
               "name match works without an injected scorer (token overlap)")
         # Close the sqlite handles so Windows lets the TemporaryDirectory go.
-        f._db.close()
-        f2._db.close()
+        f.close_cache()
+        f2.close_cache()
 
     if failures:
         print(f"\n{len(failures)} FAILED")

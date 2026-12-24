@@ -15,15 +15,31 @@ headless run) and driven against stubs.
 """
 
 import ast
-import pathlib
 import re
 import sys
+import types
 import typing
 import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+from link_fakes import follower, one_link
+from citation_fakes import copies
+import app_source
+import case_citation
+import citation_opener
+import panel_room
+from bookmarks_menu import BookmarksMenu
+from case_opener import CaseOpener, plain_name
+from cite_forms import bluebook_display_name
 
 
-SRC = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
-TREE = ast.parse(SRC)
+TREE = app_source.TREE
+
+
+def _reader():
+    """The opinion's text, built into the viewer."""
+    return types.SimpleNamespace(copies=copies())
 
 
 class _Tk:
@@ -56,7 +72,7 @@ class _Threading:
 def _load(cls: str, names, extra=None) -> dict:
     body = next(n.body for n in TREE.body
                 if isinstance(n, ast.ClassDef) and n.name == cls)
-    found = {n.name: ast.get_source_segment(SRC, n) for n in body
+    found = {n.name: app_source.segment(n) for n in body
              if isinstance(n, ast.FunctionDef) and n.name in names}
     missing = [n for n in names if n not in found]
     if missing:
@@ -68,7 +84,7 @@ def _load(cls: str, names, extra=None) -> dict:
 
 
 def _load_functions(names, extra=None) -> dict:
-    found = {n.name: ast.get_source_segment(SRC, n) for n in TREE.body
+    found = {n.name: app_source.segment(n) for n in TREE.body
              if isinstance(n, ast.FunctionDef) and n.name in names}
     missing = [n for n in names if n not in found]
     if missing:
@@ -84,7 +100,7 @@ def _source_of(cls: str, name: str) -> str:
                 if isinstance(n, ast.ClassDef) and n.name == cls)
     for node in body:
         if isinstance(node, ast.FunctionDef) and node.name == name:
-            return ast.get_source_segment(SRC, node)
+            return app_source.segment(node)
     raise AssertionError(f"{cls} has no {name}")
 
 
@@ -108,7 +124,7 @@ def _module_value(name: str):
             else [node.target] if isinstance(node, ast.AnnAssign) else []
         )
         if any(isinstance(t, ast.Name) and t.id == name for t in targets):
-            return eval(ast.get_source_segment(SRC, node.value),  # noqa: S307
+            return eval(app_source.segment(node.value),  # noqa: S307
                         {"frozenset": frozenset})
     raise AssertionError(f"module-level constant not found: {name}")
 
@@ -175,12 +191,13 @@ class _Var:
 # PDF-first: a citation is looked up as a scan before it is looked up as text
 # ---------------------------------------------------------------------------
 
-APP_NAMES = ["reporter_open_case", "_safe_root_status"]
+APP_NAMES = ["reporter_open_case", "say_status"]
 
 APP_NS = _load(
     "CourtListenerGUI", APP_NAMES,
-    {"_pick_citation": lambda cites: (cites[0] if cites else ""),
-     "_case_name_and_year": lambda item, name="": (
+    {"pick_citation": lambda cites: (cites[0] if cites else ""),
+     "plain_name": plain_name,
+     "case_name_and_year": lambda item, name="": (
          name or (item or {}).get("caseName", ""),
          str((item or {}).get("dateFiled") or "")[:4])},
 )
@@ -275,30 +292,49 @@ class WhereItIsAskedTests(unittest.TestCase):
     """Every way of opening a case asks the same question first."""
 
     def test_the_main_window_s_search_results_do(self):
-        src = _source_of("CourtListenerGUI", "_fetch_scholar_text")
-        self.assertIn("self.reporter_open_case(self.root, item", src)
-        self.assertIn("fallback=ordinary", src)
+        app = mock.Mock()
+        opener, item = CaseOpener(app), {"citation": ["410 U.S. 113"]}
+        opener.courtlistener_result(item)
+        asked = app.reporter_open_case.call_args
+        self.assertEqual(asked.args, (app.root, item))
+        # Not found, it is opened by its text.
+        with mock.patch.object(opener, "best_text") as text, \
+                mock.patch("threading.Thread", _Threading.Thread):
+            asked.kwargs["fallback"]()
+        text.assert_called_once()
 
     def test_and_so_does_a_brief_s_citation(self):
-        src = next(ast.get_source_segment(SRC, n) for n in TREE.body
-                   if isinstance(n, ast.FunctionDef)
-                   and n.name == "_follow_brief_action")
-        self.assertIn("open_cited_case_pdf", src)
-        self.assertIn("_following_as_text", src)
+        app = mock.Mock()
+        action = ("cite", "410 U.S. 113")
+        citation_opener.follow_citation(app, "parent", action)
+        asked = app.open_cited_case_pdf.call_args
+        self.assertEqual(asked.args[:2], ("parent", action))
+        app.claim_text_load.assert_not_called()
+        # Not found, the citation is followed to its text.
+        with mock.patch("threading.Thread"):
+            asked.kwargs["fallback"]()
+        app.claim_text_load.assert_called_once()
+        app.open_cited_case_pdf.assert_called_once()
 
     def test_and_a_link_clicked_in_the_opinion_text(self):
-        src = _source_of("_ScholarTextWindow", "_follow_link")
-        self.assertIn("self._app.open_cited_case_pdf(", src)
-        self.assertIn("fallback=as_text", src)
+        following = follower()
+        following._app.open_cited_case_pdf.return_value = True
+        following._open_text = mock.Mock()
+        following.follow(one_link(("cite", "410 U.S. 113@152")), "lnk1")
+        asked = following._app.open_cited_case_pdf.call_args
+        self.assertEqual(asked.args[1], ("cite", "410 U.S. 113@152"))
+        following._open_text.assert_not_called()
+        # Not found, the citation is followed to its text.
+        asked.kwargs["fallback"]()
+        following._open_text.assert_called_once()
+        following._app.open_cited_case_pdf.assert_called_once()
 
     def test_but_federal_appendix_keeps_its_own_scan_route(self):
-        src = _source_of("_ScholarTextWindow", "_follow_link")
-        self.assertIn("not _FED_APPX_RE.search(cite)", src)
-
-    def test_and_a_citation_re_followed_as_text_is_not_asked_twice(self):
-        src = _source_of("_ScholarTextWindow", "_follow_link")
-        self.assertIn("not self._following_as_text", src)
-        self.assertIn("self._following_as_text = True", src)
+        following = follower()
+        following._open_text = mock.Mock()
+        following.follow(one_link(("cite", "93 F. App'x 1")), "lnk1")
+        following._app.open_cited_case_pdf.assert_not_called()
+        following._open_text.assert_called_once()
 
 
 # ---------------------------------------------------------------------------
@@ -308,8 +344,8 @@ class WhereItIsAskedTests(unittest.TestCase):
 HOST_NS = _load(
     "CourtListenerGUI", ["new_case_view_host", "_reporter_text_host",
                          "_take_text_watch"],
-    {"_FloatingPdfWindow": lambda *a, **kw: _StubViewer(*a, **kw),
-     "_toplevel_path": _load_functions(["_toplevel_path"])["_toplevel_path"]},
+    {"FloatingPdfWindow": lambda *a, **kw: _StubViewer(*a, **kw),
+     "toplevel_path": _load_functions(["toplevel_path"])["toplevel_path"]},
 )
 
 
@@ -329,9 +365,9 @@ class _StubViewer:
 class _HostApp:
     def __init__(self):
         self.root = _Widget()
-        self._cited_pdf_windows: set = set()
+        self.cited_pdf_windows: set = set()
         self.secondary: list = []
-        self._load_watches: list = []
+        self.load_watches: list = []
         for name in ("new_case_view_host", "_reporter_text_host",
                      "_take_text_watch"):
             setattr(self, name, HOST_NS[name].__get__(self))
@@ -340,8 +376,8 @@ class _HostApp:
         self.secondary.append(parent)
         return "ordinary host"
 
-    def _cited_pdf_window_closed(self, window):
-        self._cited_pdf_windows.discard(window)
+    def cited_pdf_window_closed(self, window):
+        self.cited_pdf_windows.discard(window)
 
 
 class TextOnlyCaseTests(unittest.TestCase):
@@ -379,7 +415,7 @@ class TextOnlyCaseTests(unittest.TestCase):
     def test_something_has_to_hold_the_window(self):
         app = _HostApp()
         app.new_case_view_host(app.root)
-        self.assertIn(_StubViewer.made[0], app._cited_pdf_windows)
+        self.assertIn(_StubViewer.made[0], app.cited_pdf_windows)
 
     def test_it_is_a_window_in_its_own_right_not_an_inset(self):
         # standalone: it records itself in History and answers to Window ▸ …
@@ -390,7 +426,7 @@ class TextOnlyCaseTests(unittest.TestCase):
     def test_a_viewer_that_will_not_open_is_not_fatal(self):
         ns = _load(
             "CourtListenerGUI", ["new_case_view_host", "_reporter_text_host"],
-            {"_FloatingPdfWindow": _raise},
+            {"FloatingPdfWindow": _raise},
         )
         app = _HostApp()
         for name in ("new_case_view_host", "_reporter_text_host"):
@@ -425,8 +461,8 @@ class _StubPane:
         self.packed = True
 
 
-VIEWER_NS = _load("_FloatingPdfWindow", VIEWER_NAMES,
-                  {"_PdfPane": _StubPane})
+VIEWER_NS = _load("FloatingPdfWindow", VIEWER_NAMES,
+                  {"PdfPane": _StubPane})
 
 
 class _Button:
@@ -522,13 +558,13 @@ class _Viewer:
 
 class NoTextSideTests(unittest.TestCase):
     def test_a_scan_with_an_opinion_behind_it_offers_the_switch(self):
-        viewer = _Viewer(build_text=lambda host: object())
+        viewer = _Viewer(build_text=lambda host: _reader())
         self.assertTrue(viewer.has_text_side())
         viewer._sync_bar()
         self.assertTrue(viewer._mode_btn.packed)
 
     def test_so_does_one_already_showing_the_opinion(self):
-        self.assertTrue(_Viewer(reader=object()).has_text_side())
+        self.assertTrue(_Viewer(reader=_reader()).has_text_side())
 
     def test_but_statutes_at_large_has_none(self):
         viewer = _Viewer()
@@ -548,7 +584,7 @@ class NoTextSideTests(unittest.TestCase):
         self.assertFalse(viewer._copy_btn.packed)
 
     def test_a_lookup_that_came_back_empty_takes_the_switch_off(self):
-        viewer = _Viewer(build_text=lambda host: object())
+        viewer = _Viewer(build_text=lambda host: _reader())
         viewer._sync_bar()
         self.assertTrue(viewer._mode_btn.packed)
         viewer.set_text_side(False)
@@ -556,13 +592,13 @@ class NoTextSideTests(unittest.TestCase):
         self.assertIsNone(viewer._on_build_text)
 
     def test_a_lookup_that_found_something_leaves_it_alone(self):
-        viewer = _Viewer(build_text=lambda host: object())
+        viewer = _Viewer(build_text=lambda host: _reader())
         viewer.set_text_side(True)
         self.assertIsNotNone(viewer._on_build_text)
 
     def test_a_window_that_is_only_text_is_not_touched_by_that(self):
         # No scan at all: the switch is greyed, for the other reason.
-        viewer = _Viewer(scan=False, reader=object())
+        viewer = _Viewer(scan=False, reader=_reader())
         viewer.set_text_side(False)
         self.assertTrue(viewer.has_text_side())
 
@@ -574,13 +610,13 @@ class NoTextSideTests(unittest.TestCase):
         self.assertFalse(viewer._details_btn.packed)
 
     def test_a_case_keeps_the_icon_where_it_is(self):
-        viewer = _Viewer(build_text=lambda host: object())
+        viewer = _Viewer(build_text=lambda host: _reader())
         viewer._sync_bar()
         self.assertTrue(viewer._details_btn.packed)
         self.assertEqual(viewer._details_btn.packings, 0)   # never re-packed
 
     def test_a_lookup_that_came_back_empty_takes_the_icon_off_too(self):
-        viewer = _Viewer(build_text=lambda host: object())
+        viewer = _Viewer(build_text=lambda host: _reader())
         viewer._sync_bar()
         viewer.set_text_side(False)
         self.assertFalse(viewer._details_btn.packed)
@@ -590,7 +626,7 @@ class NoTextSideTests(unittest.TestCase):
         # first packed from the right is the one at the far end.
         viewer = _Viewer()
         viewer._sync_bar()
-        viewer._on_build_text = lambda host: object()
+        viewer._on_build_text = lambda host: _reader()
         viewer._sync_bar()
         self.assertTrue(viewer._details_btn.packed)
         self.assertEqual(viewer._details_btn.side, "right")
@@ -606,7 +642,7 @@ class ScanStillComingTests(unittest.TestCase):
 
     def _text_only(self):
         # As adopt_reader leaves it: the opinion is the surface on screen.
-        viewer = _Viewer(scan=False, reader=object())
+        viewer = _Viewer(scan=False, reader=_reader())
         viewer._mode = "text"
         return viewer
 
@@ -663,16 +699,9 @@ class ScanStillComingTests(unittest.TestCase):
         self.assertEqual(viewer._mode_btn.state, "disabled")
 
     def test_the_reader_behind_it_is_the_one_that_looks(self):
-        src = _source_of("_ScholarTextWindow", "_offer_scan_to_host")
-        self.assertIn("if not self._standalone_embed:", src)
-        self.assertIn("window.no_scan_to_find()", src)
-        self.assertIn("data, url, self._scan_window_title(url), "
-                      "margin=margin,", src)
-
-    def test_and_the_pages_own_links_follow_when_they_are_read(self):
-        src = _source_of("_ScholarTextWindow", "_offer_scan_to_host")
-        self.assertIn("self._request_pdf_analysis(", src)
-        self.assertIn("self._apply_host_analysis(", src)
+        src = _source_of("ReaderWindow", "_scan_looked_for")
+        self.assertIn("if self._standalone_embed and", src)
+        self.assertIn("self.scan_view.show_in(window)", src)
 
     def test_the_handlers_come_across_with_the_pages(self):
         # Without them a citation on the page clicks into nothing: the window
@@ -700,62 +729,40 @@ class ScanStillComingTests(unittest.TestCase):
         viewer.attach_scan(b"%PDF", "https://x/1.pdf")
         self.assertEqual(viewer._on_cite, "original")
 
-    def test_the_reader_hands_over_the_ones_it_uses_for_its_own_scans(self):
-        src = _source_of("_ScholarTextWindow", "_offer_scan_to_host")
-        for handler in ("on_save=self._download_pdf",
-                        "on_print=self._print_pdf",
-                        "on_cite=self._open_pdf_cite",
-                        "on_cite_browser=self._open_pdf_cite_browser"):
-            self.assertIn(handler, src)
-
-    def test_and_keeps_the_scan_those_handlers_act_on(self):
-        # _download_pdf and _print_pdf read the bytes off the reader.
-        src = _source_of("_ScholarTextWindow", "_offer_scan_to_host")
-        self.assertIn("self._pdf_bytes = data", src)
-
 
 class ScanTitleTests(unittest.TestCase):
     """The window takes the case's Bluebook citation once the text says what
     it is — cited to the reporter the pages on screen actually print."""
 
-    def test_a_cited_scan_is_renamed_from_the_text_found_for_it(self):
-        src = _source_of("CourtListenerGUI", "_cited_filename_item")
-        self.assertIn("_scan_citation_item(item, named.get(\"url\") or \"\")",
-                      src)
-
     def test_and_so_is_one_the_courier_went_looking_for(self):
-        src = _source_of("_PdfWindow", "_retitle_from_text")
-        self.assertIn("_scan_citation_item(item, self._url)", src)
+        src = _source_of("PdfWindow", "_retitle_from_text")
+        self.assertIn("scan_citation_item(item, self._url)", src)
         self.assertIn("self._float.set_title(title)", src)
-        discovered = _source_of("_PdfWindow", "_on_text_discovered")
+        discovered = _source_of("PdfWindow", "_on_text_discovered")
         self.assertIn("self._retitle_from_text(source)", discovered)
 
     def test_named_from_the_opinion_s_caption_not_its_docket_one(self):
-        for cls, name in (("_PdfWindow", "_retitle_from_text"),
-                          ("_ScholarTextWindow", "_filename_item")):
-            src = _source_of(cls, name)
-            self.assertIn('item.pop("case_name", None)', src)
-        self.assertIn("_scholar_caption_name(list(source.blocks or ()))",
-                      _source_of("_PdfWindow", "_retitle_from_text"))
-        self.assertIn('name = bb.get("name") or ""',
-                      _source_of("_ScholarTextWindow", "_filename_item"))
+        src = _source_of("PdfWindow", "_retitle_from_text")
+        self.assertIn('item.pop("case_name", None)', src)
+        named = case_citation.named_record(
+            {"caseName": "Docket", "case_name": "Docket"}, {"name": "Caption"})
+        self.assertEqual(named, {"caseName": "Caption"})
+        self.assertIn("scholar_caption_name(list(source.blocks or ()))",
+                      _source_of("PdfWindow", "_retitle_from_text"))
 
     def test_the_reporter_the_scan_names_beats_the_usual_order(self):
-        src = _source_of("CourtListenerGUI", "_show_cited_case_pdf")
-        self.assertIn("self._jump_to_pin(named)", src)
-        name = next(ast.get_source_segment(SRC, n) for n in TREE.body
-                    if isinstance(n, ast.FunctionDef)
-                    and n.name == "_bluebook_display_name")
-        self.assertIn('item.get("_scan_cite")', name)
+        self.assertIn("143 S. Ct. 1", bluebook_display_name({
+            "caseName": "Roe v. Wade", "citation": ["598 U.S. 1"],
+            "_scan_cite": "143 S. Ct. 1", "court_id": "scotus"}))
 
 
 # ---------------------------------------------------------------------------
 # The scan window hands its pages to the viewer and steps aside
 # ---------------------------------------------------------------------------
 
-PDFWIN_NAMES = ["_hand_to_viewer", "_viewer_closed", "_dialog_parent",
-                "_reveal", "_say", "_show", "_reporter_analysis",
-                "_end_watch", "_is_state_case"]
+PDFWIN_NAMES = ["_take_reading", "_hand_to_viewer", "_viewer_closed",
+                "_dialog_parent", "_reveal", "_say", "_show",
+                "_reporter_analysis", "_end_watch", "_is_state_case"]
 
 
 class _HandoffViewer:
@@ -779,18 +786,16 @@ class _HandoffViewer:
 
 def _pdfwin_ns(pages=(("some text",),)):
     return _load(
-        "_PdfWindow", PDFWIN_NAMES,
-        {"_FloatingPdfWindow": _HandoffViewer,
-         "_PdfPane": _raise,
-         "_extract_pdf_text_and_style": lambda data: (list(pages), []),
-         "_citation_links_from_visible_pdf_text":
-             lambda data, pages, italics: ({1: ["link"]}, set()),
-         "slip_opinion": type("slip", (), {
-             "detect_sections": staticmethod(lambda pages: ["section"])}),
-         # These scans are no state court's: their Constitution links stay.
+        "PdfWindow", PDFWIN_NAMES,
+        {"FloatingPdfWindow": _HandoffViewer,
+         "PdfPane": _raise,
+         "read_scan": lambda data, url="", *, is_case=True, **_known: {
+             "url": url, "pages": list(pages), "italics": [],
+             "links": {1: ["link"]} if is_case and any(pages) else {},
+             "quiet": set(),
+             "sections": ["section"] if is_case and any(pages) else []},
          "detect_brief_links": lambda text: [],
-         "_state_court_cite": lambda cite: False,
-         "_federal_constitution_only_pages": lambda links: links,
+         "state_court_cite": lambda cite: False,
          },
     )
 
@@ -900,7 +905,7 @@ class ScanHandoffTests(unittest.TestCase):
     def test_something_holds_the_viewer_open(self):
         win = _ScanWindow()
         win._show(b"%PDF-1.4")
-        self.assertIn(_HandoffViewer.made[0], win._app._cited_pdf_windows)
+        self.assertIn(_HandoffViewer.made[0], win._app.cited_pdf_windows)
 
     def test_closing_the_viewer_closes_the_courier_behind_it(self):
         win = _ScanWindow()
@@ -910,7 +915,7 @@ class ScanHandoffTests(unittest.TestCase):
 
     def test_a_viewer_that_will_not_open_leaves_the_window_to_show_it(self):
         ns = _pdfwin_ns()
-        ns["_FloatingPdfWindow"] = _raise
+        ns["FloatingPdfWindow"] = _raise
         win = _ScanWindow(ns=ns)
         # _show falls through to its own pane, which this stub refuses to build
         with self.assertRaises(Exception):
@@ -980,7 +985,7 @@ class ScanWindowChromeTests(unittest.TestCase):
 
 
 class _FakeWatch:
-    """A slow document's status window (``_LoadWatch``), as far as the window
+    """A slow document's status window (``LoadWatch``), as far as the window
     that finally shows the document asks it anything."""
 
     def __init__(self, anchor_path="", phase="text", cancelled=False,
@@ -1002,7 +1007,7 @@ class _FakeWatch:
         self.done = True
 
 
-TOPLEVEL_PATH = _load_functions(["_toplevel_path"])["_toplevel_path"]
+TOPLEVEL_PATH = _load_functions(["toplevel_path"])["toplevel_path"]
 
 
 class SlowDocumentHandOffTests(unittest.TestCase):
@@ -1046,7 +1051,7 @@ class SlowDocumentHandOffTests(unittest.TestCase):
         app = _HostApp()
         parent = _Widget()
         watch = _FakeWatch(TOPLEVEL_PATH(parent))
-        app._load_watches.append(watch)
+        app.load_watches.append(watch)
         app.new_case_view_host(parent)
         self.assertEqual(_StubViewer.made[0].kw["geometry"], watch.geometry)
         self.assertEqual(watch.handed, 1)
@@ -1054,7 +1059,7 @@ class SlowDocumentHandOffTests(unittest.TestCase):
     def test_but_not_a_load_from_another_window(self):
         app = _HostApp()
         watch = _FakeWatch(TOPLEVEL_PATH(_Widget()))
-        app._load_watches.append(watch)
+        app.load_watches.append(watch)
         app.new_case_view_host(_Widget())
         self.assertEqual(_StubViewer.made[0].kw["geometry"], "")
         self.assertEqual(watch.handed, 0)
@@ -1063,7 +1068,7 @@ class SlowDocumentHandOffTests(unittest.TestCase):
         app = _HostApp()
         parent = _Widget()
         watch = _FakeWatch(TOPLEVEL_PATH(parent), phase="scan")
-        app._load_watches.append(watch)
+        app.load_watches.append(watch)
         app.new_case_view_host(parent)
         self.assertEqual(watch.handed, 0)
 
@@ -1072,7 +1077,7 @@ class SlowDocumentHandOffTests(unittest.TestCase):
         parent = _Widget()
         first = _FakeWatch(TOPLEVEL_PATH(parent), geometry="1x1+1+1")
         second = _FakeWatch(TOPLEVEL_PATH(parent), geometry="2x2+2+2")
-        app._load_watches.extend([first, second])
+        app.load_watches.extend([first, second])
         app.new_case_view_host(parent)
         self.assertEqual((first.handed, second.handed), (1, 0))
 
@@ -1084,7 +1089,7 @@ class WindowIndependenceTests(unittest.TestCase):
     def setUp(self):
         self.ns = _load(
             "CourtListenerGUI", ["window_master", "new_secondary_view_host"],
-            {"_ui_toplevel": lambda master: ("window on", master)},
+            {"ui_toplevel": lambda master: ("window on", master)},
         )
 
     def _app(self):
@@ -1108,25 +1113,9 @@ class WindowIndependenceTests(unittest.TestCase):
         self.assertEqual(app.new_secondary_view_host(_Widget()),
                          ("window on", app.root))
 
-    def test_a_cited_scan_is_owned_by_the_app_not_by_the_case_it_came_from(self):
-        src = _source_of("CourtListenerGUI", "_show_cited_case_pdf")
-        self.assertIn("self.root, data, url, title, margin=margin, app=self",
-                      src)
-        self.assertIn("anchor = host if host is not self.root else None", src)
-        self.assertIn("anchor=anchor", src)
-
-    def test_and_a_citation_followed_out_of_it_starts_from_it(self):
-        src = _source_of("CourtListenerGUI", "_show_cited_case_pdf")
-        self.assertIn("on_cite=cite_clicked", src)
-        self.assertIn(
-            "if not self.open_cited_case_pdf(onward(), act, snip, status,",
-            src)
-        self.assertIn(
-            "_follow_brief_action(self, onward(), a, status, snippet=s)", src)
-
     def test_the_hidden_courier_is_owned_by_the_app_too(self):
-        src = _source_of("_PdfWindow", "__init__")
-        self.assertIn('_ui_toplevel(getattr(app, "root", parent))', src)
+        src = _source_of("PdfWindow", "__init__")
+        self.assertIn('ui_toplevel(getattr(app, "root", parent))', src)
 
 
 class _StripMenu:
@@ -1162,25 +1151,26 @@ class _BookmarkOwner:
         self.desc = desc
         self.toggled = 0
 
-    def _bookmark_descriptor(self):
+    def bookmark_descriptor(self):
         return self.desc
 
-    def _toggle_bookmark(self):
+    def toggle_bookmark(self):
         self.toggled += 1
 
 
 class _BookmarkApp:
     def __init__(self, marked=()):
         self.marked = set(marked)
-
-    def is_bookmarked(self, key):
-        return key in self.marked
+        self.bookmarks_menu = SimpleNamespace(
+            toggle_label=BookmarksMenu.toggle_label.__get__(
+                SimpleNamespace(_bookmarks=SimpleNamespace(
+                    has=lambda key: key in self.marked))))
 
 
 STRIP_NAMES = ["_sync_bar_menu", "_add_bar_menu_bookmark", "_bookmark_owner",
                "showing_text", "has_text_side", "details_showing",
                "_details_label"]
-STRIP_NS = _load("_FloatingPdfWindow", STRIP_NAMES, {"_ACCEL": "Ctrl"})
+STRIP_NS = _load("FloatingPdfWindow", STRIP_NAMES, {"ACCEL": "Ctrl"})
 
 
 class _StripViewer:
@@ -1252,15 +1242,14 @@ class StripMenuTests(unittest.TestCase):
         self.assertEqual(viewer._bar_menu.labels(), first)
 
     def test_the_menu_is_rebuilt_whenever_it_is_posted(self):
-        src = _source_of("_FloatingPdfWindow", "_post_bar_menu")
+        src = _source_of("FloatingPdfWindow", "_post_bar_menu")
         self.assertIn("self._sync_bar_menu()", src)
 
     def test_the_submenu_is_made_once_and_re_attached(self):
-        src = _source_of("_FloatingPdfWindow", "_build_bar")
-        self.assertIn('self._recent_menu = self._bar_submenu('
-                      '"populate_history_menu")', src)
-        sub = _source_of("_FloatingPdfWindow", "_bar_submenu")
-        self.assertIn("postcommand=lambda m=sub: fill(m, *args)", sub)
+        src = _source_of("FloatingPdfWindow", "_build_bar")
+        self.assertIn("self._recent_menu = self._recent_submenu()", src)
+        sub = _source_of("FloatingPdfWindow", "_recent_submenu")
+        self.assertIn("postcommand=lambda: history.fill(menu)", sub)
 
 
 class StripBookmarkTests(unittest.TestCase):
@@ -1333,25 +1322,25 @@ class ScanWindowSourceTests(unittest.TestCase):
     """The pieces that are easier to read off the source than to drive."""
 
     def test_the_hidden_courier_is_not_in_the_window_registry(self):
-        src = _source_of("_PdfWindow", "__init__")
+        src = _source_of("PdfWindow", "__init__")
         self.assertIn("self._win.withdraw()", src)
-        self.assertNotIn("register_secondary_window", src)
+        self.assertNotIn("list_in_window_menu", src)
 
     def test_saving_and_printing_use_the_rendering_on_screen(self):
-        src = _source_of("_PdfWindow", "_hand_to_viewer")
+        src = _source_of("PdfWindow", "_hand_to_viewer")
         self.assertIn("on_save=lambda pane: self._download(pane)", src)
         self.assertIn("on_print=lambda pane: self._print(pane)", src)
 
     def test_the_place_the_reader_is_comes_from_the_viewer_s_pages(self):
-        src = _source_of("_PdfWindow", "_discovered_text_target")
+        src = _source_of("PdfWindow", "_discovered_text_target")
         self.assertIn('getattr(self._float, "_pane", None)', src)
 
     def test_an_empty_lookup_takes_the_switch_off_the_strip(self):
-        src = _source_of("_PdfWindow", "_on_text_discovered")
+        src = _source_of("PdfWindow", "_on_text_discovered")
         self.assertIn("self._float.set_text_side(False)", src)
 
     def test_the_switch_builds_the_discovered_text_in_place(self):
-        src = _source_of("_PdfWindow", "_embed_discovered_text")
+        src = _source_of("PdfWindow", "_embed_discovered_text")
         self.assertIn("chromeless=True", src)
         self.assertIn("initial_pdf_analysis=self._initial_pdf_analysis()", src)
 
@@ -1511,23 +1500,15 @@ def _no_window_of_its_own(*_a, **_kw):
 class _DetailsReader:
     """The chromeless opinion the details panel is built by."""
 
+    side_panel_width = 300
+
     def __init__(self):
-        self._details_panel_w = 300
-        self._details_host = None
-        self._details_views = True
-        self._details_on = False
-        self._details_var = _Var(False)
         self.built = 0
-        self.refreshed = 0
-        self.panel = None
+        self.host = None
 
-    def _details_panel(self):
+    def fill_side_panel(self, host):
         self.built += 1
-        self.panel = _Packable(self._details_host)
-        return self.panel
-
-    def _refresh_details_view(self):
-        self.refreshed += 1
+        self.host = host
 
 
 class _PanelIcon:
@@ -1556,7 +1537,7 @@ def _module_regex(name: str):
     for node in TREE.body:
         if isinstance(node, ast.Assign) and any(
                 isinstance(t, ast.Name) and t.id == name for t in node.targets):
-            return eval(ast.get_source_segment(SRC, node.value),  # noqa: S307
+            return eval(app_source.segment(node.value),  # noqa: S307
                         {"re": re})
     raise AssertionError(f"module-level pattern not found: {name}")
 
@@ -1565,36 +1546,33 @@ def _module_regex(name: str):
 DETAILS_WORK_AREA = (0, 0, 1600, 1000)
 
 DETAILS_NS = _load(
-    "_FloatingPdfWindow", DETAILS_NAMES,
+    "FloatingPdfWindow", DETAILS_NAMES,
     {"tk": type("tk", (), {"TclError": Exception, "Frame": _Frame}),
      "ttk": type("ttk", (), {"Frame": _Frame}),
-     "_ui_toplevel": _no_window_of_its_own,
-     "_UI": {"border": "#e2e4e9"},
-     "_bind_recursive": lambda widget, seq, fn: widget.bindings.__setitem__(
+     "ui_toplevel": _no_window_of_its_own,
+     "UI": {"border": "#e2e4e9"},
+     "bind_recursive": lambda widget, seq, fn: widget.bindings.__setitem__(
          seq, fn),
-     "_work_area": lambda _w: DETAILS_WORK_AREA,
-     "_window_zoomed": _load_functions(["_window_zoomed"])["_window_zoomed"],
-     "_WM_GEOMETRY_RE": _module_regex("_WM_GEOMETRY_RE"),
-     "_widget_accepts_typing": _load_functions(
-         ["_widget_accepts_typing"])["_widget_accepts_typing"],
-     "_EmbeddedCaseHost": lambda body, window: _Packable(body),
-     "_ScholarTextWindow": type(
-         "_ScholarTextWindow", (),
-         {"_DETAILS_PANEL_W": 300,
-          "_SCAN_DETAILS_VIEWS": _class_value(
-              "_ScholarTextWindow", "_SCAN_DETAILS_VIEWS")}),
+     "work_area": lambda _w: DETAILS_WORK_AREA,
+     "window_zoomed": _load_functions(["window_zoomed"])["window_zoomed"],
+     "WM_GEOMETRY_RE": _module_regex("WM_GEOMETRY_RE"),
+     "widget_accepts_typing": _load_functions(
+         ["widget_accepts_typing"])["widget_accepts_typing"],
+     "EmbeddedCaseHost": lambda body, window: _Packable(body),
+     "DETAILS_PANEL_W": 300,
+     "when_resized": panel_room.when_resized,
      },
 )
 
 #: The column the window grows by: the panel and the hairline before it.
-COLUMN_W = 300 + _class_value("_FloatingPdfWindow", "_DETAILS_RULE_W")
+COLUMN_W = 300 + _class_value("FloatingPdfWindow", "_DETAILS_RULE_W")
 
 
 class _DetailsViewer:
     _MIN_H = 280
-    _MIN_W = _class_value("_FloatingPdfWindow", "_MIN_W")
-    _DETAILS_RULE_W = _class_value("_FloatingPdfWindow", "_DETAILS_RULE_W")
-    _DETAILS_SLACK = _class_value("_FloatingPdfWindow", "_DETAILS_SLACK")
+    _MIN_W = _class_value("FloatingPdfWindow", "_MIN_W")
+    _DETAILS_RULE_W = _class_value("FloatingPdfWindow", "_DETAILS_RULE_W")
+    _DETAILS_SLACK = _class_value("FloatingPdfWindow", "_DETAILS_SLACK")
 
     def __init__(self, scan=True, reader="build", x=100, y=80, w=720, h=880):
         self._pane = object() if scan else None
@@ -1653,7 +1631,7 @@ class DetailsPanelTests(unittest.TestCase):
         self.assertEqual(len(viewer.columns()), 1)
 
     def test_in_this_window_not_in_one_of_its_own(self):
-        # _ui_toplevel would fail the test: the column's master is the window.
+        # ui_toplevel would fail the test: the column's master is the window.
         viewer = _DetailsViewer()
         viewer.press_s()
         (column,) = viewer.columns()
@@ -1672,27 +1650,8 @@ class DetailsPanelTests(unittest.TestCase):
         reader = viewer.reader
         (column,) = viewer.columns()
         self.assertEqual(reader.built, 1)
-        self.assertIs(reader.panel.master, reader._details_host)
-        self.assertIs(reader._details_host.master, column)
-        self.assertTrue(reader.panel.packed)
-        self.assertTrue(reader._details_on)
-        self.assertEqual(reader.refreshed, 1)
-
-    def test_it_offers_the_case_s_details_and_the_docket_behind_them(self):
-        # The shorter list — the case, its docket, the Court's recent
-        # opinions: related cases and the outline want a window's room.
-        viewer = _DetailsViewer()
-        viewer.press_s()
-        self.assertEqual(
-            viewer.reader._details_views,
-            _class_value("_ScholarTextWindow", "_SCAN_DETAILS_VIEWS"))
-
-    def test_and_opens_on_the_case_s_own_details(self):
-        # First in the list is what the selector starts on, so a panel opened
-        # with "s" shows the Oyez/CourtListener details, not the docket.
-        viewer = _DetailsViewer()
-        viewer.press_s()
-        self.assertEqual(viewer.reader._details_views[0], "Case details")
+        self.assertIs(reader.host.master, column)
+        self.assertTrue(reader.host.packed)
 
     def test_the_window_grows_by_the_column_s_width(self):
         viewer = _DetailsViewer(x=100, y=80, w=720, h=880)
@@ -1767,7 +1726,7 @@ class DetailsPanelTests(unittest.TestCase):
         self.assertTrue(viewer.columns()[0].packed)
 
     def test_a_window_on_a_screen_the_desktop_does_not_cover_just_grows(self):
-        # A second monitor _work_area cannot see: no room to measure, so no
+        # A second monitor work_area cannot see: no room to measure, so no
         # step left that would throw the window back onto the first.
         viewer = _DetailsViewer(x=1700, w=720)
         viewer.press_s()

@@ -18,14 +18,16 @@ from types import SimpleNamespace
 from unittest.mock import ANY, patch
 
 import scotus_recent
+from cited_scan import CitedScan
+from text_ahead import TextAhead
+from panel_lines import recent_lines
+from search_ranking import page_decided_on, supreme_court_writing_urls
+from source_texts import slip_text_source
+from citation_opener import open_scotus_citation
 from courtlistener_gui import (
     CourtListenerGUI,
-    _ScholarTextWindow,
-    _open_scotus_citation,
-    _page_decided_on,
-    _slip_text_source,
-    _supreme_court_writing_urls,
 )
+from reader_window import ReaderWindow
 from google_scholar import ScholarResult
 
 
@@ -45,11 +47,6 @@ class RecordingApp:
 
     def open_supreme_court_pdf(self, parent, url, name, **kw):
         self.opened.append((parent, url, name, kw))
-
-
-def panel(app=None):
-    status = SimpleNamespace(set=lambda _text: None)
-    return SimpleNamespace(_win="panel-window", _status_var=status, _app=app)
 
 
 def click_all(lines):
@@ -77,10 +74,17 @@ ORDER = scotus_recent.OrderOpinion(
 
 
 class PanelLinkTests(unittest.TestCase):
+    def lines(self, app, decisions, merits, orders):
+        reader = object.__new__(ReaderWindow)
+        reader._app, reader._win = app, "panel-window"
+        reader._status_var = SimpleNamespace(set=lambda _text: None)
+        return recent_lines(decisions, merits, orders,
+                            reader._open_court_opinion)
+
     def test_a_homepage_decision_opens_by_its_docket_and_date(self):
         app = RecordingApp()
-        click_all(_ScholarTextWindow._details_lines_recent(
-            panel(app), [DECISION], [], []))
+        click_all(self.lines(
+            app, [DECISION], [], []))
 
         self.assertEqual(app.opened, [(
             "panel-window", DECISION.opinion_url, "West Virginia v. B. P. J.",
@@ -89,8 +93,8 @@ class PanelLinkTests(unittest.TestCase):
 
     def test_an_opinion_of_the_court_carries_its_citation(self):
         app = RecordingApp()
-        click_all(_ScholarTextWindow._details_lines_recent(
-            panel(app), [], [MERITS], []))
+        click_all(self.lines(
+            app, [], [MERITS], []))
 
         self.assertEqual(app.opened, [(
             "panel-window", MERITS.opinion_url, "West Virginia v. B. P. J.",
@@ -99,22 +103,13 @@ class PanelLinkTests(unittest.TestCase):
 
     def test_an_orders_writings_open_as_an_order(self):
         app = RecordingApp()
-        click_all(_ScholarTextWindow._details_lines_recent(
-            panel(app), [], [], [ORDER]))
+        click_all(self.lines(
+            app, [], [], [ORDER]))
 
         self.assertEqual(app.opened, [(
             "panel-window", ORDER.opinion_url, "NIH v. APHA",
             {"citation": "606 U.S. 999", "docket": "25A103",
              "decided": "2025-08-21", "writing": "order", "status": ANY})])
-
-    def test_without_the_app_the_slip_opinion_viewer_still_opens(self):
-        with patch("courtlistener_gui._SlipOpinionWindow") as slip:
-            click_all(_ScholarTextWindow._details_lines_recent(
-                panel(), [DECISION], [], []))
-
-        slip.assert_called_once_with(
-            "panel-window", DECISION.opinion_url, "West Virginia v. B. P. J.",
-            ANY, app=None, description=DECISION.description)
 
     def test_the_homepage_date_in_iso_form(self):
         self.assertEqual(scotus_recent.iso_date("June 30, 2026"),
@@ -127,12 +122,12 @@ class PanelLinkTests(unittest.TestCase):
 
 RAW, CLEAN = b"%PDF-raw", b"%PDF-clean"
 FINAL = "https://www.supremecourt.gov/opinions/final.pdf"
-#: The pages' measurements, taken on the worker thread (_measure_pdf_pages).
+#: The pages' measurements, taken on the worker thread (measure_pdf_pages).
 MEASURED = [(612.0, 792.0, (0.0, 0.0, 1.0, 1.0))]
 
 
 class FakeWatch:
-    """A slow document's status window (_LoadWatch), as the opener uses it."""
+    """A slow document's status window (LoadWatch), as the opener uses it."""
 
     def __init__(self, parent, label, cite=""):
         self.parent, self.label, self.cite = parent, label, cite
@@ -161,9 +156,9 @@ class OpenFromTheCourtTests(unittest.TestCase):
             return self.watches[-1]
 
         gui = SimpleNamespace(
-            _safe_root_status=self.statuses.append,
-            _post_root=lambda fn: fn(),
-            _show_cited_case_pdf=lambda *a, **kw: self.shown.append((a, kw)),
+            say_status=self.statuses.append,
+            post_root=lambda fn, *args: fn(*args),
+            show_cited_case=lambda *a, **kw: self.shown.append((a, kw)),
             watch_load=watch_load)
 
         def fetch(pdf_url, timeout=30, keep_cover=False, **_kw):
@@ -172,13 +167,13 @@ class OpenFromTheCourtTests(unittest.TestCase):
 
         # A preliminary print's cover is a page of its own, and comes out.
         pages = {RAW: 146 if cover else 9, CLEAN: 145 if cover else 9}
-        with patch("courtlistener_gui.threading.Thread", Now), \
-                patch("courtlistener_gui._fetch_pdf_bytes", side_effect=fetch), \
-                patch("courtlistener_gui._strip_preliminary_print_cover",
+        with patch("threading.Thread", Now), \
+                patch("pdf_fetch.fetch_pdf_bytes", side_effect=fetch), \
+                patch("case_lookup.strip_preliminary_print_cover",
                       side_effect=lambda data: CLEAN if cover else data), \
-                patch("courtlistener_gui._pdf_page_total",
+                patch("case_lookup.pdf_page_total",
                       side_effect=lambda data: pages[data]), \
-                patch("courtlistener_gui._measure_pdf_pages",
+                patch("pdf_pane.measure_pdf_pages",
                       return_value=MEASURED):
             CourtListenerGUI.open_supreme_court_pdf(
                 gui, "parent", url, name, citation=citation, docket=docket,
@@ -196,13 +191,13 @@ class OpenFromTheCourtTests(unittest.TestCase):
         self.assertEqual(self.fetches, [(url, False)])
         args, kw = self.only_shown()
         self.assertEqual(
-            args, ("parent", RAW, FINAL, "609 U.S. ___", "",
-                   "West Virginia v. B. P. J.", ("cite", "609 U.S. ___"),
-                   "West Virginia v. B. P. J.", self.statuses.append))
+            args, ("parent", RAW, FINAL, "609 U.S. ___",
+                   "West Virginia v. B. P. J."))
         self.assertEqual(kw, {
-            "cl_item": {"caseName": "West Virginia v. B. P. J.",
-                        "court_id": "scotus", "dateFiled": "2026-06-30",
-                        "docketNumber": "24-43", "citation": []},
+            "item": {"caseName": "West Virginia v. B. P. J.",
+                     "court_id": "scotus", "dateFiled": "2026-06-30",
+                     "docketNumber": "24-43", "citation": []},
+            "status": self.statuses.append,
             "decided": "2026-06-30", "writing": "merits",
             "start_page": None, "watch": self.watches[0],
             "page_meta": MEASURED})
@@ -224,14 +219,14 @@ class OpenFromTheCourtTests(unittest.TestCase):
 
         self.shown = []
         gui = SimpleNamespace(
-            _safe_root_status=lambda _s: None, _post_root=lambda fn: fn(),
-            _show_cited_case_pdf=lambda *a, **kw: self.shown.append(a),
+            say_status=lambda _s: None, post_root=lambda fn, *args: fn(*args),
+            show_cited_case=lambda *a, **kw: self.shown.append(a),
             watch_load=lambda parent, label, cite="": Cancelled(
                 parent, label, cite))
-        with patch("courtlistener_gui.threading.Thread", Now), \
-                patch("courtlistener_gui._fetch_pdf_bytes",
+        with patch("threading.Thread", Now), \
+                patch("pdf_fetch.fetch_pdf_bytes",
                       return_value=(RAW, FINAL)), \
-                patch("courtlistener_gui._measure_pdf_pages") as measure:
+                patch("pdf_pane.measure_pdf_pages") as measure:
             CourtListenerGUI.open_supreme_court_pdf(
                 gui, "parent", "https://www.supremecourt.gov/o.pdf", "NRSC")
         self.assertEqual(self.shown, [])
@@ -249,10 +244,10 @@ class OpenFromTheCourtTests(unittest.TestCase):
             "606US2PP_Ord.pdf", True)])
         args, kw = self.only_shown()
         self.assertEqual(args[1], CLEAN)
-        self.assertEqual(args[3:5], ("606 U.S. 1063", ""))
+        self.assertEqual(args[3], "606 U.S. 1063")
         self.assertEqual(kw["start_page"], 141)
         self.assertEqual(kw["writing"], "order")
-        self.assertEqual(kw["cl_item"]["citation"], ["606 U.S. 1063"])
+        self.assertEqual(kw["item"]["citation"], ["606 U.S. 1063"])
 
     def test_a_later_writing_in_an_orders_file_opens_at_its_page(self):
         self.open("https://www.supremecourt.gov/opinions/25pdf/"
@@ -286,10 +281,12 @@ class OpenFromTheCourtTests(unittest.TestCase):
 class StartPageTests(unittest.TestCase):
     """The page a link names in the file is where the viewer opens."""
 
-    def jump(self, named, pdf_pages=None):
-        gui = SimpleNamespace(
-            _scan_cite_for=lambda _named: self.fail("no arithmetic needed"))
-        CourtListenerGUI._jump_to_pin(gui, named, pdf_pages)
+    def scan(self, window, start_page=141):
+        scan = CitedScan(None, b"%PDF", "https://x.test/1.pdf",
+                         "606 U.S. 1063", "", start_page=start_page)
+        scan.window = window
+        scan.filed_under = lambda: self.fail("no arithmetic needed")
+        return scan
 
     def window(self):
         window = SimpleNamespace(scrolled=[], alive=lambda: True,
@@ -299,18 +296,16 @@ class StartPageTests(unittest.TestCase):
 
     def test_opened_there_once(self):
         window = self.window()
-        named = {"window": window, "pin": "", "start_page": 141,
-                 "pin_page": None, "cite": "606 U.S. 1063"}
-        self.jump(named)
+        scan = self.scan(window)
+        scan.go_to_pin()
         # Read the pages' numbers: nothing to correct.
-        self.jump(named, pdf_pages=[object()] * 145)
+        scan.go_to_pin([object()] * 145)
 
         self.assertEqual(window.scrolled, [141])
 
     def test_neither_pin_nor_page_stays_at_the_top(self):
         window = self.window()
-        self.jump({"window": window, "pin": "", "start_page": None,
-                   "pin_page": None, "cite": "609 U.S. ___"})
+        self.scan(window, start_page=None).go_to_pin()
         self.assertEqual(window.scrolled, [])
 
 
@@ -352,7 +347,7 @@ class WritingUrlTests(unittest.TestCase):
     likeliest first."""
 
     def order_of(self, decided, writing="merits"):
-        return [case_id(url) for url in _supreme_court_writing_urls(
+        return [case_id(url) for url in supreme_court_writing_urls(
             CALLAIS, "Louisiana v. Callais", decided, writing)]
 
     def test_the_merits_opinion_of_its_year_leads(self):
@@ -392,20 +387,20 @@ class PageDateTests(unittest.TestCase):
     """Only the page can say which day a writing was decided."""
 
     def test_an_orders_bare_date(self):
-        self.assertTrue(_page_decided_on((NOEM_URL, NOEM_PAGE), "2025-10-03"))
-        self.assertFalse(_page_decided_on((NOEM_URL, NOEM_PAGE), "2025-10-04"))
-        self.assertFalse(_page_decided_on((NOEM_URL, NOEM_PAGE), ""))
+        self.assertTrue(page_decided_on((NOEM_URL, NOEM_PAGE), "2025-10-03"))
+        self.assertFalse(page_decided_on((NOEM_URL, NOEM_PAGE), "2025-10-04"))
+        self.assertFalse(page_decided_on((NOEM_URL, NOEM_PAGE), ""))
 
     def test_decided_not_argued(self):
         page = NOEM_PAGE.replace(
             "<center>October 3, 2025.</center>",
             "<center>Argued January 12, 2026.</center>"
             "<center>Decided June 26, 2026.</center>")
-        self.assertTrue(_page_decided_on((NOEM_URL, page), "2026-06-26"))
-        self.assertFalse(_page_decided_on((NOEM_URL, page), "2026-01-12"))
+        self.assertTrue(page_decided_on((NOEM_URL, page), "2026-06-26"))
+        self.assertFalse(page_decided_on((NOEM_URL, page), "2026-01-12"))
 
     def test_a_page_that_is_not_scholars(self):
-        self.assertFalse(_page_decided_on(
+        self.assertFalse(page_decided_on(
             ("https://example.com/opinion", NOEM_PAGE), "2025-10-03"))
 
 
@@ -449,20 +444,16 @@ class TextByDateTests(unittest.TestCase):
     def warm(self, scholar, cite, *, decided, writing="merits", client=None,
              on_text_source=None, own_text=None):
         pages = []
-        gui = SimpleNamespace(
-            _get_scholar=lambda: scholar,
-            _token_var=SimpleNamespace(get=lambda: "token" if client else ""),
-            _get_client=lambda: client,
-            _describe_warmed_case=lambda *_a: None)
-        with patch("courtlistener_gui.threading.Thread", Now), \
-                patch("courtlistener_gui.threading.Timer"), \
-                patch("courtlistener_gui._page_decided_on",
-                      side_effect=decided_on):
-            CourtListenerGUI._warm_case_text(
-                gui, cite, "Louisiana v. Callais",
+        with patch("threading.Thread", Now), patch("threading.Timer"), \
+                patch("text_ahead.page_record", return_value=None), \
+                patch("text_ahead.page_decided_on", side_effect=decided_on):
+            TextAhead(
+                cite, "Louisiana v. Callais", fetcher=scholar, client=client,
+                decided=decided, writing=writing,
+                own_text=own_text or (lambda: None),
                 on_page=lambda url, html: pages.append(case_id(url)),
-                on_text_source=on_text_source, decided=decided,
-                writing=writing, own_text=own_text)
+                on_record=lambda _record: None,
+                on_source=on_text_source or (lambda _source: None)).start()
         return pages
 
     def test_a_volume_without_a_page_is_searched_by_caption(self):
@@ -523,11 +514,11 @@ class TextByDateTests(unittest.TestCase):
             asked.append((list(cites), item["cluster_id"]))
             return "the text"
 
-        with patch("courtlistener_gui._cl_name_search",
+        with patch("text_ahead.cl_name_search",
                    return_value=hits) as search, \
-                patch("courtlistener_gui._case_law_text_for_scan",
+                patch("source_texts.case_law_text_for_scan",
                       return_value=None), \
-                patch("courtlistener_gui._courtlistener_text_source",
+                patch("source_texts.courtlistener_text_source",
                       side_effect=text_source):
             self.warm(Scholar(), "608 U.S. ___", decided="2026-06-26",
                       client=object(), on_text_source=kept.append,
@@ -545,10 +536,10 @@ class TextByDateTests(unittest.TestCase):
 
     def test_the_pdfs_own_text_is_the_last_resort(self):
         kept = []
-        with patch("courtlistener_gui._cl_name_search", return_value=[]), \
-                patch("courtlistener_gui._case_law_text_for_scan",
+        with patch("text_ahead.cl_name_search", return_value=[]), \
+                patch("source_texts.case_law_text_for_scan",
                       return_value=None), \
-                patch("courtlistener_gui._courtlistener_text_source",
+                patch("source_texts.courtlistener_text_source",
                       return_value=None):
             pages = self.warm(Scholar(CALLAIS), "609 U.S. ___",
                               decided="2026-09-25", client=object(),
@@ -567,11 +558,11 @@ class SlipTextTests(unittest.TestCase):
     always read it."""
 
     def source(self, url, text="PER CURIAM.\n\nThe application is denied."):
-        with patch("courtlistener_gui._extract_pdf_text_and_style",
+        with patch("source_texts.extract_pdf_text_and_style",
                    return_value=([["page"]], [])) as extract, \
-                patch("courtlistener_gui.slip_opinion.to_clean_text",
+                patch("source_texts.slip_opinion.to_clean_text",
                       return_value=text):
-            source = _slip_text_source(
+            source = slip_text_source(
                 b"%PDF", url, {"caseName": "Postal Service v. California"})
         return source, extract
 
@@ -604,7 +595,7 @@ class SlipTextTests(unittest.TestCase):
 class DocketCitationTests(unittest.TestCase):
     def test_a_slip_opinion_found_in_the_archive_opens_in_the_viewer(self):
         app = RecordingApp()
-        app._post_root = lambda fn: fn()
+        app.post_root = lambda fn: fn()
         match = scotus_recent.SlipOpinion(
             term="25", release="70", date="2026-08-24", docket="26A124",
             name="Trump v. California",
@@ -613,9 +604,9 @@ class DocketCitationTests(unittest.TestCase):
             citation="609/2")
         spec = json.dumps({"docket": "26A124", "date": "2026-08-24",
                            "name": "Trump v. California"})
-        with patch("courtlistener_gui.threading.Thread", Now), \
+        with patch("threading.Thread", Now), \
                 patch("scotus_recent.find_slip_opinion", return_value=match):
-            _open_scotus_citation(app, "brief", spec)
+            open_scotus_citation(app, "brief", spec)
 
         self.assertEqual(app.opened, [(
             "brief", match.opinion_url, "Trump v. California",

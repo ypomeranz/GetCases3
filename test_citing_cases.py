@@ -16,7 +16,11 @@ from unittest.mock import Mock, patch
 
 import citing_cases as cc
 import google_scholar as gs
-from courtlistener_gui import _ScholarTextWindow
+from citing_view import CitingView, heading, scholar_ids
+from court_catalog import all_court_ids
+from panel_fakes import FakePanel, Now, app_with_token, window_around
+from panel_views import OpenCase
+from side_panel import SidePanel
 
 FIXTURE = Path(__file__).with_name("test_data") / "scholar_cites_roe.html"
 ROE = "12334123945835207673"
@@ -137,6 +141,11 @@ class ScholarFetchTests(unittest.TestCase):
         fetcher._get.return_value = _Response("<html>unusual traffic</html>")
         with self.assertRaises(gs.ScholarError):
             fetcher.citing_page(ROE)
+
+    def test_a_search_within_them(self):
+        url = gs.citing_url("77", words='"Roe" overruled OR "good law"')
+        self.assertIn("&scipsc=1&q=%22Roe%22+overruled+OR+%22good+law%22", url)
+        self.assertNotIn("scipsc", gs.citing_url("77"))
 
     def test_courts_scholar_lacks_ask_nothing(self):
         fetcher = self.fetcher()
@@ -404,20 +413,17 @@ class CourtListenerTextTests(unittest.TestCase):
                          "Roe v. Wade & Co.")
 
 
-def panel():
-    win = object.__new__(_ScholarTextWindow)
-    win._app = Mock()
-    win._win = Mock()
-    win._status_var = Mock()
-    win._citing_filters = cc.Filters()
-    return win
+def citing_view(panel=None, app=None):
+    """The view of a case's citing cases, in a stand-in for the panel."""
+    return CitingView(panel or FakePanel(), window_around(app=app or Mock()),
+                      scholar=lambda: None)
 
 
 class PanelRowTests(unittest.TestCase):
     def test_a_scholar_case(self):
         fund = fixture_page().results[1]
-        name, meta, depth, extra, passage, opener = (
-            panel()._citing_scholar_row(fund))
+        name, meta, depth, extra, passage, opener, _warning = (
+            citing_view()._scholar_row(fund))
         self.assertEqual(name, "Fund Texas Choice v. Deski")
         self.assertEqual(meta, "790 F. Supp. 3d 534 · W.D. Tex. · 2025")
         self.assertEqual((depth, extra),
@@ -427,9 +433,9 @@ class PanelRowTests(unittest.TestCase):
 
     def test_a_scholar_court_of_appeals_and_a_state_court(self):
         guam, _fund, arizona = fixture_page().results
-        win = panel()
-        self.assertEqual(win._citing_scholar_row(guam)[1], "9th Cir. · 2026")
-        self.assertEqual(win._citing_scholar_row(arizona)[1],
+        view = citing_view()
+        self.assertEqual(view._scholar_row(guam)[1], "9th Cir. · 2026")
+        self.assertEqual(view._scholar_row(arizona)[1],
                          "545 P.3d 892 · Ariz. · 2024")
 
     def test_a_courtlistener_case(self):
@@ -440,151 +446,228 @@ class PanelRowTests(unittest.TestCase):
             "opinions": [{"type": "dissent", "cites": [108713],
                           "snippet": "<mark>Roe v. Wade</mark>, 410 U.S."}],
         }
-        name, meta, depth, extra, passage, opener = (
-            panel()._citing_cl_row(result, [108713]))
+        name, meta, depth, extra, passage, opener, _warning = (
+            citing_view()._cl_row(result, [108713]))
         self.assertEqual(name, "Rachel Welty v. Bryant Dunaway")
         self.assertEqual(meta, "6th Cir. · Sept. 24, 2026")
         self.assertEqual((depth, extra), (0, "In a dissent"))
         self.assertEqual(hits_of(passage), ["Roe v. Wade"])
 
     def test_the_heading(self):
-        win = panel()
         page = cc.CitingPage(cc.SCHOLAR, [object()] * 10, 1, total=4290,
                              total_estimated=True)
-        self.assertEqual(win._citing_heading(page),
+        self.assertEqual(heading(page),
                          "Google Scholar · about 4,290 citing cases · 11–20")
         page = cc.CitingPage(cc.COURTLISTENER, [object()] * 3, 0, total=3,
                              newest_first=True)
-        self.assertEqual(win._citing_heading(page),
+        self.assertEqual(heading(page),
                          "CourtListener · 3 citing cases · 1–3 · newest first")
-
-    def test_the_view_is_offered_and_chosen(self):
-        win = panel()
-        win._details_mode_combo = Mock()
-        win._details_mode_combo.get.return_value = "Citing cases"
-        self.assertEqual(win._details_mode(), "citing")
 
 
 class OpeningACitingCaseTests(unittest.TestCase):
     def test_a_scholar_case_opens_like_a_scholar_search_hit(self):
-        win = panel()
+        view = citing_view()
         fund = fixture_page().results[1]
-        *_rest, opener = win._citing_scholar_row(fund)
+        opener = view._scholar_row(fund).open
         opener()
-        (result, cite), _kw = win._app._scholar_result_opener.call_args
+        (result, cite), _kw = view._around.app.case_opener.scholar_result.call_args
         self.assertEqual((result.url, cite), (fund.url, "790 F. Supp. 3d 534"))
-        win._app._scholar_result_opener.return_value.assert_called_once()
+        view._around.app.case_opener.scholar_result.return_value.assert_called_once()
 
     def test_a_case_scholar_holds_only_the_citation_of_is_followed_by_it(
             self):
-        win = panel()
+        view = citing_view()
         case = gs.CitingResult(title="Smith v. Jones", url="",
                                source="12 F.2d 34 - 1925")
-        *_rest, opener = win._citing_scholar_row(case)
-        with patch("courtlistener_gui._follow_brief_action") as follow:
-            opener()
-        (_app, _parent, action), kwargs = follow.call_args
+        opener = view._scholar_row(case).open
+        opener()
+        (_parent, action), kwargs = (
+            view._around.app.follow_citation.call_args)
         self.assertEqual(action, ("cite", "12 F.2d 34"))
         self.assertEqual(kwargs["snippet"], "Smith v. Jones, 12 F.2d 34")
 
     def test_nothing_to_open_by_is_no_link(self):
         case = gs.CitingResult(title="Unknown", url="", source="1925")
-        self.assertIsNone(panel()._citing_scholar_row(case)[-1])
+        self.assertIsNone(citing_view()._scholar_row(case).open)
 
     def test_a_courtlistener_case_opens_like_a_main_window_result(self):
-        win = panel()
+        view = citing_view()
         result = {"caseName": "A v. B", "cluster_id": 3, "opinions": []}
-        *_rest, opener = win._citing_cl_row(result, [])
+        opener = view._cl_row(result, []).open
         opener()
-        (item,), kwargs = win._app.open_search_result.call_args
+        (item,), kwargs = view._around.app.case_opener.courtlistener_result.call_args
         self.assertEqual(item["cluster_id"], 3)
 
 
-class YearsTests(unittest.TestCase):
+class _TkTest(unittest.TestCase):
     def setUp(self):
         try:
             self.root = tk.Tk()
         except tk.TclError:
             self.skipTest("no display")
         self.root.withdraw()
-        self.win = panel()
-        self.win._citing_from_var = tk.StringVar(master=self.root)
-        self.win._citing_to_var = tk.StringVar(master=self.root)
-        self.win._set_citing_filters = Mock()
+        self.addCleanup(self.root.destroy)
+        self.panel = SidePanel(self.root, 300, Mock())
+        self.view = citing_view(self.panel)
+        self.panel.offer({"Citing cases": self.view})
 
-    def tearDown(self):
-        self.root.destroy()
+
+class ControlsTests(_TkTest):
+    def setUp(self):
+        super().setUp()
+        self.view.controls(self.panel.frame)
+        self.view._load = Mock()
+
+    def enter(self, low, high):
+        self.view._from.set(low)
+        self.view._to.set(high)
+        self.view._years_entered()
+        return self.view._filters.year_from, self.view._filters.year_to
 
     def test_the_span_runs_from_the_earlier_year(self):
-        self.win._citing_from_var.set("2010")
-        self.win._citing_to_var.set(" 1990 ")
-        self.win._citing_years_entered()
-        (filters,), _kw = self.win._set_citing_filters.call_args
-        self.assertEqual((filters.year_from, filters.year_to), (1990, 2010))
-        self.assertEqual(self.win._citing_from_var.get(), "1990")
+        self.assertEqual(self.enter("2010", " 1990 "), (1990, 2010))
+        self.assertEqual(self.view._from.get(), "1990")
+        self.view._load.assert_called_once_with(0)
 
     def test_one_end_open(self):
-        self.win._citing_to_var.set("1999")
-        self.win._citing_years_entered()
-        (filters,), _kw = self.win._set_citing_filters.call_args
-        self.assertEqual((filters.year_from, filters.year_to), (None, 1999))
+        self.assertEqual(self.enter("", "1999"), (None, 1999))
 
     def test_not_a_year(self):
-        self.win._citing_from_var.set("99")
-        self.win._citing_years_entered()
-        self.win._set_citing_filters.assert_not_called()
-        self.win._status_var.set.assert_called_once()
+        self.enter("99", "")
+        self.view._load.assert_not_called()
+        self.view._around.status.assert_called_once()
+
+    def test_the_same_years_again_ask_for_nothing(self):
+        # Leaving the field counts as entering it.
+        self.enter("1990", "")
+        self.enter("1990", "")
+        self.view._load.assert_called_once()
+
+    def test_clearing_keeps_the_order(self):
+        self.enter("1990", "")
+        self.view._sort.set("Date")
+        self.view._sort_chosen()
+        self.view._clear()
+        self.assertEqual(self.view._filters, cc.Filters(by_date=True))
+        self.assertEqual(self.view._from.get(), "")
+
+    def test_the_order_the_list_is_in_already(self):
+        self.view._page = cc.CitingPage(cc.COURTLISTENER, [], 0,
+                                        newest_first=True)
+        self.view._sort.set("Date")
+        self.view._sort_chosen()
+        self.view._load.assert_not_called()
+
+    def test_courts(self):
+        with patch("citing_view.CourtPickerDialog") as dialog:
+            self.view._pick_courts()
+            _window, _now, chosen = dialog.call_args.args
+        chosen({"scotus"})
+        self.assertEqual(self.view._courts_label(), "Courts: SCOTUS ▾")
+        chosen({"scotus", "ca9"})
+        self.assertEqual(self.view._courts_label(), "Courts: 2 ▾")
+        chosen(set(all_court_ids()))        # every court is no narrowing
+        self.assertEqual(self.view._filters.courts, frozenset())
 
 
-class RenderTests(unittest.TestCase):
-    def setUp(self):
-        try:
-            self.root = tk.Tk()
-        except tk.TclError:
-            self.skipTest("no display")
-        self.root.withdraw()
-        self.win = panel()
-        self.win._details_text = tk.Text(self.root)
-        self.win._details_title_var = tk.StringVar(master=self.root)
-        self.win._citing_loading = False
-        self.win._citing_lookup = None
-
-    def tearDown(self):
-        self.root.destroy()
-
+class RenderTests(_TkTest):
     def shown(self):
-        return self.win._details_text.get("1.0", "end")
+        return self.panel.text.get("1.0", "end")
+
+    def assert_link(self, words):
+        at = self.panel.text.search(words, "1.0")
+        tag = next(t for t in self.panel.text.tag_names(at)
+                   if t.startswith("target"))
+        text = self.panel.text
+        script = text.tk.call(text, "tag", "bind", tag, "<Button-1>")
+        self.assertTrue(script)
 
     def test_a_scholar_page(self):
         page = fixture_page()
-        self.win._citing_page = cc.CitingPage(
+        self.view._page = cc.CitingPage(
             cc.SCHOLAR, page.results, 0, total=4290, total_estimated=True,
             has_next=True)
-        self.win._render_citing()
+        self.view.show()
         text = self.shown()
-        self.assertEqual(self.win._details_title_var.get(), "Citing Cases")
+        self.assertEqual(self.panel._title.get(), "Citing Cases")
         self.assertIn("Google Scholar · about 4,290 citing cases · 1–3", text)
         self.assertIn("Fund Texas Choice v. Deski\n790 F. Supp. 3d 534", text)
         self.assertIn("▮▮▮ Discusses it at length · Cited by 1", text)
         self.assertIn("Next 10 ▶", text)
         self.assertNotIn("Previous", text)
+        self.assert_link("Fund Texas Choice")
+        self.assert_link("Next 10")
 
     def test_courtlistener_s_list_says_why(self):
-        self.win._citing_lookup = Mock(scholar_unanswered=True)
-        self.win._citing_page = cc.CitingPage(
+        self.view._lookup = Mock(scholar_unanswered=True)
+        self.view._page = cc.CitingPage(
             cc.COURTLISTENER, [], 0, total=0,
             note="Google Scholar is not answering right now, so these are "
                  "CourtListener's citing cases.")
-        self.win._render_citing()
+        self.view.show()
         text = self.shown()
         self.assertIn("Try Google Scholar again", text)
         self.assertIn("No citing cases found.", text)
 
     def test_while_the_first_page_is_read(self):
-        self.win._citing_page = None
-        self.win._citing_loading = True
-        self.win._render_citing()
+        self.view._loading = True
+        self.view.show()
         self.assertIn("Looking for the cases citing this one", self.shown())
+
+    def test_the_pages_are_read_when_the_view_is_chosen(self):
+        answers = [cc.CitingPage(cc.SCHOLAR, fixture_page().results, 0,
+                                 has_next=True),
+                   cc.CitingPage(cc.SCHOLAR, [], 1)]
+        with patch("citing_view.threading.Thread", Now), \
+                patch("citing_cases.CitingLookup.page",
+                      side_effect=answers) as page:
+            self.panel.refresh()
+            self.assertIn("Fund Texas Choice v. Deski", self.shown())
+            self.panel.refresh()            # kept, not asked for again
+            page.assert_called_once()
+            self.view._load(1)
+        self.assertIn("No more citing cases.", self.shown())
+
+    def test_an_answer_to_an_earlier_request_is_let_go(self):
+        self.view._asked = 2
+        self.view._take(1, cc.CitingPage(cc.SCHOLAR, [], 0))
+        self.assertIsNone(self.view._page)
+
+    def test_a_lookup_that_fails_offers_another_try(self):
+        with patch("citing_view.threading.Thread", Now), \
+                patch("citing_cases.CitingLookup.page",
+                      side_effect=OSError("offline")):
+            self.panel.refresh()
+        self.assertIn("could not be read (offline)", self.shown())
+        self.assert_link("Try again")
+
+
+class LookupTests(unittest.TestCase):
+    CASE = OpenCase(
+        name="Roe v. Wade", cite="410 U.S. 113", year="1973",
+        header_cites=["410 U.S. 113", "93 S. Ct. 705"],
+        scholar_url="https://scholar.google.com/scholar_case?case=42")
+
+    def test_scholar_is_asked_by_the_ids_known_for_the_case(self):
+        db = Mock()
+        db.find.return_value = [
+            {"scholar_id": "42", "name": "Roe v. Wade"},
+            {"scholar_id": "7", "name": "Roe v. Wade"},
+            {"scholar_id": "8", "name": "Doe v. Bolton"}]
+        self.assertEqual(
+            scholar_ids(self.CASE.scholar_url, db, "Roe v. Wade",
+                        self.CASE.every_cite()), ["42", "7"])
+
+    def test_courtlistener_is_not_asked_without_a_token(self):
+        app = app_with_token("")
+        view = CitingView(FakePanel(), window_around(self.CASE, app=app),
+                          scholar=lambda: None)
+        app.opinions.get.return_value = None
+        with patch("citing_cases.CitingLookup") as lookup:
+            view._new_lookup()
+        self.assertIsNone(lookup.call_args.kwargs["courtlistener"])
+        self.assertEqual(lookup.call_args.kwargs["citation"], "410 U.S. 113")
+        app.get_client.assert_not_called()
 
 
 if __name__ == "__main__":

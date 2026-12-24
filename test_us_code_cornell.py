@@ -21,7 +21,9 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import statute_window
 import courtlistener_gui
+import reading_cache
 import us_code
 from us_code import (
     SectionNotFound,
@@ -678,7 +680,7 @@ class ViewerTests(unittest.TestCase):
                              "2254",
                          paras=parse_lii_section(PAGE_2254), source="lii")
         olrc_key = "statute:" + VIEWER_2254
-        desc = courtlistener_gui._StatuteWindow._bookmark_descriptor(
+        desc = statute_window.StatuteWindow.bookmark_descriptor(
             self._window(doc))
         self.assertEqual(desc["key"], olrc_key)
         local = desc["payload"]["doc"]
@@ -686,24 +688,25 @@ class ViewerTests(unittest.TestCase):
         self.assertEqual(local["source_name"], "U.S. Code (Cornell LII)")
 
         # reopened from the bookmark, it is still filed there
-        saved = courtlistener_gui._SavedStatuteDoc(local)
+        saved = reading_cache.SavedStatuteDoc(local)
         touched = []
-        app = SimpleNamespace(touch_bookmark=touched.append)
-        courtlistener_gui._StatuteWindow._touch_bookmark(
+        app = SimpleNamespace(
+            bookmarks=SimpleNamespace(touch=touched.append))
+        statute_window.StatuteWindow._touch_bookmark(
             self._window(saved, app))
         self.assertEqual(touched, [olrc_key])
         self.assertEqual(
-            courtlistener_gui._StatuteWindow._bookmark_descriptor(
+            statute_window.StatuteWindow.bookmark_descriptor(
                 self._window(saved))["key"], olrc_key)
 
     def test_a_bookmark_from_the_viewers_day_stays_the_same_bookmark(self):
         for data in ({"url": VIEWER_2254, "key_url": VIEWER_2254},
                      {"url": VIEWER_2254}):
             with self.subTest(data=data):
-                saved = courtlistener_gui._SavedStatuteDoc(
+                saved = reading_cache.SavedStatuteDoc(
                     {**data, "kind": "usc", "label": "28 U.S.C. § 2254"})
                 self.assertEqual(
-                    courtlistener_gui._StatuteWindow._bookmark_descriptor(
+                    statute_window.StatuteWindow.bookmark_descriptor(
                         self._window(saved))["key"],
                     f"statute:{VIEWER_2254}")
                 # and its link opens the page the section has now
@@ -711,13 +714,13 @@ class ViewerTests(unittest.TestCase):
                                  "https://uscode.house.gov/us/usc/t28/s2254/")
 
     def test_other_statutes_keep_their_own_address(self):
-        saved = courtlistener_gui._SavedStatuteDoc({
+        saved = reading_cache.SavedStatuteDoc({
             "url": "https://www.ecfr.gov/x", "kind": "cfr",
             "paras": [["sechead", 0, "§ 1614.105"]]})
         touched = []
-        courtlistener_gui._StatuteWindow._touch_bookmark(
+        statute_window.StatuteWindow._touch_bookmark(
             self._window(saved, SimpleNamespace(
-                touch_bookmark=touched.append)))
+                bookmarks=SimpleNamespace(touch=touched.append))))
         self.assertEqual(touched, ["statute:https://www.ecfr.gov/x"])
 
 

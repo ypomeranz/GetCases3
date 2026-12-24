@@ -1085,3 +1085,49 @@ def state_of_court(court_id: str = "", court_name: str = "") -> str:
     # A name already in Bluebook form passes through unchanged, so one pass
     # covers both "Court of Appeals of New York" and "N.Y.".
     return _state_of_bluebook_abbr(bluebook_court_from_name(name) or name)
+
+
+# CourtListener has split some states' intermediate courts by district, each a
+# court of its own: "calctapp4d1", "txctapp14", "ohctapp7".
+_DISTRICT_COURT_RES = tuple(
+    (re.compile(pattern), parent) for pattern, parent in (
+        (r"calctapp\d\w*", "calctapp"), (r"txctapp\d+", "texapp"),
+        (r"ohctapp\d+", "ohioctapp"), (r"kyctapphigh", "kyctapp"),
+        (r"nysupct\w+", "nysupct")))
+
+
+def undivided_court(court_id: str) -> str:
+    """The court that *court_id* is one district of, or *court_id*."""
+    return next((parent for pattern, parent in _DISTRICT_COURT_RES
+                 if pattern.fullmatch(court_id or "")), court_id or "")
+
+
+def courts_of_same_state(court_id: str) -> "list[str]":
+    """The appellate courts of the state *court_id* is a court of, the
+    highest first; [] for a federal court."""
+    state = state_of_court(undivided_court(court_id))
+    return next(([court[0] for court in courts]
+                 for name, courts in STATE_COURTS if name.lower() == state),
+                [])
+
+
+#: Court ids by their Bluebook abbreviations: of any that share one, a court
+#: that sits today ("N.J." is the Supreme Court before it is the Court of
+#: Errors and Appeals), or else the first.
+_ID_BY_BLUEBOOK: dict[str, str] = {
+    abbr.replace(" ", "").lower(): cid
+    for _state, courts in STATE_COURTS for cid, abbr, _name in courts}
+for _cid, _abbr in COURT_BLUEBOOK.items():
+    _ID_BY_BLUEBOOK.setdefault(_abbr.replace(" ", "").lower(), _cid)
+
+
+def court_id_named(court: str) -> str:
+    """The CourtListener id of *court*, given as one ("calctapp"), as the
+    Caselaw Access Project's slug ("cal-ct-app") or as the Bluebook
+    abbreviates it ("Cal. Ct. App."); else *court* as it is, lowercased."""
+    court = (court or "").strip().lower()
+    if court in COURT_BLUEBOOK or undivided_court(court) != court:
+        return court
+    bare = _norm_court_id(court)
+    return (_ID_BY_BLUEBOOK.get(court.replace(" ", ""))
+            or (bare if bare in COURT_BLUEBOOK else court))

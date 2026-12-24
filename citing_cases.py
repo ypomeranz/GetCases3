@@ -152,6 +152,21 @@ class CitingLookup:
                     return page
             return self._from_courtlistener(filters, index)
 
+    def target(self) -> "Optional[CourtListenerTarget]":
+        """The case as CourtListener has it, or None (blocking)."""
+        with self._lock:
+            return self._target_for_case()
+
+    def scholar_list(self) -> "Optional[tuple]":
+        """``(fetcher, id)`` of Scholar's list of the citing cases, once a
+        page of it has been read; None where Scholar has none, or is not
+        answering."""
+        with self._lock:
+            if (self._scholar is None or self._scholar_unanswered
+                    or not self._scholar_id):
+                return None
+            return self._scholar, self._scholar_id
+
     def use_courtlistener(self) -> None:
         """Take the list from CourtListener from now on."""
         with self._lock:
@@ -405,7 +420,7 @@ def mark_runs(snippet: str) -> list[tuple[str, bool]]:
     return runs
 
 
-def _writing(kind) -> str:
+def opinion_kind(kind) -> str:
     """A CourtListener opinion type as the separate writing it is, or ""."""
     kind = str(kind or "").lower()
     if "dissent" in kind and "concur" in kind:
@@ -438,5 +453,5 @@ def cl_passage(result: dict, opinion_ids=()) -> tuple[list, str]:
     for opinion in ordered:
         runs = mark_runs(str(opinion.get("snippet") or ""))
         if runs:
-            return runs, _writing(opinion.get("type"))
+            return runs, opinion_kind(opinion.get("type"))
     return [], ""

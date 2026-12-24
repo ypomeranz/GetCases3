@@ -2,18 +2,17 @@
 else up.
 
 A load that takes more than a moment gets a window of its own
-(``_LoadWatch``), standing where the document will open: what is being tried
+(``LoadWatch``), standing where the document will open: what is being tried
 and what has been, how much of the file has come in, how long it has taken,
 and — when nothing can be found — that it failed, and why.  The document
 opens in that window's place.  Reports reach it from the load's own thread
-(``_load_step``, ``_load_bytes``) without being handed anything, and nothing
+(``load_step``, ``load_bytes``) without being handed anything, and nothing
 the load does holds up another: the pages are measured on the worker thread
 rather than the Tk thread every window shares, and a Supreme Court volume
 downloading does not keep another volume from downloading beside it.
 """
 
 import io
-import os
 import tempfile
 import threading
 import time
@@ -23,19 +22,20 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from link_fakes import follower
+import app_source
+import citation_opener
 import courtlistener_gui as gui
+import load_window
+import pdf_pane
+import pdf_fetch
+import load_watch
 import leghist_fetch
 import legislative_history as lh
 import us_reports_pdf
-from courtlistener_gui import (
-    CourtListenerGUI,
-    _LoadWatch,
-    _ScholarTextWindow,
-    _load_bytes,
-    _load_step,
-    _load_watched,
-    _watching,
-)
+from load_watch import load_bytes, load_step, load_watched, reporting_to
+from load_window import LoadWatch
+from courtlistener_gui import CourtListenerGUI
 
 try:
     import pypdfium2  # noqa: F401
@@ -86,17 +86,17 @@ class FakeRoot:
 class FakeApp:
     def __init__(self, root=None):
         self.root = root or FakeRoot()
-        self._load_watches: list = []
+        self.load_watches: list = []
 
-    def _load_watch_ended(self, watch):
-        CourtListenerGUI._load_watch_ended(self, watch)
+    def load_watch_ended(self, watch):
+        CourtListenerGUI.load_watch_ended(self, watch)
 
 
 def watch(app=None, **kw):
     app = app or FakeApp()
-    w = _LoadWatch(app, None, "Roe v. Wade, 410 U.S. 113",
+    w = LoadWatch(app, None, "Roe v. Wade, 410 U.S. 113",
                    cite="410 U.S. 113", **kw)
-    app._load_watches.append(w)
+    app.load_watches.append(w)
     return w
 
 
@@ -110,15 +110,15 @@ class WatchTests(unittest.TestCase):
         self.assertTrue(w.done)
         # The pending "show the window" is cancelled, and running the clock
         # on shows nothing.
-        with mock.patch.object(_LoadWatch, "_build") as build:
+        with mock.patch.object(LoadWatch, "_build") as build:
             app.root.run(upto_ms=10 ** 6)
         build.assert_not_called()
-        self.assertEqual(app._load_watches, [])
+        self.assertEqual(app.load_watches, [])
 
     def test_a_slow_one_shows_after_the_threshold(self):
         app = FakeApp()
         w = watch(app)
-        self.assertEqual(app.root.queue[0][0], _LoadWatch.SLOW_MS)
+        self.assertEqual(app.root.queue[0][0], LoadWatch.SLOW_MS)
         self.assertEqual(app.root.queue[0][1], w._show)
 
     def test_steps_from_the_load_s_thread_arrive_through_the_event_loop(self):
@@ -126,9 +126,9 @@ class WatchTests(unittest.TestCase):
         w = watch(app)
 
         def load():
-            with _watching(w):
-                _load_step("Looking 410 U.S. 113 up on CourtListener…")
-                _load_step("Checking the Library of Congress's scan…")
+            with reporting_to(w):
+                load_step("Looking 410 U.S. 113 up on CourtListener…")
+                load_step("Checking the Library of Congress's scan…")
 
         t = threading.Thread(target=load)
         t.start()
@@ -140,13 +140,13 @@ class WatchTests(unittest.TestCase):
                          ["Looking 410 U.S. 113 up on CourtListener…"])
 
     def test_a_thread_no_load_is_watched_on_reports_to_nothing(self):
-        self.assertFalse(_load_watched())
-        _load_step("nobody hears this")
-        _load_bytes(1, 2)
+        self.assertFalse(load_watched())
+        load_step("nobody hears this")
+        load_bytes(1, 2)
         w = watch()
-        with _watching(w):
-            self.assertTrue(_load_watched())
-        self.assertFalse(_load_watched())
+        with reporting_to(w):
+            self.assertTrue(load_watched())
+        self.assertFalse(load_watched())
 
     def test_byte_counts_are_thinned_but_the_last_always_arrives(self):
         app = FakeApp()
@@ -164,17 +164,17 @@ class WatchTests(unittest.TestCase):
         # nothing — Forth v. Chapman, 1 Wms. 663, tried on Google Scholar
         # and static.case.law — looked like a click that did nothing.
         app = FakeApp()
-        app._notify_lookup_miss = mock.Mock()
+        app.tell_not_found = mock.Mock()
         w = watch(app)
         w.fail("No scan of it could be found.")
         self.assertTrue(w.done)
         self.assertFalse(w.failed)              # nothing was shown to fail
-        self.assertEqual(app._load_watches, [])
-        app._notify_lookup_miss.assert_called_once_with(
+        self.assertEqual(app.load_watches, [])
+        app.tell_not_found.assert_called_once_with(
             f"Couldn't open {w.label}. No scan of it could be found.",
             w._parent)
         w.fail("again")                         # told once
-        app._notify_lookup_miss.assert_called_once()
+        app.tell_not_found.assert_called_once()
 
     def test_stop_waiting_gives_up_the_scan(self):
         w = watch()
@@ -251,14 +251,14 @@ class WatchWindowTests(unittest.TestCase):
     def setUp(self):
         self.root = tk.Tk()
         self.root.withdraw()
-        self.app = SimpleNamespace(root=self.root, _load_watches=[],
-                                   _load_watch_ended=lambda w: None)
+        self.app = SimpleNamespace(root=self.root, load_watches=[],
+                                   load_watch_ended=lambda w: None)
 
     def tearDown(self):
         self.root.destroy()
 
     def shown(self):
-        w = _LoadWatch(self.app, None, "Roe v. Wade, 410 U.S. 113",
+        w = LoadWatch(self.app, None, "Roe v. Wade, 410 U.S. 113",
                        cite="410 U.S. 113")
         w._show()
         self.root.update_idletasks()
@@ -328,10 +328,10 @@ class WatchWindowTests(unittest.TestCase):
 
     def test_the_document_opens_where_it_stood(self):
         w = self.shown()
-        w._win.geometry("700x800+123+45")
+        w._win.geometry("500x400+123+45")
         self.root.update_idletasks()
         spec = w.hand_off()
-        self.assertTrue(spec.startswith("700x800"), spec)
+        self.assertTrue(spec.startswith("500x400"), spec)
         self.assertIsNone(w._win)
 
     def test_waiting_on_text_it_changes_its_words(self):
@@ -364,15 +364,15 @@ class DownloadProgressTests(unittest.TestCase):
     def test_a_watched_download_counts_what_has_come(self):
         rec = self.Recorder()
         resp = self.response([b"%PDF-", b"12345", b"67890"], length=15)
-        with _watching(rec):
-            body = gui._read_pdf_body(resp)
+        with reporting_to(rec):
+            body = pdf_fetch.read_pdf_body(resp)
         self.assertEqual(body, b"%PDF-1234567890")
         self.assertEqual(rec.bytes[0], (0, 15))
         self.assertEqual(rec.bytes[-1], (15, 15))
 
     def test_an_unwatched_one_is_read_as_it_always_was(self):
         resp = self.response([b"%PDF-x"])
-        self.assertEqual(gui._read_pdf_body(resp), b"%PDF-x")
+        self.assertEqual(pdf_fetch.read_pdf_body(resp), b"%PDF-x")
         resp.iter_content.assert_not_called()
 
     def test_the_fetch_streams_only_when_someone_is_watching(self):
@@ -383,19 +383,19 @@ class DownloadProgressTests(unittest.TestCase):
             return self.response([b"%PDF-1.4 body"], length=13)
 
         rec = self.Recorder()
-        with mock.patch.object(gui, "_pdf_get", side_effect=get), \
-                mock.patch.object(gui, "_clean_reporter_pdf",
+        with mock.patch.object(pdf_fetch, "pdf_get", side_effect=get), \
+                mock.patch.object(pdf_fetch, "clean_reporter_pdf",
                                   side_effect=lambda d, keep_cover=False: d):
-            gui._fetch_pdf_bytes("https://tile.loc.gov/x.pdf")
-            with _watching(rec):
-                gui._fetch_pdf_bytes("https://tile.loc.gov/x.pdf")
+            pdf_fetch.fetch_pdf_bytes("https://tile.loc.gov/x.pdf")
+            with reporting_to(rec):
+                pdf_fetch.fetch_pdf_bytes("https://tile.loc.gov/x.pdf")
         self.assertEqual(asked, [False, True])
         self.assertEqual(rec.steps,
                          ["Downloading from the Library of Congress…"])
         self.assertEqual(rec.bytes[-1], (13, 13))
 
     def test_sources_are_named_as_readers_know_them(self):
-        name = gui._source_name
+        name = pdf_fetch.source_name
         self.assertEqual(name("https://tile.loc.gov/storage/x.pdf"),
                          "the Library of Congress")
         self.assertEqual(name("https://www.govinfo.gov/link/x"), "GovInfo")
@@ -404,7 +404,7 @@ class DownloadProgressTests(unittest.TestCase):
         self.assertEqual(name("https://www.example.org/x.pdf"), "example.org")
 
     def test_and_so_are_the_copies_the_resolver_checks(self):
-        text = gui._resolve_step_text
+        text = pdf_fetch.resolve_step_text
         self.assertEqual(text("LOC US Reports", ""),
                          "Checking the Library of Congress's scan of the U.S. "
                          "Reports…")
@@ -418,9 +418,9 @@ class DownloadProgressTests(unittest.TestCase):
             "Checking the court's own copy (ca9.uscourts.gov)…")
 
     def test_sizes(self):
-        self.assertEqual(gui._size_label(840_000), "840 KB")
-        self.assertEqual(gui._size_label(3_400_000), "3.4 MB")
-        self.assertEqual(gui._size_label(10), "1 KB")
+        self.assertEqual(load_window.size_label(840_000), "840 KB")
+        self.assertEqual(load_window.size_label(3_400_000), "3.4 MB")
+        self.assertEqual(load_window.size_label(10), "1 KB")
 
 
 @unittest.skipUnless(HAVE_PDFIUM, "pypdfium2 and Pillow not installed")
@@ -435,7 +435,7 @@ class PageMeasurementTests(unittest.TestCase):
         return buf.getvalue()
 
     def test_every_page_is_measured(self):
-        meta = gui._measure_pdf_pages(self.pdf(3))
+        meta = pdf_pane.measure_pdf_pages(self.pdf(3))
         self.assertEqual(len(meta), 3)
         w_pt, h_pt, frac = meta[0]
         self.assertAlmostEqual(w_pt, 612, delta=1)
@@ -443,10 +443,10 @@ class PageMeasurementTests(unittest.TestCase):
         self.assertEqual(len(frac), 4)
 
     def test_what_cannot_be_measured_is_left_to_the_pane(self):
-        self.assertIsNone(gui._measure_pdf_pages(b"not a pdf"))
+        self.assertIsNone(pdf_pane.measure_pdf_pages(b"not a pdf"))
 
     def test_the_pane_takes_measurements_it_is_handed(self):
-        src = Path(gui.__file__).read_text(encoding="utf-8")
+        src = app_source.SRC
         self.assertIn("if meta is not None and len(meta) == count:", src)
         self.assertIn("meta=page_meta)", src)
 
@@ -514,10 +514,10 @@ class VolumeDownloadTests(unittest.TestCase):
         self.assertEqual(counts[-1], (12, 12))
 
     def test_the_gui_hears_the_downloads_through_the_watched_thread(self):
-        self.assertIs(us_reports_pdf.on_step, gui._load_step)
-        self.assertIs(us_reports_pdf.on_bytes, gui._load_bytes)
-        self.assertIs(leghist_fetch.on_step, gui._load_step)
-        self.assertIs(leghist_fetch.on_bytes, gui._load_bytes)
+        self.assertIs(us_reports_pdf.on_step, load_watch.load_step)
+        self.assertIs(us_reports_pdf.on_bytes, load_watch.load_bytes)
+        self.assertIs(leghist_fetch.on_step, load_watch.load_step)
+        self.assertIs(leghist_fetch.on_bytes, load_watch.load_bytes)
 
 
 class LegislativeHistorySourcesTests(unittest.TestCase):
@@ -545,90 +545,81 @@ class TextFallbackReportingTests(unittest.TestCase):
     def test_a_brief_s_lookup_that_finds_nothing_says_so(self):
         watch_ = mock.Mock()
         app = mock.Mock()
-        app._following_as_text = True
         app.claim_text_load.return_value = watch_
         app._token_var.get.return_value = "token"
-        app._try_open_citation.return_value = False
+        app.open_cited_text.return_value = False
         parent = mock.Mock()
         parent.after.side_effect = lambda ms, fn: fn()
         with mock.patch.object(gui.threading, "Thread",
                                lambda target, daemon=None: SimpleNamespace(
                                    start=target)):
-            gui._follow_brief_action(app, parent, ("cite", "5 Johns. 37@40"),
-                                     lambda _s: None, snippet="Kilburn")
+            citation_opener.follow_citation(app, parent, ("cite", "5 Johns. 37@40"),
+                                     lambda _s: None, snippet="Kilburn",
+                                     as_text=True)
         app.claim_text_load.assert_called_once_with(parent, "5 Johns. 37")
         app.end_text_load.assert_called_once_with(
             watch_, "Neither its scan nor its text could be found.")
 
     def test_and_one_that_opened_it_ends_the_wait(self):
         app = mock.Mock()
-        app._following_as_text = True
         app._token_var.get.return_value = "token"
-        app._try_open_citation.return_value = True
+        app.open_cited_text.return_value = True
         parent = mock.Mock()
         parent.after.side_effect = lambda ms, fn: fn()
         with mock.patch.object(gui.threading, "Thread",
                                lambda target, daemon=None: SimpleNamespace(
                                    start=target)):
-            gui._follow_brief_action(app, parent, ("cite", "5 Johns. 37"),
-                                     lambda _s: None)
+            citation_opener.follow_citation(app, parent, ("cite", "5 Johns. 37"),
+                                     lambda _s: None, as_text=True)
         app.end_text_load.assert_called_once_with(
             app.claim_text_load.return_value, "")
 
     def test_nothing_is_claimed_when_it_is_no_fallback(self):
         app = mock.Mock()
-        app._following_as_text = False
         app.open_cited_case_pdf.return_value = True
-        gui._follow_brief_action(app, mock.Mock(), ("cite", "5 Johns. 37"),
+        citation_opener.follow_citation(app, mock.Mock(), ("cite", "5 Johns. 37"),
                                  lambda _s: None)
         app.claim_text_load.assert_not_called()
 
-    def text_window(self):
-        win = object.__new__(_ScholarTextWindow)
-        win._app = mock.Mock()
-        win._win = mock.Mock()
-        win._status_var = mock.Mock()
-        win._live_parent = lambda: win._win
-        return win
-
     def test_the_text_window_hears_how_its_lookup_ended(self):
-        win = self.text_window()
-        waiting = win._app.claim_text_load.return_value
-        win._claim_text_load("5 Johns. 37")
-        win._on_cl_link_error("No match for 5 Johns. 37.", "5 Johns. 37")
-        win._app.end_text_load.assert_called_once_with(
+        following = follower()
+        app = following._app
+        waiting = app.claim_text_load.return_value = object()
+        following._claim_load("5 Johns. 37")
+        following._cl_failed("No match for 5 Johns. 37.", "5 Johns. 37")
+        app.end_text_load.assert_called_once_with(
             waiting, "No match for 5 Johns. 37.")
         # Told once: the load is no longer this window's to tell.
-        win._on_cl_link_error("again", "5 Johns. 37")
-        self.assertEqual(win._app.end_text_load.call_count, 1)
+        following._cl_failed("again", "5 Johns. 37")
+        self.assertEqual(app.end_text_load.call_count, 1)
 
     def test_a_lookup_nobody_waits_on_tells_the_reader(self):
-        win = self.text_window()
-        win._on_cl_link_error("No match.", "5 Johns. 37")
-        win._app.end_text_load.assert_not_called()
-        win._app._notify_lookup_miss.assert_called_once_with(
-            "Couldn't open 5 Johns. 37. No match.", win._win)
+        following = follower()
+        following._cl_failed("No match.", "5 Johns. 37")
+        following._app.end_text_load.assert_not_called()
+        following._app.tell_not_found.assert_called_once_with(
+            "Couldn't open 5 Johns. 37. No match.", following._win)
 
     def test_one_that_opened_tells_nobody(self):
-        win = self.text_window()
-        win._end_text_load("5 Johns. 37")
-        win._app._notify_lookup_miss.assert_not_called()
+        following = follower()
+        following._end_load("5 Johns. 37")
+        following._app.tell_not_found.assert_not_called()
 
     def test_a_brief_s_lookup_nobody_waits_on_tells_the_reader(self):
         app = mock.Mock()
-        app._following_as_text = True
         app.claim_text_load.return_value = None
         app._token_var.get.return_value = "token"
-        app._try_open_citation.return_value = False
+        app.open_cited_text.return_value = False
         parent = mock.Mock()
         parent.after.side_effect = lambda ms, fn: fn()
         with mock.patch.object(gui.threading, "Thread",
                                lambda target, daemon=None: SimpleNamespace(
                                    start=target)):
-            gui._follow_brief_action(app, parent, ("cite", "1 Wms. 663"),
+            citation_opener.follow_citation(app, parent, ("cite", "1 Wms. 663"),
                                      lambda _s: None,
-                                     snippet="Forth v. Chapman, 1 Wms. 663")
-        app._notify_lookup_miss.assert_called_once_with(
+                                     snippet="Forth v. Chapman, 1 Wms. 663",
+                                     as_text=True)
+        app.tell_not_found.assert_called_once_with(
             "No case found for Forth v. Chapman, 1 Wms. 663.", parent)
 
 

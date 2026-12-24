@@ -2,12 +2,12 @@
 
 The opinion window normally shows a PDF in place of its text.  With the new
 Window-menu setting ticked, the "PDF" button instead hands the scan to
-``_FloatingPdfWindow`` — a small Preview-style window that is nothing but the
+``FloatingPdfWindow`` — a small Preview-style window that is nothing but the
 page under a thin strip of zoom controls — and leaves the reader on the text.
 
 Because that window has no parts panel, an opinion carrying separate writings
 gets them mapped onto a slim rail beside the scrollbar instead
-(``_PdfPane.set_section_marks``), so a reader dragging the thumb can see how
+(``PdfPane.set_section_marks``), so a reader dragging the thumb can see how
 far down a concurrence or dissent begins.
 
 The methods are lifted out of ``courtlistener_gui`` with ``ast`` (importing it
@@ -15,16 +15,18 @@ needs tkinter, absent on a headless run) and driven against stubs.
 """
 
 import ast
-import pathlib
 import re
 import sys
 import typing
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
-
-SRC = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
-TREE = ast.parse(SRC)
+import app_source
+import main_menu
+import open_windows
+from open_windows import OpenWindows
+TREE = app_source.TREE
 
 
 class _Tk:
@@ -47,7 +49,7 @@ class _Tk:
 
 def _base_ns(extra=None) -> dict:
     ns = {"tk": _Tk, "sys": sys, "re": re, "Optional": typing.Optional,
-          "_ACCEL": "Ctrl"}
+          "ACCEL": "Ctrl"}
     ns.update(extra or {})
     return ns
 
@@ -56,7 +58,7 @@ def _load(cls: str, names, extra=None) -> dict:
     """Exec the named methods of *cls* into a namespace built from stubs."""
     body = next(n.body for n in TREE.body
                 if isinstance(n, ast.ClassDef) and n.name == cls)
-    found = {n.name: ast.get_source_segment(SRC, n) for n in body
+    found = {n.name: app_source.segment(n) for n in body
              if isinstance(n, ast.FunctionDef) and n.name in names}
     missing = [n for n in names if n not in found]
     if missing:
@@ -78,7 +80,7 @@ def _class_attr(cls: str, name: str):
         if isinstance(node, ast.Assign) and any(
             isinstance(t, ast.Name) and t.id == name for t in node.targets
         ):
-            return eval(ast.get_source_segment(SRC, node.value),  # noqa: S307
+            return eval(app_source.segment(node.value),  # noqa: S307
                         {"frozenset": frozenset})
     raise AssertionError(f"{cls} has no {name}")
 
@@ -91,7 +93,7 @@ def _module_value(name: str):
             else [node.target] if isinstance(node, ast.AnnAssign) else []
         )
         if any(isinstance(t, ast.Name) and t.id == name for t in targets):
-            return eval(ast.get_source_segment(SRC, node.value),  # noqa: S307
+            return eval(app_source.segment(node.value),  # noqa: S307
                         {"frozenset": frozenset})
     raise AssertionError(f"module-level constant not found: {name}")
 
@@ -101,13 +103,13 @@ def _source_of(cls: str, name: str) -> str:
                 if isinstance(n, ast.ClassDef) and n.name == cls)
     for node in body:
         if isinstance(node, ast.FunctionDef) and node.name == name:
-            return ast.get_source_segment(SRC, node)
+            return app_source.segment(node)
     raise AssertionError(f"{cls} has no {name}")
 
 
 def _load_functions(names, extra=None) -> dict:
     """Exec the named module-level functions into a stub namespace."""
-    found = {n.name: ast.get_source_segment(SRC, n) for n in TREE.body
+    found = {n.name: app_source.segment(n) for n in TREE.body
              if isinstance(n, ast.FunctionDef) and n.name in names}
     missing = [n for n in names if n not in found]
     if missing:
@@ -161,7 +163,7 @@ class _FakeMenu:
 
 
 class _FakePane:
-    """The bits of _PdfPane the floating viewer calls."""
+    """The bits of PdfPane the floating viewer calls."""
 
     _MARGIN = 18
 
@@ -202,7 +204,7 @@ class _FakePane:
 
 
 class _FakeFloatingWindow:
-    """Stands in for _FloatingPdfWindow while testing the reader's side."""
+    """Stands in for FloatingPdfWindow while testing the reader's side."""
 
     opened = []
 
@@ -246,12 +248,6 @@ class _FakeFloatingWindow:
 # ---------------------------------------------------------------------------
 # The Window menu
 # ---------------------------------------------------------------------------
-
-WINDOW_NAMES = ["populate_window_menu", "register_document_window",
-                "_open_windows", "_current_window", "bring_window_forward"]
-APP_NS = _load("CourtListenerGUI", WINDOW_NAMES, _load_functions(
-    ["_window_is_open", "_window_menu_label"]))
-
 
 class _Window:
     """A top-level window, as far as the Window menu looks at one."""
@@ -298,53 +294,54 @@ class _Window:
 class _App:
     def __init__(self, root=None):
         self.root = root or _Window("CourtListener Case Law Search")
-        self._root_hidden = False
-        self._cited_pdf_windows: set = set()
-        self._open_case_views: dict = {}
-        self._document_windows: list = []
+        self.root_hidden = False
+        self.cited_pdf_windows: set = set()
         self.shown_main = 0
-        for name in WINDOW_NAMES:
-            setattr(self, name, APP_NS[name].__get__(self))
+        self.windows = OpenWindows(self)
 
-    def _show_main_window(self):
+    def show_main_window(self):
         self.shown_main += 1
-
-    @staticmethod
-    def _win_force_foreground(win):
-        return True
 
 
 def _radios(menu):
     return [kw for kind, kw in menu.items if kind == "radiobutton"]
 
 
-class WindowMenuTests(unittest.TestCase):
+class _WindowMenuCase(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.object(open_windows, "tk", _Tk)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+
+class WindowMenuTests(_WindowMenuCase):
     def test_the_close_item_names_what_it_closes(self):
         app, menu = _App(), _FakeMenu()
-        app.populate_window_menu(menu, _FakeHost())
+        app.windows.fill(menu, _Window("A case"))
         self.assertIn("Close Window", menu.labels())
 
     def test_the_main_window_is_not_offered_a_close_item(self):
         app, menu = _App(), _FakeMenu()
-        app.populate_window_menu(menu, app.root)
+        app.windows.fill(menu, app.root)
         self.assertNotIn("Close Window", menu.labels())
 
 
-class WindowSwitchTests(unittest.TestCase):
+class WindowSwitchTests(_WindowMenuCase):
     """The Window menu goes to every window open — the search window while
     it is up, then each document's window in the order they opened — and
     marks the one it belongs to."""
 
     def setUp(self):
+        super().setUp()
         self.app = _App()
         self.case = _Window("Haaland v. Brackeen, 599 U.S. 255 (2023)")
         self.statute = _Window("18 U.S.C. § 922")
         for win in (self.case, self.statute):
-            self.app.register_document_window(win)
+            self.app.windows.add(win)
 
     def test_every_open_window_is_listed_after_the_window_s_own_items(self):
         menu = _FakeMenu()
-        self.app.populate_window_menu(menu, self.case)
+        self.app.windows.fill(menu, self.case)
         self.assertEqual(menu.labels(), [
             "Close Window", None,
             "CourtListener Case Law Search",
@@ -353,7 +350,7 @@ class WindowSwitchTests(unittest.TestCase):
 
     def test_the_window_it_belongs_to_is_marked(self):
         menu = _FakeMenu()
-        self.app.populate_window_menu(menu, self.statute)
+        self.app.windows.fill(menu, self.statute)
         marked = menu._window_choice.get()
         self.assertEqual(
             [kw["label"] for kw in _radios(menu) if kw["value"] == marked],
@@ -363,7 +360,7 @@ class WindowSwitchTests(unittest.TestCase):
         # On macOS the search window's menu bar is every window's.
         self.app.root._focus = self.statute
         menu = _FakeMenu()
-        self.app.populate_window_menu(menu, self.app.root)
+        self.app.windows.fill(menu, self.app.root)
         marked = menu._window_choice.get()
         self.assertEqual(
             [kw["label"] for kw in _radios(menu) if kw["value"] == marked],
@@ -371,52 +368,53 @@ class WindowSwitchTests(unittest.TestCase):
 
     def test_choosing_one_brings_it_forward(self):
         menu = _FakeMenu()
-        self.app.populate_window_menu(menu, self.case)
-        _radios(menu)[2]["command"]()
+        self.app.windows.fill(menu, self.case)
+        with mock.patch.object(open_windows, "force_foreground"):
+            _radios(menu)[2]["command"]()
         self.assertEqual(self.statute.raised, ["deiconify", "lift", "focus"])
 
     def test_a_hidden_search_window_is_left_off(self):
-        self.app._root_hidden = True
-        self.assertEqual(self.app._open_windows(), [self.case, self.statute])
+        self.app.root_hidden = True
+        self.assertEqual(self.app.windows.all(), [self.case, self.statute])
 
     def test_withdrawn_and_closed_windows_are_left_off(self):
         self.case.state = "withdrawn"
         self.statute.alive = False
-        self.assertEqual(self.app._open_windows(), [self.app.root])
+        self.assertEqual(self.app.windows.all(), [self.app.root])
 
     def test_a_minimized_window_is_still_open(self):
         self.case.state = "iconic"
-        self.assertIn(self.case, self.app._open_windows())
+        self.assertIn(self.case, self.app.windows.all())
 
     def test_a_window_is_listed_once_and_the_search_window_never_twice(self):
-        self.app.register_document_window(self.case)
-        self.app.register_document_window(self.app.root)
-        self.assertEqual(self.app._document_windows,
+        self.app.windows.add(self.case)
+        self.app.windows.add(self.app.root)
+        self.assertEqual(self.app.windows._documents,
                          [self.case, self.statute])
 
     def test_a_window_leaves_the_list_when_it_closes(self):
         sequence, gone = self.case.bindings[0]
         self.assertEqual(sequence, "<Destroy>")
         gone(type("Event", (), {"widget": self.case})())
-        self.assertEqual(self.app._document_windows, [self.statute])
+        self.assertEqual(self.app.windows._documents, [self.statute])
 
     def test_a_child_widget_closing_is_not_the_window_closing(self):
         _sequence, gone = self.case.bindings[0]
         gone(type("Event", (), {"widget": object()})())
-        self.assertIn(self.case, self.app._document_windows)
+        self.assertIn(self.case, self.app.windows._documents)
 
     def test_a_long_title_is_cut_to_a_menu_s_width(self):
-        label = APP_NS["_window_menu_label"](_Window("x" * 90))
+        label = open_windows.window_label(_Window("x" * 90))
         self.assertEqual(len(label), 70)
         self.assertTrue(label.endswith("…"))
 
     def test_an_untitled_window_still_has_a_name(self):
-        self.assertEqual(APP_NS["_window_menu_label"](_Window("")),
+        self.assertEqual(open_windows.window_label(_Window("")),
                          "Untitled Window")
 
     def test_the_search_window_hidden_comes_back_through_its_own_door(self):
-        self.app._root_hidden = True
-        self.app.bring_window_forward(self.app.root)
+        self.app.root_hidden = True
+        self.app.windows.bring_forward(self.app.root)
         self.assertEqual((self.app.shown_main, self.app.root.raised), (1, []))
 
 
@@ -424,349 +422,33 @@ class DocumentWindowRegistrationTests(unittest.TestCase):
     """Which windows are listed: those documents open in."""
 
     def test_every_window_with_a_window_menu_is_listed(self):
-        for helper in ("_install_history_menubar", "_install_window_menubar"):
-            body = next(ast.get_source_segment(SRC, n) for n in TREE.body
+        for helper in ("install_history_menubar", "install_window_menubar"):
+            body = next(app_source.segment(n) for n in TREE.body
                         if isinstance(n, ast.FunctionDef) and n.name == helper)
-            self.assertIn("_list_in_window_menu(app, win)", body)
+            self.assertIn("list_in_window_menu(app, win)", body)
 
     def test_the_floating_viewer_lists_itself(self):
-        self.assertIn("_list_in_window_menu(app, self._win)",
-                      _source_of("_FloatingPdfWindow", "__init__"))
+        self.assertIn("list_in_window_menu(app, self._win)",
+                      _source_of("FloatingPdfWindow", "__init__"))
 
     def test_the_details_panel_beside_it_is_not_a_window_of_its_own(self):
         # A column inside the viewer, not a window to be listed or placed.
-        column = _source_of("_FloatingPdfWindow", "_details_column")
-        self.assertNotIn("_list_in_window_menu", column)
-        self.assertNotIn("_ui_toplevel", column)
+        column = _source_of("FloatingPdfWindow", "_details_column")
+        self.assertNotIn("list_in_window_menu", column)
+        self.assertNotIn("ui_toplevel", column)
         self.assertIn("ttk.Frame(self._win)", column)
 
     def test_the_search_window_carries_the_window_menu_too(self):
-        body = _source_of("CourtListenerGUI", "_build_ui")
-        self.assertIn("_add_window_cascade(menubar, self, self.root)", body)
-        self.assertLess(body.index("_add_bookmarks_cascade(menubar"),
-                        body.index("_add_window_cascade(menubar"))
-
-
-# ---------------------------------------------------------------------------
-# The reader hands the PDF to the floating window
-# ---------------------------------------------------------------------------
-
-class _FakeEmbeddedReader:
-    """What _embed_text_reader builds: a chromeless copy of the opinion."""
-
-    made = []
-
-    def __init__(self, host, app, url, html, **kw):
-        self.host, self.app, self.url, self.html, self.kw = (
-            host, app, url, html, kw)
-        _FakeEmbeddedReader.made.append(self)
-
-
-READER_NAMES = [
-    "_show_pdf_floating", "_show_pdf",
-    "_floating_pdf_closed", "_text_view_alive",
-    "_float_pdf_master", "_float_pdf_anchor", "_scan_window_title",
-    "_embed_text_reader", "_retitle_pdf_float",
-]
-
-READER_NS = _load(
-    "_ScholarTextWindow", READER_NAMES,
-    {"_PdfPane": _FakePane,
-     "_FloatingPdfWindow": _FakeFloatingWindow,
-     "_ScholarTextWindow": _FakeEmbeddedReader,
-     "_EmbeddedCaseHost": type("_EmbeddedCaseHost", (), {}),
-     "_is_us_reports_pdf": lambda url: "usrep" in (url or "").lower(),
-     "_scan_citation_item": lambda item, url, printed="": dict(
-         item, **({"_us_reports_cite": printed} if printed else {})),
-     "_bluebook_display_name": lambda item: item.get("bluebook", ""),
-     },
-)
-
-
-class _FakeHost:
-    """The reader's host: a Toplevel, or a page in the shared tab window."""
-
-    def __init__(self, top=None, alive=True):
-        self._top = top or self
-        self._alive = alive
-        self.surfaced = 0
-
-    def winfo_toplevel(self):
-        return self._top
-
-    def winfo_exists(self):
-        return self._alive
-
-    def title(self, value=None):
-        return "Untitled Opinion" if value is None else None
-
-    def deiconify(self):
-        self.surfaced += 1
-
-    def lift(self):
-        pass
-
-    def focus_force(self):
-        pass
-
-    def destroy(self):
-        self._alive = False
-
-
-class _Reader:
-    def __init__(self, switch_target=None):
-        self._app = _App()
-        self._win = _FakeHost()
-        self._pdf_url = None
-        self._pdf_bytes = None
-        self._pdf_located = None
-        self._pdf_float_win = None
-        self._active_pdf_analysis_key = None
-        self._status_var = _Var("")
-        self._switch_target = switch_target
-        self.consumed = []
-        self.refreshed = 0
-        self.errors = []
-        self.analysis_requests = []
-        self.reopened = 0
-        self._history_reopen = self._count_reopen
-        # What _embed_text_reader renders from — the ingredients this window
-        # was opened with, so the embedded copy refetches nothing.
-        self._item = {"caseName": "Roe v. Wade"}
-        self._cl_primary = False
-        self._cl_text = None
-        self._cl_parts = None
-        self._cl_blocks = None
-        self._primary_source_kind = "courtlistener"
-        self._primary_source_label = "CourtListener"
-        self._primary_source_url = ""
-        self._history_pdf_url = ""
-        self._scholar_url = "https://scholar.test/roe"
-        self._history_html = "<p>opinion</p>"
-        for name in READER_NAMES:
-            setattr(self, name, READER_NS[name].__get__(self))
-
-    # --- collaborators the extracted methods call ---
-    def _consume_pdf_switch_target(self, url):
-        self.consumed.append(url)
-        return self._switch_target
-
-    def _title_citation(self):
-        return "Roe v. Wade, 410 U.S. 113 (1973)"
-
-    def _filename_item(self):
-        return {"bluebook": "Roe v. Wade, 410 U.S. 113 (1973)"}
-
-    def _shown_us_reports_cite(self):
-        return ""
-
-    def _history_key(self):
-        return "case-key"
-
-    def _refresh_pdf_button(self):
-        self.refreshed += 1
-
-    def _on_pdf_error(self, msg):
-        self.errors.append(msg)
-
-    def _request_pdf_analysis(self, data, url, callback=None):
-        self.analysis_requests.append((url, callback))
-        return ("key", url)
-
-    def _download_pdf(self):
-        pass
-
-    def _print_pdf(self, pane=None):
-        pass
-
-    def _open_pdf_cite(self, action, snippet):
-        pass
-
-    def _open_pdf_cite_browser(self, action, snippet):
-        pass
-
-    def _count_reopen(self):
-        self.reopened += 1
-
-
-
-
-class RoutingTests(unittest.TestCase):
-    def setUp(self):
-        _FakeFloatingWindow.opened = []
-
-    def test_the_pdf_goes_to_its_own_window(self):
-        reader = _Reader()
-        reader._show_pdf(b"%PDF-1", "https://example.test/a.pdf")
-        self.assertEqual(len(_FakeFloatingWindow.opened), 1)
-        self.assertEqual(_FakeFloatingWindow.opened[0].url,
-                         "https://example.test/a.pdf")
-
-
-class FloatingHandoffTests(unittest.TestCase):
-    def setUp(self):
-        _FakeFloatingWindow.opened = []
-
-    def test_the_viewer_is_told_who_to_ask_for_save_print_and_cites(self):
-        reader = _Reader()
-        reader._show_pdf_floating(b"%PDF-1", "https://example.test/a.pdf")
-        kw = _FakeFloatingWindow.opened[0].kw
-        self.assertEqual(kw["on_save"], reader._download_pdf)
-        self.assertEqual(kw["on_print"], reader._print_pdf)
-        self.assertEqual(kw["on_cite"], reader._open_pdf_cite)
-        self.assertEqual(kw["on_close"], reader._floating_pdf_closed)
-        # The viewer's own "T" renders this reader's text inside itself.
-        self.assertEqual(kw["on_build_text"], reader._embed_text_reader)
-
-    def test_the_window_is_named_for_the_case(self):
-        # In the reporter these pages print, not in every parallel reporter
-        # the case happens to carry.
-        reader = _Reader()
-        reader._show_pdf_floating(b"%PDF-1", "https://example.test/a.pdf")
-        self.assertEqual(_FakeFloatingWindow.opened[0].title,
-                         "Roe v. Wade, 410 U.S. 113 (1973)")
-
-    def test_an_edited_citation_names_it_as_the_reader_wrote_it(self):
-        reader = _Reader()
-        reader._show_pdf_floating(b"%PDF-1", "https://example.test/a.pdf")
-        window = _FakeFloatingWindow.opened[0]
-        reader._base_citation_override = "Roe v. Wade, 410 U.S. 113 (1973) (mine)"
-        window.kw["on_citation_edited"]()
-        self.assertEqual(window.titles[-1],
-                         "Roe v. Wade, 410 U.S. 113 (1973) (mine)")
-        # Undone, the automatic name comes back.
-        reader._base_citation_override = ""
-        window.kw["on_citation_edited"]()
-        self.assertEqual(window.titles[-1], "Roe v. Wade, 410 U.S. 113 (1973)")
-
-    def test_it_is_renamed_when_the_pages_name_their_own_reporter(self):
-        reader = _Reader()
-        reader._show_pdf_floating(b"%PDF-1", "https://example.test/a.pdf")
-        window = _FakeFloatingWindow.opened[0]
-        _url, callback = reader.analysis_requests[0]
-        callback({"url": _url, "pages": [["c"]]})
-        self.assertEqual(window.titles, ["Roe v. Wade, 410 U.S. 113 (1973)"])
-
-    def test_a_us_reports_scan_gets_the_roomier_margin(self):
-        reader = _Reader()
-        reader._show_pdf_floating(b"%PDF-1", "https://loc.test/usrep410113.pdf")
-        self.assertEqual(_FakeFloatingWindow.opened[0].kw["margin"],
-                         _FakePane._MARGIN * 3)
-
-    def test_an_ordinary_scan_keeps_the_default_margin(self):
-        reader = _Reader()
-        reader._show_pdf_floating(b"%PDF-1", "https://court.test/op.pdf")
-        self.assertIsNone(_FakeFloatingWindow.opened[0].kw["margin"])
-
-    def test_the_text_view_gets_its_pdf_button_back(self):
-        # The reader never left the text, so the control disabled while the
-        # PDF was being fetched has to be re-enabled.
-        reader = _Reader()
-        reader._show_pdf_floating(b"%PDF-1", "https://example.test/a.pdf")
-        self.assertEqual(reader.refreshed, 1)
-        self.assertTrue(reader._pdf_located)
-        self.assertEqual(reader._pdf_bytes, b"%PDF-1")
-
-    def test_the_page_opens_where_the_text_was_left(self):
-        reader = _Reader(switch_target=(4, 288.0))
-        reader._show_pdf_floating(b"%PDF-1", "https://example.test/a.pdf")
-        self.assertEqual(_FakeFloatingWindow.opened[0].scrolled, [(4, 288.0)])
-
-    def test_no_alignment_means_no_jump(self):
-        reader = _Reader(switch_target=None)
-        reader._show_pdf_floating(b"%PDF-1", "https://example.test/a.pdf")
-        self.assertEqual(_FakeFloatingWindow.opened[0].scrolled, [])
-
-    def test_clicking_pdf_again_resurfaces_the_one_window(self):
-        reader = _Reader()
-        reader._show_pdf_floating(b"%PDF-1", "https://example.test/a.pdf")
-        reader._show_pdf_floating(b"%PDF-1", "https://example.test/a.pdf")
-        self.assertEqual(len(_FakeFloatingWindow.opened), 1)
-        win = _FakeFloatingWindow.opened[0]
-        self.assertEqual(win.surfaced, 2)
-        self.assertEqual(win.replaced, [])  # nothing re-rendered
-
-    def test_another_reporter_s_scan_replaces_the_contents(self):
-        reader = _Reader()
-        reader._show_pdf_floating(b"%PDF-1", "https://example.test/a.pdf")
-        reader._show_pdf_floating(b"%PDF-2", "https://example.test/b.pdf")
-        self.assertEqual(len(_FakeFloatingWindow.opened), 1)
-        self.assertEqual(_FakeFloatingWindow.opened[0].replaced,
-                         ["https://example.test/b.pdf"])
-
-    def test_a_closed_viewer_is_opened_again(self):
-        reader = _Reader()
-        reader._show_pdf_floating(b"%PDF-1", "https://example.test/a.pdf")
-        first = _FakeFloatingWindow.opened[0]
-        first.close()                      # the reader closed the window
-        reader._show_pdf_floating(b"%PDF-1", "https://example.test/a.pdf")
-        self.assertEqual(len(_FakeFloatingWindow.opened), 2)
-        self.assertIsNot(reader._pdf_float_win, first)
-
-    def test_closing_the_viewer_lets_go_of_it(self):
-        reader = _Reader()
-        reader._show_pdf_floating(b"%PDF-1", "https://example.test/a.pdf")
-        win = reader._pdf_float_win
-        reader._floating_pdf_closed(win)
-        self.assertIsNone(reader._pdf_float_win)
-
-    def test_a_stale_close_does_not_drop_the_live_viewer(self):
-        reader = _Reader()
-        reader._show_pdf_floating(b"%PDF-1", "https://example.test/a.pdf")
-        live = reader._pdf_float_win
-        reader._floating_pdf_closed(object())
-        self.assertIs(reader._pdf_float_win, live)
-
-    def test_the_citation_and_search_analysis_is_routed_to_the_viewer(self):
-        reader = _Reader()
-        reader._show_pdf_floating(b"%PDF-1", "https://example.test/a.pdf")
-        url, callback = reader.analysis_requests[0]
-        self.assertEqual(url, "https://example.test/a.pdf")
-        callback({"url": url, "pages": [["c"]]})
-        self.assertEqual(len(_FakeFloatingWindow.opened[0].analyses), 1)
-        self.assertEqual(reader._active_pdf_analysis_key,
-                         ("key", "https://example.test/a.pdf"))
-
-    def test_a_viewer_that_cannot_render_falls_back_to_the_error_path(self):
-        reader = _Reader()
-        with mock.patch.dict(
-            READER_NS, {"_FloatingPdfWindow": mock.Mock(
-                side_effect=RuntimeError("no pypdfium2"))}
-        ):
-            reader._show_pdf_floating(b"%PDF-1", "https://example.test/a.pdf")
-        self.assertEqual(reader.errors, ["no pypdfium2"])
-        self.assertIsNone(reader._pdf_float_win)
-
-    def test_closing_the_reader_leaves_the_pdf_window_open(self):
-        # The scan is a window in its own right; the reader going away must
-        # not take it with it.
-        reader = _Reader()
-        reader._show_pdf_floating(b"%PDF-1", "https://example.test/a.pdf")
-        win = reader._pdf_float_win
-        reader._win._alive = False           # the reader was closed
-        self.assertTrue(win.alive())
-
-    def test_the_viewer_is_owned_by_the_app_not_the_reader(self):
-        # Tk destroys a toplevel with its master, so the master has to be
-        # something that outlives this reader.
-        reader = _Reader()
-        reader._show_pdf_floating(b"%PDF-1", "https://example.test/a.pdf")
-        self.assertIs(_FakeFloatingWindow.opened[0].parent, reader._app.root)
-
-    def test_it_still_opens_beside_the_reader(self):
-        reader = _Reader()
-        top = _FakeHost()
-        reader._win = _FakeHost(top=top)
-        reader._show_pdf_floating(b"%PDF-1", "https://example.test/a.pdf")
-        self.assertIs(_FakeFloatingWindow.opened[0].kw["anchor"], top)
-
-    def test_the_app_holds_the_viewer_once_the_reader_cannot(self):
-        reader = _Reader()
-        reader._show_pdf_floating(b"%PDF-1", "https://example.test/a.pdf")
-        win = reader._pdf_float_win
-        self.assertIn(win, reader._app._cited_pdf_windows)
-        reader._floating_pdf_closed(win)
-        self.assertNotIn(win, reader._app._cited_pdf_windows)
+        root = mock.Mock()
+        with mock.patch("main_menu.tk.Menu"), \
+                mock.patch("main_menu.tk.BooleanVar"), \
+                mock.patch("main_menu.add_bookmarks_cascade") as bookmarks, \
+                mock.patch("main_menu.add_window_cascade") as windows:
+            windows.side_effect = lambda *_a: self.assertTrue(
+                bookmarks.called)       # the Window menu is the last
+            app = mock.Mock(root=root)
+            bar = main_menu.add_main_menu(app)
+        windows.assert_called_once_with(bar, app, root)
 
 
 # ---------------------------------------------------------------------------
@@ -781,11 +463,11 @@ VIEWER_NAMES = [
     "showing_text",
 ]
 
-VIEWER_NS = _load("_FloatingPdfWindow", VIEWER_NAMES)
+VIEWER_NS = _load("FloatingPdfWindow", VIEWER_NAMES)
 
 
 class _Viewer:
-    _SEPARATE_KINDS = _class_attr("_FloatingPdfWindow", "_SEPARATE_KINDS")
+    _SEPARATE_KINDS = _class_attr("FloatingPdfWindow", "_SEPARATE_KINDS")
 
     def __init__(self, url="https://example.test/a.pdf", pane=None):
         self._url = url
@@ -837,9 +519,9 @@ class WindowTitleTests(unittest.TestCase):
 
     def test_the_strip_no_longer_repeats_the_case_name(self):
         body = next(
-            ast.get_source_segment(SRC, node)
+            app_source.segment(node)
             for cls in TREE.body
-            if isinstance(cls, ast.ClassDef) and cls.name == "_FloatingPdfWindow"
+            if isinstance(cls, ast.ClassDef) and cls.name == "FloatingPdfWindow"
             for node in cls.body
             if isinstance(node, ast.FunctionDef) and node.name == "_build_bar"
         )
@@ -954,17 +636,17 @@ class StripIconTests(unittest.TestCase):
 
     def setUp(self):
         body = next(
-            ast.get_source_segment(SRC, node)
+            app_source.segment(node)
             for cls in TREE.body
-            if isinstance(cls, ast.ClassDef) and cls.name == "_FloatingPdfWindow"
+            if isinstance(cls, ast.ClassDef) and cls.name == "FloatingPdfWindow"
             for node in cls.body
             if isinstance(node, ast.FunctionDef) and node.name == "_build_bar"
         )
         self.body = body
 
     def test_the_strip_carries_a_save_and_a_print_button(self):
-        self.assertIn('_ui_mini_button(bar, "", self._save', self.body)
-        self.assertIn('_ui_mini_button(bar, "", self._print', self.body)
+        self.assertIn('ui_mini_button(bar, "", self._save', self.body)
+        self.assertIn('ui_mini_button(bar, "", self._print', self.body)
 
     def test_they_are_icons_not_words(self):
         self.assertIn('image=self._strip_icons["save"]', self.body)
@@ -979,11 +661,11 @@ class StripIconTests(unittest.TestCase):
     def test_the_artwork_is_held_so_tk_does_not_drop_it(self):
         # An image nothing refers to is garbage collected and the button goes
         # blank.
-        self.assertIn("self._strip_icons = _pdf_strip_icons(bar)", self.body)
+        self.assertIn("self._strip_icons = pdf_strip_icons(bar)", self.body)
 
     def test_an_icon_alone_says_what_it_does_on_hover(self):
-        self.assertIn("_HoverTip(save_btn", self.body)
-        self.assertIn("_HoverTip(print_btn", self.body)
+        self.assertIn("HoverTip(save_btn", self.body)
+        self.assertIn("HoverTip(print_btn", self.body)
 
     def test_save_and_print_stay_on_the_context_menu_too(self):
         # Where the accelerators are written down.
@@ -1001,25 +683,25 @@ class StripIconTests(unittest.TestCase):
                         self.body.index('bar, "bookmarks"'))
         self.assertLess(self.body.index('bar, "bookmarks"'),
                         self.body.index('bar, "history"'))
-        button = _source_of("_FloatingPdfWindow", "_strip_menu_button")
+        button = _source_of("FloatingPdfWindow", "_strip_menu_button")
         self.assertIn('btn.pack(side="right"', button)
         self.assertIn("image=self._strip_icons[icon]", button)
-        self.assertIn("_HoverTip(btn, lambda: tip", button)
+        self.assertIn("HoverTip(btn, lambda: tip", button)
 
     def test_the_menu_icons_get_their_room_before_the_left_hand_controls(self):
         # Packed ahead of everything on the left, so a window too narrow for
         # the whole strip squeezes the scale readout rather than an icon.
         self.assertLess(self.body.index('bar, "history"'),
-                        self.body.index('_ui_mini_button(bar, "", self._save'))
+                        self.body.index('ui_mini_button(bar, "", self._save'))
 
     def test_the_side_panel_switch_is_an_icon_too(self):
         # The "s" key's switch, as a click.
-        self.assertIn('self._details_btn = _ui_mini_button(\n'
+        self.assertIn('self._details_btn = ui_mini_button(\n'
                       '            bar, "", self.toggle_details', self.body)
         self.assertIn('image=self._strip_icons["panel"]', self.body)
-        # Its tip names the key as a hotkey (see _hotkey_tip).
-        self.assertIn("_HoverTip(self._details_btn,\n"
-                      "                  lambda: _hotkey_tip("
+        # Its tip names the key as a hotkey (see hotkey_tip).
+        self.assertIn("HoverTip(self._details_btn,\n"
+                      "                 lambda: hotkey_tip("
                       "self._details_label())", self.body)
 
     def test_at_the_very_end_of_the_strip_where_the_panel_opens(self):
@@ -1027,7 +709,7 @@ class StripIconTests(unittest.TestCase):
         # from the right: right of Window, over the panel's own side.
         self.assertLess(self.body.index("self._place_details_btn()"),
                         self.body.index('bar, "windows"'))
-        place = _source_of("_FloatingPdfWindow", "_place_details_btn")
+        place = _source_of("FloatingPdfWindow", "_place_details_btn")
         self.assertIn('side="right"', place)
         self.assertIn('"before": packed[0]', place)
 
@@ -1035,11 +717,11 @@ class StripIconTests(unittest.TestCase):
         # A lookup that finds the case has no text after all takes the icon
         # off; an opinion arriving in a window that had none puts it back.
         self.assertIn("self._place_details_btn()",
-                      _source_of("_FloatingPdfWindow", "_sync_bar"))
+                      _source_of("FloatingPdfWindow", "_sync_bar"))
 
     def test_the_icon_changes_as_the_panel_comes_and_goes(self):
-        opened = _source_of("_FloatingPdfWindow", "_open_details")
-        hidden = _source_of("_FloatingPdfWindow", "_hide_details")
+        opened = _source_of("FloatingPdfWindow", "_open_details")
+        hidden = _source_of("FloatingPdfWindow", "_hide_details")
         self.assertIn("self._mark_details_btn(True)", opened)
         self.assertIn("self._mark_details_btn(False)", hidden)
 
@@ -1047,12 +729,12 @@ class StripIconTests(unittest.TestCase):
         # Measured under Tk: the text side's strip (Copy ▾ in Fit's place,
         # the type size read out) with every icon at full width.
         self.assertGreaterEqual(
-            _class_attr("_FloatingPdfWindow", "_MIN_W"), 440)
+            _class_attr("FloatingPdfWindow", "_MIN_W"), 440)
 
     def test_the_artwork_draws_the_strip_s_icons(self):
-        art = next(ast.get_source_segment(SRC, n) for n in TREE.body
+        art = next(app_source.segment(n) for n in TREE.body
                    if isinstance(n, ast.FunctionDef)
-                   and n.name == "_pdf_strip_icons")
+                   and n.name == "pdf_strip_icons")
         self.assertIn('"bookmarks": finish(ribbon)', art)
         self.assertIn('"windows": finish(windows)', art)
         self.assertIn('"history": finish(clock)', art)
@@ -1100,22 +782,20 @@ class _Button:
 STRIP_MENU_NAMES = ["_post_window_menu", "_post_bookmarks_menu",
                     "_post_history_menu", "_post_strip_menu",
                     "_bookmark_owner", "showing_text"]
-STRIP_MENU_NS = _load("_FloatingPdfWindow", STRIP_MENU_NAMES,
+STRIP_MENU_NS = _load("FloatingPdfWindow", STRIP_MENU_NAMES,
                       {"tk": _StripTk})
 
 
 class _StripApp:
     def __init__(self):
         self.calls = []
-
-    def populate_window_menu(self, menu, view):
-        self.calls.append(("window", menu, view))
-
-    def populate_bookmarks_menu(self, menu, view, owner=None):
-        self.calls.append(("bookmarks", menu, view, owner))
-
-    def populate_history_menu(self, menu):
-        self.calls.append(("history", menu))
+        self.bookmarks_menu = SimpleNamespace(
+            fill=lambda menu, view, viewer: self.calls.append(
+                ("bookmarks", menu, view, viewer)))
+        self.history = SimpleNamespace(
+            fill=lambda menu: self.calls.append(("history", menu)))
+        self.windows = SimpleNamespace(
+            fill=lambda menu, view: self.calls.append(("window", menu, view)))
 
 
 class _StripMenuViewer:
@@ -1127,7 +807,7 @@ class _StripMenuViewer:
         self._history_btn = _Button()
         self._strip_menus = {}
         self._mode = mode
-        self._reader = (type("Reader", (), {"_bookmark_descriptor":
+        self._reader = (type("Reader", (), {"bookmark_descriptor":
                                             lambda self: None})()
                         if mode == "text" else None)
         self._bookmarks = object()     # whoever can bookmark the scan
@@ -1230,8 +910,8 @@ class SectionRailGateTests(unittest.TestCase):
 # The rail itself, on the pane
 # ---------------------------------------------------------------------------
 
-WASH_NS = _load_functions(["_wash_hex"])
-RAIL_BANDS = _load_functions(["_rail_bands"])["_rail_bands"]
+WASH_NS = _load_functions(["wash_hex"])
+RAIL_BANDS = _load_functions(["rail_bands"])["rail_bands"]
 
 _PART_COLORS = {
     "syllabus": "#555555", "majority": "#1a3e72", "concurrence": "#1a7a3c",
@@ -1357,7 +1037,7 @@ class _FakeScrollbar:
 
 
 class _FakeFlash:
-    """The names flashed beside the scrollbar (_PartNameFlash), as far as the
+    """The names flashed beside the scrollbar (PartNameFlash), as far as the
     pane is concerned: something to hand the rail to, and to take down with
     it.  Its own behaviour is covered in test_part_name_flash.py."""
 
@@ -1376,16 +1056,16 @@ _Tk.Canvas = _FakeCanvas   # the rail builds its own canvas
 
 
 PANE_NS = _load(
-    "_PdfPane",
+    "PdfPane",
     ["set_section_marks", "has_section_marks", "_section_doc_y",
      "_draw_section_rail", "_section_at_rail_y",
      "_on_rail_click", "fit_to_view", "_refit_by", "_update_scrollregion",
      "_show_hsb", "_x_overflow", "_x_center", "_center_x_at", "_hwheel",
      "_shift_wheel", "_wheel", "_scroll_x_into_view", "_notify_zoom",
      "zoom_percent"],
-    {"_PDF_PART_COLORS": _PART_COLORS,
-     "_wash_hex": WASH_NS["_wash_hex"],
-     "_rail_bands": RAIL_BANDS},
+    {"PDF_PART_COLORS": _PART_COLORS,
+     "wash_hex": WASH_NS["wash_hex"],
+     "rail_bands": RAIL_BANDS},
 )
 
 
@@ -1396,7 +1076,7 @@ class _Pane:
     _PAD = 12
     _RAIL_W = 13
     _RAIL_TICK_H = 3
-    _RAIL_MIN_BAND_H = _class_attr("_PdfPane", "_RAIL_MIN_BAND_H")
+    _RAIL_MIN_BAND_H = _class_attr("PdfPane", "_RAIL_MIN_BAND_H")
     _RAIL_BG = "#f0f1f3"
     _RAIL_EDGE = "#cdd0d5"
     _RAIL_BAND_WASH = 0.80
@@ -1651,9 +1331,9 @@ class RailNavigationTests(unittest.TestCase):
 
     def test_the_rail_carries_no_hover_tip(self):
         # It named one band at a time.  Pointing at the rail — or at the
-        # scrollbar — now names every writing at once (_PartNameFlash), so a
+        # scrollbar — now names every writing at once (PartNameFlash), so a
         # popup over the pages would only be in the way.
-        self.assertNotIn("_HoverTip", _source_of("_PdfPane",
+        self.assertNotIn("HoverTip", _source_of("PdfPane",
                                                  "set_section_marks"))
         self.assertFalse(hasattr(self.pane, "_rail_tip_text"))
 
@@ -1662,7 +1342,7 @@ MIN_BAND_H = _Pane._RAIL_MIN_BAND_H
 
 
 class RailBandLayoutTests(unittest.TestCase):
-    """_rail_bands: where each part's band runs, given where it begins."""
+    """rail_bands: where each part's band runs, given where it begins."""
 
     def _heights(self, bands):
         return [round(bottom - top, 6) for top, bottom in bands]
@@ -1950,24 +1630,24 @@ class ScrollIntoViewTests(unittest.TestCase):
 
 class WashTests(unittest.TestCase):
     def test_a_color_washes_toward_white(self):
-        wash = WASH_NS["_wash_hex"]
+        wash = WASH_NS["wash_hex"]
         self.assertEqual(wash("#000000", 0.0), "#000000")
         self.assertEqual(wash("#000000", 1.0), "#ffffff")
         self.assertEqual(wash("#a31515", 0.80), "#edd0d0")
 
     def test_a_wash_is_lighter_than_what_it_came_from(self):
-        wash = WASH_NS["_wash_hex"]
+        wash = WASH_NS["wash_hex"]
         for color in ("#1a3e72", "#1a7a3c", "#a31515", "#59636f"):
             washed = wash(color, 0.80)
             self.assertGreater(int(washed[1:3], 16), int(color[1:3], 16))
 
     def test_an_unreadable_color_falls_back_to_grey(self):
-        wash = WASH_NS["_wash_hex"]
+        wash = WASH_NS["wash_hex"]
         self.assertEqual(wash("", 0.8), "#eeeeee")
         self.assertEqual(wash("transparent", 0.8), "#eeeeee")
 
     def test_the_wash_is_clamped(self):
-        wash = WASH_NS["_wash_hex"]
+        wash = WASH_NS["wash_hex"]
         self.assertEqual(wash("#808080", -5), "#808080")
         self.assertEqual(wash("#808080", 9), "#ffffff")
 

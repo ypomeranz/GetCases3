@@ -19,10 +19,14 @@ from unittest import mock
 
 import courtlistener
 from court_catalog import is_federal_court
+from panel_fakes import FakePanel, Now, app_with_token, window_around
+from panel_lines import recap_lines
+from panel_views import OpenCase, RecapDocketView
 
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 try:  # the app itself needs tkinter, which a headless run may not have
     import courtlistener_gui as gui
+    import case_records
 except Exception:  # pragma: no cover - depends on the machine
     gui = None
 
@@ -68,21 +72,21 @@ class DocketNumberTests(unittest.TestCase):
 @unittest.skipIf(gui is None, "courtlistener_gui needs tkinter")
 class LookupTests(unittest.TestCase):
     def test_each_number_of_several(self):
-        self.assertEqual(gui._docket_number_list("Nos. 12-3088, 12-3416"),
+        self.assertEqual(case_records.docket_number_list("Nos. 12-3088, 12-3416"),
                          ["12-3088", "12-3416"])
-        self.assertEqual(gui._docket_number_list("No. 08 Civ. 1034(SAS)"),
+        self.assertEqual(case_records.docket_number_list("No. 08 Civ. 1034(SAS)"),
                          ["08 Civ. 1034(SAS)"])
-        self.assertEqual(gui._docket_number_list(""), [])
+        self.assertEqual(case_records.docket_number_list(""), [])
 
     def _find(self, dockets, court, hit=None, found=dict(FLOYD)):
         client = SimpleNamespace(_session="session")
-        with mock.patch.object(gui, "_cl_item_for_citation",
+        with mock.patch.object(case_records, "cl_item_for_citation",
                                return_value=hit) as by_cite, \
-                mock.patch.object(gui.cl_api, "find_recap_docket",
+                mock.patch.object(courtlistener, "find_recap_docket",
                                   return_value=found) as find, \
-                mock.patch.object(gui.cl_api, "recap_docket_documents",
+                mock.patch.object(courtlistener, "recap_docket_documents",
                                   return_value=(1709, ["doc"])) as docs:
-            got = gui._recap_docket_for_case(
+            got = case_records.recap_docket_for_case(
                 client, dockets, court, "959 F. Supp. 2d 540",
                 "Floyd v. City of New York")
         return got, by_cite, find, docs
@@ -113,13 +117,13 @@ class LookupTests(unittest.TestCase):
             get_cluster=mock.Mock(return_value={"docket_id": 6160901}),
             get_docket=mock.Mock(return_value={"docket_number": "15-1202",
                                                "court_id": "cadc"}))
-        with mock.patch.object(gui, "_cl_item_for_citation",
+        with mock.patch.object(case_records, "cl_item_for_citation",
                                return_value={"cluster_id": 4255,
                                              "court_id": "cadc"}), \
-                mock.patch.object(gui.cl_api, "find_recap_docket",
+                mock.patch.object(courtlistener, "find_recap_docket",
                                   return_value=None) as find:
-            gui._recap_docket_for_case(client, [], "cadc", "872 F.3d 578",
-                                       "Lorenzo v. SEC")
+            case_records.recap_docket_for_case(
+                client, [], "cadc", "872 F.3d 578", "Lorenzo v. SEC")
         client.get_docket.assert_called_once_with(
             6160901, fields="docket_number,court_id")
         self.assertEqual(find.call_args.args[:2], ("15-1202", "cadc"))
@@ -133,20 +137,8 @@ class LookupTests(unittest.TestCase):
 
 @unittest.skipIf(gui is None, "courtlistener_gui needs tkinter")
 class ViewTests(unittest.TestCase):
-    def test_offered_only_where_there_is_a_docket(self):
-        views = ("Case details", "Citing cases", "Docket", "Recent SCOTUS")
-        names = gui._ScholarTextWindow._details_view_names
-        reader = SimpleNamespace(_details_views=views, _is_scotus=False,
-                                 _recap_docket=None)
-        self.assertNotIn("Docket", names(reader))
-        reader._recap_docket = FLOYD
-        self.assertIn("Docket", names(reader))
-        reader = SimpleNamespace(_details_views=views, _is_scotus=True,
-                                 _recap_docket=None)
-        self.assertIn("Docket", names(reader))
-
     def test_what_it_shows(self):
-        lines = gui._ScholarTextWindow._details_lines_recap(FLOYD)
+        lines = recap_lines(FLOYD)
         self.assertEqual(lines[0], ("title", "Floyd v. The City of New York"))
         self.assertEqual(lines[1], ("lbl", "S.D.N.Y. · No. 1:08-cv-01034"))
         self.assertIn(("", "Analisa Nadine Torres"), lines)
@@ -172,35 +164,66 @@ class ViewTests(unittest.TestCase):
                                         "09:59 AM]",
                          "date_filed": "2017-09-29",
                          "web_url": "https://cl/1/", "pdf_url": ""}])
-        lines = gui._ScholarTextWindow._details_lines_recap(found)
+        lines = recap_lines(found)
         self.assertIn(("", "OPINION filed (Pages: 34) for the Court by Judge "
                            "Srinivasan.", "https://cl/1/"), lines)
 
     def test_several_dockets_under_one_number(self):
-        lines = gui._ScholarTextWindow._details_lines_recap(
+        lines = recap_lines(
             {"case_name": "United States v. Williams", "count": 4,
              "docket_number": "90-cr-135", "court_id": "mdd",
              "web_url": "https://cl/?type=r"})
         self.assertEqual(lines[-1][2], "https://cl/?type=r")
         self.assertIn("4 dockets", lines[-1][1])
 
-    def test_a_state_court_is_not_looked_up(self):
-        reader = SimpleNamespace(
-            _recap_checked=False, _is_scotus=False,
-            _bb={"court_id": "ny"}, _pdf_item=lambda: {}, _app=mock.Mock())
-        gui._ScholarTextWindow._check_recap_docket(reader)
-        reader._app._get_client.assert_not_called()
-        self.assertTrue(reader._recap_checked)
+    def _view(self, court, token="secret", filing=None):
+        self.app = app_with_token(token)
+        self.on_found = mock.Mock()
+        self.panel = FakePanel()
+        case = OpenCase(name="Floyd v. City of New York", court_id=court,
+                        cite="959 F. Supp. 2d 540",
+                        is_scotus=court == "scotus")
+        return RecapDocketView(
+            self.panel, window_around(case, app=self.app, filing=filing),
+            self.on_found)
 
-    def test_nor_without_a_token(self):
-        app = mock.Mock()
-        app._token_var.get.return_value = ""
-        reader = SimpleNamespace(
-            _recap_checked=False, _is_scotus=False,
-            _bb={"court_id": "nysd"}, _pdf_item=lambda: {}, _app=app)
-        gui._ScholarTextWindow._check_recap_docket(reader)
-        app._get_client.assert_not_called()
-        self.assertFalse(reader._recap_checked)
+    def test_a_state_court_is_not_looked_up(self):
+        for court in ("ny", "scotus"):
+            view = self._view(court)
+            view.look()
+            self.app.get_client.assert_not_called()
+
+    def test_nor_without_a_token_until_there_is_one(self):
+        view = self._view("nysd", token="")
+        view.look()
+        self.app.get_client.assert_not_called()
+        self.app._token_var.get = lambda: "secret"
+        self.app.get_client.return_value = None
+        view.look()
+        self.app.get_client.assert_called_once()
+
+    def test_one_that_is_found_is_offered_and_looked_for_once(self):
+        view = self._view("nysd", filing={"docketNumber": "08 Civ. 1034"})
+        with mock.patch("panel_views.threading.Thread", Now), \
+                mock.patch("panel_views.recap_docket_for_case",
+                           return_value=FLOYD) as find:
+            view.look()
+            view.look()
+        find.assert_called_once()
+        self.assertEqual(find.call_args.args[2:],
+                         ("nysd", "959 F. Supp. 2d 540",
+                          "Floyd v. City of New York"))
+        self.on_found.assert_called_once_with()
+        view.show()
+        self.assertEqual(self.panel.title, "Docket · No. 1:08-cv-01034")
+
+    def test_none_found_offers_nothing(self):
+        view = self._view("nysd")
+        with mock.patch("panel_views.threading.Thread", Now), \
+                mock.patch("panel_views.recap_docket_for_case",
+                           return_value=None):
+            view.look()
+        self.on_found.assert_not_called()
 
 
 if __name__ == "__main__":

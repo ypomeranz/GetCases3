@@ -3,12 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from courtlistener_gui import (
-    _case_signature,
-    _prefer_source,
-    _rank_scholar_spotlight_results,
-    _same_case,
-)
+from case_matching import case_signature, same_case
+from search_ranking import prefer_source, rank_scholar_spotlight_results
 from google_scholar import GoogleScholarFetcher, ScholarResult
 from opinion_db import OpinionDB, extract_record
 
@@ -72,7 +68,7 @@ class ScholarResultOrderingTests(unittest.TestCase):
     def test_most_cited_same_case_scotus_writing_is_promoted(self):
         results = GoogleScholarFetcher._parse_results(RESULTS_FIXTURE)
 
-        ranked = _rank_scholar_spotlight_results(
+        ranked = rank_scholar_spotlight_results(
             "Louisiana v. Callais", results, 6,
         )
 
@@ -86,14 +82,14 @@ class ScholarResultOrderingTests(unittest.TestCase):
 
 class SpotlightOpinionIdentityTests(unittest.TestCase):
     def test_unreported_scotus_writings_are_not_caption_year_deduped(self):
-        reported = _case_signature(
+        reported = case_signature(
             "Louisiana v. Callais",
             "146 S. Ct. 1131",
             "2026",
             "scotus",
             opinion_id="scholar:2691414146841290148",
         )
-        unreported = _case_signature(
+        unreported = case_signature(
             "Louisiana v. Callais",
             "",
             "2026",
@@ -101,17 +97,17 @@ class SpotlightOpinionIdentityTests(unittest.TestCase):
             opinion_id="scholar:12765554571324969627",
         )
 
-        self.assertFalse(_same_case(reported, unreported))
+        self.assertFalse(same_case(reported, unreported))
 
     def test_exact_scholar_id_dedupes_live_and_saved_rows(self):
-        live = _case_signature(
+        live = case_signature(
             "Louisiana v. Callais",
             "146 S. Ct. 1131",
             "2026",
             "scotus",
             opinion_id="scholar:2691414146841290148",
         )
-        saved = _case_signature(
+        saved = case_signature(
             "Louisiana v. Callais",
             "",
             "2026",
@@ -119,18 +115,18 @@ class SpotlightOpinionIdentityTests(unittest.TestCase):
             opinion_id="scholar:2691414146841290148",
         )
 
-        self.assertTrue(_same_case(live, saved))
-        self.assertTrue(_prefer_source("scholar", "opiniondb"))
+        self.assertTrue(same_case(live, saved))
+        self.assertTrue(prefer_source("scholar", "opiniondb"))
 
     def test_non_scotus_caption_year_behavior_is_unchanged(self):
-        cited = _case_signature(
+        cited = case_signature(
             "Example v. State", "10 F.4th 20", "2024", "ca5",
         )
-        uncited = _case_signature(
+        uncited = case_signature(
             "Example v. State", "", "2024", "ca5",
         )
 
-        self.assertTrue(_same_case(cited, uncited))
+        self.assertTrue(same_case(cited, uncited))
 
 
 class ReportedVersionUpgradeTests(unittest.TestCase):

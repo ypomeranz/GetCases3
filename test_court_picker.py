@@ -131,9 +131,9 @@ class PickerTests(unittest.TestCase):
         self.root.destroy()
 
     def test_one_click_takes_in_a_circuit(self):
-        from courtlistener_gui import _CourtPickerDialog
+        from court_picker import CourtPickerDialog
         applied = []
-        dlg = _CourtPickerDialog(self.root, set(), applied.append)
+        dlg = CourtPickerDialog(self.root, set(), applied.append)
         tree = dlg._tree
 
         def child(parent, label):
@@ -152,8 +152,8 @@ class PickerTests(unittest.TestCase):
                                     "gasd"}])
 
     def test_a_state_s_group_ticks_its_districts(self):
-        from courtlistener_gui import _CourtPickerDialog
-        dlg = _CourtPickerDialog(self.root, set(), lambda _sel: None)
+        from court_picker import CourtPickerDialog
+        dlg = CourtPickerDialog(self.root, set(), lambda _sel: None)
         tree = dlg._tree
 
         def child(parent, label):

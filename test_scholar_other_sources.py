@@ -17,11 +17,13 @@ from google_scholar import (
     GoogleScholarFetcher, is_versions_url, parse_citing_page,
     scholar_version_url,
 )
+from scholar_cases import normalize_scholar_cite
 
 try:  # the app itself needs tkinter, which a headless run may not have
     import os
     os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
     import courtlistener_gui as gui
+    import court_hints
 except Exception:  # pragma: no cover - depends on the machine
     gui = None
 
@@ -94,7 +96,7 @@ class OtherSourceTests(unittest.TestCase):
         self.fetcher._get = self.scholar    # type: ignore[assignment]
 
     def tearDown(self):
-        self.fetcher._db.close()  # so Windows lets the directory go
+        self.fetcher.close_cache()  # so Windows lets the directory go
         self._tmp.cleanup()
 
     def test_it_is_listed_where_scholar_ranks_it(self):
@@ -142,16 +144,50 @@ class ItsBylineTests(unittest.TestCase):
     def test_its_year_court_and_citation(self):
         source = ("504 US 428, 112 S. Ct. 2059, 119 L. Ed. 2d 245 - "
                   "Supreme Court, 1992 - law.cornell.edu")
-        self.assertEqual(gui._scholar_source_year(source), "1992")
-        self.assertEqual(gui._scholar_source_to_court_id(source), "scotus")
-        self.assertEqual(gui._scholar_source_segments(source)[-1],
+        self.assertEqual(court_hints.scholar_source_year(source), "1992")
+        self.assertEqual(court_hints.scholar_source_to_court_id(source), "scotus")
+        self.assertEqual(court_hints.scholar_source_segments(source)[-1],
                          "Supreme Court, 1992")
         for tail in ("Google Scholar", "casetext.com",
                      "supreme.justia.com"):
             with self.subTest(tail=tail):
-                self.assertEqual(gui._scholar_source_year(
+                self.assertEqual(court_hints.scholar_source_year(
                     f"937 F. 2d 415 - Court of Appeals, 9th Circuit, 1991 - "
                     f"{tail}"), "1991")
+
+
+class StateCourtTests(unittest.TestCase):
+    """The state court a byline of Scholar's names."""
+
+    def test_a_state_s_citation(self):
+        for said, cite in (("76 NY2d 331", "76 N.Y.2d 331"),
+                           ("71 SW 3d 691", "71 S.W.3d 691"),
+                           ("2016 IL 118599", "2016 IL 118599"),
+                           ("2001 WI App 112", "2001 WI App 112"),
+                           ("410 US 113", "410 U.S. 113")):
+            with self.subTest(said=said):
+                self.assertEqual(normalize_scholar_cite(said), cite)
+
+    def test_the_court_is_not_taken_for_another(self):
+        for named, court in (
+                ("Tex: Court of Appeals, 14th Dist.", "texapp"),
+                ("Tex: Court of Criminal Appeals", "texcrimapp"),
+                ("NY: Court of Appeals", "ny"),
+                ("NY: Appellate Div., 2nd Dept.", "nyappdiv"),
+                ("NY: Supreme Court, Kings", "nysupct"),
+                ("NY: Supreme Court, Appellate Term", "nyappterm"),
+                ("NJ: Appellate Div.", "njsuperctappdiv"),
+                ("NJ: Superior Court, Law Div.", "njsuperctlawdiv"),
+                ("Md: Court of Appeals", "md"),
+                ("Md: Appellate Court", "mdctspecapp"),
+                ("Conn: Superior Court", "connsuperct"),
+                ("Cal: Supreme …", "cal"),
+                ("La: Court of Appeals, 4th Circuit", "lactapp"),
+                # No id for it: better none than the state's highest court.
+                ("Ohio: Court of Common Pleas", "")):
+            with self.subTest(named=named):
+                self.assertEqual(
+                    court_hints.scholar_court_desc_to_id(named), court)
 
 
 if __name__ == "__main__":

@@ -146,7 +146,7 @@ class CurrentVersionTests(unittest.TestCase):
 
     def tearDown(self):
         self._settle()
-        self.fetcher._db.close()
+        self.fetcher.close_cache()
         self.db.close()
         self._tmp.cleanup()
 
@@ -241,7 +241,7 @@ class OneAttemptTests(unittest.TestCase):
         self.fetcher._build_session = mock.Mock(return_value=self.session)
 
     def tearDown(self):
-        self.fetcher._db.close()
+        self.fetcher.close_cache()
         self._tmp.cleanup()
 
     def _answer(self, status: int, url: str = URL, headers=None):

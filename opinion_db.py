@@ -52,6 +52,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
+import app_files
 import citations
 from court_catalog import (
     COURT_BLUEBOOK,
@@ -134,7 +135,8 @@ def _blocks(html: str) -> list:
     try:
         from google_scholar import parse_opinion_blocks
         return parse_opinion_blocks(html)
-    except Exception:
+    except Exception as exc:
+        print(f"[db] reading an opinion: {exc}")
         return []
 
 
@@ -144,7 +146,8 @@ def _blocks_text(blocks: list) -> str:
     try:
         from google_scholar import blocks_to_text
         return blocks_to_text(blocks)
-    except Exception:
+    except Exception as exc:
+        print(f"[db] reading an opinion's text: {exc}")
         return ""
 
 
@@ -206,7 +209,8 @@ def _gz_unpack(packed: str) -> str:
         return gzip.decompress(base64.b64decode(packed.encode("ascii"))).decode(
             "utf-8", "replace"
         )
-    except Exception:
+    except Exception as exc:
+        print(f"[db] unpacking a saved opinion: {exc}")
         return ""
 
 
@@ -821,14 +825,15 @@ def _default_dir() -> Path:
 
 
 def _packaged_dir() -> Path:
-    """A packaged GetCases (PyInstaller): ``data`` beside the .exe.
+    """A packaged GetCases (PyInstaller): the user's own folder, or ``data``
+    beside the .exe where there is one (see app_files).
 
     A one-file build runs from a folder it unpacks afresh at every start and
     deletes at exit, so the database cannot live beside this module there:
     every opinion saved would be gone at the next start.  The database the
     build carries fills the folder the first time."""
-    target = Path(sys.executable).resolve().parent / "data"
-    bundled = Path(getattr(sys, "_MEIPASS", "")) / "data" / "opinions.jsonl"
+    target = app_files.kept_dir("data")
+    bundled = app_files.bundled("data") / "opinions.jsonl"
     if not (target / "opinions.jsonl").exists() and bundled.is_file():
         target.mkdir(parents=True, exist_ok=True)
         # Copied under another name and swapped in, so a start cut short
@@ -993,8 +998,9 @@ class OpinionDB:
                 try:
                     self._ingest_tail(stored_size)
                     return
-                except Exception:
-                    pass  # fall back to a full rebuild
+                except Exception as exc:
+                    # fall back to a full rebuild
+                    print(f"[db] what was added; reading it all again: {exc}")
             self.rebuild_index()
 
     def _appended_cleanly(self, offset: int) -> bool:
@@ -1026,8 +1032,8 @@ class OpinionDB:
                         added += 1
                     except sqlite3.Error:
                         raise  # an index fault: let the caller rebuild
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        print(f"[db] a record that cannot be read: {exc}")
                 pos += len(raw)
         prev = int(self._get_meta("jsonl_lines") or "0")
         self._set_meta("jsonl_lines", str(prev + added))
@@ -1563,6 +1569,18 @@ class OpinionDB:
             is not None
         )
 
+    def saved_cases(self) -> list[dict]:
+        """Every opinion's name, citations, court and year, the latest saved
+        first."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT scholar_id, name, cites_json, court, year "
+                "FROM opinions ORDER BY added_at DESC").fetchall()
+        return [{"scholar_id": r["scholar_id"], "name": r["name"] or "",
+                 "cites": json.loads(r["cites_json"] or "[]"),
+                 "court": r["court"] or "", "year": r["year"] or ""}
+                for r in rows]
+
     def count(self) -> int:
         with self._lock:
             return self._db.execute("SELECT COUNT(*) FROM opinions").fetchone()[0]
@@ -1579,7 +1597,8 @@ class OpinionDB:
                 f.seek(offset)
                 raw = f.read(length if length and length > 0 else -1)
             rec = json.loads(raw.split(b"\n", 1)[0].decode("utf-8"))
-        except Exception:
+        except Exception as exc:
+            print(f"[db] reading a saved opinion: {exc}")
             return None
         if str(rec.get("scholar_id") or "") != str(sid):
             return None

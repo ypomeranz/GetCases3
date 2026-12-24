@@ -21,6 +21,7 @@ from types import SimpleNamespace
 from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
+from link_fakes import follower, one_link
 from google_scholar import (
     GoogleScholarFetcher,
     ScholarError,
@@ -32,6 +33,8 @@ from opinion_db import OpinionDB
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 try:  # the app itself needs tkinter, which a headless run may not have
     import courtlistener_gui as gui
+    import typed_citations
+    import case_matching
 except Exception:  # pragma: no cover - depends on the machine
     gui = None
 
@@ -150,7 +153,7 @@ class _SamePageFixture(unittest.TestCase):
 
     def tearDown(self):
         # Close the sqlite handles so Windows lets the directory go.
-        self.fetcher._db.close()
+        self.fetcher.close_cache()
         if self.db is not None:
             self.db.close()
         self._tmp.cleanup()
@@ -165,7 +168,7 @@ class _SamePageFixture(unittest.TestCase):
 
     def _with_database(self, *case_ids) -> None:
         """Rebuild the fetcher over an opinion database holding *case_ids*."""
-        self.fetcher._db.close()
+        self.fetcher.close_cache()
         self.db = OpinionDB(jsonl_path=self.dir / "opinions.jsonl",
                             index_path=self.dir / "opinions.db")
         for case_id in case_ids:
@@ -407,12 +410,12 @@ class NameComparisonTests(_SamePageFixture):
 class WithTheApplicationsNameScorerTests(SamePageResultsTests):
     """The same choices with the name matcher the application injects."""
 
-    name_scorer = staticmethod(gui._name_match_score) if gui else None
+    name_scorer = staticmethod(case_matching.name_match_score) if gui else None
 
 
 @unittest.skipIf(gui is None, "courtlistener_gui needs tkinter")
 class CopiesOnHandWithTheApplicationsNameScorerTests(CopiesOnHandTests):
-    name_scorer = staticmethod(gui._name_match_score) if gui else None
+    name_scorer = staticmethod(case_matching.name_match_score) if gui else None
 
 
 @unittest.skipIf(gui is None, "courtlistener_gui needs tkinter")
@@ -420,7 +423,7 @@ class WhatTheAppPassesAlongTests(unittest.TestCase):
     """The name and year reach the Scholar lookup from where they are known."""
 
     def test_the_year_is_read_from_a_typed_citation(self):
-        year = gui._citation_line_year
+        year = typed_citations.citation_line_year
         self.assertEqual(year("NetChoice, LLC v. Fitch, 145 S. Ct. 2658 "
                               "(2025)"), "2025")
         self.assertEqual(year("NetChoice, LLC v. Fitch, 145 S. Ct. 2658, "
@@ -434,23 +437,23 @@ class WhatTheAppPassesAlongTests(unittest.TestCase):
     def test_a_cluster_gives_its_name_and_year(self):
         item = {"caseName": "<mark>NetChoice</mark>, LLC v. Fitch",
                 "dateFiled": "2025-08-14"}
-        self.assertEqual(gui._case_name_and_year(item),
+        self.assertEqual(typed_citations.case_name_and_year(item),
                          ("NetChoice, LLC v. Fitch", "2025"))
         # A name the caller has wins over the cluster's.
-        self.assertEqual(gui._case_name_and_year(item, "Fitch"),
+        self.assertEqual(typed_citations.case_name_and_year(item, "Fitch"),
                          ("Fitch", "2025"))
-        self.assertEqual(gui._case_name_and_year(None), ("", ""))
+        self.assertEqual(typed_citations.case_name_and_year(None), ("", ""))
 
     def _app(self):
         win = object.__new__(gui.CourtListenerGUI)
         win.root = object()
-        win._post_root = mock.Mock()
+        win.post_root = mock.Mock()
         return win
 
     def test_a_typed_citation_s_name_and_year_go_to_scholar(self):
         fetcher = mock.Mock()
         fetcher.fetch_by_citation.return_value = ("url", "html")
-        self.assertTrue(self._app()._try_open_citation(
+        self.assertTrue(self._app().open_cited_text(
             "NetChoice, LLC v. Fitch", SCT, "", fetcher, None, year="2025"))
         fetcher.fetch_by_citation.assert_called_once_with(
             SCT, case_name="NetChoice, LLC v. Fitch", year="2025")
@@ -461,7 +464,7 @@ class WhatTheAppPassesAlongTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             fetcher = GoogleScholarFetcher(
                 cache_path=Path(tmp) / "c.db", delay=0.0,
-                name_scorer=gui._name_match_score)
+                name_scorer=case_matching.name_match_score)
             try:
                 hits = GoogleScholarFetcher._parse_results(RESULTS)
                 opened = []
@@ -472,40 +475,29 @@ class WhatTheAppPassesAlongTests(unittest.TestCase):
                         mock.patch.object(
                             fetcher, "fetch_by_url",
                             side_effect=lambda u: opened.append(u) or (u, "h")):
-                    self.assertTrue(self._app()._try_open_citation(
+                    self.assertTrue(self._app().open_cited_text(
                         "NetChoice, LLC v. Fitch", SCT, "", fetcher, None))
                 self.assertEqual([_case_id(u) for u in opened], [NETCHOICE])
             finally:
-                fetcher._db.close()
+                fetcher.close_cache()
 
     def test_a_link_s_caption_goes_with_its_citation_to_scholar(self):
-        win = object.__new__(gui._ScholarTextWindow)
-        win._link_actions = {"lnk1": ("cite", f"{SCT}@2659")}
-        win._text = mock.Mock()
-        win._text.tag_ranges.return_value = ("1.0", "1.40")
-        win._text.get.return_value = f"NetChoice, LLC v. Fitch, {SCT}, 2659"
         fetcher = mock.Mock()
         fetcher.fetch_by_citation.return_value = None
-        win._app = mock.Mock()
-        win._app._get_scholar.return_value = fetcher
-        win._app.open_cited_case_pdf.return_value = False
-        win._following_as_text = False
-        win._status_var = mock.Mock()
-        win._post = mock.Mock()
+        following = follower(scholar=fetcher)
 
         class _Inline:
             def __init__(self, target=None, daemon=None):
-                self.target = target
-
-            def start(self):
-                self.target()
+                self.start = target
 
         with mock.patch.object(gui.threading, "Thread", _Inline):
-            win._follow_link("lnk1")
+            following.follow(one_link(
+                ("cite", f"{SCT}@2659"),
+                f"NetChoice, LLC v. Fitch, {SCT}, 2659"), "lnk1")
 
         # The scan lookup was told the name, and so was Scholar.
         self.assertEqual(
-            win._app.open_cited_case_pdf.call_args.kwargs["name"],
+            following._app.open_cited_case_pdf.call_args.kwargs["name"],
             "NetChoice, LLC v. Fitch")
         fetcher.fetch_by_citation.assert_called_once_with(
             SCT, case_name="NetChoice, LLC v. Fitch")

@@ -5,62 +5,51 @@ labels and the frames between them, each its own canvas — and a highlight
 re-coloured every widget of every row whenever the pointer crossed any of
 them.  The dropdown lagged under the mouse and the arrow keys, and took a
 moment to fill.  The rows are now a few items on a single canvas
-(_SpotlightList): a highlight touches the two rows it moves between, and the
+(SpotlightList): a highlight touches the two rows it moves between, and the
 popup is fitted to its rows by arithmetic rather than a layout pass per row.
 """
 
-import ast
-import pathlib
 import tkinter as tk
 import unittest
+from types import SimpleNamespace
+from unittest import mock
 
-import courtlistener_gui as gui
-from courtlistener_gui import _SpotlightList
+import widgets
+from spotlight_list import SpotlightList
+from spotlight_view import ResultsView
 
-SRC = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text(
-    encoding="utf-8")
-TREE = ast.parse(SRC)
-
-
-def _method(name):
-    cls = next(n for n in TREE.body
-               if isinstance(n, ast.ClassDef) and n.name == "CourtListenerGUI")
-    return next(n for n in cls.body
-                if isinstance(n, ast.FunctionDef) and n.name == name)
-
-
-def _nested(outer, name):
-    for node in ast.walk(_method(outer)):
-        if isinstance(node, ast.FunctionDef) and node.name == name:
-            return ast.get_source_segment(SRC, node)
-    raise AssertionError(f"{outer} has no {name}")
-
-
-class _ListTest:
-    """Run against both looks: CustomTkinter's and plain Tk's."""
+class _InBothLooks:
+    """Tests run once with CustomTkinter's look and once with plain Tk's, all
+    of a class in one window kept out of sight."""
 
     modern = False
 
-    def setUp(self):
-        if self.modern and not gui._CTK_AVAILABLE:
-            self.skipTest("customtkinter is not installed")
+    @classmethod
+    def setUpClass(cls):
+        if cls.modern and not widgets.CTK_AVAILABLE:
+            raise unittest.SkipTest("customtkinter is not installed")
         try:
-            self.root = tk.Tk()
+            cls.root = tk.Tk()
         except tk.TclError:
-            self.skipTest("no display")
-        self.root.withdraw()
-        self._ctk = gui._CTK_AVAILABLE
-        gui._CTK_AVAILABLE = self.modern
-        self.spot = _SpotlightList(self.root, width=596)
+            raise unittest.SkipTest("no display")
+        cls.root.withdraw()
+        cls.addClassCleanup(cls.root.destroy)
+        look = mock.patch.object(widgets, "CTK_AVAILABLE", cls.modern)
+        look.start()
+        cls.addClassCleanup(look.stop)
+
+
+class _ListTest(_InBothLooks):
+    def setUp(self):
+        self.spot = SpotlightList(self.root, width=596)
         self.spot.canvas.pack()
 
     def tearDown(self):
-        gui._CTK_AVAILABLE = self._ctk
-        self.root.destroy()
+        self.spot.canvas.destroy()
 
     def add(self, name="Smith v. Jones", detail="1 U.S. 1  ·  Scholar",
             snippet="The question presented"):
-        return self.spot.add("SCOTUS", gui._UI["badge"], name, detail,
+        return self.spot.add("SCOTUS", widgets.UI["badge"], name, detail,
                              snippet=snippet, year="1990")
 
     def test_a_row_is_a_few_canvas_items_not_widgets(self):
@@ -115,7 +104,7 @@ class _ListTest:
 
     def test_a_badge_is_filled_in_later(self):
         r = self.add()
-        self.spot.update(r, court="9th Cir.", color=gui._UI["badge_alt"])
+        self.spot.update(r, court="9th Cir.", color=widgets.UI["badge_alt"])
         self.assertEqual(
             self.spot.canvas.itemcget(r["spot"]["items"]["court"], "text"),
             "9th Cir.")
@@ -135,18 +124,161 @@ class PlainListTests(_ListTest, unittest.TestCase):
     modern = False
 
 
-class DropdownTests(unittest.TestCase):
-    def test_rows_go_on_the_list(self):
-        src = ast.get_source_segment(SRC, _method("_show_spotlight_dropdown"))
-        self.assertIn("spot.add(", src)
-        self.assertNotIn("_bind_recursive", src)
+class _Keys:
+    """The popup's entry and its one set of key handlers (see
+    SpotlightWindow._bind_keys)."""
+
+    def __init__(self):
+        self.text = ""
+        self.handlers = {}
+
+    def get(self):
+        return self.text
+
+    def press(self, key):
+        self.handlers[f"<{key}>"](None)
+
+
+class _ViewTest(_InBothLooks):
+    """The dropdown itself, in a popup nobody sees."""
+
+    QUERY = "smith v. jones"
+
+    def setUp(self):
+        self.popup = tk.Toplevel(self.root)
+        self.popup.withdraw()
+        self.border = tk.Frame(self.popup)
+        self.border.pack(fill="both", expand=True)
+        self.entry = _Keys()
+        self.entry.text = self.QUERY
+        self.opened, self.submitted, self.rested = [], [], []
+        self.view = self.make()
+
+    def tearDown(self):
+        self.popup.destroy()
+
+    def make(self):
+        return ResultsView(
+            self.popup, self.border, self.entry, self.QUERY, "Searching…",
+            keys=self.entry.handlers,
+            open_row=lambda row: self.opened.append(row["n"]),
+            submit=lambda: self.submitted.append(self.entry.text),
+            rested=lambda row: self.rested.append(row["n"]))
+
+    def fill(self, count):
+        for n in range(count):
+            self.view.add("SCOTUS", widgets.UI["badge"], f"Smith v. Jones {n}",
+                          f"{n} U.S. 1  ·  Scholar", year="1990")["n"] = n
+
+    def move_to(self, index):
+        top, _bottom = self.view._list.row_bounds(index)
+        self.view._on_motion(SimpleNamespace(y=top + 5))
 
     def test_a_row_streaming_in_costs_no_layout_pass(self):
-        self.assertNotIn("update_idletasks",
-                         _nested("_show_spotlight_dropdown", "_resize_to"))
-        self.assertNotIn(
-            "update_idletasks",
-            _nested("_show_spotlight_dropdown", "_scroll_into_view"))
+        with mock.patch.object(tk.Misc, "update_idletasks") as layout:
+            self.fill(12)
+            self.view._fit()
+            self.entry.press("Down")
+        layout.assert_not_called()
+
+    def test_a_burst_of_rows_fits_the_popup_once(self):
+        with mock.patch.object(self.view, "_fit") as fit:
+            self.fill(6)
+            self.root.after(60, self.root.quit)
+            self.root.mainloop()
+        fit.assert_called_once_with()
+
+    def test_the_popup_stops_at_the_bottom_of_the_screen_and_scrolls(self):
+        self.fill(2)
+        self.view._fit()
+        self.assertEqual(self.view._scrollbar.winfo_manager(), "")
+        self.view._max_height = self.view._chrome_height + 100
+        self.fill(4)
+        self.view._fit()
+        self.assertEqual(self.view._scrollbar.winfo_manager(), "pack")
+        self.assertEqual(int(self.view._canvas.cget("height")), 100)
+
+    def test_return_opens_the_row_picked_with_the_arrow_keys(self):
+        self.fill(3)
+        self.entry.press("Down")
+        self.entry.press("Down")
+        self.entry.press("Return")
+        self.assertEqual((self.opened, self.submitted), ([1], []))
+
+    def test_the_arrow_keys_stop_at_either_end(self):
+        self.fill(2)
+        for _ in range(5):
+            self.entry.press("Down")
+        self.assertEqual(self.view._selected, 1)
+        for _ in range(5):
+            self.entry.press("Up")
+        self.assertEqual(self.view._selected, 0)
+
+    def test_return_on_an_edited_query_searches_again(self):
+        # …though the pointer has passed over a row and picked it.
+        self.fill(3)
+        self.move_to(1)
+        self.entry.text = "smith v. jonas"
+        self.entry.press("Return")
+        self.assertEqual((self.opened, self.submitted),
+                         ([], ["smith v. jonas"]))
+
+    def test_unless_the_arrow_keys_have_been_used_since(self):
+        self.fill(3)
+        self.entry.text = "smith v. jonas"
+        self.entry.press("Down")
+        self.entry.press("Return")
+        self.assertEqual((self.opened, self.submitted), ([0], []))
+
+    def test_return_with_nothing_picked_is_the_popups_to_answer(self):
+        self.entry.text = ""
+        self.entry.press("Return")
+        self.assertEqual(self.submitted, [""])
+
+    def test_return_runs_one_search_however_many_came_before(self):
+        # CTkEntry.bind adds to the bindings before it: a dropdown binding
+        # Return on each search ran every earlier dropdown's handler too
+        # (one Scholar search, then two, then four).  The keys are bound
+        # once, with the popup, and the dropdown takes them over: it binds
+        # nothing on the entry, which has no ``bind`` here to call.
+        self.make()
+        self.make()
+        self.entry.text = "another query"
+        self.entry.press("Return")
+        self.assertEqual(self.submitted, ["another query"])
+
+    def test_the_pointer_nudged_within_a_row_leaves_the_keys_row_alone(self):
+        self.fill(3)
+        self.move_to(0)
+        self.entry.press("Down")
+        self.move_to(0)
+        self.assertEqual(self.view._selected, 1)
+        self.view._on_leave()
+        self.move_to(0)
+        self.assertEqual(self.view._selected, 0)
+
+    def test_a_click_opens_the_row_under_it(self):
+        self.fill(3)
+        top, _bottom = self.view._list.row_bounds(2)
+        self.view._on_click(SimpleNamespace(y=top + 5))
+        self.assertEqual(self.opened, [2])
+
+    def test_only_a_row_rested_on_is_reported(self):
+        self.fill(3)
+        with mock.patch("spotlight_view.DWELL_MS", 30):
+            for index in (0, 1, 2):         # passing over the first two
+                self.move_to(index)
+            self.root.after(150, self.root.quit)
+            self.root.mainloop()
+        self.assertEqual(self.rested, [2])
+
+
+class ModernViewTests(_ViewTest, unittest.TestCase):
+    modern = True
+
+
+class PlainViewTests(_ViewTest, unittest.TestCase):
+    modern = False
 
 
 if __name__ == "__main__":

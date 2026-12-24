@@ -108,6 +108,19 @@ def update_overrides(
     return out
 
 
+# What an opinion no report has numbered is cited by instead: its docket
+# number, "No. 25-459", or a volume whose page is not known, "610 U.S. ___".
+_UNREPORTED_RE = re.compile(
+    r"\bNos?\.\s*\d{1,3}(?:[-‐‑–—]|\s?A\s?)\d{1,5}\b|\b\d+\s+U\.\s?S\.\s+_{2,}")
+
+
+def _find_citation(text: str) -> "re.Match | None":
+    """Where *text*, a citation the reader has edited, says where the case
+    is to be found."""
+    return (citations.find_case_citation(text, permissive=True)
+            or _UNREPORTED_RE.search(text))
+
+
 def add_pin_to_base(base_citation: str, pin: str | None) -> str:
     """Insert *pin* after the first reporter citation in a user-edited base.
 
@@ -120,7 +133,7 @@ def add_pin_to_base(base_citation: str, pin: str | None) -> str:
     pin = (pin or "").strip()
     if not pin:
         return base
-    match = citations.find_case_citation(base, permissive=True)
+    match = _find_citation(base)
     if not match:
         return base
     return base[:match.end()] + f", {pin}" + base[match.end():]
@@ -129,7 +142,7 @@ def add_pin_to_base(base_citation: str, pin: str | None) -> str:
 def split_name_from_citation(base_citation: str) -> tuple[str, str]:
     """Split a case name from the roman remainder for rich-text italics."""
     base = clean_base_citation(base_citation)
-    match = citations.find_case_citation(base, permissive=True)
+    match = _find_citation(base)
     if not match:
         return base, ""
     prefix = base[:match.start()]
@@ -149,7 +162,7 @@ def edited_citation_parts(
     apart (", aff'd, 2 U.S. 3 (1991)") so a parenthetical can still be set
     before it.  No final period."""
     value = add_pin_to_base(base_citation, pin)
-    match = citations.find_case_citation(value, permissive=True)
+    match = _find_citation(value)
     core, own, history = split_trailing_parentheticals(
         value, match.end() if match else 0)
     name, rest = split_name_from_citation(core)

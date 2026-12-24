@@ -12,11 +12,17 @@
 
 import unittest
 
+import citations
+import scholar_caption
 import case_law_parse
+from citation_fakes import cited_reader
 from bluebook_names import abbreviate_case_name, normal_case_caption
 
 try:
     import courtlistener_gui as gui
+    import pdf_window
+    import text_links
+    import case_matching
     from google_scholar import parse_opinion_blocks
 except ImportError:  # pragma: no cover - exercised on a bare checkout
     gui = None
@@ -65,7 +71,7 @@ class CaptionNameTests(unittest.TestCase):
                 + "".join(f"<center>{c}</center>" for c in centers)
                 + "<p>Opinion.</p></div>")
         return abbreviate_case_name(
-            gui._scholar_caption_name(parse_opinion_blocks(html)))
+            scholar_caption.scholar_caption_name(parse_opinion_blocks(html)))
 
     def test_a_docket_or_court_line_is_never_the_name(self):
         self.assertEqual(self._name("[Sac. No. 4160.", "In Bank.",
@@ -100,8 +106,8 @@ class StateConstitutionTests(unittest.TestCase):
             "U.S. Const. art. I, § 8, cl. 3.  See Amendment XIV, § 1.")
 
     def test_only_the_united_states_constitution_named_is_linked(self):
-        links = gui.detect_brief_links(self.TEXT)
-        kept = gui._federal_constitution_only(links, self.TEXT)
+        links = citations.detect_links(self.TEXT)
+        kept = text_links.federal_constitution_only(links, self.TEXT)
         self.assertEqual(
             [self.TEXT[s:e] for s, e, a in kept if a[0] == "const"],
             ["U.S. Const. art. I, § 8, cl. 3"])
@@ -113,7 +119,7 @@ class StateConstitutionTests(unittest.TestCase):
                       "U.S. Const. art. I, § 8"),
                      ((0, 0, 1, 1), ("cite", "410 U.S. 113"),
                       "Roe v. Wade, 410 U.S. 113")]}
-        kept = gui._federal_constitution_only_pages(links)
+        kept = text_links.federal_constitution_only_pages(links)
         self.assertEqual([link[2] for link in kept[0]],
                          ["U.S. Const. art. I, § 8",
                           "Roe v. Wade, 410 U.S. 113"])
@@ -124,8 +130,8 @@ class StateConstitutionTests(unittest.TestCase):
                             ("410 U.S. 113", False), ("100 F.3d 1", False),
                             ("93 B.R. 684", False)):
             with self.subTest(cite=cite):
-                self.assertEqual(gui._state_court_cite(cite), state)
-        win = object.__new__(gui._PdfWindow)
+                self.assertEqual(case_matching.state_court_cite(cite), state)
+        win = object.__new__(pdf_window.PdfWindow)
         win._is_case = True
         win._title = "Dittus v. Cranston — 53 Cal. 2d 284"
         self.assertTrue(win._is_state_case())
@@ -133,8 +139,7 @@ class StateConstitutionTests(unittest.TestCase):
         self.assertFalse(win._is_state_case())
 
     def test_the_text_window_reads_it_from_the_court(self):
-        win = object.__new__(gui._ScholarTextWindow)
-        win._blocks = []
+        win = cited_reader({})
         win._item = {"court_id": "cal"}
         self.assertTrue(win._is_state_case())
         win._item = {"court_id": "scotus"}
@@ -147,7 +152,7 @@ class StateConstitutionTests(unittest.TestCase):
         part = OpinionPart("Opinion", "majority",
                            [Block("para", [Span(self.TEXT)])])
         for state, expected in ((True, 1), (False, 3)):
-            ranges = gui._text_opinion_link_ranges([part], state_court=state)
+            ranges = text_links.text_opinion_link_ranges([part], state_court=state)
             consts = [a for links in ranges.values() for _s, _e, a in links
                       if a[0] == "const"]
             self.assertEqual(len(consts), expected, state)

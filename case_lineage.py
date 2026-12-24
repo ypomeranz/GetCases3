@@ -424,8 +424,8 @@ def _resolve_self(client, cluster_id, case_name, court_id, citations,
                 ctx.docket_number = (ctx.docket_number
                                      or dk.get("docket_number") or "")
                 ctx.docket_core = dk.get("docket_number_core") or ""
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"[lineage] reading the docket: {exc}")
     ctx.cite_keys = {_norm_cite(c) for c in ctx.cites}
     return ctx
 
@@ -517,7 +517,8 @@ def _fts(client, query: str, court: str | None = None, **kw) -> list[dict]:
     try:
         return client.search(query, type="o", court=court,
                              page_size=20, **kw).get("results") or []
-    except Exception:
+    except Exception as exc:
+        print(f"[lineage] searching for {query!r}: {exc}")
         return []
 
 
@@ -596,7 +597,8 @@ def _downward_from_text(client, ctx: _Ctx, cands: _Cands,
         return
     try:
         hits = client.lookup_citation("; ".join(cites))
-    except Exception:
+    except Exception as exc:
+        print(f"[lineage] looking up {cites}: {exc}")
         return
     lower_set = set(lower)
     for hit in hits:
@@ -625,7 +627,8 @@ def _downward_from_text(client, ctx: _Ctx, cands: _Cands,
                 if did:
                     dk = client.get_docket(int(did), fields="court_id")
                     court = (dk.get("court_id") or "").lower()
-            except Exception:
+            except Exception as exc:
+                print(f"[lineage] reading a decision found: {exc}")
                 continue
             if court not in lower_set:
                 continue
@@ -787,8 +790,8 @@ def _district_docket_events(client, docket_id: int, court: str = "",
             events = _entry_events(entries)
             if events:
                 return events
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[lineage] searching a docket's entries: {exc}")
     entries = []
     try:
         url = None
@@ -803,8 +806,8 @@ def _district_docket_events(client, docket_id: int, court: str = "",
             url = page.get("next")
             if not url:
                 break
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"[lineage] reading a docket's entries: {exc}")
     return _entry_events(entries)
 
 
@@ -836,8 +839,8 @@ def _district_signals(client, ctx: _Ctx, cands: _Cands,
                     dk.get("docket_number") or "")
                 if dk.get("pacer_case_id") and recap_docket is None:
                     recap_docket = dk
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[lineage] finding the docket: {exc}")
         variants += _variants_from_core(core)
     variants = list(dict.fromkeys(variants))
 
@@ -873,7 +876,8 @@ def _circuit_signals(client, ctx: _Ctx, cands: _Cands,
                 fields="id,appeal_from,appeal_from_str,"
                        "original_court_info,date_terminated",
             ).get("results") or []
-        except Exception:
+        except Exception as exc:
+            print(f"[lineage] finding the docket below: {exc}")
             dks = []
         for dk in dks:
             oci = dk.get("original_court_info")
@@ -919,7 +923,8 @@ def _circuit_signals(client, ctx: _Ctx, cands: _Cands,
                 extra={"docket_number_core": core} if core else None,
                 docket_number=None if core else district_num,
             ).get("results") or []
-        except Exception:
+        except Exception as exc:
+            print(f"[lineage] finding the trial court's docket: {exc}")
             dks = []
         for dk in dks:
             if dk.get("pacer_case_id") and recap_district is None:
@@ -929,7 +934,8 @@ def _circuit_signals(client, ctx: _Ctx, cands: _Cands,
                     fields="id,case_name,date_filed,citations,"
                            "absolute_url",
                     extra={"docket": dk["id"]}).get("results") or []
-            except Exception:
+            except Exception as exc:
+                print(f"[lineage] listing a docket's decisions: {exc}")
                 continue
             for cl in cls:
                 item = dict(cl)
@@ -1032,7 +1038,8 @@ def _california_signals(client, ctx: _Ctx, cands: _Cands,
                 dks = client.list_dockets(
                     court="calctapp", docket_number=num,
                     fields="id").get("results") or []
-            except Exception:
+            except Exception as exc:
+                print(f"[lineage] finding docket {num}: {exc}")
                 dks = []
             for dk in dks:
                 try:
@@ -1040,7 +1047,8 @@ def _california_signals(client, ctx: _Ctx, cands: _Cands,
                         fields="id,case_name,date_filed,citations,"
                                "absolute_url",
                         extra={"docket": dk["id"]}).get("results") or []
-                except Exception:
+                except Exception as exc:
+                    print(f"[lineage] listing a docket's decisions: {exc}")
                     continue
                 for cl in cls:
                     item = dict(cl)
@@ -1076,7 +1084,8 @@ def _california_signals(client, ctx: _Ctx, cands: _Cands,
                 dks = client.list_dockets(
                     court="calctapp", docket_number=num,
                     fields="id").get("results") or []
-            except Exception:
+            except Exception as exc:
+                print(f"[lineage] finding docket {num}: {exc}")
                 dks = []
             for dk in dks:
                 try:
@@ -1084,7 +1093,8 @@ def _california_signals(client, ctx: _Ctx, cands: _Cands,
                         fields="id,case_name,date_filed,citations,"
                                "absolute_url",
                         extra={"docket": dk["id"]}).get("results") or []
-                except Exception:
+                except Exception as exc:
+                    print(f"[lineage] listing a docket's decisions: {exc}")
                     continue
                 for cl in cls:
                     item = dict(cl)

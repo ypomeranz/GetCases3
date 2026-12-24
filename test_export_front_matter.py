@@ -8,61 +8,22 @@ number, argument and decision dates, counsel and amici listings), which is
 most of what sits above an opinion, or a header that segmentation has swept
 the opinion itself into.
 
-``_front_matter_section_label`` and ``_export_section_list`` are lifted out of
-``courtlistener_gui`` with ``ast`` (it imports tkinter, absent on a headless
-run) and driven against fake blocks and part regions.  The samples are the
+Fake blocks and part regions stand in for the opinion.  The samples are the
 shapes the real corpus has: Cedar Point's syllabus, Copperweld's four
 thousand characters of counsel listings, Ramos' fractured-majority syllabus,
 Dartmouth College's swept-in opinion, De Lima's arguments of counsel.
 """
 
-import ast
-import pathlib
 import re
-import typing
 import unittest
+from unittest import mock
+
+from front_matter import front_matter_section_label
+from opinion_export import OpinionDocument
+from opinion_notes import OpinionNotes
 
 
-def _load(fns, methods_of=None, consts=()):
-    src = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
-    tree = ast.parse(src)
-    ns = {"re": re, "Optional": typing.Optional}
-    wanted = set(fns)
-    for node in tree.body:
-        targets = (node.targets if isinstance(node, ast.Assign)
-                   else [node.target] if isinstance(node, ast.AnnAssign)
-                   else [])
-        names = [t.id for t in targets if isinstance(t, ast.Name)]
-        if any(n.startswith(("_FM_", "_FRONT_MATTER_")) or n in consts
-               for n in names):
-            exec(ast.get_source_segment(src, node), ns)
-        if isinstance(node, ast.FunctionDef) and node.name in wanted:
-            exec(ast.get_source_segment(src, node), ns)
-            wanted.discard(node.name)
-    if methods_of:
-        cls, method_names = methods_of
-        body = next(n.body for n in tree.body
-                    if isinstance(n, ast.ClassDef) and n.name == cls)
-        for node in body:
-            if isinstance(node, ast.FunctionDef) and node.name in method_names:
-                exec(ast.get_source_segment(src, node), ns)
-                wanted.discard(node.name)
-    if wanted:
-        raise AssertionError(f"not found: {sorted(wanted)}")
-    missing = [c for c in consts if c not in ns]
-    if missing:
-        raise AssertionError(f"constants not found: {missing}")
-    return ns
-
-
-NS = _load(
-    ["_front_matter_section_label", "_latex_escape", "_export_section_list",
-     "_build_export_latex"],
-    methods_of=("_ScholarTextWindow",
-                ["_export_section_list", "_build_export_latex"]),
-    consts=("_CITE_PARSE_RE", "_LATEX_PREAMBLE", "_LATEX_CHAR_MAP"),
-)
-label_of = NS["_front_matter_section_label"]
+label_of = front_matter_section_label
 
 
 class _Block:
@@ -299,33 +260,40 @@ class FrontMatterLabelTests(unittest.TestCase):
                          "Syllabus")
 
 
+class _FakeText:
+    def index(self, spec):
+        return "999.0" if spec.startswith("end") else spec
+
+    def tag_nextrange(self, *_args):
+        return ()
+
+
+def document(parts, regions):
+    text = _FakeText()
+    return OpinionDocument(
+        text=text, notes=OpinionNotes(text, {}),
+        citation="Cedar Point Nursery v. Hassid, 594 U.S. 139 (2021).",
+        name="Cedar Point Nursery v. Hassid", cite="594 U.S. 139",
+        parts=parts, regions=regions,
+        byline=lambda part: {"majority": "Roberts, C. J.",
+                             "dissent": "Kagan, J., dissenting"}[part.kind])
+
+
 class ExportSectionListTests(unittest.TestCase):
     """The sections the RTF and LaTeX exports lay out, in order."""
 
-    class _FakeText:
-        def index(self, spec):
-            return "999.0" if spec.startswith("end") else spec
-
-    def _window(self, parts, regions):
-        win = type("W", (), {})()
-        win._text = self._FakeText()
-        win._parts = parts
-        win._rendered_parts = parts
-        win._part_region_indices = lambda: regions
-        win._majority_author = lambda part: "Roberts, C. J."
-        win._writer_parenthetical = lambda part: "Kagan, J., dissenting"
-        win._export_section_list = NS["_export_section_list"].__get__(win)
-        return win
+    def _document(self, parts, regions):
+        return document(parts, regions)
 
     def test_a_syllabus_leads_as_its_own_section(self):
         parts = [front(CAPTION, COUNSEL, SYLLABUS, LINEUP),
                  _Part("majority", [("para", "Chief Justice ROBERTS "
                                              "delivered the opinion.")]),
                  _Part("dissent", [("para", "Justice KAGAN, dissenting.")])]
-        win = self._window(parts, [("1.0", "20.0", 0), ("20.0", "60.0", 1),
-                                   ("60.0", "90.0", 2)])
+        doc = self._document(parts, [("1.0", "20.0", 0), ("20.0", "60.0", 1),
+                                     ("60.0", "90.0", 2)])
         self.assertEqual(
-            win._export_section_list(),
+            doc.sections(),
             [("Syllabus", "1.0", "20.0", "frontmatter"),
              ("Roberts, C. J.", "20.0", "60.0", "majority"),
              ("Kagan, J., dissenting", "60.0", "90.0", "dissent")],
@@ -335,8 +303,8 @@ class ExportSectionListTests(unittest.TestCase):
         parts = [front(CAPTION, COUNSEL),
                  _Part("majority", [("para", "Chief Justice ROBERTS "
                                              "delivered the opinion.")])]
-        win = self._window(parts, [("1.0", "20.0", 0), ("20.0", "60.0", 1)])
-        self.assertEqual(win._export_section_list(),
+        doc = self._document(parts, [("1.0", "20.0", 0), ("20.0", "60.0", 1)])
+        self.assertEqual(doc.sections(),
                          [("Roberts, C. J.", "1.0", "60.0", "majority")])
 
     def test_both_header_parts_go_into_the_front_matter_section(self):
@@ -344,23 +312,23 @@ class ExportSectionListTests(unittest.TestCase):
                  _Part("header", SYLLABUS + LINEUP),
                  _Part("majority", [("para", "Chief Justice ROBERTS "
                                              "delivered the opinion.")])]
-        win = self._window(parts, [("1.0", "10.0", 0), ("10.0", "20.0", 1),
-                                   ("20.0", "60.0", 2)])
+        doc = self._document(parts, [("1.0", "10.0", 0), ("10.0", "20.0", 1),
+                                     ("20.0", "60.0", 2)])
         self.assertEqual(
-            win._export_section_list(),
+            doc.sections(),
             [("Syllabus", "1.0", "20.0", "frontmatter"),
              ("Roberts, C. J.", "20.0", "60.0", "majority")],
         )
 
     def test_a_header_with_no_opinion_after_it_is_left_alone(self):
         parts = [front(CAPTION, COUNSEL, SYLLABUS, LINEUP)]
-        win = self._window(parts, [("1.0", "20.0", 0)])
-        self.assertEqual(win._export_section_list(),
+        doc = self._document(parts, [("1.0", "20.0", 0)])
+        self.assertEqual(doc.sections(),
                          [("", "1.0", "20.0", "majority")])
 
     def test_a_plain_text_view_is_one_section(self):
-        win = self._window([], [])
-        self.assertEqual(win._export_section_list(),
+        doc = self._document([], [])
+        self.assertEqual(doc.sections(),
                          [("", "1.0", "999.0", "majority")])
 
 
@@ -368,31 +336,11 @@ class LatexRunningHeadTests(unittest.TestCase):
     """What the reader is after: the syllabus named in the header of the
     pages it occupies, and the opinion starting on a page of its own."""
 
-    class _FakeText:
-        def index(self, spec):
-            return "999.0" if spec.startswith("end") else spec
-
-        def tag_ranges(self, _tag):
-            return ()
-
     def _tex(self, parts, regions):
-        win = type("W", (), {})()
-        win._text = self._FakeText()
-        win._bb = {"cite": "594 U.S. 139"}
-        win._parts = parts
-        win._rendered_parts = parts
-        win._part_region_indices = lambda: regions
-        win._fn_link_map = lambda: {}
-        win._citation_name = lambda: "Cedar Point Nursery v. Hassid"
-        win._bluebook_citation = lambda _pin: (
-            "Cedar Point Nursery v. Hassid, 594 U.S. 139 (2021).", "")
-        win._majority_author = lambda part: "Roberts, C. J."
-        win._writer_parenthetical = lambda part: "Kagan, J., dissenting"
-        win._latex_section_body = lambda rs, rend, links, title_block: (
-            f"%% body {rs}-{rend} title={title_block}\n")
-        win._export_section_list = NS["_export_section_list"].__get__(win)
-        win._build_export_latex = NS["_build_export_latex"].__get__(win)
-        return win._build_export_latex()
+        # The words of a section have no bearing here.
+        with mock.patch.object(OpinionDocument, "_section_latex",
+                               return_value="%% body\n"):
+            return document(parts, regions).latex()
 
     def _sections(self, tex):
         return re.findall(r"\\renewcommand\{\\opinionhead\}\{(.*)\}", tex)

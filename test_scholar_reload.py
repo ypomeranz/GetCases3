@@ -11,8 +11,13 @@ across.
 import tkinter as tk
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
-import courtlistener_gui as gui
+from citation_fakes import copies
+from opinion_copies import OpinionCopy
+from text_places import find_reading_place, reading_place
+import reader_window
+from cited_scan import CitedScan
 
 
 FILLER = [f"Filler paragraph number {n} of the opinion text." for n in range(80)]
@@ -54,44 +59,44 @@ class ReadingAnchorTests(_TkCase):
     def test_the_passage_read_is_found_in_the_other_copy(self):
         self.fill(FILLER[:40] + [PASSAGE] + FILLER[40:])
         self.scroll_to(41)
-        runs, fraction = gui._reading_anchor(self.txt)
+        runs, fraction = reading_place(self.txt)
         self.assertEqual(runs[0][:4], ["The", "Fourth", "Amendment", "protects"])
         # Scholar's copy: a heading more at the top, the passage reworded only
         # by its markers and punctuation.
         self.fill(["SUPREME COURT OF THE UNITED STATES", ""]
                   + FILLER[:40] + [SCHOLAR_PASSAGE] + FILLER[40:])
-        index = gui._find_reading_anchor(self.txt, runs, fraction)
+        index = find_reading_place(self.txt, runs, fraction)
         self.assertEqual(index, "43.0")
 
     def test_of_two_places_the_one_nearer_where_the_reader_was(self):
         self.fill([PASSAGE] + FILLER + [PASSAGE] + FILLER)
         self.scroll_to(len(FILLER) + 2)
-        runs, fraction = gui._reading_anchor(self.txt)
-        index = gui._find_reading_anchor(self.txt, runs, fraction)
+        runs, fraction = reading_place(self.txt)
+        index = find_reading_place(self.txt, runs, fraction)
         self.assertEqual(index, f"{len(FILLER) + 2}.0")
 
     def test_a_line_not_in_the_other_copy_gives_way_to_the_next(self):
         self.fill(FILLER[:40] + ["Headnote words only this source prints",
                                  PASSAGE] + FILLER[40:])
         self.scroll_to(41)
-        runs, fraction = gui._reading_anchor(self.txt)
+        runs, fraction = reading_place(self.txt)
         self.fill(FILLER[:40] + [SCHOLAR_PASSAGE] + FILLER[40:])
-        self.assertEqual(gui._find_reading_anchor(self.txt, runs, fraction),
+        self.assertEqual(find_reading_place(self.txt, runs, fraction),
                          "41.0")
 
     def test_nothing_in_common_finds_nothing(self):
         self.fill(FILLER)
-        runs, fraction = gui._reading_anchor(self.txt)
+        runs, fraction = reading_place(self.txt)
         self.fill(["Entirely different words in every single line here."] * 50)
-        self.assertIsNone(gui._find_reading_anchor(self.txt, runs, fraction))
+        self.assertIsNone(find_reading_place(self.txt, runs, fraction))
 
 
 class ShowScholarInPlaceTests(_TkCase):
     def reader(self, mode="courtlistener", scholar=True):
         txt = self.txt
 
-        def render_scholar():
-            reader._mode = "scholar"
+        def render(copy):
+            reader.copies.shown = copy
             txt.configure(state="normal")
             txt.delete("1.0", "end")
             txt.insert("1.0", "\n".join(
@@ -100,26 +105,27 @@ class ShowScholarInPlaceTests(_TkCase):
             txt.configure(state="disabled")
 
         reader = SimpleNamespace(
-            _mode=mode, _text=txt, _win=self.root,
-            _scholar_url="https://scholar.google.com/scholar_case?case=1"
-            if scholar else "",
-            _scholar_text="text" if scholar else "",
-            _pending_pin_jump=("1 U.S. 1", "5"), forgot=[],
-            _render_scholar=render_scholar,
-            _draw_page_column=lambda: None)
-        reader._forget_pdf_viewport_request = lambda: reader.forgot.append(1)
+            copies=copies(scholar=mode == "scholar", plain="text"),
+            _text=txt, _win=self.root,
+            _jumps=mock.Mock(), forgot=[],
+            _render=render,
+            _margins=SimpleNamespace(text_scrolled=lambda: None))
+        if scholar and mode != "scholar":
+            reader.copies.add(OpinionCopy("scholar", plain="text"))
+        reader.scan_places = SimpleNamespace(
+            forget=lambda: reader.forgot.append(1))
         return reader
 
     def test_scholar_s_text_opens_at_the_passage_being_read(self):
         self.fill(FILLER[:40] + [PASSAGE] + FILLER[40:])
         self.scroll_to(41)
         reader = self.reader()
-        self.assertTrue(gui._ScholarTextWindow.show_scholar_in_place(reader))
+        self.assertTrue(reader_window.ReaderWindow.show_scholar_in_place(reader))
         self.root.update()
-        self.assertEqual(reader._mode, "scholar")
+        self.assertTrue(reader.copies.shown.is_scholar)
         self.assertEqual(self.txt.index("@0,0"), "43.0")
         # Nothing left queued for the old text to move the view with.
-        self.assertIsNone(reader._pending_pin_jump)
+        reader._jumps.forget.assert_called_once_with()
         self.assertEqual(reader.forgot, [1])
 
     def test_a_passage_not_found_keeps_the_same_way_down(self):
@@ -128,51 +134,56 @@ class ShowScholarInPlaceTests(_TkCase):
         self.scroll_to(61)
         fraction = self.txt.yview()[0]
         reader = self.reader()
-        gui._ScholarTextWindow.show_scholar_in_place(reader)
+        reader_window.ReaderWindow.show_scholar_in_place(reader)
         self.root.update()
         self.assertAlmostEqual(self.txt.yview()[0], fraction, delta=0.05)
 
     def test_nothing_to_reload_without_scholar_s_text(self):
         reader = self.reader(scholar=False)
-        self.assertFalse(gui._ScholarTextWindow.show_scholar_in_place(reader))
-        self.assertEqual(reader._mode, "courtlistener")
+        self.assertFalse(reader_window.ReaderWindow.show_scholar_in_place(reader))
+        self.assertFalse(reader.copies.shown.is_scholar)
 
     def test_nor_once_it_is_showing(self):
         reader = self.reader(mode="scholar")
-        self.assertFalse(gui._ScholarTextWindow.show_scholar_in_place(reader))
+        self.assertFalse(reader_window.ReaderWindow.show_scholar_in_place(reader))
 
 
 class CitedScanTests(unittest.TestCase):
     """A cited scan's T side, built from another source while Scholar was
     slow, is handed Scholar's page when it comes."""
 
-    def window(self, mode="courtlistener", scholar_url=""):
+    def window(self, showing_scholar=False, scholar_waits=False):
         attached = []
         reader = SimpleNamespace(
-            _mode=mode, _scholar_url=scholar_url,
-            _attach_scholar_version=lambda *a: attached.append(a))
+            copies=copies(scholar=showing_scholar),
+            attach_scholar=lambda *a: attached.append(a))
+        if scholar_waits:
+            reader.copies.add(OpinionCopy("scholar", plain="text"))
         window = SimpleNamespace(_reader=reader, alive=lambda: True)
         return window, attached
 
+    @staticmethod
+    def page_comes(window):
+        scan = CitedScan(SimpleNamespace(post_root=lambda fn: fn()), b"",
+                         "", "1 X 1", "")
+        scan.window = window
+        scan._page_came("https://s/1", "<html/>")
+
     def test_the_page_is_handed_to_the_text_on_another_source(self):
         window, attached = self.window()
-        named = {"window": window, "page": ("https://s/1", "<html/>")}
-        gui.CourtListenerGUI._offer_cited_scholar_text(None, named)
+        self.page_comes(window)
         self.assertEqual(attached, [("https://s/1", "<html/>",
-                                     "Google Scholar's text has come")])
+                                     "Google Scholar's text has arrived")])
 
     def test_not_to_text_that_is_scholar_s_already(self):
-        for kw in ({"mode": "scholar"}, {"scholar_url": "https://s/0"}):
+        for kw in ({"showing_scholar": True}, {"scholar_waits": True}):
             with self.subTest(**kw):
                 window, attached = self.window(**kw)
-                named = {"window": window, "page": ("https://s/1", "<html/>")}
-                gui.CourtListenerGUI._offer_cited_scholar_text(None, named)
+                self.page_comes(window)
                 self.assertEqual(attached, [])
 
     def test_nor_before_the_text_is_built(self):
-        named = {"window": SimpleNamespace(_reader=None, alive=lambda: True),
-                 "page": ("https://s/1", "<html/>")}
-        gui.CourtListenerGUI._offer_cited_scholar_text(None, named)
+        self.page_comes(SimpleNamespace(_reader=None, alive=lambda: True))
 
 
 if __name__ == "__main__":

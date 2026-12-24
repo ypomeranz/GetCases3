@@ -1,14 +1,9 @@
 import unittest
 from unittest.mock import Mock, patch
 
+import scan_finder
 import scotus_recent
-from courtlistener_gui import (
-    CourtListenerGUI,
-    _ScholarTextWindow,
-    _courtlistener_pdf_fallback_item,
-    _scotus_slip_pdf_url,
-)
-from google_scholar import Block, Span
+from case_records import courtlistener_pdf_fallback_item, scotus_slip_pdf_url
 
 
 ARCHIVE_FIXTURE = """
@@ -194,30 +189,6 @@ class SlipArchiveParsingTests(unittest.TestCase):
 
 
 class SlipArchiveResolverTests(unittest.TestCase):
-    def test_saved_scholar_window_supplies_exact_date_court_and_docket(self):
-        window = object.__new__(_ScholarTextWindow)
-        window._item = {"dateFiled": "2021-06-21"}
-        window._bb = {
-            "name": "Cedar Point Nursery v. Hassid",
-            "cite": "594 U.S. 139",
-            "year": "2021",
-        }
-        window._is_scotus = True
-        window._header_cites = []
-        window._us_reports_cite = ""
-        window._blocks = [
-            Block(
-                kind="center",
-                spans=[Span(text="No. 20–107. Decided June 23, 2021.")],
-            )
-        ]
-
-        item = window._pdf_item()
-
-        self.assertEqual(item["court_id"], "scotus")
-        self.assertEqual(item["dateFiled"], "2021-06-23")
-        self.assertEqual(item["docketNumber"], "20-107")
-
     def test_recent_scotus_helper_returns_archive_match(self):
         record = scotus_recent.SlipOpinion(
             term="24", release="67", date="2025-06-30",
@@ -238,7 +209,7 @@ class SlipArchiveResolverTests(unittest.TestCase):
         with patch(
             "scotus_recent.find_slip_opinion", return_value=record
         ) as find:
-            url = _scotus_slip_pdf_url(item, ["606 U.S. 942"])
+            url = scotus_slip_pdf_url(item, ["606 U.S. 942"])
 
         self.assertEqual(url, record.opinion_url)
         self.assertEqual(find.call_args.kwargs["docket"], "24-809")
@@ -255,7 +226,7 @@ class SlipArchiveResolverTests(unittest.TestCase):
         }
 
         with patch("scotus_recent.find_slip_opinion") as find:
-            url = _scotus_slip_pdf_url(item, ["606 U.S. 942"])
+            url = scotus_slip_pdf_url(item, ["606 U.S. 942"])
 
         self.assertIsNone(url)
         find.assert_not_called()
@@ -269,7 +240,7 @@ class SlipArchiveResolverTests(unittest.TestCase):
         }
 
         with patch("scotus_recent.find_slip_opinion") as find:
-            url = _scotus_slip_pdf_url(item, [])
+            url = scotus_slip_pdf_url(item, [])
 
         self.assertIsNone(url)
         find.assert_not_called()
@@ -306,10 +277,10 @@ class SlipArchiveResolverTests(unittest.TestCase):
         ]
 
         with patch(
-            "courtlistener_gui._cl_name_search",
+            "case_records.cl_name_search",
             return_value=candidates,
         ):
-            matched = _courtlistener_pdf_fallback_item(
+            matched = courtlistener_pdf_fallback_item(
                 Mock(), item, [],
             )
 
@@ -327,17 +298,16 @@ class SlipArchiveResolverTests(unittest.TestCase):
         }
 
         with patch(
-            "courtlistener_gui._cl_item_for_citation",
+            "case_records.cl_item_for_citation",
             return_value=merits_opinion,
         ):
-            matched = _courtlistener_pdf_fallback_item(
+            matched = courtlistener_pdf_fallback_item(
                 Mock(), item, ["606 U.S. 942"],
             )
 
         self.assertIsNone(matched)
 
     def test_resolver_uses_archive_only_after_existing_sources_miss(self):
-        resolver = object.__new__(CourtListenerGUI)
         slip_url = (
             "https://www.supremecourt.gov/opinions/"
             "24pdf/606us2r67_8nka.pdf"
@@ -349,23 +319,22 @@ class SlipArchiveResolverTests(unittest.TestCase):
         }
 
         with (
-            patch("courtlistener_gui._gather_all_citations", return_value=[]),
+            patch("case_records.gather_all_citations", return_value=[]),
             patch(
-                "courtlistener_gui._scotus_slip_pdf_url",
+                "case_records.scotus_slip_pdf_url",
                 return_value=slip_url,
             ) as slip,
             patch(
-                "courtlistener_gui._courtlistener_pdf_fallback_item"
+                "case_records.courtlistener_pdf_fallback_item"
             ) as cl_fallback,
         ):
-            resolved = resolver._resolve_pdf_url(None, item)
+            resolved = scan_finder.find_scan(None, item)
 
         self.assertEqual(resolved, slip_url)
         slip.assert_called_once()
         cl_fallback.assert_not_called()
 
     def test_existing_download_url_keeps_priority_over_archive(self):
-        resolver = object.__new__(CourtListenerGUI)
         existing = "https://example.test/opinion.pdf"
         response = Mock(status_code=200)
         item = {
@@ -376,17 +345,16 @@ class SlipArchiveResolverTests(unittest.TestCase):
         }
 
         with (
-            patch("courtlistener_gui._gather_all_citations", return_value=[]),
-            patch("courtlistener_gui._anon_session.head", return_value=response),
-            patch("courtlistener_gui._scotus_slip_pdf_url") as slip,
+            patch("case_records.gather_all_citations", return_value=[]),
+            patch("web_session.anon_session.head", return_value=response),
+            patch("case_records.scotus_slip_pdf_url") as slip,
         ):
-            resolved = resolver._resolve_pdf_url(None, item)
+            resolved = scan_finder.find_scan(None, item)
 
         self.assertEqual(resolved, existing)
         slip.assert_not_called()
 
     def test_courtlistener_metadata_match_is_final_fallback(self):
-        resolver = object.__new__(CourtListenerGUI)
         courtlistener_url = (
             "https://storage.courtlistener.com/pdf/2025/example.pdf"
         )
@@ -407,16 +375,16 @@ class SlipArchiveResolverTests(unittest.TestCase):
         client = Mock(_session=session)
 
         with (
-            patch("courtlistener_gui._gather_all_citations", return_value=[]),
+            patch("case_records.gather_all_citations", return_value=[]),
             patch(
-                "courtlistener_gui._scotus_slip_pdf_url", return_value=None
+                "case_records.scotus_slip_pdf_url", return_value=None
             ),
             patch(
-                "courtlistener_gui._courtlistener_pdf_fallback_item",
+                "case_records.courtlistener_pdf_fallback_item",
                 return_value=matched,
             ) as fallback,
         ):
-            resolved = resolver._resolve_pdf_url(client, sparse)
+            resolved = scan_finder.find_scan(client, sparse)
 
         self.assertEqual(resolved, courtlistener_url)
         fallback.assert_called_once()

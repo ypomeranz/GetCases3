@@ -17,12 +17,20 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
 import case_law_reporters
 import courtlistener_gui as gui
+import scholar_cases
+import case_law_files
+import search_ranking
+import case_matching
+import spotlight_search
+from case_opener import CaseOpener
 from google_scholar import GoogleScholarFetcher, ScholarResult
+from spotlight_fakes import FakeScholar, make_search
 
 SRC = Path(gui.__file__).read_text(encoding="utf-8")
 TREE = ast.parse(SRC)
@@ -89,7 +97,7 @@ class FetcherTests(unittest.TestCase):
         self.fetcher._browser_dead = True   # never launch a real Firefox
 
     def tearDown(self):
-        self.fetcher._db.close()
+        self.fetcher.close_cache()
         self._tmp.cleanup()
 
     def scholar(self, *rows: str) -> _Scholar:
@@ -132,56 +140,58 @@ class FetcherTests(unittest.TestCase):
 
 
 class WhichRowsTests(unittest.TestCase):
-    """_scholar_citation_case_law_cite: which citation rows are listed, and
+    """scholar_citation_case_law_cite: which citation rows are listed, and
     the citation each opens by."""
 
     def test_palsgraf_opens_by_the_new_york_reports(self):
         # static.case.law has 248 N.Y. but no first-series N.E. at all.
-        self.assertEqual(gui._scholar_citation_case_law_cite(_row()),
+        self.assertEqual(scholar_cases.scholar_citation_case_law_cite(_row()),
                          "248 N.Y. 339")
 
     def test_a_row_with_an_opinion_is_scholars_own(self):
-        self.assertEqual(gui._scholar_citation_case_law_cite(
+        self.assertEqual(scholar_cases.scholar_citation_case_law_cite(
             _row(url="https://scholar.google.com/scholar_case?case=1")), "")
 
     def test_a_citation_seldom_cited_is_left_out(self):
-        floor = gui._SCHOLAR_CITATION_ROW_MIN_CITED_BY
-        self.assertEqual(gui._scholar_citation_case_law_cite(
+        floor = scholar_cases.SCHOLAR_CITATION_ROW_MIN_CITED_BY
+        self.assertEqual(scholar_cases.scholar_citation_case_law_cite(
             _row(cited_by=floor - 1)), "")
-        self.assertEqual(gui._scholar_citation_case_law_cite(
+        self.assertEqual(scholar_cases.scholar_citation_case_law_cite(
             _row(cited_by=floor)), "248 N.Y. 339")
 
     def test_a_decision_after_caps_scans_is_left_out(self):
-        self.assertEqual(gui._scholar_citation_case_law_cite(
+        self.assertEqual(scholar_cases.scholar_citation_case_law_cite(
             _row(source="900 F. 3d 1 - Court of Appeals, 2nd Circuit, 2021")),
             "")
 
     def test_a_reporter_static_case_law_lacks_is_left_out(self):
         # The North Eastern Reporter's first series alone, or a neutral cite.
-        self.assertEqual(gui._scholar_citation_case_law_cite(
+        self.assertEqual(scholar_cases.scholar_citation_case_law_cite(
             _row(source="162 NE 99 - 1928")), "")
-        self.assertEqual(gui._scholar_citation_case_law_cite(
+        self.assertEqual(scholar_cases.scholar_citation_case_law_cite(
             _row(source="2015 NY Slip Op 1234 - 2015")), "")
 
     def test_the_same_rule_from_a_parsed_page(self):
         rows = GoogleScholarFetcher._parse_results(
             _page(PALSGRAF_ROW, OPINION_ROW, STRAY_ROW), bare=True)
-        self.assertEqual([gui._scholar_citation_case_law_cite(r)
+        self.assertEqual([scholar_cases.scholar_citation_case_law_cite(r)
                           for r in rows], ["248 N.Y. 339", "", ""])
 
 
 class LikelyCitesTests(unittest.TestCase):
     def test_a_states_own_reports_before_wests(self):
         self.assertEqual(
-            gui._case_law_likely_cites(["550 N.E.2d 1", "135 Ill. 2d 1"],
-                                       "1990"),
+            scholar_cases.case_law_likely_cites(
+                ["550 N.E.2d 1", "135 Ill. 2d 1"],
+                "1990"),
             ["135 Ill. 2d 1", "550 N.E.2d 1"])
 
     def test_years_a_reporter_was_not_scanned_for(self):
         # static.case.law's N.E.2d begins with the volumes of 1978.
         self.assertEqual(
-            gui._case_law_likely_cites(["123 N.E.2d 456", "5 Ill. 2d 789"],
-                                       "1960"),
+            scholar_cases.case_law_likely_cites(
+                ["123 N.E.2d 456", "5 Ill. 2d 789"],
+                "1960"),
             ["5 Ill. 2d 789"])
 
     def test_the_table(self):
@@ -194,7 +204,7 @@ class LikelyCitesTests(unittest.TestCase):
 
 
 class DetailsTests(unittest.TestCase):
-    """_case_law_row_details: the row's name and preview from
+    """case_law_row_details: the row's name and preview from
     static.case.law's record of the case."""
 
     RECORD = {
@@ -207,9 +217,9 @@ class DetailsTests(unittest.TestCase):
     }
 
     def details(self, title: str) -> dict:
-        with patch.object(gui, "_case_law_metadata",
+        with patch.object(case_law_files, "case_law_metadata",
                           return_value=self.RECORD):
-            return gui._case_law_row_details("248 N.Y. 339", title)
+            return scholar_cases.case_law_row_details("248 N.Y. 339", title)
 
     def test_named_and_previewed(self):
         found = self.details("Palsgraf Case")
@@ -221,107 +231,76 @@ class DetailsTests(unittest.TestCase):
         self.assertEqual(self.details("Smith v. Jones"), {})
 
     def test_no_record_no_details(self):
-        with patch.object(gui, "_case_law_metadata", return_value=None):
+        with patch.object(case_law_files, "case_law_metadata", return_value=None):
             self.assertEqual(
-                gui._case_law_row_details("248 N.Y. 339", "Palsgraf Case"),
+                scholar_cases.case_law_row_details("248 N.Y. 339", "Palsgraf Case"),
                 {})
 
 
 class SpotlightTests(unittest.TestCase):
     def test_it_takes_over_a_courtlistener_row(self):
         for bucket in ("exact", "ranked", "scotus", "juris", "cl"):
-            self.assertTrue(gui._prefer_source("caselaw", bucket), bucket)
+            self.assertTrue(search_ranking.prefer_source("caselaw", bucket), bucket)
         for bucket in ("scholar", "opiniondb", "caselaw", "phrase"):
-            self.assertFalse(gui._prefer_source("caselaw", bucket), bucket)
+            self.assertFalse(search_ranking.prefer_source("caselaw", bucket), bucket)
         # Scholar's own text, or a saved copy of it, takes over from it.
-        self.assertTrue(gui._prefer_source("scholar", "caselaw"))
-        self.assertTrue(gui._prefer_source("opiniondb", "caselaw"))
+        self.assertTrue(search_ranking.prefer_source("scholar", "caselaw"))
+        self.assertTrue(search_ranking.prefer_source("opiniondb", "caselaw"))
 
     def test_it_is_one_case_with_courtlisteners_row_of_it(self):
-        mine = gui._case_signature("Palsgraf Case",
+        mine = case_matching.case_signature("Palsgraf Case",
                                    "248 N.Y. 339, 162 N.E. 99", "1928")
-        theirs = gui._case_signature("Palsgraf v. Long Island R.R. Co.",
+        theirs = case_matching.case_signature("Palsgraf v. Long Island R.R. Co.",
                                      "162 N.E. 99", "1928", "ny")
-        below = gui._case_signature("Palsgraf v. Long Island Railroad",
+        below = case_matching.case_signature("Palsgraf v. Long Island Railroad",
                                     "222 A.D. 166", "1927", "nyappdiv")
-        self.assertTrue(gui._same_case(mine, theirs))
-        self.assertFalse(gui._same_case(mine, below))
+        self.assertTrue(case_matching.same_case(mine, theirs))
+        self.assertFalse(case_matching.same_case(mine, below))
 
     def test_scholars_first_result_is_no_stray(self):
         page = [_row(url="u1"), _row(url="u2")]
-        self.assertEqual(gui._spotlight_phrase_page(page, 1, False, True), [])
-        self.assertEqual(gui._spotlight_phrase_page(page, 1, False, False),
+        self.assertEqual(search_ranking.spotlight_phrase_page(page, 1, False, True), [])
+        self.assertEqual(search_ranking.spotlight_phrase_page(page, 1, False, False),
                          page)
-        self.assertEqual(gui._spotlight_phrase_page(page, 0, False, True),
+        self.assertEqual(search_ranking.spotlight_phrase_page(page, 0, False, True),
                          page)
-
-    def _nested(self, inner: str) -> str:
-        cls = next(n for n in TREE.body if isinstance(n, ast.ClassDef)
-                   and n.name == "CourtListenerGUI")
-        method = next(n for n in cls.body if isinstance(n, ast.FunctionDef)
-                      and n.name == "_show_spotlight_dropdown")
-        node = next(n for n in ast.walk(method)
-                    if isinstance(n, ast.FunctionDef) and n.name == inner)
-        return ast.get_source_segment(SRC, node)
 
     def test_the_search_asks_for_the_citation_rows(self):
-        search = self._nested("search_scholar")
-        self.assertIn("citations=True", search)
-        self.assertIn("_scholar_citation_case_law_cite(r)", search)
-        self.assertIn('"caselaw"', search)
-        self.assertIn("self._case_law_citation_opener(", search)
+        cited = ScholarResult("Palsgraf Case", "",
+                              "162 NE 99, 248 NY 339, 225 NYS 412 - 1928",
+                              cited_by=7377)
+        opinion = ScholarResult(
+            "Petition of Kinsman Transit Company",
+            "https://scholar.google.com/scholar_case?case=1",
+            "388 F. 2d 821 - Court of Appeals, 2nd Circuit, 1968")
+        scholar = FakeScholar([cited, opinion])
+        search = make_search("Palsgraf", scholar=scholar)
+        with patch.object(spotlight_search, "case_law_row_details",
+                          return_value={}):
+            search._ask_scholar()
+            search.root.run()
+        self.assertEqual(scholar.asked, [("Palsgraf", True)])
+        row, = search.view.rows
+        self.assertEqual((row["name"], row["bucket"], row["open_fn"]),
+                         ("Palsgraf Case", "caselaw",
+                          ("caselaw", "248 N.Y. 339")))
         # The phrase fallback reads opinions only.
-        self.assertLess(search.index("scholar_page[:] = results"),
-                        search.index("if query_kind == \"phrase\""))
+        self.assertEqual(search._rows.scholar_page, [opinion])
 
 
 class OpenTests(unittest.TestCase):
     def test_opened_from_static_case_law_without_asking_scholar(self):
-        calls = []
-        stub = SimpleNamespace(
-            root=object(),
-            reporter_open_case=lambda parent, **kw: calls.append(kw) or True,
-            _status_var=SimpleNamespace(set=lambda _t: None))
+        app = mock.Mock()
         facts = {"name": "Palsgraf Case"}
-        open_it = gui.CourtListenerGUI._case_law_citation_opener(
-            stub, "248 N.Y. 339", facts, "1928")
+        open_it = CaseOpener(app).case_law_citation(
+            "248 N.Y. 339", facts, "1928")
         # Renamed from static.case.law's record before the click.
         facts["name"] = "Palsgraf v. Long Island Railroad"
         open_it()
-        self.assertEqual(calls, [{
-            "cite": "248 N.Y. 339",
-            "name": "Palsgraf v. Long Island Railroad",
-            "year": "1928", "scholar": False}])
-
-    def test_the_race_is_not_given_scholar(self):
-        cls = next(n for n in TREE.body if isinstance(n, ast.ClassDef)
-                   and n.name == "CourtListenerGUI")
-        method = next(n for n in cls.body if isinstance(n, ast.FunctionDef)
-                      and n.name == "open_cited_case_pdf")
-        src = ast.get_source_segment(SRC, method)
-        self.assertIn("if _SCHOLAR_AVAILABLE and scholar else None", src)
-        self.assertIn("scholar=scholar)", src)   # …and the lookup goes on
-
-    def test_the_main_windows_column_lists_them_too(self):
-        inserted = []
-        renamed = []
-        stub = SimpleNamespace(
-            _search_generation=1,
-            _scholar_tree=SimpleNamespace(
-                get_children=lambda: [],
-                insert=lambda _p, _i, iid, values: inserted.append(values)),
-            _scholar_status_var=SimpleNamespace(set=lambda _t: None),
-            _rename_case_law_row=lambda *a: renamed.append(a[1]))
-        rows = [_row(), _row(title="Palsgraff v. Long Is. R.", cited_by=2),
-                _row(title="Petition of Kinsman Transit Company", url="u",
-                     source="388 F. 2d 821 - Court of Appeals, 2nd Circuit, "
-                            "1968 - Google Scholar")]
-        gui.CourtListenerGUI._on_scholar_search_results(stub, rows, 1)
-        self.assertEqual([v[0] for v in inserted],
-                         ["Palsgraf Case",
-                          "Petition of Kinsman Transit Company"])
-        self.assertIn("static.case.law", inserted[0][1])
-        self.assertEqual(renamed, ["248 N.Y. 339"])
+        app.reporter_open_case.assert_called_once_with(
+            app.root, cite="248 N.Y. 339",
+            name="Palsgraf v. Long Island Railroad", year="1928",
+            scholar=False)
 
 
 if __name__ == "__main__":

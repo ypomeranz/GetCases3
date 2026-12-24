@@ -15,26 +15,24 @@ routing methods are lifted out with ``ast`` and driven against stubs.
 """
 
 import ast
-import pathlib
 import sys
 import typing
 import unittest
 from unittest import mock
 
-
+import app_source
 def _load(*names, cls=None):
     """Source-exec the named functions out of the GUI module.
 
     ``cls`` picks the class whose methods to take — ``_find_step`` is defined
     on both the PDF pane and the reader, so the name alone is ambiguous.
     """
-    src = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
-    tree = ast.parse(src)
+    tree = app_source.TREE
     scope = tree.body
     if cls is not None:
         scope = next(n.body for n in tree.body
                      if isinstance(n, ast.ClassDef) and n.name == cls)
-    found = {n.name: ast.get_source_segment(src, n) for n in scope
+    found = {n.name: app_source.segment(n) for n in scope
              if isinstance(n, ast.FunctionDef) and n.name in names}
     missing = [n for n in names if n not in found]
     if missing:
@@ -72,7 +70,7 @@ class _Calls:
 class BindFindKeysTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.bind = staticmethod(_load("_bind_find_keys")["_bind_find_keys"])
+        cls.bind = staticmethod(_load("bind_find_keys")["bind_find_keys"])
 
     def _bound(self, platform):
         win, calls = _FakeWindow(), _Calls()
@@ -144,13 +142,13 @@ class ReaderScrollKeyTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         ns = _load(
-            "_reader_scroll_key_owns",
-            "_bind_reader_scroll_keys",
-            "_bind_text_scroll_keys",
+            "reader_scroll_key_owns",
+            "bind_reader_scroll_keys",
+            "bind_text_scroll_keys",
         )
-        cls.owns = staticmethod(ns["_reader_scroll_key_owns"])
-        cls.bind_reader = staticmethod(ns["_bind_reader_scroll_keys"])
-        cls.bind_text = staticmethod(ns["_bind_text_scroll_keys"])
+        cls.owns = staticmethod(ns["reader_scroll_key_owns"])
+        cls.bind_reader = staticmethod(ns["bind_reader_scroll_keys"])
+        cls.bind_text = staticmethod(ns["bind_text_scroll_keys"])
 
     @staticmethod
     def _event(widget):
@@ -214,7 +212,7 @@ class ReaderScrollKeyTests(unittest.TestCase):
         self.assertEqual(text.scrolls, [(-1, "units"), (1, "units")])
 
     def test_pdf_keyboard_step_uses_the_existing_wheel_distance(self):
-        ns = _load("scroll_key", cls="_PdfPane")
+        ns = _load("scroll_key", cls="PdfPane")
         Pane = type("Pane", (), {"scroll_key": ns["scroll_key"]})
         pane = Pane()
         pane._disposed = False
@@ -230,11 +228,10 @@ class ReaderScrollKeyTests(unittest.TestCase):
 
 
 def _pdf_pane_constants(*names) -> dict:
-    """The real ``_PdfPane`` class constants, so the page arithmetic below is
+    """The real ``PdfPane`` class constants, so the page arithmetic below is
     tested against the values the pane lays its pages out with."""
-    src = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
-    body = next(n.body for n in ast.parse(src).body
-                if isinstance(n, ast.ClassDef) and n.name == "_PdfPane")
+    body = next(n.body for n in app_source.TREE.body
+                if isinstance(n, ast.ClassDef) and n.name == "PdfPane")
     out = {}
     for node in body:
         for target in getattr(node, "targets", ()):
@@ -242,7 +239,7 @@ def _pdf_pane_constants(*names) -> dict:
                 out[target.id] = ast.literal_eval(node.value)
     missing = [n for n in names if n not in out]
     if missing:
-        raise AssertionError(f"_PdfPane has no {missing}")
+        raise AssertionError(f"PdfPane has no {missing}")
     return out
 
 
@@ -253,7 +250,7 @@ class _TurnPane:
     consts = _pdf_pane_constants("_PAD", "_PAGE_TOP_SLOP")
     _PAD = consts["_PAD"]
     _PAGE_TOP_SLOP = consts["_PAGE_TOP_SLOP"]
-    turn_page = _load("turn_page", cls="_PdfPane")["turn_page"]
+    turn_page = _load("turn_page", cls="PdfPane")["turn_page"]
 
     def __init__(self, pages=3, height=1000):
         self._disposed = False
@@ -283,7 +280,7 @@ class _TurnPane:
 
 
 class PdfPageKeyTests(unittest.TestCase):
-    """Left and Right turn the pages of a PDF (``_PdfPane.turn_page``)."""
+    """Left and Right turn the pages of a PDF (``PdfPane.turn_page``)."""
 
     def test_forward_goes_to_the_next_page(self):
         pane = _TurnPane().at(0)
@@ -342,8 +339,8 @@ class ReaderPageKeyTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        ns = _load("_reader_scroll_key_owns", "_bind_reader_page_keys")
-        cls.bind_pages = staticmethod(ns["_bind_reader_page_keys"])
+        ns = _load("reader_scroll_key_owns", "bind_reader_page_keys")
+        cls.bind_pages = staticmethod(ns["bind_reader_page_keys"])
 
     @staticmethod
     def _event(widget):
@@ -385,7 +382,7 @@ class ReaderPageKeyTests(unittest.TestCase):
         self.assertEqual(calls, [])
 
     def test_the_page_canvas_binds_them_and_panning_moves_to_shift(self):
-        src = _source_of("_PdfPane", "__init__")
+        src = _source_of("PdfPane", "__init__")
         self.assertIn('canvas.bind("<KeyPress-Left>",', src)
         self.assertIn("self.turn_page(-1)", src)
         self.assertIn("self.turn_page(1)", src)
@@ -397,19 +394,18 @@ class ReaderPageKeyTests(unittest.TestCase):
     def test_every_window_that_shows_pages_routes_them(self):
         # The point of the window-level binding is that it is on every view
         # that shows a PDF; a new one must not quietly go without.
-        src = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
         windows = [
-            (node.name, ast.get_source_segment(src, node) or "")
-            for node in ast.parse(src).body
+            (node.name, app_source.segment(node))
+            for node in app_source.TREE.body
             if isinstance(node, ast.ClassDef)
             and any(isinstance(n, ast.Call)
-                    and getattr(n.func, "id", "") == "_PdfPane"
+                    and getattr(n.func, "id", "") == "PdfPane"
                     for n in ast.walk(node))
         ]
         self.assertTrue(windows)
         for name, body in windows:
             with self.subTest(window=name):
-                self.assertIn("_bind_reader_page_keys(", body)
+                self.assertIn("bind_reader_page_keys(", body)
 
 
 class _FakePane:
@@ -475,7 +471,7 @@ class ReaderRoutingTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        ns = _load("_find_open", "_find_step", cls="_ScholarTextWindow")
+        ns = _load("_find_open", "_find_step", cls="ReaderWindow")
         cls.Reader = type("Reader", (), {k: ns[k] for k in
                                          ("_find_open", "_find_step")})
 
@@ -506,11 +502,11 @@ class FindKeyTogglesTests(unittest.TestCase):
     """The key that opens the find bar is the key that puts it away."""
 
     def test_the_text_finder_binds_its_toggle_not_its_open(self):
-        src = _source_of("_TextFinder", "__init__")
-        self.assertIn("_bind_find_keys(win, self.toggle,", src)
+        src = _source_of("TextFinder", "__init__")
+        self.assertIn("bind_find_keys(win, self.toggle,", src)
 
     def test_and_the_toggle_closes_a_bar_already_showing(self):
-        ns = _load("toggle", "is_open", cls="_TextFinder")
+        ns = _load("toggle", "is_open", cls="TextFinder")
         finder = type("F", (), dict(ns))()
         finder._visible = True
         finder.calls = []
@@ -523,12 +519,12 @@ class FindKeyTogglesTests(unittest.TestCase):
         self.assertEqual(finder.calls, ["close", "open"])
 
     def test_the_pdf_pane_binds_its_toggle_too(self):
-        src = _source_of("_PdfPane", "enable_find")
-        self.assertIn("_bind_find_keys(self.winfo_toplevel(), "
+        src = _source_of("PdfPane", "enable_find")
+        self.assertIn("bind_find_keys(self.winfo_toplevel(), "
                       "self._toggle_find,", src)
 
     def test_and_that_toggle_closes_an_open_bar(self):
-        ns = _load("_toggle_find", cls="_PdfPane")
+        ns = _load("_toggle_find", cls="PdfPane")
         pane = type("P", (), dict(ns))()
         pane.calls = []
         pane.find_is_open = lambda: True
@@ -540,22 +536,21 @@ class FindKeyTogglesTests(unittest.TestCase):
         self.assertEqual(pane.calls, ["close", "open"])
 
     def test_the_floating_viewer_routes_the_key_to_the_toggle(self):
-        src = _source_of("_FloatingPdfWindow", "_find_open")
+        src = _source_of("FloatingPdfWindow", "_find_open")
         self.assertIn("pane._toggle_find()", src)
 
     def test_and_so_does_the_reader(self):
-        src = _source_of("_ScholarTextWindow", "_find_open")
+        src = _source_of("ReaderWindow", "_find_open")
         self.assertIn("self._finder.toggle()", src)
 
 
 def _source_of(cls: str, name: str) -> str:
-    src = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
-    tree = ast.parse(src)
+    tree = app_source.TREE
     body = next(n.body for n in tree.body
                 if isinstance(n, ast.ClassDef) and n.name == cls)
     for node in body:
         if isinstance(node, ast.FunctionDef) and node.name == name:
-            return ast.get_source_segment(src, node)
+            return app_source.segment(node)
     raise AssertionError(f"{cls} has no {name}")
 
 

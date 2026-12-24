@@ -18,15 +18,22 @@ absent on a headless run) and driven against stubs.
 """
 
 import ast
-import pathlib
 import re
+import tkinter
 import typing
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
+import app_source
+import panel_room
+import reader_margins
+import text_justify
+from bylines import part_tip_text as PART_TIP_TEXT
 
-SRC = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
-TREE = ast.parse(SRC)
+
+SRC = app_source.SRC
+TREE = app_source.TREE
 
 
 class _Tk:
@@ -37,7 +44,7 @@ class _Tk:
 def _load(cls: str, names, extra=None) -> dict:
     body = next(n.body for n in TREE.body
                 if isinstance(n, ast.ClassDef) and n.name == cls)
-    found = {n.name: ast.get_source_segment(SRC, n) for n in body
+    found = {n.name: app_source.segment(n) for n in body
              if isinstance(n, ast.FunctionDef) and n.name in names}
     missing = [n for n in names if n not in found]
     if missing:
@@ -55,14 +62,14 @@ def _module_dict(name: str):
         if isinstance(node, ast.Assign) and any(
             isinstance(t, ast.Name) and t.id == name for t in node.targets
         ):
-            return eval(ast.get_source_segment(SRC, node.value), {})  # noqa: S307
+            return eval(app_source.segment(node.value), {})  # noqa: S307
     raise AssertionError(f"module-level constant not found: {name}")
 
 
 def _load_function(name: str, extra=None):
     """Exec one module-level function into a stub namespace."""
     src = next(
-        (ast.get_source_segment(SRC, n) for n in TREE.body
+        (app_source.segment(n) for n in TREE.body
          if isinstance(n, ast.FunctionDef) and n.name == name), None)
     if src is None:
         raise AssertionError(f"module-level function not found: {name}")
@@ -77,7 +84,7 @@ def _source_of(cls: str, name: str) -> str:
                 if isinstance(n, ast.ClassDef) and n.name == cls)
     for node in body:
         if isinstance(node, ast.FunctionDef) and node.name == name:
-            return ast.get_source_segment(SRC, node)
+            return app_source.segment(node)
     raise AssertionError(f"{cls} has no {name}")
 
 
@@ -122,14 +129,14 @@ class PartPickerRemovedTests(unittest.TestCase):
 
     def test_the_source_bar_still_has_somewhere_to_anchor(self):
         # It used to pack itself above the row that has just been deleted.
-        body = _source_of("_ScholarTextWindow", "_apply_source_bar_visibility")
+        body = _source_of("ReaderWindow", "_apply_source_bar_visibility")
         self.assertIn("before=self._text_frame", body)
 
     def test_the_parts_are_still_marked_in_the_text_and_on_the_map(self):
         # What replaces the row: the tint tags and the right-hand strip.
         self.assertIn("box-dissent", SRC)
         self.assertIn("box-concurrence", SRC)
-        self.assertIn("_draw_part_map", SRC)
+        self.assertIn("class PartMap", SRC)
 
 
 # ---------------------------------------------------------------------------
@@ -137,17 +144,6 @@ class PartPickerRemovedTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 PANEL_W = 300
-
-DETAILS_NS = _load(
-    "_ScholarTextWindow",
-    ["_toggle_details", "_resize_for_details", "_window_is_maximized",
-     "_can_resize_for_details", "_pin_text_width", "_unpin_text_width",
-     "_when_resized", "_show_details_panel", "_open_details_panel",
-     "_on_text_configure", "_fit_reading_column"],
-    {"_CaseTabPage": type("_CaseTabPage", (), {}),
-     "_EmbeddedCaseHost": type("_EmbeddedCaseHost", (), {}),
-     "_work_area": lambda _w: (0, 0, 1600, 900)},
-)
 
 
 class _FakeWindow:
@@ -231,189 +227,150 @@ class _Holder:
         return not self.expand and not self.propagate
 
 
-class _Reader:
-    def __init__(self, mode="scholar", win=None):
-        self._win = win or _FakeWindow()
-        self._mode = mode
-        self._details_panel_w = PANEL_W
-        self._details_on = False
-        self._pdf_parts_on = False
-        self._details_var = mock.Mock()
-        self._details_var.get.return_value = True
-        self._details_frame = _Panel()
-        self._text_holder = _Holder()
-        self._vsb = object()
+class _Room:
+    """The room for a side panel in *win*, keeping a note of what is done."""
+
+    def __init__(self, win=None):
+        self.win = win or _FakeWindow()
+        self.holder = _Holder()
         self.order = []
-        self.refreshed = 0
-        for name in ("_toggle_details", "_resize_for_details",
-                     "_window_is_maximized", "_can_resize_for_details",
-                     "_pin_text_width", "_unpin_text_width", "_when_resized",
-                     "_show_details_panel", "_open_details_panel",
-                     "_fit_reading_column"):
-            setattr(self, name, DETAILS_NS[name].__get__(self))
+        self.widths = []        # the window's, as the panel is packed
+        self.room = panel_room.PanelRoom(
+            self.win, self.holder, PANEL_W, self._show,
+            on_released=lambda: self.order.append("released"))
 
-    def _details_panel(self):
-        self.order.append("pack")
-        return self._details_frame
+    def _show(self, on):
+        self.widths.append(self.win.width if on else None)
+        self.order.append("pack" if on else "unpack")
+        if self.holder.pinned():
+            self.order[-1] += " while held"
 
-    def _pin_and_record(self):
-        """_pin_text_width, remembering whether the pin was on at pack time."""
-        pinned = self._pin_text_width()
-        self.order.append(f"pin={pinned}")
-        return pinned
-
-    def _refresh_details_view(self):
-        self.refreshed += 1
-
-    def _apply_pdf_parts_visibility(self):
-        self.order.append("pdf-strip")
+    def toggle(self, on):
+        with mock.patch.object(panel_room, "work_area",
+                               lambda _w: (0, 0, 1600, 900)):
+            self.room.set(on)
 
 
 class SidePanelWidthTests(unittest.TestCase):
     def test_opening_the_panel_widens_the_window_by_its_width(self):
-        reader = _Reader()
-        reader._toggle_details()
-        self.assertEqual(reader._win.width, 860 + PANEL_W)
+        room = _Room()
+        room.toggle(True)
+        self.assertEqual(room.win.width, 860 + PANEL_W)
 
     def test_closing_it_gives_the_width_back(self):
-        reader = _Reader()
-        reader._toggle_details()
-        reader._details_var.get.return_value = False
-        reader._toggle_details()
-        self.assertEqual(reader._win.width, 860)
+        room = _Room()
+        room.toggle(True)
+        room.toggle(False)
+        self.assertEqual(room.win.width, 860)
 
     def test_the_window_does_not_drift_across_the_desktop(self):
         # Rebuilding a geometry string from winfo_x/y walks the window down and
         # right by the title bar under some window managers; the manager's own
         # string round-trips.
-        reader = _Reader()
-        reader._toggle_details()
-        self.assertEqual(reader._win.x, 40)
-        self.assertEqual(reader._win.y, 30)
-        self.assertEqual(reader._win.height, 620)
+        room = _Room()
+        room.toggle(True)
+        self.assertEqual((room.win.x, room.win.y, room.win.height),
+                         (40, 30, 620))
 
     def test_it_is_allowed_to_run_off_the_right_of_the_screen(self):
         # 1400 + 300 is past the 1600 desktop; the reader can move the window,
         # which beats re-flowing the opinion under them.
-        reader = _Reader(win=_FakeWindow(width=1400, x=100))
-        reader._toggle_details()
-        self.assertEqual(reader._win.width, 1700)
+        room = _Room(_FakeWindow(width=1400, x=100))
+        room.toggle(True)
+        self.assertEqual(room.win.width, 1700)
 
     def test_a_maximized_window_has_nowhere_to_grow(self):
         win = _FakeWindow()
         win.zoomed = True
-        reader = _Reader(win=win)
-        reader._toggle_details()
+        room = _Room(win)
+        room.toggle(True)
         self.assertEqual(win.applied, [])
-        self.assertIsNotNone(reader._details_frame.packed)  # panel still opens
+        # The panel still opens, and there is nothing to protect the text
+        # from: it is left to share the space normally.
+        self.assertEqual(room.order, ["pack"])
+        self.assertIsNone(room.holder.requested)
 
     def test_a_window_already_as_wide_as_the_desktop_counts_as_maximized(self):
-        reader = _Reader(win=_FakeWindow(width=1595))
-        reader._toggle_details()
-        self.assertEqual(reader._win.applied, [])
+        room = _Room(_FakeWindow(width=1595))
+        room.toggle(True)
+        self.assertEqual(room.win.applied, [])
 
-    def test_a_tab_in_the_shared_window_never_resizes_it(self):
-        page = DETAILS_NS["_CaseTabPage"]()
-        page.applied = []
-        page.geometry = lambda spec: page.applied.append(spec)
-        reader = _Reader(win=page)
-        reader._toggle_details()
-        self.assertEqual(page.applied, [])
+    def test_an_opinion_inside_another_window_never_resizes_it(self):
+        with mock.patch.object(panel_room, "EmbeddedCaseHost", _FakeWindow):
+            room = _Room()
+            room.toggle(True)
+        self.assertEqual(room.win.applied, [])
+        self.assertEqual(room.order, ["pack"])
 
     def test_the_window_never_shrinks_below_its_minimum(self):
-        reader = _Reader(win=_FakeWindow(width=500))
-        reader._details_var.get.return_value = False
-        reader._details_on = True
-        reader._toggle_details()
-        self.assertEqual(reader._win.width, 430)
-
-    def test_the_resize_lands_before_the_panel_is_packed(self):
-        # Both in one turn and with no layout flush between them, so Tk lays
-        # the window out once and no intermediate width is ever drawn.
-        reader = _Reader()
-        reader._toggle_details()
-        self.assertEqual(reader._win.applied, [f"{860 + PANEL_W}x620+40+30"])
-        self.assertEqual(reader.order, ["pack"])
-        self.assertEqual(reader.refreshed, 1)
-
-    def test_the_opinion_is_pinned_while_the_window_and_panel_move(self):
-        # Tk applies the pack and the resize in separate layout passes, so
-        # without a pin the opinion is briefly given the panel's width — the
-        # re-wrap and repaint the reader used to see.
-        reader = _Reader()
-        reader._details_panel = lambda: (reader.order.append(
-            f"pack while pinned={reader._text_holder.pinned()}"),
-            reader._details_frame)[1]
-        reader._toggle_details()
-        self.assertIn("pack while pinned=True", reader.order)
-
-    def test_the_pin_is_the_width_the_opinion_already_had(self):
-        reader = _Reader()
-        reader._text_holder.width = 684
-        reader._pin_text_width()
-        self.assertEqual(reader._text_holder.requested, 684)
-        self.assertTrue(reader._text_holder.pinned())
-
-    def test_the_opinion_follows_the_window_again_afterwards(self):
-        reader = _Reader()
-        reader._toggle_details()
-        self.assertFalse(reader._text_holder.pinned())
-        self.assertEqual(reader._text_holder.requested, 0)
+        room = _Room(_FakeWindow(width=500))
+        room.toggle(False)
+        self.assertEqual(room.win.width, 430)
 
     def test_the_panel_is_packed_only_once_the_window_has_grown(self):
-        # Packing it against the old width is what squeezed the opinion.
-        widths = []
-        reader = _Reader()
-        reader._details_panel = lambda: (widths.append(reader._win.width),
-                                         reader._details_frame)[1]
-        reader._toggle_details()
-        self.assertEqual(widths, [860 + PANEL_W])
+        # Packing it against the old width is what squeezed the opinion — and
+        # Tk applies the pack and the resize in separate layout passes, so the
+        # opinion is held at its width across both.
+        room = _Room()
+        room.toggle(True)
+        self.assertEqual(room.win.applied, [f"{860 + PANEL_W}x620+40+30"])
+        self.assertEqual(room.widths, [860 + PANEL_W])
+        self.assertEqual(room.order, ["pack while held", "released"])
+
+    def test_the_opinion_is_held_at_the_width_it_already_had(self):
+        room = _Room()
+        with mock.patch.object(room.holder, "configure") as configure:
+            room.toggle(True)
+        self.assertEqual(configure.call_args_list[0], mock.call(width=684))
+
+    def test_the_opinion_follows_the_window_again_afterwards(self):
+        room = _Room()
+        room.toggle(True)
+        self.assertFalse(room.holder.pinned())
+        self.assertEqual(room.holder.requested, 0)
 
     def test_closing_unpacks_the_panel_before_the_window_shrinks(self):
         # The other way round would squeeze the opinion just the same.
-        reader = _Reader()
-        reader._toggle_details()
-        order = []
-        reader._details_frame.pack_forget = lambda: order.append("unpack")
-        original = reader._win.geometry
-        reader._win.geometry = lambda spec: (order.append("shrink"),
-                                             original(spec))[1]
-        reader._details_var.get.return_value = False
-        reader._toggle_details()
-        self.assertEqual(order, ["unpack", "shrink"])
+        room = _Room()
+        room.toggle(True)
+        room.order.clear()
+        shrink = room.win.geometry
+        room.win.geometry = lambda spec: (room.order.append("shrink"),
+                                          shrink(spec))
+        room.toggle(False)
+        self.assertEqual(room.order,
+                         ["unpack while held", "shrink", "released"])
 
-    def test_a_window_with_no_room_does_not_pin_anything(self):
-        # Nothing to protect the text from: the panel takes its width as
-        # before, and the holder is left to share the space normally.
-        win = _FakeWindow()
-        win.zoomed = True
-        reader = _Reader(win=win)
-        reader._toggle_details()
-        self.assertFalse(reader._text_holder.pinned())
-        self.assertIsNone(reader._text_holder.requested)
-        self.assertIsNotNone(reader._details_frame.packed)
+    def test_an_opinion_not_laid_out_yet_is_not_held(self):
+        room = _Room()
+        room.holder.width = 1        # not on screen yet
+        room.toggle(True)
+        self.assertEqual(room.order, ["pack"])
 
-    def test_an_unlaid_out_holder_is_not_pinned(self):
-        reader = _Reader()
-        reader._text_holder.width = 1        # not on screen yet
-        self.assertFalse(reader._pin_text_width())
-        self.assertIsNotNone(reader._details_frame.packed is None or True)
+
+TEXT_CONFIGURE = _load(
+    "ReaderWindow", ["_on_text_configure"])["_on_text_configure"]
 
 
 class _JustifyReader:
-    """Just what _on_text_configure touches."""
+    """A reader's justification and margins, counting what a resize sets
+    off in each."""
 
     def __init__(self, width=684):
         self._text = mock.Mock()
         self._text.winfo_width.return_value = width
         self.justifies = 0
         self.gutters = 0
-        self._on_text_configure = DETAILS_NS["_on_text_configure"].__get__(self)
+        self._justifier = object.__new__(text_justify.Justifier)
+        self._justifier._text, self._justifier._width = self._text, None
+        self._justifier.schedule = self._schedule
+        self._margins = SimpleNamespace(redraw_soon=self._redraw)
+        self._on_text_configure = TEXT_CONFIGURE.__get__(self)
 
-    def _schedule_text_justify(self):
+    def _schedule(self):
         self.justifies += 1
 
-    def _schedule_gutter_redraw(self):
+    def _redraw(self):
         self.gutters += 1
 
 
@@ -444,7 +401,7 @@ class ReJustifyTests(unittest.TestCase):
 
     def test_an_unmeasurable_text_still_re_justifies(self):
         reader = _JustifyReader()
-        reader._text.winfo_width.side_effect = _Tk.TclError("gone")
+        reader._text.winfo_width.side_effect = tkinter.TclError("gone")
         reader._on_text_configure()
         self.assertEqual(reader.justifies, 1)
 
@@ -525,21 +482,6 @@ class _MapCanvas:
                 if kind == "text"]
 
 
-PART_AUTHOR = _load_function("_part_author")
-PART_TIP_TEXT = _load_function(
-    "_part_tip_text",
-    {"_part_author": PART_AUTHOR,
-     "_PART_KIND_NAMES": _module_dict("_PART_KIND_NAMES"),
-     "_AUTHORED_PART_KINDS": _module_dict("_AUTHORED_PART_KINDS")},
-)
-
-MAP_NS = _load(
-    "_ScholarTextWindow",
-    ["_draw_part_map", "_partmap_short_label"],
-    {"_PARTMAP_COLORS": PART_COLORS, "_part_author": PART_AUTHOR},
-)
-
-
 class _FakeText:
     """The map reads the text widget only for a fallback height."""
 
@@ -552,31 +494,18 @@ class _Part:
         self.kind, self.label = kind, label
 
 
-class _MapReader:
-    _PARTMAP_W = MAP_W
-    _PARTMAP_COLORS = PART_COLORS
-
-    def __init__(self, parts, starts, total=10000, canvas=None):
-        """*starts* are each part's offset in the document, 0..total."""
-        self._partmap = canvas or _MapCanvas()
-        self._partmap_font = _FakeFont(self._partmap.linespace)
-        self._partmap_rows = []
-        self._mode = "scholar"
-        self._current_part = None
-        self._rendered_parts = parts
-        self._text = _FakeText()
-        self._total = total
-        self._starts = {f"start{i}": s for i, s in enumerate(starts)}
-        self._regions = [(f"start{i}", f"end{i}", i)
-                         for i in range(len(parts))]
-        self._draw_part_map = MAP_NS["_draw_part_map"].__get__(self)
-        self._partmap_short_label = MAP_NS["_partmap_short_label"]
-
-    def _part_region_indices(self):
-        return self._regions
-
-    def _ypixels(self, index):
-        return self._total if index == "end-1c" else self._starts[index]
+def _part_map(parts, starts, total=10000, canvas=None):
+    """The map of *parts*, which begin at the offsets *starts* in a document
+    *total* high."""
+    strip = object.__new__(reader_margins.PartMap)
+    strip.canvas = canvas or _MapCanvas()
+    strip.rows = []
+    strip._font = _FakeFont(strip.canvas.linespace)
+    strip._text = _FakeText()
+    strip._parts = lambda: [(start, part.kind, part.label)
+                            for start, part in zip(starts, parts)]
+    strip._offset = lambda index: total if index == "end-1c" else index
+    return strip
 
 
 def _reader_with_short_tail(**kw):
@@ -584,44 +513,44 @@ def _reader_with_short_tail(**kw):
     parts = [_Part("majority", "Opinion of the Court (Blackmun)"),
              _Part("concurrence", "MR. JUSTICE STEWART, concurring"),
              _Part("dissent", "MR. JUSTICE REHNQUIST, dissenting")]
-    return _MapReader(parts, [0, 6000, 9960], **kw)
+    return _part_map(parts, [0, 6000, 9960], **kw)
 
 
 class PartMapTailTests(unittest.TestCase):
     def test_a_dissent_at_the_very_end_is_drawn_inside_the_map(self):
         reader = _reader_with_short_tail()
-        reader._draw_part_map()
-        canvas = reader._partmap
+        reader.draw()
+        canvas = reader.canvas
         self.assertLessEqual(canvas.lowest_pixel(), canvas.height)
 
     def test_its_name_is_drawn_and_not_just_its_marker(self):
         reader = _reader_with_short_tail()
-        reader._draw_part_map()
-        self.assertIn("Rehnquist", reader._partmap.labels())
+        reader.draw()
+        self.assertIn("Rehnquist", reader.canvas.labels())
 
     def test_the_label_below_the_last_marker_has_room_for_itself(self):
         reader = _reader_with_short_tail()
-        reader._draw_part_map()
-        canvas = reader._partmap
-        last_y = reader._partmap_rows[-1][0]
+        reader.draw()
+        canvas = reader.canvas
+        last_y = reader.rows[-1][0]
         gap = canvas.linespace + 3
         self.assertLessEqual(last_y, canvas.height - gap)
 
     def test_a_part_map_row_matches_what_was_drawn(self):
         reader = _reader_with_short_tail()
-        reader._draw_part_map()
-        rows = reader._partmap_rows
+        reader.draw()
+        rows = reader.rows
         self.assertEqual(len(rows), 3)
         for y1, y2, _rs, _label, _kind in rows:
             self.assertLess(y1, y2)
-            self.assertLessEqual(y2, reader._partmap.height)
+            self.assertLessEqual(y2, reader.canvas.height)
 
     def test_a_row_carries_what_the_hover_tip_needs(self):
         # The strip shows a surname at most; the tip names the writing in full,
         # so each row has to remember which part it stands for.
         reader = _reader_with_short_tail()
-        reader._draw_part_map()
-        self.assertEqual([(row[3], row[4]) for row in reader._partmap_rows],
+        reader.draw()
+        self.assertEqual([(row[3], row[4]) for row in reader.rows],
                          [("Opinion of the Court (Blackmun)", "majority"),
                           ("MR. JUSTICE STEWART, concurring", "concurrence"),
                           ("MR. JUSTICE REHNQUIST, dissenting", "dissent")])
@@ -632,9 +561,9 @@ class PartMapTailTests(unittest.TestCase):
         canvas = _MapCanvas(label_lines=2)
         parts = [_Part("majority", "Opinion of the Court"),
                  _Part("dissent", "JUSTICE ALITO, dissenting")]
-        reader = _MapReader(parts, [0, 9990], canvas=canvas)
-        reader._draw_part_map()
-        first, last = reader._partmap_rows
+        reader = _part_map(parts, [0, 9990], canvas=canvas)
+        reader.draw()
+        first, last = reader.rows
         self.assertEqual(first[0], 6)                     # untouched at the top
         self.assertLessEqual(last[1], canvas.height)      # lifted into view
         self.assertGreater(last[0], canvas.height / 2)    # still near the end
@@ -644,7 +573,7 @@ class PartMapTailTests(unittest.TestCase):
         # so the strip is lifted by the overflow rather than being cut off.
         canvas = _MapCanvas(label_lines=2)
         reader = _reader_with_short_tail(canvas=canvas)
-        reader._draw_part_map()
+        reader.draw()
         self.assertLessEqual(canvas.lowest_pixel(), canvas.height)
         self.assertIn("Rehnquist", canvas.labels())
 
@@ -653,14 +582,14 @@ class PartMapTailTests(unittest.TestCase):
                  _Part("concurrence", "JUSTICE KAGAN, concurring"),
                  _Part("dissent", "JUSTICE ALITO, dissenting"),
                  _Part("dissent", "JUSTICE THOMAS, dissenting")]
-        reader = _MapReader(parts, [0, 9800, 9900, 9980])
-        reader._draw_part_map()
-        canvas = reader._partmap
+        reader = _part_map(parts, [0, 9800, 9900, 9980])
+        reader.draw()
+        canvas = reader.canvas
         self.assertLessEqual(canvas.lowest_pixel(), canvas.height)
         self.assertEqual(canvas.labels(),
                          ["Opinion (Roberts)", "Kagan", "Alito", "Thomas"])
         gap = canvas.linespace + 3
-        ys = [row[0] for row in reader._partmap_rows]
+        ys = [row[0] for row in reader.rows]
         for a, b in zip(ys, ys[1:]):
             self.assertGreaterEqual(b - a, gap - 1)
 
@@ -668,9 +597,9 @@ class PartMapTailTests(unittest.TestCase):
         canvas = _MapCanvas(height=120)
         parts = [_Part("majority", "Opinion of the Court"),
                  _Part("dissent", "JUSTICE ALITO, dissenting")]
-        reader = _MapReader(parts, [0, 9990], canvas=canvas)
-        reader._draw_part_map()
-        self.assertEqual(len(reader._partmap_rows), 2)
+        reader = _part_map(parts, [0, 9990], canvas=canvas)
+        reader.draw()
+        self.assertEqual(len(reader.rows), 2)
         self.assertEqual(canvas.labels(), ["Opinion", "Alito"])
 
     def test_parts_spread_through_the_opinion_keep_their_places(self):
@@ -678,25 +607,24 @@ class PartMapTailTests(unittest.TestCase):
         # sits where its part begins.
         parts = [_Part("majority", "Opinion of the Court"),
                  _Part("dissent", "JUSTICE ALITO, dissenting")]
-        reader = _MapReader(parts, [0, 5000])
-        reader._draw_part_map()
-        canvas = reader._partmap
-        y_dissent = reader._partmap_rows[1][0]
+        reader = _part_map(parts, [0, 5000])
+        reader.draw()
+        canvas = reader.canvas
+        y_dissent = reader.rows[1][0]
         self.assertAlmostEqual(y_dissent, canvas.height * 0.5, delta=8)
 
     def test_the_map_is_hidden_when_there_is_nothing_to_map(self):
-        reader = _MapReader([_Part("majority", "Opinion of the Court")], [0])
-        reader._regions = []
-        reader._draw_part_map()
-        self.assertEqual(reader._partmap.width_set, 0)
-        self.assertEqual(reader._partmap_rows, [])
+        reader = _part_map([], [])
+        reader.draw()
+        self.assertEqual(reader.canvas.width_set, 0)
+        self.assertEqual(reader.rows, [])
 
 
 class PartMapLabelTests(unittest.TestCase):
     """The names on the strip — unchanged, but now the only ones on screen."""
 
     def setUp(self):
-        self.short = MAP_NS["_partmap_short_label"]
+        self.short = reader_margins.short_label
 
     def test_the_court_s_opinion_names_its_author(self):
         self.assertEqual(
@@ -740,80 +668,6 @@ class PartMapLabelTests(unittest.TestCase):
 
     def test_an_unattributed_writing_falls_back_to_its_kind(self):
         self.assertEqual(self.short("", "concurrence"), "Concurrence")
-
-
-# ---------------------------------------------------------------------------
-# The same panel, built in a window of its own
-# ---------------------------------------------------------------------------
-
-
-class ReporterSidePanelTests(unittest.TestCase):
-    """The reporter interface stands the side panel beside the whole window
-    rather than inside it, and asks it for a shorter list of views
-    (see _FloatingPdfWindow._open_details)."""
-
-    def test_the_panel_is_built_where_the_window_says(self):
-        src = _source_of("_ScholarTextWindow", "_details_panel")
-        self.assertIn("self._details_host if self._details_host is not None",
-                      src)
-        self.assertIn("else self._text_frame", src)
-
-    def test_the_window_says_which_views_its_panel_offers(self):
-        src = _source_of("_ScholarTextWindow", "_details_panel")
-        self.assertIn("mode_values = self._details_view_names()", src)
-        self.assertIn("for name in self._details_views",
-                      _source_of("_ScholarTextWindow", "_details_view_names"))
-
-    def test_a_panel_with_one_view_gets_no_selector(self):
-        src = _source_of("_ScholarTextWindow", "_details_panel")
-        self.assertIn("if len(mode_values) > 1:", src)
-
-    def test_and_without_it_the_panel_shows_the_case_s_details(self):
-        # _details_mode is what reads the selector; with none it says "case".
-        ns = _load("_ScholarTextWindow", ["_details_mode"])
-        reader = type("Reader", (), {"_details_mode": ns["_details_mode"]})()
-        self.assertEqual(reader._details_mode(), "case")
-
-    def test_both_start_out_as_the_case_window_s_own(self):
-        src = _source_of("_ScholarTextWindow", "_build_ui")
-        self.assertIn("self._details_host: Optional[tk.Misc] = None", src)
-        self.assertIn("self._details_views = self._DETAILS_VIEWS", src)
-
-    def test_the_case_window_offers_every_view(self):
-        self.assertEqual(
-            _class_value("_ScholarTextWindow", "_DETAILS_VIEWS"),
-            ("Case details", "Citing cases", "Docket", "Recent SCOTUS",
-             "Related cases", "Outline"))
-
-    def test_the_panel_beside_a_scan_offers_the_case_docket_and_recent(self):
-        # The cases citing it and the docket are what a reader looking at the
-        # pages asks for next, and the Court's recent opinions are a glance
-        # at what is new; related cases and the outline want the room a
-        # window has.
-        self.assertEqual(
-            _class_value("_ScholarTextWindow", "_SCAN_DETAILS_VIEWS"),
-            ("Case details", "Citing cases", "Docket", "Recent SCOTUS"))
-
-    def test_the_case_s_own_details_lead_either_way(self):
-        # current(0) is what the panel opens on, so Oyez is the default.
-        for name in ("_DETAILS_VIEWS", "_SCAN_DETAILS_VIEWS"):
-            self.assertEqual(
-                _class_value("_ScholarTextWindow", name)[0], "Case details")
-
-    def test_the_docket_comes_off_for_a_court_that_has_none(self):
-        # The Supreme Court's briefs, or a lower federal court's docket in
-        # the RECAP archive (test_recap_docket_view); no other court's.
-        src = _source_of("_ScholarTextWindow", "_details_view_names")
-        self.assertIn('if name != "Docket" or self._is_scotus', src)
-        self.assertIn("_recap_docket", src)
-
-    def test_a_chromeless_reader_leaves_the_s_key_to_its_viewer(self):
-        # The viewer's own "s" serves the scan as well as the opinion, and one
-        # owner per key beats two handlers racing to answer the same press.
-        src = _source_of("_ScholarTextWindow", "_build_ui")
-        self.assertIn("if not self._chromeless:\n"
-                      '            win.bind("<KeyPress-s>", '
-                      "self._toggle_details_shortcut)", src)
 
 
 if __name__ == "__main__":

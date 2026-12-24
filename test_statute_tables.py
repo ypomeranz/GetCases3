@@ -16,12 +16,15 @@ Nothing here touches the network.
 Run with:  python -m unittest test_statute_tables -v
 """
 
-import pathlib
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-import courtlistener_gui
+import app_source
+import statute_tables
+import statute_window
+import rtf_output
+import reading_cache
 import ecfr
 import us_code
 from us_code import (
@@ -382,7 +385,7 @@ class EcfrTests(unittest.TestCase):
 
 
 class ColumnTests(unittest.TestCase):
-    stops = staticmethod(courtlistener_gui._table_stops)
+    stops = staticmethod(statute_tables.table_stops)
 
     @staticmethod
     def measure(cell: str) -> int:
@@ -447,8 +450,8 @@ class LongCellTests(unittest.TestCase):
     """A cell far longer than its column's others gets a line to itself, the
     rest of its row following in their columns."""
 
-    limits = staticmethod(courtlistener_gui._table_limits)
-    lines = staticmethod(courtlistener_gui._table_lines)
+    limits = staticmethod(statute_tables.table_limits)
+    lines = staticmethod(statute_tables.table_lines)
 
     @staticmethod
     def table(*firsts: str) -> list:
@@ -509,7 +512,7 @@ class LongCellTests(unittest.TestCase):
         limits = self.limits(rows)
         lines = [(head, line) for head, cells in rows
                  for line in self.lines(cells, limits)]
-        stops = courtlistener_gui._table_stops(
+        stops = statute_tables.table_stops(
             lines, lambda cell: 10 * len(cell), 0, gap=0)
         self.assertEqual(stops, [70, 140])
 
@@ -524,7 +527,7 @@ class FitTests(unittest.TestCase):
             _tables={"table-3": (self.ROWS, 10, font, [])},
             _table_fit={})
 
-    fit = staticmethod(courtlistener_gui._StatuteWindow._fit_tables)
+    fit = staticmethod(statute_window.StatuteWindow._fit_tables)
 
     def test_columns_in_a_window_with_room_for_them(self):
         win = self.window(800)
@@ -565,7 +568,7 @@ class FitTests(unittest.TestCase):
 class XScrollTests(unittest.TestCase):
     """The text's own word on whether there is anything to scroll to."""
 
-    moved = staticmethod(courtlistener_gui._StatuteWindow._on_xscroll)
+    moved = staticmethod(statute_window.StatuteWindow._on_xscroll)
 
     @staticmethod
     def window():
@@ -596,13 +599,12 @@ class XScrollTests(unittest.TestCase):
 
 
 class ViewerTests(unittest.TestCase):
-    SRC = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text(
-        encoding="utf-8")
+    SRC = app_source.SRC
 
     @staticmethod
     def render_source():
         import inspect
-        return inspect.getsource(courtlistener_gui._StatuteWindow._render)
+        return inspect.getsource(statute_window.StatuteWindow._render)
 
     def test_the_viewer_shows_every_kind_of_row(self):
         # A kind it does not name it drops without a word.
@@ -616,10 +618,10 @@ class ViewerTests(unittest.TestCase):
                       self.render_source())
 
     def test_a_long_heading_is_set_as_text(self):
-        self.assertIn("(head and _long_heading(line))", self.render_source())
+        self.assertIn("(head and long_heading(line))", self.render_source())
 
     def test_a_row_is_set_on_the_lines_its_cells_need(self):
-        self.assertIn("_table_lines(", self.render_source())
+        self.assertIn("table_lines(", self.render_source())
 
     def test_a_row_is_anchored_for_pin_cites_and_copy_cite(self):
         self.assertIn('if kind in ("body", "head", "table", "table-head"):',
@@ -628,13 +630,13 @@ class ViewerTests(unittest.TestCase):
     def test_zoom_and_resizing_refit_the_columns(self):
         import inspect
         self.assertIn("self._fit_tables()", inspect.getsource(
-            courtlistener_gui._StatuteWindow._zoom))
+            statute_window.StatuteWindow._zoom))
         self.assertIn('txt.bind("<Configure>", lambda _e: self._fit_tables()',
                       inspect.getsource(
-                          courtlistener_gui._StatuteWindow._build_ui))
+                          statute_window.StatuteWindow._build_ui))
 
     def test_a_table_goes_with_a_bookmarked_section(self):
-        doc = courtlistener_gui._SavedStatuteDoc({
+        doc = reading_cache.SavedStatuteDoc({
             "kind": "usc", "label": "26 U.S.C. § 1",
             "paras": [["table-head", 0, "a\tb"], ["table", 0, "1\t2"]]})
         self.assertEqual(doc.paras, [("table-head", 0, "a\tb"),
@@ -663,10 +665,10 @@ class _Text:
 
 
 class RtfTests(unittest.TestCase):
-    dump = staticmethod(courtlistener_gui._dump_statute_rtf)
+    dump = staticmethod(rtf_output.dump_statute_rtf)
 
     def test_a_tab_is_rtfs_own(self):
-        self.assertEqual(courtlistener_gui._rtf_escape("a\tb"), "a\\tab b")
+        self.assertEqual(rtf_output.rtf_escape("a\tb"), "a\\tab b")
 
     def test_a_row_keeps_its_columns(self):
         body = self.dump(_Text((284,)), "1.0", "end")
@@ -678,6 +680,21 @@ class RtfTests(unittest.TestCase):
 
     def test_a_table_set_row_by_row_has_no_stops(self):
         self.assertNotIn("\\tx", self.dump(_Text(""), "1.0", "end"))
+
+
+class ZoomTests(unittest.TestCase):
+    def test_every_style_of_the_text_grows_together(self):
+        # Italics stayed as they were.
+        fonts = {style: Mock() for style in (
+            "base", "bold", "italic", "bolditalic", "sechead", "small",
+            "smallbold")}
+        window = SimpleNamespace(_base_size=12, _fonts=fonts,
+                                 _fit_tables=Mock())
+        with patch.object(statute_window.reader_font, "step",
+                               return_value=13):
+            statute_window.StatuteWindow._zoom(window, 1)
+        for style in ("base", "bold", "italic", "bolditalic"):
+            fonts[style].configure.assert_called_once_with(size=13)
 
 
 if __name__ == "__main__":

@@ -248,7 +248,8 @@ class RuleDoc:
         try:
             order = _set_order(self.set_key)
             i = order.index(self.rule)
-        except Exception:
+        except Exception as exc:
+            print(f"[rules] the rules beside {self.rule}: {exc}")
             return None, None
         prev = (self.set_key, order[i - 1]) if i > 0 else None
         nxt = (self.set_key, order[i + 1]) if i + 1 < len(order) else None
@@ -290,7 +291,8 @@ def load_section(set_key: str, rule: str) -> RuleDoc:
             f"no rule text found for {RULESETS[set_key][0]} {rule}")
     try:
         doc_crumbs = rule_crumbs(set_key, rule)
-    except Exception:
+    except Exception as exc:
+        print(f"[rules] the place of {rule}: {exc}")
         doc_crumbs = []     # its place in the set is a nicety, not the rule
     doc = RuleDoc(set_key=set_key, rule=rule, url=url, paras=paras,
                   crumbs=doc_crumbs)

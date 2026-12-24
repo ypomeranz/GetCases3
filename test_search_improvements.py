@@ -7,16 +7,18 @@ from urllib.parse import parse_qs, urlparse
 
 from citations import detect_links
 from courtlistener import CourtListenerClient
-from courtlistener_gui import (
-    _courtlistener_full_opinion_preview,
-    _courtlistener_opinion_id,
-    _courtlistener_opinion_preview,
-    _courtlistener_result_snippet,
-    _courtlistener_search_pages,
-    _court_result_label,
-    _main_view_scotus_order,
-    _parse_statute_query,
+from cite_forms import (
+    court_result_label,
 )
+from search_ranking import (
+    courtlistener_full_opinion_preview,
+    courtlistener_opinion_id,
+    courtlistener_opinion_preview,
+    courtlistener_result_snippet,
+    courtlistener_search_pages,
+    main_view_scotus_order,
+)
+from typed_citations import parse_statute_query
 from google_scholar import (
     GoogleScholarFetcher,
     scholar_jurisdiction_value,
@@ -47,14 +49,14 @@ class CourtListenerSearchTests(unittest.TestCase):
 
     def test_main_result_uses_bluebook_court_id_abbreviation(self):
         self.assertEqual(
-            _court_result_label({
+            court_result_label({
                 "court_id": "ca9",
                 "court": "United States Court of Appeals for the Ninth Circuit",
             }),
             "9th Cir.",
         )
         self.assertEqual(
-            _court_result_label({
+            court_result_label({
                 "court_id": "nysd",
                 "court": "United States District Court, S.D. New York",
             }),
@@ -63,14 +65,14 @@ class CourtListenerSearchTests(unittest.TestCase):
 
     def test_main_result_shortens_scotus_and_unmapped_state_court(self):
         self.assertEqual(
-            _court_result_label({
+            court_result_label({
                 "court_id": "scotus",
                 "court": "Supreme Court of the United States",
             }),
             "SCOTUS",
         )
         self.assertEqual(
-            _court_result_label({
+            court_result_label({
                 "court": (
                     "Court of Appeals of Ohio, "
                     "Twelfth Appellate District"
@@ -92,7 +94,7 @@ class CourtListenerSearchTests(unittest.TestCase):
         }
 
         self.assertEqual(
-            _courtlistener_result_snippet(item),
+            courtlistener_result_snippet(item),
             "The main opinion text",
         )
 
@@ -110,7 +112,7 @@ class CourtListenerSearchTests(unittest.TestCase):
                 }
 
         client = Client()
-        pages = list(_courtlistener_search_pages(
+        pages = list(courtlistener_search_pages(
             client, "example", max_results=7, type="o",
         ))
 
@@ -143,7 +145,7 @@ class CourtListenerSearchTests(unittest.TestCase):
                 }
 
         client = Client()
-        pages = list(_courtlistener_search_pages(
+        pages = list(courtlistener_search_pages(
             client, "example", max_results=35, type="o",
         ))
 
@@ -178,7 +180,7 @@ class CourtListenerSearchTests(unittest.TestCase):
                 }
 
         client = Client()
-        pages = list(_courtlistener_search_pages(
+        pages = list(courtlistener_search_pages(
             client, "example", max_results=None, type="o",
         ))
 
@@ -200,7 +202,7 @@ class CourtListenerSearchTests(unittest.TestCase):
             ],
         }
 
-        self.assertEqual(_courtlistener_opinion_id(item), 22)
+        self.assertEqual(courtlistener_opinion_id(item), 22)
 
     def test_full_opinion_preview_skips_caption_and_author_byline(self):
         opinion = """
@@ -214,7 +216,7 @@ class CourtListenerSearchTests(unittest.TestCase):
         """
 
         self.assertEqual(
-            _courtlistener_opinion_preview(opinion),
+            courtlistener_opinion_preview(opinion),
             (
                 "The first real paragraph explains the dispute and the "
                 "governing legal question presented to the Court in this "
@@ -241,7 +243,7 @@ class CourtListenerSearchTests(unittest.TestCase):
                 )
 
         client = Client()
-        preview = _courtlistener_full_opinion_preview(
+        preview = courtlistener_full_opinion_preview(
             client, {"cluster_id": 33},
         )
 
@@ -276,10 +278,10 @@ class CourtListenerSearchTests(unittest.TestCase):
             "opinions": [{"cites": ["a"]}],
         }
 
-        self.assertFalse(_main_view_scotus_order(old_merits, today))
-        self.assertTrue(_main_view_scotus_order(old_order, today))
-        self.assertFalse(_main_view_scotus_order(recent_merits, today))
-        self.assertTrue(_main_view_scotus_order(recent_order, today))
+        self.assertFalse(main_view_scotus_order(old_merits, today))
+        self.assertTrue(main_view_scotus_order(old_order, today))
+        self.assertFalse(main_view_scotus_order(recent_merits, today))
+        self.assertTrue(main_view_scotus_order(recent_order, today))
 
 
 class GoogleScholarJurisdictionTests(unittest.TestCase):
@@ -380,7 +382,7 @@ class OpinionSnippetTests(unittest.TestCase):
 class CitationRoutingTests(unittest.TestCase):
     def test_cfr_spotlight_query_parses_subsection(self):
         self.assertEqual(
-            _parse_statute_query("29 C.F.R. § 1614.105(a)"),
+            parse_statute_query("29 C.F.R. § 1614.105(a)"),
             ("cfr", "29:1614.105:a"),
         )
 

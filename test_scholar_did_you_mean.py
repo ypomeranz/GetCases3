@@ -63,7 +63,7 @@ class SearchTests(unittest.TestCase):
         self.fetcher._browser_dead = True   # never launch a real Firefox
 
     def tearDown(self):
-        self.fetcher._db.close()  # so Windows lets the directory go
+        self.fetcher.close_cache()  # so Windows lets the directory go
         self._tmp.cleanup()
 
     def search(self, pages, query="United States v Toussett"):

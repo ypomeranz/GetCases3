@@ -10,6 +10,8 @@ from unittest.mock import ANY, Mock, call, patch
 
 os.environ["GETCASES_SKIP_DEPENDENCY_PROMPT"] = "1"
 
+from link_fakes import follower, one_link
+from link_follower import Cited
 from bluebook_names import (
     apply_caption_case_reference,
     abbreviate_case_name,
@@ -30,6 +32,9 @@ from bluebook_parentheticals import (
     order_parentheticals,
     split_trailing_parentheticals,
 )
+from case_facts import read_facts
+from citation_fakes import citation, cited_reader, copies, writers
+from citation_lookup import Learned
 from citation_overrides import (
     add_pin_to_base,
     citation_identity_keys,
@@ -38,55 +43,67 @@ from citation_overrides import (
     update_overrides,
 )
 from court_catalog import bluebook_federal_trial_court, state_of_court
-from courtlistener_gui import (
-    detect_brief_links,
-    _bluebook_display_name,
-    _scholar_item_from_blocks,
-    CourtListenerGUI,
-    _CasePdfTextSource,
-    _PdfWindow,
-    _ScholarTextWindow,
-    _CaseLawPageOpinion,
-    _CaseLawTextRecord,
-    _case_law_case_html,
-    _case_law_html_url,
-    _case_law_pdf_for_json_url,
-    _case_law_text_for_scan,
-    _cites_led_by,
-    _scan_printed_cite,
-    _case_law_may_hold,
-    _case_law_text_for_cite,
-    _case_law_text_for_pdf_url,
-    _case_law_text_record,
-    _case_law_text_source,
-    _case_law_pdf_choices_for_cites,
-    _case_law_listed_url,
-    _CASE_LAW_VOLUMES,
-    _case_pdf_text_source,
-    _open_statute_action,
-    _case_law_page_opinions,
-    _match_page_opinion,
-    _opinion_db_spotlight_results,
-    _citation_search_variants,
-    _citation_link_name,
-    _cl_item_for_citation,
-    _combined_parts_cover_typed,
-    _cut_companion_cases,
-    _decision_date_paren,
-    _docket_cite,
-    _dump_to_rtf,
-    _nominative_display_cite,
-    _pick_combined_opinion,
-    _plain_without_layout_chars,
-    _recap_citation_ranges,
-    _recap_spec_index,
-    _scholar_caption_name,
-    _spotlight_case_action,
-    _static_case_law_url,
-    _special_citation_ranges,
-    _follow_brief_action,
-    _wisconsin_display_cite,
+from cite_forms import (
+    bluebook_display_name,
+    citation_search_variants,
+    decision_date_paren,
+    docket_cite,
+    nominative_display_cite,
+    wisconsin_display_cite,
 )
+from case_search import cl_item_for_citation
+from case_law_files import (
+    CaseLawPageOpinion,
+    CaseLawTextRecord,
+    case_law_case_html,
+    case_law_html_url,
+    case_law_pdf_for_json_url,
+    cites_led_by,
+    case_law_text_for_cite,
+    case_law_text_for_pdf_url,
+    case_law_text_record,
+    case_law_pdf_choices_for_cites,
+    case_law_listed_url,
+    CASE_LAW_VOLUMES,
+    case_law_page_opinions,
+    match_page_opinion,
+    static_case_law_url,
+)
+from case_text import combined_parts_cover_typed, pick_combined_opinion
+from text_links import (
+    recap_citation_ranges,
+    build_recap_spec_index,
+    special_citation_ranges,
+)
+from bluebook_names import cut_companion_cases
+from rtf_output import dump_to_rtf, plain_without_layout_chars
+import scan_reading
+from scholar_caption import scholar_caption_name
+from scan_names import case_law_reporter_cite, scan_printed_cite
+from scholar_cases import scholar_item_from_blocks
+from source_texts import (
+    CasePdfTextSource,
+    case_law_text_for_scan,
+    case_law_may_hold,
+    case_law_text_source,
+    case_pdf_text_source,
+)
+from typed_citations import citation_link_name
+from pdf_window import PdfWindow
+from saved_opinion_search import opinion_db_spotlight_results
+import bookmarks
+from bookmarks import Bookmarks
+from bookmarks_menu import BookmarksMenu
+from saved_documents import SavedDocuments
+from citation_opener import (
+    follow_citation, open_authority, open_statute_action,
+)
+from scan_process import detect_links as detect_brief_links
+from typed_citations import only_case_cited
+from courtlistener_gui import (
+    CourtListenerGUI,
+)
+from reader_window import ReaderWindow
 from google_scholar import (
     Block, OpinionPart, ScholarResult, Span, bears_citation, educate_quotes,
 )
@@ -167,11 +184,11 @@ class MassachusettsNominativeTests(unittest.TestCase):
         self.assertEqual(detect_brief_links("He had 30 Gray 5 hairs."), [])
 
     def test_a_lookup_tries_the_mass_cite_after_the_one_typed(self):
-        from courtlistener_gui import _citation_search_variants
-        self.assertEqual(_citation_search_variants("19 Pick. 234"),
+        from cite_forms import citation_search_variants
+        self.assertEqual(citation_search_variants("19 Pick. 234"),
                          ("19 Pick. 234", "36 Mass. 234"))
         self.assertEqual(
-            _citation_search_variants("Smith v. Jones, 5 Cush. 198, 200"),
+            citation_search_variants("Smith v. Jones, 5 Cush. 198, 200"),
             ("Smith v. Jones, 5 Cush. 198, 200",
              "Smith v. Jones, 59 Mass. 198, 200"))
 
@@ -183,7 +200,7 @@ class MassachusettsNominativeTests(unittest.TestCase):
                 "id": 36, "case_name": "Smith v. Jones",
                 "citations": ["36 Mass. 234"], "court_id": "mass"}]}],
         ]
-        item = _cl_item_for_citation(client, "19 Pick. 234")
+        item = cl_item_for_citation(client, "19 Pick. 234")
         self.assertEqual(item["cluster_id"], 36)
         self.assertEqual(client.lookup_citation.call_args_list,
                          [call("19 Pick. 234"), call("36 Mass. 234")])
@@ -245,8 +262,8 @@ class RenamedAndRenumberedReporterTests(unittest.TestCase):
         self.assertEqual(links[0][2], ("cite", "61 Ky. 1"))
 
     def test_a_lookup_tries_every_official_series_it_could_be(self):
-        from courtlistener_gui import _citation_search_variants
-        self.assertEqual(_citation_search_variants("4 Met. 111"),
+        from cite_forms import citation_search_variants
+        self.assertEqual(citation_search_variants("4 Met. 111"),
                          ("4 Met. 111", "45 Mass. 111", "61 Ky. 111"))
 
     def test_a_renamed_series_is_tried_under_its_other_name(self):
@@ -272,7 +289,7 @@ class RenamedAndRenumberedReporterTests(unittest.TestCase):
                 self.assertIn(bluebook, reporter_citation_variants(typed))
         item = {"caseName": "Doe v. Roe", "citation": ["250 Ore. 12"],
                 "dateFiled": "1968-01-01", "court_id": "or"}
-        self.assertEqual(_bluebook_display_name(item),
+        self.assertEqual(bluebook_display_name(item),
                          "Doe v. Roe, 250 Or. 12 (1968)")
 
 
@@ -292,10 +309,10 @@ class FullStateNameReporterTests(unittest.TestCase):
                 self.assertIn(bluebook, reporter_citation_variants(typed))
 
     def test_and_finds_the_same_folder_on_static_case_law(self):
-        from courtlistener_gui import _static_case_law_url
-        self.assertEqual(_static_case_law_url("12 North Carolina 30"),
-                         _static_case_law_url("12 N.C. 30"))
-        self.assertIn("/nc/12/", _static_case_law_url("12 N.C. 30"))
+        from case_law_files import static_case_law_url
+        self.assertEqual(static_case_law_url("12 North Carolina 30"),
+                         static_case_law_url("12 N.C. 30"))
+        self.assertIn("/nc/12/", static_case_law_url("12 N.C. 30"))
 
     def test_every_state_keeps_static_case_law_s_own_folder_name(self):
         import re
@@ -317,7 +334,7 @@ class FullStateNameReporterTests(unittest.TestCase):
         item = {"caseName": "Commonwealth v. Smith",
                 "citation": ["1 Massachusetts 15"],
                 "dateFiled": "1804-01-01", "court_id": "mass"}
-        self.assertEqual(_bluebook_display_name(item),
+        self.assertEqual(bluebook_display_name(item),
                          "Commonwealth v. Smith, 1 Mass. 15 (1804)")
 
 
@@ -361,7 +378,7 @@ class WashingtonCertificationTests(unittest.TestCase):
         from opinion_db import extract_record
         blocks = parse_opinion_blocks(self.BRADLEY)
         self.assertEqual(
-            _bluebook_display_name(_scholar_item_from_blocks(blocks)),
+            bluebook_display_name(scholar_item_from_blocks(blocks)),
             "Bradley v. Am. Smelting & Refin. Co., 104 Wash. 2d 677 (1985)")
         self.assertEqual(
             extract_record("https://scholar.google.com/scholar_case?case=1",
@@ -375,7 +392,7 @@ class WashingtonCertificationTests(unittest.TestCase):
     def test_wn_2d_is_cited_as_the_official_wash_2d(self):
         item = {"caseName": "Garratt v. Dailey", "citation": ["46 Wn.2d 197"],
                 "dateFiled": "1955-01-27", "court_id": "wash"}
-        self.assertEqual(_bluebook_display_name(item),
+        self.assertEqual(bluebook_display_name(item),
                          "Garratt v. Dailey, 46 Wash. 2d 197 (1955)")
 
 
@@ -417,8 +434,8 @@ class CaptionCapitalizationTests(unittest.TestCase):
             "</center><center>March 8, 2024.</center><p>John William "
             "McKelvey III lived on a property. McKelvey grew marijuana.</p>"
             "</div>")
-        item = _scholar_item_from_blocks(blocks)
-        self.assertEqual(_bluebook_display_name(item),
+        item = scholar_item_from_blocks(blocks)
+        self.assertEqual(bluebook_display_name(item),
                          "State v. McKelvey, 544 P.3d 632 (Alaska 2024)")
 
     WILSON = (
@@ -440,7 +457,7 @@ class CaptionCapitalizationTests(unittest.TestCase):
         from google_scholar import parse_opinion_blocks
         from opinion_db import extract_record
         blocks = parse_opinion_blocks(self.WILSON)
-        self.assertEqual(_bluebook_display_name(_scholar_item_from_blocks(
+        self.assertEqual(bluebook_display_name(scholar_item_from_blocks(
             blocks)), "State v. Wilson, 543 P.3d 440 (Haw. 2024)")
         self.assertEqual(
             extract_record("https://scholar.google.com/scholar_case?case=1",
@@ -634,7 +651,7 @@ class CaptionCapitalizationTests(unittest.TestCase):
                 blocks = parse_opinion_blocks(
                     _scholar_page("1 F.4th 1 (2021)", caption))
                 self.assertEqual(
-                    abbreviate_case_name(_scholar_caption_name(blocks)),
+                    abbreviate_case_name(scholar_caption_name(blocks)),
                     cited)
 
     def test_an_office_after_an_all_caps_name_makes_it_a_person(self):
@@ -672,7 +689,7 @@ class CaptionCapitalizationTests(unittest.TestCase):
                 blocks = parse_opinion_blocks(
                     _scholar_page("1 U.S. 1 (2026)", caption))
                 self.assertEqual(
-                    abbreviate_case_name(_scholar_caption_name(blocks)),
+                    abbreviate_case_name(scholar_caption_name(blocks)),
                     cited)
 
     def test_described_person_surname(self):
@@ -1169,7 +1186,7 @@ class StoredCaptionTests(unittest.TestCase):
                 "In re Adoption of T.R.M., An Indian Child. & J.Q., (Nat. "
                 "Mother) v. D.R.L."):
             with self.subTest(caption=caption):
-                self.assertEqual(_cut_companion_cases(caption), caption)
+                self.assertEqual(cut_companion_cases(caption), caption)
 
     def test_a_municipal_party_named_first_is_the_party(self):
         self.assertNames([
@@ -1613,7 +1630,7 @@ class UncommonNameTests(unittest.TestCase):
             Block("para", [Span(self.BRACKEEN)]),
         ]
         self.assertEqual(
-            abbreviate_case_name(_scholar_caption_name(blocks)),
+            abbreviate_case_name(scholar_caption_name(blocks)),
             "Haaland v. Brackeen")
 
     def test_the_opinion_database_reads_the_opinion(self):
@@ -1650,7 +1667,7 @@ class ConsolidatedAndSinglePartyCaptionTests(unittest.TestCase):
             )]),
         ]
 
-        name = _scholar_caption_name(blocks)
+        name = scholar_caption_name(blocks)
         self.assertEqual(
             name, "Osborn and others v. Bank of the United States")
         self.assertEqual(
@@ -1669,7 +1686,7 @@ class ConsolidatedAndSinglePartyCaptionTests(unittest.TestCase):
         )])]
 
         self.assertEqual(
-            abbreviate_case_name(_scholar_caption_name(blocks)),
+            abbreviate_case_name(scholar_caption_name(blocks)),
             "Gen. Tel. Co. of the Sw. v. United States",
         )
         self.assertNotIn(
@@ -1704,7 +1721,7 @@ class ConsolidatedAndSinglePartyCaptionTests(unittest.TestCase):
             )]),
         ]
 
-        name = _scholar_caption_name(blocks)
+        name = scholar_caption_name(blocks)
 
         self.assertEqual(
             abbreviate_case_name(name),
@@ -1772,7 +1789,7 @@ class ConsolidatedAndSinglePartyCaptionTests(unittest.TestCase):
             )]),
         ]
 
-        name = _scholar_caption_name(blocks)
+        name = scholar_caption_name(blocks)
 
         self.assertEqual(name, "The “Scotland.”")
         self.assertEqual(abbreviate_case_name(name), "The Scotland")
@@ -1807,7 +1824,7 @@ class ConsolidatedAndSinglePartyCaptionTests(unittest.TestCase):
         ]
 
         self.assertEqual(
-            abbreviate_case_name(_scholar_caption_name(blocks)),
+            abbreviate_case_name(scholar_caption_name(blocks)),
             "The Paquete Habana",
         )
 
@@ -1835,7 +1852,7 @@ class ConsolidatedAndSinglePartyCaptionTests(unittest.TestCase):
                   "NATIONAL STEAM NAVIGATION COMPANY."), "The Scotland")):
             with self.subTest(want=want):
                 self.assertEqual(
-                    abbreviate_case_name(_scholar_caption_name(blocks(*lines))),
+                    abbreviate_case_name(scholar_caption_name(blocks(*lines))),
                     want)
                 self.assertEqual(abbreviate_case_name(normal_case_caption(
                     _caption_name(blocks(*lines)))), want)
@@ -1852,7 +1869,7 @@ class ConsolidatedAndSinglePartyCaptionTests(unittest.TestCase):
                 self.assertEqual(res_heading(caption), "")
 
     def test_the_in_rem_companion_cut_leaves_one_ship_alone(self):
-        cut = _cut_companion_cases
+        cut = cut_companion_cases
         # Both ships, however the source cases them.
         self.assertEqual(cut("THE PAQUETE HABANA. THE LOLA."),
                          "THE PAQUETE HABANA.")
@@ -1877,7 +1894,7 @@ class ConsolidatedAndSinglePartyCaptionTests(unittest.TestCase):
         # The Josefa Segunda, 23 U.S. (10 Wheat.) 312 (1825), had been cited
         # "The Josefa Segunda. Roberts"; the Barge Sadie (62 F.2d 1076)
         # carried "Fulton Lighterage Co." with it.
-        cut = _cut_companion_cases
+        cut = cut_companion_cases
         self.assertEqual(
             cut("THE JOSEFA SEGUNDA. ROBERTS and others, Claimants."),
             "THE JOSEFA SEGUNDA.")
@@ -1909,7 +1926,7 @@ class ConsolidatedAndSinglePartyCaptionTests(unittest.TestCase):
             Block("center", [Span("Supreme Court of United States.")]),
         ]
 
-        name = _scholar_caption_name(blocks)
+        name = scholar_caption_name(blocks)
 
         self.assertEqual(name, "A. A. R. P. v. Trump")
         self.assertEqual(abbreviate_case_name(name), "A.A.R.P. v. Trump")
@@ -1922,7 +1939,7 @@ class ConsolidatedAndSinglePartyCaptionTests(unittest.TestCase):
         )])]
 
         self.assertEqual(
-            abbreviate_case_name(_scholar_caption_name(blocks)),
+            abbreviate_case_name(scholar_caption_name(blocks)),
             "W.M.M. v. Trump",
         )
 
@@ -1932,7 +1949,7 @@ class ConsolidatedAndSinglePartyCaptionTests(unittest.TestCase):
         )])]
 
         self.assertEqual(
-            _scholar_caption_name(blocks),
+            scholar_caption_name(blocks),
             "Acme Oil Co. v. United States of America U.S.",
         )
 
@@ -1942,7 +1959,7 @@ class ConsolidatedAndSinglePartyCaptionTests(unittest.TestCase):
         )])]
 
         self.assertEqual(
-            _scholar_caption_name(blocks),
+            scholar_caption_name(blocks),
             "In re Title, Ballot Title & Submission Clause for 2015-2016 #156",
         )
 
@@ -2068,7 +2085,7 @@ class ConsolidatedAndSinglePartyCaptionTests(unittest.TestCase):
         # ZF Automotive US, Inc. v. Luxshare, Ltd., 596 U.S. 619 (2022):
         # the consolidated AlixPartners case follows the first respondent's
         # "LTD." and is omitted (rule 10.2.1(b)).
-        right = _cut_companion_cases(
+        right = cut_companion_cases(
             "LUXSHARE, LTD. AlixPartners, LLP, et al., Petitioners v. The "
             "Fund for Protection of Investors' Rights in Foreign States.")
         self.assertEqual(right, "LUXSHARE, LTD.")
@@ -2104,7 +2121,7 @@ class ConsolidatedAndSinglePartyCaptionTests(unittest.TestCase):
         # Bostock: the companion party's own periods ("Inc.") defeat the
         # simple lookahead; the fallback cuts before "Altitude".
         self.assertEqual(
-            _cut_companion_cases(
+            cut_companion_cases(
                 "CLAYTON COUNTY, GEORGIA. Altitude Express, Inc., et al., "
                 "Petitioners v. Melissa Zarda"),
             "CLAYTON COUNTY, GEORGIA.",
@@ -2112,26 +2129,26 @@ class ConsolidatedAndSinglePartyCaptionTests(unittest.TestCase):
         # Olmstead: "GREEN ET AL. v. SAME." defeats the lookahead at the
         # first boundary but not the second — the earliest cut wins.
         self.assertEqual(
-            _cut_companion_cases(
+            cut_companion_cases(
                 "UNITED STATES. GREEN ET AL. v. SAME. McINNIS v. SAME."),
             "UNITED STATES.",
         )
         # An entity abbreviation's period is a boundary only when the name
         # does not continue past it.
         self.assertEqual(
-            _cut_companion_cases(
+            cut_companion_cases(
                 "ST. PAUL FIRE & MARINE INS. CO. SAME v. OTHER."),
             "ST. PAUL FIRE & MARINE INS. CO.",
         )
         self.assertEqual(
-            _cut_companion_cases("Acme Co. of America"),
+            cut_companion_cases("Acme Co. of America"),
             "Acme Co. of America",
         )
         # ZF Automotive US, Inc. v. Luxshare, Ltd., 596 U.S. 619 (2022):
         # the first respondent's own "Ltd." closes the case, and the
         # consolidated AlixPartners case follows.
         self.assertEqual(
-            _cut_companion_cases(
+            cut_companion_cases(
                 "LUXSHARE, LTD. AlixPartners, LLP, et al., Petitioners v. "
                 "The Fund for Protection of Investors' Rights in Foreign "
                 "States."),
@@ -2139,7 +2156,7 @@ class ConsolidatedAndSinglePartyCaptionTests(unittest.TestCase):
         )
         # …but a continuing name keeps its entity abbreviation mid-name.
         self.assertEqual(
-            _cut_companion_cases(
+            cut_companion_cases(
                 "TRAVELERS INS. CO. OF HARTFORD. Acme Widgets, Inc., "
                 "Petitioners v. Doe"),
             "TRAVELERS INS. CO. OF HARTFORD.",
@@ -2697,63 +2714,55 @@ class ReporterAndDecisionDateTests(unittest.TestCase):
         for modern, nominative, expected in examples:
             with self.subTest(modern=modern):
                 self.assertEqual(
-                    _nominative_display_cite(modern, [modern, nominative]),
+                    nominative_display_cite(modern, [modern, nominative]),
                     expected,
                 )
 
     def test_early_scotus_window_title_does_not_repeat_combined_reporters(self):
-        win = object.__new__(_ScholarTextWindow)
-        win._base_citation_override = ""
-        win._bb = {
+        win = citation({
             "name": "Stuart v. Laird",
             "cite": "5 U.S. 299",
             "display_cite": "5 U.S. (1 Cranch) 299",
             "court": "",
             "year": "1803",
             "omit_parenthetical": "",
-        }
-        win._header_cites = ["5 U.S. 299", "1 Cranch 299"]
-        win._item = {"citation": ["5 U.S. 299", "1 Cranch 299"]}
+        }, header_cites=["5 U.S. 299", "1 Cranch 299"],
+            item={"citation": ["5 U.S. 299", "1 Cranch 299"]})
 
         self.assertEqual(
-            win._title_citation(),
+            win.title(),
             "Stuart v. Laird, 5 U.S. (1 Cranch) 299 (1803)",
         )
 
     def test_early_scotus_window_title_keeps_parallels_without_combined_cite(self):
-        win = object.__new__(_ScholarTextWindow)
-        win._base_citation_override = ""
-        win._bb = {
+        win = citation({
             "name": "Stuart v. Laird",
             "cite": "5 U.S. 299",
             "display_cite": "5 U.S. 299",
             "court": "",
             "year": "1803",
             "omit_parenthetical": "",
-        }
-        win._header_cites = ["1 Cranch 299"]
-        win._item = {"citation": []}
+        }, header_cites=["1 Cranch 299"])
 
         self.assertEqual(
-            win._title_citation(),
+            win.title(),
             "Stuart v. Laird, 5 U.S. 299, 1 Cranch 299 (1803)",
         )
 
     def test_scotus_header_year_beats_rehearing_date(self):
-        win = object.__new__(_ScholarTextWindow)
-        win._item = {
+        item = {
             "case_name": "Korematsu v. United States",
             "citation": ["323 U.S. 214"],
             "court_id": "scotus",
             "date_filed": "1945-02-26",
         }
-        win._blocks = [
+        blocks = [
             Block("center", [Span("Korematsu v. United States")]),
             Block("center", [Span("323 U.S. 214 (1944)")]),
             Block("para", [Span("MR. JUSTICE BLACK delivered the opinion.")]),
         ]
 
-        bb = win._compute_bluebook_parts()
+        bb = read_facts(blocks, item)
 
         self.assertEqual(bb["year"], "1944")
 
@@ -2762,9 +2771,8 @@ class ReporterAndDecisionDateTests(unittest.TestCase):
         # ends with the star marker "*2066 Syllabus", and S. Ct. page
         # numbers (1600-2099) are indistinguishable from years — the
         # parenthesized year next to the citation controls.
-        win = object.__new__(_ScholarTextWindow)
-        win._item = {}
-        win._blocks = [
+        item = {}
+        blocks = [
             Block("center", [Span("141 S.Ct. 2063 (2021)")]),
             Block("center", [Span("594 U.S. 139")]),
             Block("center", [Span("CEDAR POINT NURSERY v. Victoria HASSID")]),
@@ -2774,7 +2782,7 @@ class ReporterAndDecisionDateTests(unittest.TestCase):
                                 "opinion of the Court.")]),
         ]
 
-        bb = win._compute_bluebook_parts()
+        bb = read_facts(blocks, item)
 
         self.assertEqual(bb["year"], "2021")
 
@@ -2782,9 +2790,8 @@ class ReporterAndDecisionDateTests(unittest.TestCase):
         # United States v. Thomas, 818 F.3d 1230 (11th Cir. 2016): section
         # headings ("A. December 20, 2013 Suppression Hearing") fall inside
         # the first blocks and must not beat the citation's own year.
-        win = object.__new__(_ScholarTextWindow)
-        win._item = {}
-        win._blocks = [
+        item = {}
+        blocks = [
             Block("center", [Span("818 F.3d 1230 (2016)")]),
             Block("center", [Span("UNITED STATES v. Eric THOMAS")]),
             Block("center", [Span("United States Court of Appeals, "
@@ -2794,25 +2801,24 @@ class ReporterAndDecisionDateTests(unittest.TestCase):
             Block("para", [Span("WILSON, Circuit Judge:")]),
         ]
 
-        bb = win._compute_bluebook_parts()
+        bb = read_facts(blocks, item)
 
         self.assertEqual(bb["year"], "2016")
 
     def test_official_state_reporter_is_source_independent_without_stars(self):
-        win = object.__new__(_ScholarTextWindow)
-        win._item = {
+        item = {
             "case_name": "People v. Aaron",
             "citation": ["299 N.W.2d 304"],
             "court_id": "mich",
             "date_filed": "1980-11-24",
         }
-        win._blocks = [
+        blocks = [
             Block("center", [Span("People v. Aaron")]),
             Block("center", [Span("299 N.W.2d 304, 409 Mich. 672")]),
             Block("para", [Span("The Court holds as follows.")]),
         ]
 
-        bb = win._compute_bluebook_parts()
+        bb = read_facts(blocks, item)
 
         self.assertEqual(bb["display_cite"], "409 Mich. 672")
         # The Michigan Reports name the court: the parenthetical doesn't.
@@ -2823,15 +2829,14 @@ class ReporterAndDecisionDateTests(unittest.TestCase):
         # cited "207 N.C. 545 (N.C. 1935)"; the Court of Appeals' official
         # reports still need the court (350 S.C. 7 (Ct. App. 2002)).
         def bb_for(cites, court_id, header):
-            win = object.__new__(_ScholarTextWindow)
-            win._item = {"case_name": "Osborne v. Atlantic Ice & Coal Co.",
+            item = {"case_name": "Osborne v. Atlantic Ice & Coal Co.",
                          "citation": cites, "court_id": court_id,
                          "date_filed": "1935-01-30"}
-            win._blocks = [
+            blocks = [
                 Block("center", [Span("Osborne v. Atlantic Ice & Coal Co.")]),
                 Block("center", [Span(header)]),
                 Block("para", [Span("The Court holds as follows.")])]
-            return win._compute_bluebook_parts()
+            return read_facts(blocks, item)
         bb = bb_for(["177 S.E. 796"], "nc", "177 S.E. 796, 207 N.C. 545")
         self.assertEqual((bb["display_cite"], bb["court"]),
                          ("207 N.C. 545", ""))
@@ -2847,8 +2852,8 @@ class ReporterConveysCourtTests(unittest.TestCase):
     abbreviation may not spell them out."""
 
     def paren(self, cite, court_id):
-        from courtlistener_gui import _court_for_paren
-        return _court_for_paren(cite, court_id, "")
+        from cite_forms import court_for_paren
+        return court_for_paren(cite, court_id, "")
 
     def check(self, court_id, *pairs):
         for cite, want in pairs:
@@ -2902,34 +2907,31 @@ class ReporterConveysCourtTests(unittest.TestCase):
                 "citation": ["154 A.D. 413", "139 N.Y.S. 277"],
                 "dateFiled": "1913-01-11", "court_id": "nyappdiv"}
         self.assertEqual(
-            _bluebook_display_name(item),
+            bluebook_display_name(item),
             "People ex rel. Darling v. Warden of City Prison, "
             "154 App. Div. 413 (1913)")
 
     def test_the_text_window_cites_the_reporter_the_bluebook_way(self):
-        win = object.__new__(_ScholarTextWindow)
-        win._item = {
+        item = {
             "case_name": "People ex rel. Darling v. Warden of City Prison",
             "citation": ["154 A.D. 413", "139 N.Y.S. 277"],
             "court_id": "nyappdiv",
             "date_filed": "1913-01-11",
         }
-        win._blocks = [
+        blocks = [
             Block("center", [Span("154 A.D. 413 (1913)")]),
             Block("center", [Span("THE PEOPLE ex rel. DARLING v. WARDEN")]),
             Block("para", [Span("The writ is dismissed.")]),
         ]
 
-        bb = win._compute_bluebook_parts()
+        bb = read_facts(blocks, item)
 
         self.assertEqual((bb["display_cite"], bb["court"], bb["year"]),
                          ("154 App. Div. 413", "", "1913"))
-        win._bb = bb
-        win._base_citation_override = ""
-        win._header_cites = ["154 A.D. 413", "139 N.Y.S. 277"]
         # The courts' spelling is the same citation, not a parallel one.
         self.assertEqual(
-            win._title_citation(),
+            citation(bb, header_cites=["154 A.D. 413", "139 N.Y.S. 277"],
+                     item=item).title(),
             f"{bb['name']}, 154 App. Div. 413, 139 N.Y.S. 277 (1913)")
 
 
@@ -3008,15 +3010,14 @@ class StateCourtPartyTests(unittest.TestCase):
     def test_case_law_caption_cites_as_people_in_the_reader(self):
         # The whole path the reader runs for a static.case.law opinion: the
         # caption comes off the head matter, the court off CAP's metadata.
-        win = object.__new__(_ScholarTextWindow)
-        win._item = {
+        item = {
             "caseName": "",
             "citation": ["254 N.Y. 192"],
             "court": "N.Y.",
             "court_id": "ny",
             "dateFiled": "1930-07-08",
         }
-        win._blocks = [
+        blocks = [
             Block("center", [Span(self.ZACKOWITZ)]),
             Block("center", [Span("(Argued June 9, 1930; "
                                   "decided July 8, 1930.)")]),
@@ -3026,7 +3027,7 @@ class StateCourtPartyTests(unittest.TestCase):
                                 "shot Frank Coppola and killed him.")]),
         ]
 
-        bb = win._compute_bluebook_parts()
+        bb = read_facts(blocks, item)
 
         self.assertEqual(bb["name"], "People v. Zackowitz")
         self.assertEqual(bb["cite"], "254 N.Y. 192")
@@ -3036,7 +3037,7 @@ class StateCourtPartyTests(unittest.TestCase):
 class NominativeCitationSearchTests(unittest.TestCase):
     def test_search_variants_preserve_caption_and_pincite(self):
         self.assertEqual(
-            _citation_search_variants(
+            citation_search_variants(
                 "Stuart v. Laird, 1 Cranch 299, 301"
             ),
             (
@@ -3045,27 +3046,27 @@ class NominativeCitationSearchTests(unittest.TestCase):
             ),
         )
         self.assertEqual(
-            _citation_search_variants("8 Wall 168"),
+            citation_search_variants("8 Wall 168"),
             ("8 Wall 168", "75 U.S. 168"),
         )
 
     def test_ordinary_citation_does_not_gain_an_alias(self):
         self.assertEqual(
-            _citation_search_variants("410 U.S. 113"),
+            citation_search_variants("410 U.S. 113"),
             ("410 U.S. 113",),
         )
 
     def test_washington_reporter_aliases_expand_in_both_directions(self):
         self.assertEqual(
-            _citation_search_variants("81 Wn. 2d 788"),
+            citation_search_variants("81 Wn. 2d 788"),
             ("81 Wn. 2d 788", "81 Wash. 2d 788"),
         )
         self.assertEqual(
-            _citation_search_variants("81 Wash. 2d 788"),
+            citation_search_variants("81 Wash. 2d 788"),
             ("81 Wash. 2d 788", "81 Wn. 2d 788"),
         )
         self.assertEqual(
-            _citation_search_variants(
+            citation_search_variants(
                 "Example v. State, 81 Wash 2d 788, 791"
             ),
             (
@@ -3077,19 +3078,19 @@ class NominativeCitationSearchTests(unittest.TestCase):
 
     def test_federal_reporter_aliases_expand_in_both_directions(self):
         self.assertEqual(
-            _citation_search_variants("18 F. Cas. 9"),
+            citation_search_variants("18 F. Cas. 9"),
             ("18 F. Cas. 9", "18 Fed. Cas. 9"),
         )
         self.assertEqual(
-            _citation_search_variants("18 Fed. Cas. 9"),
+            citation_search_variants("18 Fed. Cas. 9"),
             ("18 Fed. Cas. 9", "18 F. Cas. 9"),
         )
         self.assertEqual(
-            _citation_search_variants("35 Fed. Rep. 665"),
+            citation_search_variants("35 Fed. Rep. 665"),
             ("35 Fed. Rep. 665", "35 F. 665"),
         )
         self.assertEqual(
-            _citation_search_variants("514 Fed. Appx. 210"),
+            citation_search_variants("514 Fed. Appx. 210"),
             ("514 Fed. Appx. 210", "514 F. App'x 210"),
         )
 
@@ -3108,7 +3109,7 @@ class NominativeCitationSearchTests(unittest.TestCase):
             }],
         ]
 
-        item = _cl_item_for_citation(client, "8 Wall 168")
+        item = cl_item_for_citation(client, "8 Wall 168")
 
         self.assertEqual(item["cluster_id"], 75)
         self.assertEqual(
@@ -3131,7 +3132,7 @@ class NominativeCitationSearchTests(unittest.TestCase):
             }],
         ]
 
-        item = _cl_item_for_citation(client, "18 Fed. Cas. 9")
+        item = cl_item_for_citation(client, "18 Fed. Cas. 9")
 
         self.assertEqual(item["cluster_id"], 18)
         self.assertEqual(
@@ -3151,7 +3152,7 @@ class NominativeCitationSearchTests(unittest.TestCase):
             }],
         }]
 
-        item = _cl_item_for_citation(client, "1 Cranch 299")
+        item = cl_item_for_citation(client, "1 Cranch 299")
 
         self.assertEqual(item["cluster_id"], 8)
         client.lookup_citation.assert_called_once_with("1 Cranch 299")
@@ -3176,7 +3177,7 @@ class NominativeCitationSearchTests(unittest.TestCase):
             ],
         }]
 
-        item = _cl_item_for_citation(
+        item = cl_item_for_citation(
             client, "243 F. 797", name="The Buena Ventura",
         )
 
@@ -3201,7 +3202,7 @@ class NominativeCitationSearchTests(unittest.TestCase):
             ],
         }]
 
-        item = _cl_item_for_citation(
+        item = cl_item_for_citation(
             client, "243 F. 797", name="The Buena Ventura",
         )
 
@@ -3228,11 +3229,11 @@ class NominativeCitationSearchTests(unittest.TestCase):
         # Acevedo's "We granted certiorari, 498 U. S. 807" opened Carnival
         # Cruise Lines, CourtListener's first record for the page.
         client = self._orders_client()
-        self.assertIsNone(_cl_item_for_citation(client, "498 U.S. 807"))
+        self.assertIsNone(cl_item_for_citation(client, "498 U.S. 807"))
         client.search.assert_not_called()   # nor guessed by full-text search
 
     def test_a_name_picks_its_order_off_the_page(self):
-        item = _cl_item_for_citation(
+        item = cl_item_for_citation(
             self._orders_client(), "498 U.S. 807",
             name="California v. Acevedo")
         self.assertEqual(item["cluster_id"], 9099737)   # the fuller record
@@ -3246,11 +3247,11 @@ class NominativeCitationSearchTests(unittest.TestCase):
              "citations": ["498 U.S. 807", "111 S. Ct. 39"]},
         ]}]
         self.assertEqual(
-            _cl_item_for_citation(client, "498 U.S. 807")["cluster_id"], 2)
+            cl_item_for_citation(client, "498 U.S. 807")["cluster_id"], 2)
 
     def test_highlighted_text_supplies_name_to_ambiguous_cite_dispatch(self):
         self.assertEqual(
-            _citation_link_name(
+            citation_link_name(
                 "The Buena Ventura, 243 F. 797, 799 (S.D.N.Y. 1916)",
                 "243 F. 797",
             ),
@@ -3259,10 +3260,10 @@ class NominativeCitationSearchTests(unittest.TestCase):
         app = Mock()
         parent = Mock()
         client = object()
-        app._get_scholar.return_value = None
-        app._get_client.return_value = client
+        app.scholar_fetcher.return_value = None
+        app.get_client.return_value = client
         app._token_var.get.return_value = "token"
-        app._try_open_citation.return_value = True
+        app.open_cited_text.return_value = True
 
         class ImmediateThread:
             def __init__(self, *, target, daemon):
@@ -3272,7 +3273,7 @@ class NominativeCitationSearchTests(unittest.TestCase):
                 self.target()
 
         with patch("courtlistener_gui.threading.Thread", ImmediateThread):
-            _follow_brief_action(
+            follow_citation(
                 app,
                 parent,
                 ("cite", "243 F. 797@799"),
@@ -3280,9 +3281,10 @@ class NominativeCitationSearchTests(unittest.TestCase):
                     "The Buena Ventura, 243 F. 797, 799 "
                     "(S.D.N.Y. 1916)"
                 ),
+                as_text=True,
             )
 
-        app._try_open_citation.assert_called_once_with(
+        app.open_cited_text.assert_called_once_with(
             "The Buena Ventura",
             "243 F. 797",
             "799",
@@ -3293,36 +3295,25 @@ class NominativeCitationSearchTests(unittest.TestCase):
         )
 
     def test_opinion_text_click_preserves_highlighted_case_name(self):
-        win = object.__new__(_ScholarTextWindow)
-        win._link_actions = {"lnk1": ("cite", "243 F. 797@799")}
-        win._text = Mock()
-        win._text.tag_ranges.return_value = ("1.0", "1.52")
-        win._text.get.return_value = (
-            "The Buena Ventura, 243 F. 797, 799 (S.D.N.Y. 1916)"
-        )
-        win._app = Mock()
-        win._app._get_scholar.return_value = None
-        # The scan-first lookup declines, leaving the text path to follow it.
-        win._app.open_cited_case_pdf.return_value = False
-        win._following_as_text = False
-        win._follow_cite_via_cl = Mock()
-        win._status_var = Mock()
+        following = follower()      # no scan, and no Google Scholar
+        following.seek_elsewhere = Mock()
+        words = "The Buena Ventura, 243 F. 797, 799 (S.D.N.Y. 1916)"
 
-        win._follow_link("lnk1")
+        following.follow(
+            one_link(("cite", "243 F. 797@799"), words), "lnk1")
 
-        win._follow_cite_via_cl.assert_called_once_with(
-            "243 F. 797", "799", name="The Buena Ventura",
-        )
+        following.seek_elsewhere.assert_called_once_with(
+            Cited("243 F. 797", "799", "The Buena Ventura", words=words))
 
     def test_direct_lookup_retries_us_reports_alias_after_scholar_miss(self):
         win = object.__new__(CourtListenerGUI)
         win.root = object()
-        win._post_root = Mock()
+        win.post_root = Mock()
         fetcher = Mock()
         fetcher.fetch_by_citation.side_effect = [None, ("url", "html")]
 
         self.assertTrue(
-            win._try_open_citation("", "8 Wall 168", "", fetcher, None)
+            win.open_cited_text("", "8 Wall 168", "", fetcher, None)
         )
         self.assertEqual(
             fetcher.fetch_by_citation.call_args_list,
@@ -3335,27 +3326,29 @@ class NominativeCitationSearchTests(unittest.TestCase):
         # first cost sixteen seconds before static.case.law answered.
         win = object.__new__(CourtListenerGUI)
         win.root = object()
-        win._post_root = Mock()
+        win.post_root = Mock()
         fetcher = Mock()
-        with patch("courtlistener_gui._case_law_text_source",
-                   return_value=Mock()) as by_cite:
-            self.assertTrue(win._try_open_citation(
+        with patch("source_texts.case_law_text_source",
+                   return_value=Mock(
+                       item={}, parts=[], blocks=[])) as by_cite:
+            self.assertTrue(win.open_cited_text(
                 "Ex parte Merryman", "17 F. Cas. 144", "", fetcher, None))
         by_cite.assert_called_once_with(["17 F. Cas. 144"], "Ex parte Merryman",
                                         "")
         fetcher.fetch_by_citation.assert_not_called()
-        win._post_root.assert_called_once()
+        win.post_root.assert_called_once()
 
     def test_so_do_federal_decisions_older_than_scholar_s(self):
         # Loeb v. Eastman Kodak Co., 183 F. 704 (3d Cir. 1910): Scholar's
         # copies of the lower federal courts' decisions begin in 1923.
         win = object.__new__(CourtListenerGUI)
         win.root = object()
-        win._post_root = Mock()
+        win.post_root = Mock()
         fetcher = Mock()
-        with patch("courtlistener_gui._case_law_text_source",
-                   return_value=Mock()) as by_cite:
-            self.assertTrue(win._try_open_citation(
+        with patch("source_texts.case_law_text_source",
+                   return_value=Mock(
+                       item={}, parts=[], blocks=[])) as by_cite:
+            self.assertTrue(win.open_cited_text(
                 "Loeb v. Eastman Kodak Co.", "183 F. 704", "", fetcher, None,
                 year="1910"))
         by_cite.assert_called_once_with(["183 F. 704"],
@@ -3366,14 +3359,14 @@ class NominativeCitationSearchTests(unittest.TestCase):
         # static.case.law without the case: Scholar under both spellings.
         win = object.__new__(CourtListenerGUI)
         win.root = object()
-        win._post_root = Mock()
+        win.post_root = Mock()
         fetcher = Mock()
         fetcher.fetch_by_citation.side_effect = [None, ("url", "html")]
 
-        with patch("courtlistener_gui._case_law_text_source",
+        with patch("source_texts.case_law_text_source",
                    return_value=None):
             self.assertTrue(
-                win._try_open_citation("", "18 Fed. Cas. 9", "", fetcher, None)
+                win.open_cited_text("", "18 Fed. Cas. 9", "", fetcher, None)
             )
         self.assertEqual(
             fetcher.fetch_by_citation.call_args_list,
@@ -3401,110 +3394,13 @@ class CopyWithCitationTests(unittest.TestCase):
                 ("text", self.after, "1.10"),
             ]
 
-    @staticmethod
-    def _window(mode: str):
-        win = object.__new__(_ScholarTextWindow)
-        win._text = Mock()
-        win._text.index.side_effect = ["2.0", "2.20"]
-        win._text.tag_ranges.return_value = ()
-        # The Copy menu's style, read through copy_mode().  It swallows an
-        # AttributeError and falls back to the default, so a window that never
-        # sets this silently copies *with* a citation whichever style the test
-        # meant to exercise.
-        win._copy_mode_var = Mock()
-        win._copy_mode_var.get.return_value = mode
-        win._omitted_footnote_tags = Mock(return_value=(set(), 0))
-        win._bluebook_citation = Mock(return_value=("Case, 1 F.4th 2.", "rtf"))
-        win._parts = []
-        win._rendered_parts = []
-        win._link_actions = {}
-        win._mode = "courtlistener"
-        win._win = Mock()
-        win._status_var = Mock()
-        return win
-
-    def test_copy_with_citation_omits_inline_star_pagination(self):
-        win = self._window("cite")
-        with (
-            patch("courtlistener_gui._dump_to_rtf", return_value="body") as dump,
-            patch("courtlistener_gui._plain_without_layout_chars",
-                  return_value="quotation") as plain,
-            patch("courtlistener_gui._rtf_document", return_value="document"),
-            patch("courtlistener_gui._copy_rich_clipboard", return_value="rich text"),
-        ):
-            win._copy_formatted()
-
-        self.assertEqual(dump.call_args.kwargs["omit_tags"], {"pagenum"})
-        self.assertEqual(plain.call_args.kwargs["omit_tags"], {"pagenum"})
-
-    def test_parenthetical_copy_nests_the_footnote_note_in_the_quotation(self):
-        # "(footnote omitted)" describes the quoted passage, so in a
-        # parenthetical copy it goes inside the quotation's parenthetical
-        # (rule 1.5(b)), not after the case as the other styles have it.
-        win = self._window("parenthetical")
-        win._omitted_footnote_tags = Mock(return_value=(set(), 1))
-        win._bluebook_citation = Mock(
-            return_value=("Case, 1 F.4th 2 (“quotation” (footnote omitted)).",
-                          " rtf"))
-        with (
-            patch("courtlistener_gui._dump_to_rtf", return_value="body\\par\n"),
-            patch("courtlistener_gui._plain_without_layout_chars",
-                  return_value="quotation"),
-            patch("courtlistener_gui._rtf_document", side_effect=lambda b: b)
-            as document,
-            patch("courtlistener_gui._copy_rich_clipboard",
-                  return_value="rich text") as clip,
-        ):
-            win._copy_formatted()
-
-        args = win._bluebook_citation.call_args
-        self.assertEqual(args.args[2], ())
-        plain_q, rtf_q = args.kwargs["explanatory"]
-        self.assertEqual(plain_q, "“quotation” (footnote omitted)")
-        self.assertTrue(rtf_q.endswith(" (footnote omitted)"))
-        self.assertEqual(document.call_args.args[0], "rtf\\par\n")
-        self.assertEqual(
-            clip.call_args.args[2],
-            "Case, 1 F.4th 2 (“quotation” (footnote omitted)).",
-        )
-
-    def test_cited_copy_keeps_the_footnote_note_after_the_case(self):
-        win = self._window("cite")
-        win._omitted_footnote_tags = Mock(return_value=(set(), 2))
-        with (
-            patch("courtlistener_gui._dump_to_rtf", return_value="body"),
-            patch("courtlistener_gui._plain_without_layout_chars",
-                  return_value="quotation"),
-            patch("courtlistener_gui._rtf_document", return_value="document"),
-            patch("courtlistener_gui._copy_rich_clipboard", return_value="rich text"),
-        ):
-            win._copy_formatted()
-
-        args = win._bluebook_citation.call_args
-        self.assertEqual(args.args[2], ("footnotes omitted",))
-        self.assertEqual(args.kwargs["explanatory"], ("", ""))
-
-    def test_copy_without_citation_keeps_inline_star_pagination(self):
-        win = self._window("plain")
-        with (
-            patch("courtlistener_gui._dump_to_rtf", return_value="body") as dump,
-            patch("courtlistener_gui._plain_without_layout_chars",
-                  return_value="quotation") as plain,
-            patch("courtlistener_gui._rtf_document", return_value="document"),
-            patch("courtlistener_gui._copy_rich_clipboard", return_value="rich text"),
-        ):
-            win._copy_formatted()
-
-        self.assertEqual(dump.call_args.kwargs["omit_tags"], set())
-        self.assertEqual(plain.call_args.kwargs["omit_tags"], set())
-
     def test_omitted_pagination_collapses_two_surrounding_spaces(self):
         txt = self.DumpText()
 
-        plain = _plain_without_layout_chars(
+        plain = plain_without_layout_chars(
             txt, "1.0", "end", omit_tags={"pagenum"},
         )
-        rtf = _dump_to_rtf(txt, "1.0", "end", omit_tags={"pagenum"})
+        rtf = dump_to_rtf(txt, "1.0", "end", omit_tags={"pagenum"})
 
         self.assertEqual(plain, "words remain")
         self.assertIn("words remain", rtf)
@@ -3520,7 +3416,7 @@ class CopyWithCitationTests(unittest.TestCase):
             with self.subTest(before=before, after=after):
                 txt = self.DumpText(before, after)
                 self.assertEqual(
-                    _plain_without_layout_chars(
+                    plain_without_layout_chars(
                         txt, "1.0", "end", omit_tags={"pagenum"},
                     ),
                     expected,
@@ -3530,7 +3426,7 @@ class CopyWithCitationTests(unittest.TestCase):
         txt = self.DumpText()
 
         self.assertEqual(
-            _plain_without_layout_chars(txt, "1.0", "end"),
+            plain_without_layout_chars(txt, "1.0", "end"),
             "words *123 remain",
         )
 
@@ -3568,7 +3464,7 @@ class OpinionDatabaseSpotlightTests(unittest.TestCase):
              "court": "ca1", "year": "2025", "url": "u5"},
         ]
 
-        hits = _opinion_db_spotlight_results(
+        hits = opinion_db_spotlight_results(
             self.DB(rows), "Acme Corporation v. Smith", limit=3)
 
         self.assertEqual([h["scholar_id"] for h in hits], ["2", "3", "1"])
@@ -3584,7 +3480,7 @@ class OpinionDatabaseSpotlightTests(unittest.TestCase):
              "court": "scotus", "year": "2024", "url": "u1"},
         ]
 
-        hits = _opinion_db_spotlight_results(
+        hits = opinion_db_spotlight_results(
             self.DB(rows), "Acme Corp. v. Smith (9th Cir. 2024)", limit=3)
 
         self.assertEqual([h["scholar_id"] for h in hits], ["9"])
@@ -3602,7 +3498,7 @@ class OpinionDatabaseSpotlightTests(unittest.TestCase):
              "cite": "2 U.S. 2", "cites": ["2 U.S. 2"],
              "court": "scotus", "year": "2007", "url": "u2"},
         ]
-        hits = _opinion_db_spotlight_results(
+        hits = opinion_db_spotlight_results(
             self.DB(rows), "Foo Industries v. United States", limit=3)
         self.assertEqual(hits, [])
 
@@ -3612,7 +3508,7 @@ class OpinionDatabaseSpotlightTests(unittest.TestCase):
              "cite": "1 U.S. 1", "cites": ["1 U.S. 1"],
              "court": "scotus", "year": "2009", "url": "u1"},
         ]
-        hits = _opinion_db_spotlight_results(
+        hits = opinion_db_spotlight_results(
             self.DB(rows), "Miranda v. Arizona", limit=3)
         self.assertEqual(hits, [])
 
@@ -3624,7 +3520,7 @@ class OpinionDatabaseSpotlightTests(unittest.TestCase):
              "cite": "1 U.S. 1", "cites": ["1 U.S. 1"],
              "court": "scotus", "year": "2018", "url": "u1"},
         ]
-        hits = _opinion_db_spotlight_results(
+        hits = opinion_db_spotlight_results(
             self.DB(rows), "Carpenter v. United States", limit=3)
         self.assertEqual([h["scholar_id"] for h in hits], ["1"])
 
@@ -3636,20 +3532,20 @@ class OpinionDatabaseSpotlightTests(unittest.TestCase):
              "cite": "1 U.S. 1", "cites": ["1 U.S. 1"],
              "court": "scotus", "year": "1974", "url": "u1"},
         ]
-        hits = _opinion_db_spotlight_results(
+        hits = opinion_db_spotlight_results(
             self.DB(rows), "United States v. Nixon", limit=3)
         self.assertEqual([h["scholar_id"] for h in hits], ["1"])
 
 
 class SpotlightCitationDetectionTests(unittest.TestCase):
     def test_early_federal_reporter_uses_shared_normalization(self):
-        hit = _spotlight_case_action("The Nestor, 1 Sumner, 73")
+        hit = only_case_cited("The Nestor, 1 Sumner, 73")
 
         self.assertIsNotNone(hit)
         self.assertEqual(hit[2], ("cite", "1 Sumn. 73"))
 
     def test_federal_cases_number_routes_to_special_opener(self):
-        hit = _spotlight_case_action(
+        hit = only_case_cited(
             "Cole v. The Atlantic, Case No. 2,976"
         )
 
@@ -3659,14 +3555,14 @@ class SpotlightCitationDetectionTests(unittest.TestCase):
         self.assertEqual(json.loads(value)["no"], "2976")
 
     def test_federal_cases_reporter_is_a_direct_case_action(self):
-        hit = _spotlight_case_action("The Nestor, 18 F. Cas. 9")
+        hit = only_case_cited("The Nestor, 18 F. Cas. 9")
 
         self.assertIsNotNone(hit)
         self.assertEqual(hit[2], ("cite", "18 F. Cas. 9"))
 
     def test_multiple_case_citations_are_not_opened_arbitrarily(self):
         self.assertIsNone(
-            _spotlight_case_action("1 Sumner, 73; 35 Fed. Rep. 665")
+            only_case_cited("1 Sumner, 73; 35 Fed. Rep. 665")
         )
 
 
@@ -4005,19 +3901,19 @@ class ReporterEquivalenceTests(unittest.TestCase):
 class CaseLawSharedPageTests(unittest.TestCase):
     def test_federal_reporter_aliases_share_cap_slugs(self):
         self.assertEqual(
-            _static_case_law_url("18 F. Cas. 9"),
+            static_case_law_url("18 F. Cas. 9"),
             "https://static.case.law/f-cas/18/case-pdfs/0009-01.pdf",
         )
         self.assertEqual(
-            _static_case_law_url("18 Fed. Cas. 9"),
+            static_case_law_url("18 Fed. Cas. 9"),
             "https://static.case.law/f-cas/18/case-pdfs/0009-01.pdf",
         )
         self.assertEqual(
-            _static_case_law_url("35 Fed. Rep. 665"),
+            static_case_law_url("35 Fed. Rep. 665"),
             "https://static.case.law/f/35/case-pdfs/0665-01.pdf",
         )
         self.assertEqual(
-            _static_case_law_url("514 Fed. Appx. 210"),
+            static_case_law_url("514 Fed. Appx. 210"),
             "https://static.case.law/f-appx/514/case-pdfs/0210-01.pdf",
         )
 
@@ -4032,22 +3928,22 @@ class CaseLawSharedPageTests(unittest.TestCase):
                              ("114 L. Ed. 2d 619", "l-ed-2d/114")):
             with self.subTest(cite=cite):
                 self.assertIn(f"static.case.law/{folder}/case-pdfs/",
-                              _static_case_law_url(cite))
+                              static_case_law_url(cite))
 
     def test_washington_text_cite_uses_cap_washington_reporter_slug(self):
         expected = (
             "https://static.case.law/wash-2d/81/"
             "case-pdfs/0788-01.pdf"
         )
-        self.assertEqual(_static_case_law_url("81 Wn. 2d 788"), expected)
-        self.assertEqual(_static_case_law_url("81 Wn 2d 788"), expected)
-        self.assertEqual(_static_case_law_url("81 Wash. 2d 788"), expected)
+        self.assertEqual(static_case_law_url("81 Wn. 2d 788"), expected)
+        self.assertEqual(static_case_law_url("81 Wn 2d 788"), expected)
+        self.assertEqual(static_case_law_url("81 Wash. 2d 788"), expected)
         self.assertEqual(
-            _static_case_law_url("12 Wn. App. 45"),
+            static_case_law_url("12 Wn. App. 45"),
             "https://static.case.law/wash-app/12/case-pdfs/0045-01.pdf",
         )
         self.assertEqual(
-            _static_case_law_url("10 Wn. 25"),
+            static_case_law_url("10 Wn. 25"),
             "https://static.case.law/wash/10/case-pdfs/0025-01.pdf",
         )
 
@@ -4055,8 +3951,8 @@ class CaseLawSharedPageTests(unittest.TestCase):
         session.head.side_effect = lambda url, **_kwargs: SimpleNamespace(
             status_code=200 if url == expected else 404,
         )
-        with patch("courtlistener_gui._anon_session", session):
-            choices = _case_law_pdf_choices_for_cites([
+        with patch("web_session.anon_session", session):
+            choices = case_law_pdf_choices_for_cites([
                 "81 Wn. 2d 788", "81 Wash. 2d 788",
             ])
 
@@ -4086,8 +3982,8 @@ class CaseLawSharedPageTests(unittest.TestCase):
 
         session.head.side_effect = head
         session.get.side_effect = get
-        with patch("courtlistener_gui._anon_session", session):
-            opinions = _case_law_page_opinions(base)
+        with patch("web_session.anon_session", session):
+            opinions = case_law_page_opinions(base)
 
         self.assertEqual([o.name for o in opinions], [
             "Alpha Corp. v. One", "Beta Corp. v. Two", "Gamma Corp. v. Three",
@@ -4098,10 +3994,10 @@ class CaseLawSharedPageTests(unittest.TestCase):
 
     def test_source_case_name_selects_matching_sibling(self):
         opinions = [
-            _CaseLawPageOpinion("first.pdf", "first.json", "Alpha v. One"),
-            _CaseLawPageOpinion("second.pdf", "second.json", "Beta v. Two"),
+            CaseLawPageOpinion("first.pdf", "first.json", "Alpha v. One"),
+            CaseLawPageOpinion("second.pdf", "second.json", "Beta v. Two"),
         ]
-        chosen = _match_page_opinion(opinions, "Beta v. Two")
+        chosen = match_page_opinion(opinions, "Beta v. Two")
         self.assertIsNotNone(chosen)
         self.assertEqual(chosen.url, "second.pdf")
 
@@ -4129,8 +4025,8 @@ class CaseLawPageLabelTests(unittest.TestCase):
     BELL = "https://static.case.law/johns/10/case-pdfs/0267-01.pdf"
 
     def setUp(self):
-        _CASE_LAW_VOLUMES.clear()
-        self.addCleanup(_CASE_LAW_VOLUMES.clear)
+        CASE_LAW_VOLUMES.clear()
+        self.addCleanup(CASE_LAW_VOLUMES.clear)
 
     @staticmethod
     def _session(status=200, listing=_JOHNS_10):
@@ -4143,11 +4039,11 @@ class CaseLawPageLabelTests(unittest.TestCase):
         return session
 
     def test_the_citation_is_found_in_its_own_file(self):
-        with patch("courtlistener_gui._anon_session", self._session()):
+        with patch("web_session.anon_session", self._session()):
             self.assertEqual(
-                _case_law_listed_url("10 Johns. 263", self.PDF), self.BELL)
+                case_law_listed_url("10 Johns. 263", self.PDF), self.BELL)
             self.assertEqual(
-                _case_law_listed_url(
+                case_law_listed_url(
                     "10 Johns. 263",
                     "https://static.case.law/johns/10/cases/0263-01.json"),
                 "https://static.case.law/johns/10/cases/0267-01.json")
@@ -4156,34 +4052,34 @@ class CaseLawPageLabelTests(unittest.TestCase):
         pdf = "https://static.case.law/cal-app-3d/216/case-pdfs/0586-01.pdf"
         listing = [{"file_name": "0586-01",
                     "citations": [{"cite": "216 Cal. App. 3d 586"}]}]
-        with patch("courtlistener_gui._anon_session",
+        with patch("web_session.anon_session",
                    self._session(listing=listing)):
             self.assertEqual(
-                _case_law_listed_url("216 Cal. App. 3d 586", pdf), pdf)
+                case_law_listed_url("216 Cal. App. 3d 586", pdf), pdf)
 
     def test_an_unlisted_cite_or_unreadable_volume_goes_by_the_page(self):
         other = "https://static.case.law/johns/10/case-pdfs/0999-01.pdf"
-        with patch("courtlistener_gui._anon_session", self._session()):
-            self.assertEqual(_case_law_listed_url("10 Johns. 999", other),
+        with patch("web_session.anon_session", self._session()):
+            self.assertEqual(case_law_listed_url("10 Johns. 999", other),
                              other)
-        _CASE_LAW_VOLUMES.clear()
-        with patch("courtlistener_gui._anon_session",
+        CASE_LAW_VOLUMES.clear()
+        with patch("web_session.anon_session",
                    self._session(status=503)):
             self.assertEqual(
-                _case_law_listed_url("10 Johns. 263", self.PDF), self.PDF)
+                case_law_listed_url("10 Johns. 263", self.PDF), self.PDF)
         # A server error is no answer about the volume: ask again next time.
-        self.assertEqual(_CASE_LAW_VOLUMES, {})
+        self.assertEqual(CASE_LAW_VOLUMES, {})
 
     def test_the_scan_lookup_opens_the_case_cited(self):
         session = self._session()
         session.head.side_effect = lambda url, **_kwargs: SimpleNamespace(
             status_code=200 if url in (self.PDF, self.BELL) else 404)
-        with patch("courtlistener_gui._anon_session", session):
-            choices = _case_law_pdf_choices_for_cites(["10 Johns. 263"])
+        with patch("web_session.anon_session", session):
+            choices = case_law_pdf_choices_for_cites(["10 Johns. 263"])
         self.assertEqual([c.url for c in choices], [self.BELL])
 
     def test_a_page_of_orders_is_told_from_one_two_opinions_begin_on(self):
-        from courtlistener_gui import _case_law_page_cases, _orders_only
+        from case_law_files import case_law_page_cases, orders_only
 
         def listing(last_pages):
             return [{"name_abbreviation": f"Case {i}",
@@ -4191,36 +4087,36 @@ class CaseLawPageLabelTests(unittest.TestCase):
                      "last_page": last, "citations": [{"cite": "498 U.S. 807"}]}
                     for i, last in enumerate(last_pages, 1)]
 
-        with patch("courtlistener_gui._anon_session",
+        with patch("web_session.anon_session",
                    self._session(listing=listing(["807", "807", "808"]))):
-            orders = _case_law_page_cases("498 U.S. 807")
+            orders = case_law_page_cases("498 U.S. 807")
         self.assertEqual([c.pages for c in orders], [1, 1, 2])
         self.assertEqual(orders[2].url,
                          "https://static.case.law/us/498/case-pdfs/0807-03.pdf")
-        self.assertTrue(_orders_only(orders))
-        _CASE_LAW_VOLUMES.clear()
-        with patch("courtlistener_gui._anon_session",
+        self.assertTrue(orders_only(orders))
+        CASE_LAW_VOLUMES.clear()
+        with patch("web_session.anon_session",
                    self._session(listing=listing(["807", "846"]))):
-            self.assertFalse(_orders_only(_case_law_page_cases("498 U.S. 807")))
-        self.assertFalse(_orders_only(orders[:1]))   # one case is no page of them
+            self.assertFalse(orders_only(case_law_page_cases("498 U.S. 807")))
+        self.assertFalse(orders_only(orders[:1]))   # one case is no page of them
 
     def test_page_mates_no_name_picks_are_offered_by_name(self):
         # The PDF menu's labels once carried a mis-encoded dash (UTF-8 read
         # as cp1252) where the em dash belongs.
         first = "https://static.case.law/f/243/case-pdfs/0797-01.pdf"
         second = "https://static.case.law/f/243/case-pdfs/0797-02.pdf"
-        siblings = [_CaseLawPageOpinion(first, "a.json", "In re Cooper"),
-                    _CaseLawPageOpinion(second, "b.json", "")]
+        siblings = [CaseLawPageOpinion(first, "a.json", "In re Cooper"),
+                    CaseLawPageOpinion(second, "b.json", "")]
         session = Mock()
         session.head.return_value = SimpleNamespace(status_code=200)
         with (
-            patch("courtlistener_gui._anon_session", session),
-            patch("courtlistener_gui._case_law_page_opinions",
+            patch("web_session.anon_session", session),
+            patch("case_law_files.case_law_page_opinions",
                   return_value=siblings),
-            patch("courtlistener_gui._case_law_listed_url",
+            patch("case_law_files.case_law_listed_url",
                   side_effect=lambda cite, url: url),
         ):
-            choices = _case_law_pdf_choices_for_cites(
+            choices = case_law_pdf_choices_for_cites(
                 ["243 F. 797"], expected_name="Gamma v. Three")
         self.assertEqual([c.label for c in choices],
                          ["243 F. 797 — In re Cooper", "243 F. 797 — Opinion 2"])
@@ -4231,37 +4127,37 @@ class CaseLawPageLabelTests(unittest.TestCase):
         first = "https://static.case.law/us/498/case-pdfs/0807-01.pdf"
         acevedo = "https://static.case.law/us/498/case-pdfs/0807-08.pdf"
         siblings = [
-            _CaseLawPageOpinion(
+            CaseLawPageOpinion(
                 first, "a.json", "Hoffman v. Native Village of Noatak"),
-            _CaseLawPageOpinion(acevedo, "b.json", "California v. Acevedo"),
+            CaseLawPageOpinion(acevedo, "b.json", "California v. Acevedo"),
         ]
         session = Mock()
         session.head.return_value = SimpleNamespace(status_code=200)
         with (
-            patch("courtlistener_gui._anon_session", session),
-            patch("courtlistener_gui._case_law_page_opinions",
+            patch("web_session.anon_session", session),
+            patch("case_law_files.case_law_page_opinions",
                   return_value=siblings),
-            patch("courtlistener_gui._case_law_listed_url",
+            patch("case_law_files.case_law_listed_url",
                   side_effect=lambda cite, url: url),
         ):
             self.assertEqual(
-                _case_law_pdf_choices_for_cites(["498 U.S. 807"]), [])
-            named = _case_law_pdf_choices_for_cites(
+                case_law_pdf_choices_for_cites(["498 U.S. 807"]), [])
+            named = case_law_pdf_choices_for_cites(
                 ["498 U.S. 807"], expected_name="California v. Acevedo")
         self.assertEqual([c.url for c in named], [acevedo])
 
     def test_the_scan_is_named_for_its_citation_not_its_file(self):
         # Printed and saved, the file kept as "0267-01" is 10 Johns. 263.
-        from courtlistener_gui import _case_law_print_citation
+        from print_citation import case_law_print_citation
         meta = {"name_abbreviation": "Bell v. Clapp",
                 "decision_date": "1813-08",
                 "court": {"name_abbreviation": "N.Y. Sup. Ct.",
                           "slug": "ny-sup-ct"},
                 "citations": [{"cite": "10 Johns. 263"}]}
-        with patch("courtlistener_gui._case_law_case_json",
+        with patch("print_citation.case_law_case_json",
                    return_value=meta):
             self.assertEqual(
-                _case_law_print_citation(b"", self.BELL),
+                case_law_print_citation(b"", self.BELL),
                 "Bell v. Clapp, 10 Johns. 263 (N.Y. Sup. Ct. 1813)")
 
 
@@ -4295,7 +4191,7 @@ class CaseLawPdfTextTests(unittest.TestCase):
 
     @staticmethod
     def _record():
-        return _CaseLawTextRecord(
+        return CaseLawTextRecord(
             "CAP text", "Pearson v. Dodd, 410 F.2d 701 (D.C. Cir. 1969)",
             {"caseName": "Pearson v. Dodd", "citation": ["410 F.2d 701"]},
             "https://static.case.law/f2d/410/cases/0701-01.json",
@@ -4303,7 +4199,7 @@ class CaseLawPdfTextTests(unittest.TestCase):
         )
 
     def test_cap_json_record_keeps_exact_text_and_display_metadata(self):
-        record = _case_law_text_record(
+        record = case_law_text_record(
             self._data(), "123 F. App'x 456",
             "https://static.case.law/f-appx/123/cases/0456-02.json",
         )
@@ -4327,9 +4223,9 @@ class CaseLawPdfTextTests(unittest.TestCase):
         session.get.return_value = response
         pdf = "https://static.case.law/f-appx/123/case-pdfs/0456-02.pdf"
 
-        with patch("courtlistener_gui._anon_session", session):
-            _case_law_case_html.cache_clear()
-            record = _case_law_text_for_pdf_url(pdf)
+        with patch("web_session.anon_session", session):
+            case_law_case_html.cache_clear()
+            record = case_law_text_for_pdf_url(pdf)
 
         self.assertIsNotNone(record)
         # The JSON for this exact numbered case, and the formatted HTML CAP
@@ -4342,13 +4238,13 @@ class CaseLawPdfTextTests(unittest.TestCase):
 
     def test_the_html_beside_a_case_is_found_by_its_json_url(self):
         self.assertEqual(
-            _case_law_html_url(
+            case_law_html_url(
                 "https://static.case.law/f2d/410/cases/0701-01.json"),
             "https://static.case.law/f2d/410/html/0701-01.html",
         )
         # Anything that is not a CAP per-case JSON has no HTML twin.
-        self.assertEqual(_case_law_html_url("https://example.test/a.json"), "")
-        self.assertEqual(_case_law_html_url(""), "")
+        self.assertEqual(case_law_html_url("https://example.test/a.json"), "")
+        self.assertEqual(case_law_html_url(""), "")
 
     def test_cap_html_supplies_the_parts_the_json_cannot(self):
         html = (
@@ -4360,7 +4256,7 @@ class CaseLawPdfTextTests(unittest.TestCase):
             '<p><a class="page-label" data-label="457">*457</a>Affirmed.</p>'
             '</article></section>'
         )
-        record = _case_law_text_record(
+        record = case_law_text_record(
             self._data(), "123 F. App\'x 456",
             "https://static.case.law/f-appx/123/cases/0456-01.json", html,
         )
@@ -4377,29 +4273,29 @@ class CaseLawPdfTextTests(unittest.TestCase):
         self.assertIn("410 U.S. 113", record.text)
 
     def test_without_the_html_the_json_paragraphs_still_render(self):
-        record = _case_law_text_record(self._data(), "123 F. App\'x 456")
+        record = case_law_text_record(self._data(), "123 F. App\'x 456")
         self.assertEqual([p.kind for p in record.parts],
                          ["header", "majority", "majority"])
         self.assertEqual(record.parts[0].blocks[0].kind, "center")
 
     def test_a_decision_after_caps_scans_is_not_looked_up_at_all(self):
-        self.assertTrue(_case_law_may_hold("1973-01-22"))
-        self.assertTrue(_case_law_may_hold(""))          # unknown — go and see
-        self.assertTrue(_case_law_may_hold("nonsense"))
-        self.assertFalse(_case_law_may_hold("2024-03-01"))
-        with patch("courtlistener_gui._case_law_text_for_cite") as lookup:
-            self.assertIsNone(_case_law_text_source(
+        self.assertTrue(case_law_may_hold("1973-01-22"))
+        self.assertTrue(case_law_may_hold(""))          # unknown — go and see
+        self.assertTrue(case_law_may_hold("nonsense"))
+        self.assertFalse(case_law_may_hold("2024-03-01"))
+        with patch("case_law_files.case_law_text_for_cite") as lookup:
+            self.assertIsNone(case_law_text_source(
                 ["601 U.S. 416"], "Smith v. Jones", "2024-03-01"))
         lookup.assert_not_called()
 
     def test_a_scan_is_answered_from_its_own_file(self):
         # The pages on screen and the text behind them are one document.
         with (
-            patch("courtlistener_gui._case_law_text_for_pdf_url",
+            patch("case_law_files.case_law_text_for_pdf_url",
                   return_value=self._record()) as exact,
-            patch("courtlistener_gui._case_law_text_source") as by_cite,
+            patch("source_texts.case_law_text_source") as by_cite,
         ):
-            source = _case_law_text_for_scan(
+            source = case_law_text_for_scan(
                 "https://static.case.law/f2d/410/case-pdfs/0701-01.pdf",
                 ["93 S. Ct. 705", "410 F.2d 701"], "Pearson v. Dodd")
 
@@ -4412,11 +4308,11 @@ class CaseLawPdfTextTests(unittest.TestCase):
         # A U.S. Reports scan: CAP's copy of that volume, and no other
         # printing of the same case, whatever else the result lists.
         with (
-            patch("courtlistener_gui._case_law_text_for_pdf_url",
+            patch("case_law_files.case_law_text_for_pdf_url",
                   return_value=None),
-            patch("courtlistener_gui._case_law_text_source") as by_cite,
+            patch("source_texts.case_law_text_source") as by_cite,
         ):
-            _case_law_text_for_scan(
+            case_law_text_for_scan(
                 "https://tile.loc.gov/.../usrep410113.pdf",
                 ["93 S. Ct. 705", "410 U.S. 113"], "Roe v. Wade", "1973-01-22")
 
@@ -4427,19 +4323,19 @@ class CaseLawPdfTextTests(unittest.TestCase):
     def test_a_scan_naming_no_reporter_is_left_to_courtlistener(self):
         # A slip opinion or CourtListener's own stored copy: CAP's text would
         # be paginated to a reporter these pages are not.
-        with patch("courtlistener_gui._case_law_text_for_pdf_url",
+        with patch("case_law_files.case_law_text_for_pdf_url",
                    return_value=None):
-            self.assertIsNone(_case_law_text_for_scan(
+            self.assertIsNone(case_law_text_for_scan(
                 "https://storage.courtlistener.com/pdf/2020/x.pdf",
                 ["410 U.S. 113"], "Roe v. Wade"))
 
     def test_with_no_scan_the_ordinary_preference_applies(self):
         with (
-            patch("courtlistener_gui._case_law_text_for_pdf_url",
+            patch("case_law_files.case_law_text_for_pdf_url",
                   return_value=None),
-            patch("courtlistener_gui._case_law_text_source") as by_cite,
+            patch("source_texts.case_law_text_source") as by_cite,
         ):
-            _case_law_text_for_scan("", ["410 U.S. 113"], "Roe v. Wade", "d")
+            case_law_text_for_scan("", ["410 U.S. 113"], "Roe v. Wade", "d")
         by_cite.assert_called_once_with(["410 U.S. 113"], "Roe v. Wade", "d")
 
     def test_the_reporter_on_screen_leads_whatever_series_it_is(self):
@@ -4449,8 +4345,8 @@ class CaseLawPdfTextTests(unittest.TestCase):
             tried.append(cite)
             return None
 
-        with patch("courtlistener_gui._case_law_text_for_cite", lookup):
-            _case_law_text_source(
+        with patch("case_law_files.case_law_text_for_cite", lookup):
+            case_law_text_source(
                 ["410 U.S. 113", "93 S. Ct. 705"], "Roe v. Wade",
                 prefer="93 S. Ct. 705")
 
@@ -4460,48 +4356,48 @@ class CaseLawPdfTextTests(unittest.TestCase):
 
     def test_the_scans_reporter_is_read_off_its_url(self):
         self.assertEqual(
-            _scan_printed_cite(
+            scan_printed_cite(
                 "https://static.case.law/p2d/506/case-pdfs/0020-01.pdf",
                 ["81 Wash. 2d 886"]),
             "506 P.2d 20")
         self.assertEqual(
-            _scan_printed_cite("https://tile.loc.gov/x/usrep410113.pdf",
-                               ["93 S. Ct. 705", "410 U.S. 113"]),
+            scan_printed_cite("https://tile.loc.gov/x/usrep410113.pdf",
+                              ["93 S. Ct. 705", "410 U.S. 113"]),
             "410 U.S. 113")
         self.assertEqual(
-            _scan_printed_cite("https://storage.courtlistener.com/a.pdf",
-                               ["410 U.S. 113"]),
+            scan_printed_cite("https://storage.courtlistener.com/a.pdf",
+                              ["410 U.S. 113"]),
             "")
 
     def test_the_file_a_text_came_from_names_the_scan_of_those_pages(self):
         self.assertEqual(
-            _case_law_pdf_for_json_url(
+            case_law_pdf_for_json_url(
                 "https://static.case.law/f2d/410/cases/0701-01.json"),
             "https://static.case.law/f2d/410/case-pdfs/0701-01.pdf")
-        self.assertEqual(_case_law_pdf_for_json_url("https://x.test/a.json"),
+        self.assertEqual(case_law_pdf_for_json_url("https://x.test/a.json"),
                          "")
 
     def test_that_reporter_then_leads_the_windows_citations(self):
         self.assertEqual(
-            _cites_led_by(["93 S. Ct. 705", "410 U.S. 113"], "410 U.S. 113"),
+            cites_led_by(["93 S. Ct. 705", "410 U.S. 113"], "410 U.S. 113"),
             ["410 U.S. 113", "93 S. Ct. 705"])
         # A reporter the result never listed is added at the front.
-        self.assertEqual(_cites_led_by(["81 Wash. 2d 886"], "506 P.2d 20"),
+        self.assertEqual(cites_led_by(["81 Wash. 2d 886"], "506 P.2d 20"),
                          ["506 P.2d 20", "81 Wash. 2d 886"])
         # Nothing to lead with leaves the order alone.
-        self.assertEqual(_cites_led_by(["410 U.S. 113"], ""), ["410 U.S. 113"])
+        self.assertEqual(cites_led_by(["410 U.S. 113"], ""), ["410 U.S. 113"])
 
     def test_the_source_leads_its_own_citations_by_the_file_it_read(self):
-        record = _CaseLawTextRecord(
+        record = CaseLawTextRecord(
             "CAP text", "Pearson v. Dodd, 410 F.2d 701 (D.C. Cir. 1969)",
             {"caseName": "Pearson v. Dodd",
              "citation": ["93 S. Ct. 705", "410 F.2d 701"]},
             "https://static.case.law/f2d/410/cases/0701-01.json",
             ["part"], ["block"],
         )
-        with patch("courtlistener_gui._case_law_text_for_cite",
+        with patch("case_law_files.case_law_text_for_cite",
                    return_value=record):
-            source = _case_law_text_source(["410 F.2d 701"], "Pearson v. Dodd")
+            source = case_law_text_source(["410 F.2d 701"], "Pearson v. Dodd")
         self.assertEqual(source.item["citation"],
                          ["410 F.2d 701", "93 S. Ct. 705"])
 
@@ -4512,8 +4408,8 @@ class CaseLawPdfTextTests(unittest.TestCase):
             tried.append(cite)
             return None
 
-        with patch("courtlistener_gui._case_law_text_for_cite", lookup):
-            _case_law_text_source(
+        with patch("case_law_files.case_law_text_for_cite", lookup):
+            case_law_text_source(
                 ["93 S. Ct. 705", "410 U.S. 113", "35 L. Ed. 2d 147",
                  "1973 WL 4187", "<i>410 U. S. 113</i>"],
                 "Roe v. Wade",
@@ -4525,15 +4421,15 @@ class CaseLawPdfTextTests(unittest.TestCase):
                          ["410 U.S. 113", "93 S. Ct. 705", "35 L. Ed. 2d 147"])
 
     def test_the_source_carries_the_caps_own_parts_and_url(self):
-        record = _CaseLawTextRecord(
+        record = CaseLawTextRecord(
             "CAP text", "Roe v. Wade, 410 U.S. 113 (U.S. 1973)",
             {"caseName": "Roe v. Wade", "citation": ["410 U.S. 113"]},
             "https://static.case.law/us/410/cases/0113-01.json",
             ["part"], ["block"],
         )
-        with patch("courtlistener_gui._case_law_text_for_cite",
+        with patch("case_law_files.case_law_text_for_cite",
                    return_value=record):
-            source = _case_law_text_source(["410 U.S. 113"], "Roe v. Wade")
+            source = case_law_text_source(["410 U.S. 113"], "Roe v. Wade")
 
         self.assertEqual(source.kind, "case_law")
         self.assertEqual(source.source_label, "static.case.law")
@@ -4546,24 +4442,24 @@ class CaseLawPdfTextTests(unittest.TestCase):
 
     def test_a_shared_reporter_page_is_settled_by_the_case_name(self):
         siblings = [
-            _CaseLawPageOpinion(
+            CaseLawPageOpinion(
                 "https://static.case.law/f2d/410/case-pdfs/0701-01.pdf",
                 "https://static.case.law/f2d/410/cases/0701-01.json",
                 "Alpha v. One"),
-            _CaseLawPageOpinion(
+            CaseLawPageOpinion(
                 "https://static.case.law/f2d/410/case-pdfs/0701-02.pdf",
                 "https://static.case.law/f2d/410/cases/0701-02.json",
                 "Beta v. Two"),
         ]
         with (
-            patch("courtlistener_gui._case_law_metadata",
+            patch("case_law_files.case_law_metadata",
                   return_value=self._data()),
-            patch("courtlistener_gui._case_law_page_opinions",
+            patch("case_law_files.case_law_page_opinions",
                   return_value=siblings),
-            patch("courtlistener_gui._case_law_text_for_json_url",
+            patch("case_law_files.case_law_text_for_json_url",
                   return_value="the second opinion") as read,
         ):
-            got = _case_law_text_for_cite("410 F.2d 701", "Beta v. Two")
+            got = case_law_text_for_cite("410 F.2d 701", "Beta v. Two")
 
         self.assertEqual(got, "the second opinion")
         read.assert_called_once_with(
@@ -4572,22 +4468,22 @@ class CaseLawPdfTextTests(unittest.TestCase):
 
     def test_a_shared_page_no_name_settles_is_left_alone(self):
         siblings = [
-            _CaseLawPageOpinion("a.pdf", "a.json", "Alpha v. One"),
-            _CaseLawPageOpinion("b.pdf", "b.json", "Beta v. Two"),
+            CaseLawPageOpinion("a.pdf", "a.json", "Alpha v. One"),
+            CaseLawPageOpinion("b.pdf", "b.json", "Beta v. Two"),
         ]
         with (
-            patch("courtlistener_gui._case_law_metadata",
+            patch("case_law_files.case_law_metadata",
                   return_value=self._data()),
-            patch("courtlistener_gui._case_law_page_opinions",
+            patch("case_law_files.case_law_page_opinions",
                   return_value=siblings),
         ):
             self.assertIsNone(
-                _case_law_text_for_cite("410 F.2d 701", "Gamma v. Three"))
+                case_law_text_for_cite("410 F.2d 701", "Gamma v. Three"))
 
     def test_pdf_text_source_prefers_the_scans_own_cap_file(self):
         # The scan on screen was made from this file, so its text is the text
         # on those very pages — CourtListener is not even asked.
-        record = _CaseLawTextRecord(
+        record = CaseLawTextRecord(
             "CAP text with 410 U.S. 113",
             "Smith v. Jones, 123 F. App'x 456 (2d Cir. 2004)",
             {
@@ -4601,11 +4497,11 @@ class CaseLawPdfTextTests(unittest.TestCase):
             ["part"], ["block"],
         )
         with (
-            patch("courtlistener_gui._case_law_text_for_pdf_url",
+            patch("case_law_files.case_law_text_for_pdf_url",
                   return_value=record),
-            patch("courtlistener_gui._cl_item_for_citation") as find,
+            patch("source_texts.cl_item_for_citation") as find,
         ):
-            source = _case_pdf_text_source(
+            source = case_pdf_text_source(
                 "https://static.case.law/f-appx/123/case-pdfs/0456-01.pdf",
                 "123 F. App'x 456", client=object(),
             )
@@ -4621,7 +4517,7 @@ class CaseLawPdfTextTests(unittest.TestCase):
     def test_pdf_text_source_falls_back_to_courtlistener(self):
         # A CAP file that yielded no renderable parts: CourtListener answers,
         # with CAP's better reporter metadata behind it for the title.
-        record = _CaseLawTextRecord(
+        record = CaseLawTextRecord(
             "CAP text", "Smith v. Jones, 123 F. App'x 456 (2d Cir. 2004)",
             {
                 "caseName": "Smith v. Jones",
@@ -4637,14 +4533,14 @@ class CaseLawPdfTextTests(unittest.TestCase):
             "absolute_url": "/opinion/99/smith-v-jones/",
         }
         with (
-            patch("courtlistener_gui._case_law_text_for_pdf_url",
+            patch("case_law_files.case_law_text_for_pdf_url",
                   return_value=record),
-            patch("courtlistener_gui._cl_item_for_citation",
+            patch("source_texts.cl_item_for_citation",
                   return_value=target) as find,
-            patch("courtlistener_gui._assemble_case_parts",
+            patch("case_text.assemble_case_parts",
                   return_value=(["part"], ["block"], "CL opinion", {})),
         ):
-            source = _case_pdf_text_source(
+            source = case_pdf_text_source(
                 "https://static.case.law/f-appx/123/case-pdfs/0456-01.pdf",
                 "123 F. App'x 456", client=object(),
             )
@@ -4660,19 +4556,19 @@ class CaseLawPdfTextTests(unittest.TestCase):
         )
 
     def test_pdf_text_source_keeps_the_cap_text_when_nothing_else_answers(self):
-        record = _CaseLawTextRecord(
+        record = CaseLawTextRecord(
             "CAP fallback with 410 U.S. 113", "Smith v. Jones",
             {"caseName": "Smith v. Jones",
              "citation": ["123 F. App'x 456"]},
             "https://static.case.law/f-appx/123/cases/0456-01.json",
         )
         with (
-            patch("courtlistener_gui._case_law_text_for_pdf_url",
+            patch("case_law_files.case_law_text_for_pdf_url",
                   return_value=record),
-            patch("courtlistener_gui._cl_item_for_citation",
+            patch("source_texts.cl_item_for_citation",
                   return_value=None),
         ):
-            source = _case_pdf_text_source(
+            source = case_pdf_text_source(
                 "https://static.case.law/f-appx/123/case-pdfs/0456-01.pdf",
                 "123 F. App'x 456", client=object(),
             )
@@ -4683,7 +4579,8 @@ class CaseLawPdfTextTests(unittest.TestCase):
 
 
 class CaseWindowTests(unittest.TestCase):
-    def test_main_window_bookmarks_menu_lists_saved_documents(self):
+    @patch("bookmarks.load_config", return_value={})
+    def test_main_window_bookmarks_menu_lists_saved_documents(self, _config):
         # The root window is not a document view, so its Bookmarks cascade
         # lists the saved documents with no "Bookmark This …" toggle first.
         class Menu:
@@ -4699,30 +4596,32 @@ class CaseWindowTests(unittest.TestCase):
             def add_command(self, label="", command=None, state=None):
                 self.items.append(label)
 
-        app = object.__new__(CourtListenerGUI)
-        app.root = object()
-        app._open_case_views = {}
-        app._bookmarks = [
-            {"key": "scholar:1", "label": "Roe v. Wade", "last_accessed": 200,
-             "payload": {"type": "scholar", "url": "u", "html": "<p>x</p>",
-                         "item": {}}},
-            {"key": "statute:2", "label": "18 U.S.C. § 922",
-             "last_accessed": 300,
-             "payload": {"type": "statute",
-                         "doc": {"url": "u2", "label": "18 USC 922",
-                                 "paras": [], "kind": "usc"}}},
-        ]
+        app = SimpleNamespace(root=object(), bookmarks=Bookmarks())
+        app.saved_documents = SavedDocuments(app)
+        shown = BookmarksMenu(app)
+        with patch.object(bookmarks, "save_config"):
+            app.bookmarks.add({
+                "key": "scholar:1", "label": "Roe v. Wade",
+                "payload": {"type": "scholar", "url": "u",
+                            "html": "<p>x</p>", "item": {}}})
+            app.bookmarks.add({
+                "key": "statute:2", "label": "18 U.S.C. § 922",
+                "payload": {"type": "statute",
+                            "doc": {"url": "u2", "label": "18 USC 922",
+                                    "paras": [], "kind": "usc"}}})
 
         menu = Menu()
-        app.populate_bookmarks_menu(menu, app.root)
+        shown.fill(menu, app.root)
         # Most recently accessed first, and nothing to bookmark from here —
         # then what makes and arranges the folders they can be kept in.
         self.assertEqual(menu.items, [
             "18 U.S.C. § 922", "Roe v. Wade",
             "--", "New Folder…", "Organize Bookmarks…"])
 
-        app._bookmarks = []
-        app.populate_bookmarks_menu(menu, app.root)
+        with patch.object(bookmarks, "save_config"):
+            app.bookmarks.remove("scholar:1")
+            app.bookmarks.remove("statute:2")
+        shown.fill(menu, app.root)
         self.assertEqual(menu.items, [
             "No bookmarks yet", "--", "New Folder…", "Organize Bookmarks…"])
 
@@ -4730,13 +4629,13 @@ class CaseWindowTests(unittest.TestCase):
         app = object.__new__(CourtListenerGUI)
         app.root = object()
         app._status_var = Mock()
-        app._post_root = lambda fn, *args: fn(*args)
+        app.post_root = lambda fn, *args: fn(*args)
         fetcher = Mock()
         fetcher.fetch_by_citation.return_value = ("url", "html")
         parent = object()
 
-        with patch("courtlistener_gui._ScholarTextWindow") as text_window:
-            opened = app._try_open_citation(
+        with patch("reader_window.ReaderWindow") as text_window:
+            opened = app.open_cited_text(
                 "", "410 U.S. 113", "", fetcher, None,
                 view_parent=parent,
             )
@@ -4748,16 +4647,16 @@ class CaseWindowTests(unittest.TestCase):
         app = object()
         parent = object()
         status = Mock()
-        with patch("courtlistener_gui._fetch_statute_window") as fetch:
-            _open_statute_action(
+        with patch("citation_opener.fetch_statute_window") as fetch:
+            open_statute_action(
                 parent, ("usc", "42:1983:"), status, app=app,
             )
         fetch.assert_called_once_with(
             parent, "usc", "42:1983:", status, app=app, on_missing=None,
         )
 
-        with patch("courtlistener_gui._open_statute_pdf") as open_pdf:
-            _open_statute_action(
+        with patch("pdf_window.open_statute_pdf") as open_pdf:
+            open_statute_action(
                 parent,
                 ("statpdf", "https://www.govinfo.gov/example.pdf"),
                 status, app=app,
@@ -4767,84 +4666,22 @@ class CaseWindowTests(unittest.TestCase):
         )
 
 
-class SpotlightPopupLifecycleTests(unittest.TestCase):
-    @staticmethod
-    def _win():
-        win = object.__new__(CourtListenerGUI)
-        win._quick_popup = None
-        win._spotlight_toggle_at = 0.0
-        win._mac_return_focus = Mock()  # platform-specific; not under test
-        return win
-
-    def test_close_quick_popup_withdraws_before_destroy(self):
-        # On macOS, destroying the borderless popup without unmapping it
-        # first can leave it painted on screen; the close helper withdraws,
-        # then destroys, and always clears the tracked reference.
-        win = self._win()
-        popup = Mock()
-        win._quick_popup = popup
-
-        win._close_quick_popup()
-
-        self.assertIsNone(win._quick_popup)
-        self.assertEqual(popup.mock_calls, [call.withdraw(), call.destroy()])
-
-    def test_close_quick_popup_survives_a_dead_window(self):
-        win = self._win()
-        popup = Mock()
-        popup.withdraw.side_effect = tk.TclError("gone")
-        popup.destroy.side_effect = tk.TclError("gone")
-        win._quick_popup = popup
-
-        win._close_quick_popup()  # must not raise
-
-        self.assertIsNone(win._quick_popup)
-        win._close_quick_popup()  # idempotent with nothing tracked
-
-    def test_hotkey_toggle_debounces_a_duplicate_fire(self):
-        # A duplicated hotkey delivery must not close the popup and
-        # immediately reopen it: a second toggle arriving within the
-        # debounce window is ignored outright.
-        win = self._win()
-        first = Mock()
-        win._quick_popup = first
-
-        win._toggle_quick_search_popup()
-
-        self.assertIsNone(win._quick_popup)
-        first.destroy.assert_called_once()
-        win._mac_return_focus.assert_called_once()
-
-        second = Mock()
-        win._quick_popup = second
-        win._toggle_quick_search_popup()  # the duplicate of the same press
-
-        self.assertIs(win._quick_popup, second)
-        second.destroy.assert_not_called()
-
-
 class CitationEnrichmentTriggerTests(unittest.TestCase):
     @staticmethod
     def _win(*, court: str, year: str, is_scotus: bool = False):
-        win = object.__new__(_ScholarTextWindow)
-        win._bb = {
+        win = cited_reader({
             "name": "Example v. Example",
             "cite": "10 F.4th 20",
             "court": court,
             "year": year,
-        }
-        win._item = {"citation": ["10 F.4th 20"]}
-        win._header_cites = []
-        win._base_citation_override = ""
-        win._is_scotus = is_scotus
+        }, item={"citation": ["10 F.4th 20"]}, is_scotus=is_scotus)
         win._app = None
         win._post = Mock()
         return win
 
     def test_known_opinion_court_and_year_start_no_external_work(self):
-        win = object.__new__(_ScholarTextWindow)
-        win._item = {}
-        win._blocks = [
+        item = {}
+        blocks = [
             Block("center", [Span("10 F.4th 20 (2024)")]),
             Block("center", [Span("Example v. Example")]),
             Block("center", [Span(
@@ -4852,21 +4689,20 @@ class CitationEnrichmentTriggerTests(unittest.TestCase):
             )]),
             Block("para", [Span("JORDAN, Circuit Judge:")]),
         ]
-        win._bb = win._compute_bluebook_parts()
-        win._base_citation_override = ""
+        win = cited_reader(read_facts(blocks, item), item=item)
         win._app = None
         win._post = Mock()
 
-        self.assertEqual(win._bb["court"], "11th Cir.")
-        self.assertEqual(win._bb["year"], "2024")
+        self.assertEqual(win.citation.facts["court"], "11th Cir.")
+        self.assertEqual(win.citation.facts["year"], "2024")
 
         with (
             patch("courtlistener_gui.threading.Thread") as thread,
-            patch("courtlistener_gui._case_law_name_for_cites") as cap_name,
-            patch("courtlistener_gui._case_law_metadata") as cap_metadata,
-            patch("courtlistener_gui._cl_item_for_citation") as cl_lookup,
+            patch("case_law_files.case_law_name_for_cites") as cap_name,
+            patch("case_law_files.case_law_metadata") as cap_metadata,
+            patch("source_texts.cl_item_for_citation") as cl_lookup,
         ):
-            win._enrich_citation()
+            win._look_up_citation()
 
         thread.assert_not_called()
         cap_name.assert_not_called()
@@ -4874,12 +4710,11 @@ class CitationEnrichmentTriggerTests(unittest.TestCase):
         cl_lookup.assert_not_called()
 
     def test_opened_opinion_caption_controls_and_local_body_fixes_case(self):
-        win = object.__new__(_ScholarTextWindow)
-        win._item = {
+        item = {
             "case_name": "Different Metadata Name v. Other Party",
             "citation": ["10 F.4th 20"],
         }
-        win._blocks = [
+        blocks = [
             Block("center", [Span("NBCUNIVERSAL MEDIA, LLC v. DOE")]),
             Block("center", [Span("10 F.4th 20 (2024)")]),
             Block("center", [Span(
@@ -4891,18 +4726,17 @@ class CitationEnrichmentTriggerTests(unittest.TestCase):
             )]),
         ]
 
-        win._bb = win._compute_bluebook_parts()
-        win._base_citation_override = ""
+        win = cited_reader(read_facts(blocks, item), item=item)
         win._app = None
         win._post = Mock()
 
-        self.assertEqual(win._bb["name"], "NBCUniversal Media, LLC v. Doe")
-        self.assertEqual(win._bb["_caption_case_unresolved"], ())
+        self.assertEqual(win.citation.facts["name"], "NBCUniversal Media, LLC v. Doe")
+        self.assertEqual(win.citation.facts["_caption_case_unresolved"], ())
         with (
             patch("courtlistener_gui.threading.Thread") as thread,
-            patch("courtlistener_gui._case_law_name_for_cites") as cap_name,
+            patch("case_law_files.case_law_name_for_cites") as cap_name,
         ):
-            win._enrich_citation()
+            win._look_up_citation()
         thread.assert_not_called()
         cap_name.assert_not_called()
 
@@ -4912,7 +4746,7 @@ class CitationEnrichmentTriggerTests(unittest.TestCase):
         win = self._win(court="", year="2024", is_scotus=True)
 
         with patch("courtlistener_gui.threading.Thread") as thread:
-            win._enrich_citation()
+            win._look_up_citation()
 
         thread.assert_not_called()
 
@@ -4928,13 +4762,13 @@ class CitationEnrichmentTriggerTests(unittest.TestCase):
 
         with (
             patch("courtlistener_gui.threading.Thread", ImmediateThread),
-            patch("courtlistener_gui._case_law_name_for_cites") as cap_name,
+            patch("case_law_files.case_law_name_for_cites") as cap_name,
             patch(
-                "courtlistener_gui._case_law_metadata",
+                "case_law_files.case_law_metadata",
                 return_value={"decision_date": "2023-06-01"},
             ) as cap_metadata,
         ):
-            win._enrich_citation()
+            win._look_up_citation()
 
         cap_name.assert_not_called()
         cap_metadata.assert_called_once_with("10 F.4th 20")
@@ -4942,8 +4776,8 @@ class CitationEnrichmentTriggerTests(unittest.TestCase):
 
     def test_unresolved_entity_case_uses_only_capitalization_donor(self):
         win = self._win(court="11th Cir.", year="2024")
-        win._bb["name"] = "Nbcuniversal Media, LLC v. Doe"
-        win._bb["_caption_case_unresolved"] = ("nbcuniversal",)
+        win.citation.facts["name"] = "Nbcuniversal Media, LLC v. Doe"
+        win.citation.facts["_caption_case_unresolved"] = ("nbcuniversal",)
 
         class ImmediateThread:
             def __init__(self, *, target, daemon):
@@ -4955,24 +4789,22 @@ class CitationEnrichmentTriggerTests(unittest.TestCase):
         with (
             patch("courtlistener_gui.threading.Thread", ImmediateThread),
             patch(
-                "courtlistener_gui._case_law_name_for_cites",
+                "case_law_files.case_law_name_for_cites",
                 return_value=(
                     "NBCUniversal Holdings, LLC v. Completely Different Party"
                 ),
             ) as cap_name,
-            patch("courtlistener_gui._case_law_metadata") as cap_metadata,
-            patch("courtlistener_gui._cl_item_for_citation") as cl_lookup,
+            patch("case_law_files.case_law_metadata") as cap_metadata,
+            patch("source_texts.cl_item_for_citation") as cl_lookup,
         ):
-            win._enrich_citation()
+            win._look_up_citation()
 
         cap_name.assert_called_once()
         cap_metadata.assert_not_called()
         cl_lookup.assert_not_called()
         win._post.assert_called_once_with(
-            win._apply_enriched_citation,
-            "11th Cir.",
-            "2024",
-            "NBCUniversal Media, LLC v. Doe",
+            win._citation_learned,
+            Learned("11th Cir.", "2024", "NBCUniversal Media, LLC v. Doe"),
         )
 
 
@@ -4984,9 +4816,9 @@ class OpinionUnpublishedCaseLinkTests(unittest.TestCase):
             "(D.N.J. Mar. 28, 2024). Later the court cited "
             "2024 WL 1327972, at *9 (D.N.J. Mar. 28, 2024)."
         )
-        index = _recap_spec_index(full_text)
+        index = build_recap_spec_index(full_text)
 
-        ranges = _recap_citation_ranges(
+        ranges = recap_citation_ranges(
             "2024 WL 1327972, at *9 (D.N.J. Mar. 28, 2024).",
             index,
         )
@@ -5004,7 +4836,7 @@ class OpinionUnpublishedCaseLinkTests(unittest.TestCase):
             "No. 23-1971 (4th Cir. Feb. 12, 2024)"
         )
 
-        ranges = _special_citation_ranges([Span(text)], {})
+        ranges = special_citation_ranges([Span(text)], {})
 
         self.assertEqual(len(ranges), 1)
         self.assertEqual(ranges[0][2][0], "recap")
@@ -5012,19 +4844,15 @@ class OpinionUnpublishedCaseLinkTests(unittest.TestCase):
         self.assertEqual(spec["docket"], "23-1971")
         self.assertEqual(spec["court"], "ca4")
 
-    def test_opinion_recap_action_uses_brief_reader_opener(self):
-        win = object.__new__(_ScholarTextWindow)
+    def test_an_unpublished_opinion_is_opened_from_recap(self):
+        app, parent, status = Mock(), Mock(), Mock()
         spec = json.dumps({"docket": "23-1971", "court": "ca4"})
-        win._link_actions = {"link": ("recap", spec)}
-        win._app = Mock()
-        win._win = Mock()
-        win._status_var = Mock()
 
-        with patch("courtlistener_gui._open_recap_citation") as opener:
-            win._follow_link("link")
+        with patch("citation_opener.open_recap_citation") as opener:
+            self.assertTrue(open_authority(
+                app, parent, ("recap", spec), status))
 
-        opener.assert_called_once_with(
-            win._app, win._win, spec, win._status_var.set)
+        opener.assert_called_once_with(app, parent, spec, status)
 
 
 class HistoricalFederalCourtTests(unittest.TestCase):
@@ -5032,21 +4860,20 @@ class HistoricalFederalCourtTests(unittest.TestCase):
         # United States v. Cohn, 128 F. 615 (C.C.S.D.N.Y. 1904):
         # CourtListener's id for the old circuit court (abolished 1912) is
         # "circtsdny" — previously printed raw in the parenthetical.
-        win = object.__new__(_ScholarTextWindow)
-        win._item = {
+        item = {
             "case_name": "United States v. Cohn",
             "citation": ["128 F. 615"],
             "court_id": "circtsdny",
             "date_filed": "1904-02-15",
         }
-        win._blocks = [
+        blocks = [
             Block("center", [Span("128 F. 615 (1904)")]),
             Block("center", [Span("UNITED STATES v. COHN.")]),
             Block("center", [Span("Circuit Court, S. D. New York.")]),
             Block("para", [Span("HOLT, District Judge.")]),
         ]
 
-        bb = win._compute_bluebook_parts()
+        bb = read_facts(blocks, item)
 
         self.assertEqual(bb["court"], "C.C.S.D.N.Y.")
         self.assertEqual(bb["year"], "1904")
@@ -5062,9 +4889,9 @@ class HistoricalFederalCourtTests(unittest.TestCase):
         self.assertEqual(COURT_BLUEBOOK["arb"], "Bankr. D. Ariz.")
 
     def test_unknown_court_id_is_never_printed_raw(self):
-        from courtlistener_gui import _court_for_paren
+        from cite_forms import court_for_paren
         self.assertEqual(
-            _court_for_paren("100 F. 1", "someunknownid", "someunknownid"),
+            court_for_paren("100 F. 1", "someunknownid", "someunknownid"),
             "",
         )
 
@@ -5115,9 +4942,8 @@ class FederalTrialCourtTests(unittest.TestCase):
                 self.assertEqual(bluebook_federal_trial_court(name), "")
 
     def test_f_supp_citation_gets_the_district_parenthetical(self):
-        win = object.__new__(_ScholarTextWindow)
-        win._item = {}
-        win._blocks = [
+        item = {}
+        blocks = [
             Block("center", [Span("627 F.Supp.3d 520 (2022)")]),
             Block("center", [Span("Lucille BELL v. AMERICAN "
                                   "INTERNATIONAL INDUSTRIES")]),
@@ -5126,7 +4952,7 @@ class FederalTrialCourtTests(unittest.TestCase):
             Block("para", [Span("OSTEEN, JR., District Judge.")]),
         ]
 
-        bb = win._compute_bluebook_parts()
+        bb = read_facts(blocks, item)
 
         self.assertEqual(bb["court"], "M.D.N.C.")
         self.assertEqual(bb["year"], "2022")
@@ -5135,24 +4961,22 @@ class FederalTrialCourtTests(unittest.TestCase):
 class PublicDomainCitationTests(unittest.TestCase):
     def test_wisconsin_initial_citation_orders_all_three_sources(self):
         self.assertEqual(
-            _wisconsin_display_cite([
+            wisconsin_display_cite([
                 "960 N.W.2d 869", "2021 WI 64", "397 Wis. 2d 719",
             ]),
             "2021 WI 64, 397 Wis. 2d 719, 960 N.W.2d 869",
         )
 
     def test_paragraph_pin_follows_public_domain_cite(self):
-        win = object.__new__(_ScholarTextWindow)
-        win._base_citation_override = ""
-        win._bb = {
+        win = cited_reader({
             "name": "State v. Prado",
             "cite": "397 Wis. 2d 719",
             "display_cite": "2021 WI 64, 397 Wis. 2d 719, 960 N.W.2d 869",
             "court": "Wis.", "year": "2021",
             "omit_parenthetical": "1", "pin_kind": "paragraph",
-        }
+        })
 
-        plain, _rtf = win._bluebook_citation("¶ 12")
+        plain, _rtf = win._case_citation("¶ 12")
 
         self.assertEqual(
             plain,
@@ -5181,64 +5005,60 @@ class NotYetReportedCitationTests(unittest.TestCase):
 
     def test_docket_and_decision_date_are_read_from_the_opinion(self):
         blocks = self._blocks()
-        self.assertEqual(_docket_cite({}, blocks), "No. 25-52")
-        self.assertEqual(_decision_date_paren({}, blocks), "Nov. 24, 2025")
+        self.assertEqual(docket_cite({}, blocks), "No. 25-52")
+        self.assertEqual(decision_date_paren({}, blocks), "Nov. 24, 2025")
 
     def test_the_search_result_supplies_them_when_the_header_does_not(self):
-        self.assertEqual(_docket_cite({"docketNumber": "25-52"}, []),
+        self.assertEqual(docket_cite({"docketNumber": "25-52"}, []),
                          "No. 25-52")
-        self.assertEqual(_decision_date_paren({"dateFiled": "2025-11-24"}, []),
+        self.assertEqual(decision_date_paren({"dateFiled": "2025-11-24"}, []),
                          "Nov. 24, 2025")
 
     def test_a_consolidated_docket_line_cites_only_the_first(self):
         blocks = [Block("center", [Span("Nos. 24-1287, 25-250.")])]
-        self.assertEqual(_docket_cite({}, blocks), "No. 24-1287")
+        self.assertEqual(docket_cite({}, blocks), "No. 24-1287")
 
     def test_an_application_docket_is_recognized(self):
         blocks = [Block("center", [Span("No. 24A1007 24-1177.")])]
-        self.assertEqual(_docket_cite({}, blocks), "No. 24A1007")
+        self.assertEqual(docket_cite({}, blocks), "No. 24A1007")
 
     def test_a_bare_year_is_not_enough_for_a_docket_citation(self):
         # Without the day there is no rule-10.8.1(b) parenthetical to print,
         # and a bare year belongs to a reported cite.
-        self.assertEqual(_decision_date_paren({"dateFiled": "2025"}, []), "")
+        self.assertEqual(decision_date_paren({"dateFiled": "2025"}, []), "")
 
     def test_the_citation_reads_as_the_rule_prints_it(self):
-        win = object.__new__(_ScholarTextWindow)
-        win._base_citation_override = ""
-        win._bb = {
+        win = cited_reader({
             "name": "Clark v. Sweeney", "cite": "", "display_cite": "",
             "court": "", "year": "2025",
             "docket_cite": "No. 25-52",
             "docket_paren": "U.S. Nov. 24, 2025",
             "omit_parenthetical": "", "pin_kind": "page",
-        }
+        })
 
         self.assertEqual(
-            win._bluebook_citation(None)[0],
+            win._case_citation(None)[0],
             "Clark v. Sweeney, No. 25-52 (U.S. Nov. 24, 2025).",
         )
         self.assertEqual(
-            win._bluebook_citation(None, writer="per curiam")[0],
+            win._case_citation(None, writer="per curiam")[0],
             "Clark v. Sweeney, No. 25-52 (U.S. Nov. 24, 2025) (per curiam).",
         )
         self.assertEqual(
-            win._automatic_base_citation(),
+            win.citation.automatic(),
             "Clark v. Sweeney, No. 25-52 (U.S. Nov. 24, 2025)",
         )
 
     def test_a_reported_opinion_is_untouched(self):
-        win = object.__new__(_ScholarTextWindow)
-        win._base_citation_override = ""
-        win._bb = {
+        win = cited_reader({
             "name": "Carpenter v. United States", "cite": "585 U.S. 296",
             "display_cite": "585 U.S. 296", "court": "", "year": "2018",
             "docket_cite": "", "docket_paren": "",
             "omit_parenthetical": "", "pin_kind": "page",
-        }
+        })
 
         self.assertEqual(
-            win._bluebook_citation(None)[0],
+            win._case_citation(None)[0],
             "Carpenter v. United States, 585 U.S. 296 (2018).",
         )
 
@@ -5249,82 +5069,79 @@ class CitationParentheticalOrderTests(unittest.TestCase):
     edited citation's subsequent history after all of them."""
 
     @staticmethod
-    def _window(edited: str = ""):
-        win = object.__new__(_ScholarTextWindow)
-        win._base_citation_override = edited
-        win._bb = {
+    def _window(edited: str = "", *parts):
+        win = cited_reader({
             "name": "Wolf v. Colorado", "cite": "338 U.S. 25",
             "display_cite": "338 U.S. 25", "court": "", "year": "1949",
             "docket_cite": "", "docket_paren": "",
             "omit_parenthetical": "", "pin_kind": "page",
-        }
+        }, *parts, edited=edited)
         return win
 
     def test_a_pin_on_the_first_page_repeats_it(self):
         # Rule 3.2(a): a passage on the case's first page is cited "338 U.S.
         # 25, 25", not left without a pin — as an edited citation is too.
-        self.assertEqual(self._window()._bluebook_citation("25")[0],
+        self.assertEqual(self._window()._case_citation("25")[0],
                          "Wolf v. Colorado, 338 U.S. 25, 25 (1949).")
-        self.assertEqual(self._window()._bluebook_citation("25-26")[0],
+        self.assertEqual(self._window()._case_citation("25-26")[0],
                          "Wolf v. Colorado, 338 U.S. 25, 25-26 (1949).")
         edited = self._window("Wolf v. Colorado, 338 U.S. 25 (1949)")
-        self.assertEqual(edited._bluebook_citation("25")[0],
+        self.assertEqual(edited._case_citation("25")[0],
                          "Wolf v. Colorado, 338 U.S. 25, 25 (1949).")
         # No selection, no pin: the case cited as a whole.
-        self.assertEqual(self._window()._bluebook_citation(None)[0],
+        self.assertEqual(self._window()._case_citation(None)[0],
                          "Wolf v. Colorado, 338 U.S. 25 (1949).")
 
     def test_en_banc_comes_first(self):
-        win = self._window()
-        win._bb.update({"name": "United States v. Skoien",
-                        "cite": "614 F.3d 638", "display_cite": "614 F.3d 638",
-                        "court": "7th Cir.", "year": "2010",
-                        "court_id": "ca7"})
         line = SimpleNamespace(text=lambda: "Argued En Banc May 20, 2010.")
-        win._parts = [SimpleNamespace(kind="header", blocks=[line])]
-        plain, _rtf = win._bluebook_citation(
-            "640", "Sykes, J., dissenting", ("footnote omitted",))
+        win = self._window("", SimpleNamespace(kind="header", blocks=[line]))
+        win.citation.facts.update({
+            "name": "United States v. Skoien", "cite": "614 F.3d 638",
+            "display_cite": "614 F.3d 638", "court": "7th Cir.",
+            "year": "2010", "court_id": "ca7"})
+        plain, _rtf = win._case_citation(
+            "640", "Sykes, J., dissenting", omissions=("footnote omitted",))
         self.assertEqual(
             plain,
             "United States v. Skoien, 614 F.3d 638, 640 (7th Cir. 2010) "
             "(en banc) (Sykes, J., dissenting) (footnote omitted).")
         # An edited citation is the user's own: nothing is added to it.
-        win._base_citation_override = (
+        win.citation.edited = (
             "United States v. Skoien, 614 F.3d 638 (7th Cir. 2010)")
-        self.assertEqual(win._bluebook_citation(None)[0],
+        self.assertEqual(win._case_citation(None)[0],
                          "United States v. Skoien, 614 F.3d 638 "
                          "(7th Cir. 2010).")
 
     def test_in_chambers_wherever_the_citation_is_taken(self):
         # Maryland v. King, 567 U.S. 1301 (2012): from its caption as from
         # its opinion, the writer's place in rule 1.5(b)'s order.
-        win = self._window()
-        win._bb.update({"name": "Maryland v. King", "cite": "567 U.S. 1301",
-                        "display_cite": "567 U.S. 1301", "year": "2012"})
         head = OpinionPart("Header", "header", [
             Block("para", [Span("Opinion in Chambers")])])
         lead = OpinionPart("Majority Opinion", "majority", [
             Block("para", [Span("CHIEF JUSTICE ROBERTS, Circuit Justice.")])])
-        win._parts = [head, lead]
-        plain, _rtf = win._bluebook_citation(
-            "1303", "", ("footnote omitted",),
+        win = self._window("", head, lead)
+        win.citation.facts.update({
+            "name": "Maryland v. King", "cite": "567 U.S. 1301",
+            "display_cite": "567 U.S. 1301", "year": "2012"})
+        plain, _rtf = win._case_citation(
+            "1303", "", omissions=("footnote omitted",),
             explanatory=("granting a stay", "granting a stay"))
         self.assertEqual(
             plain,
             "Maryland v. King, 567 U.S. 1301, 1303 (2012) (Roberts, C.J., in "
             "chambers) (footnote omitted) (granting a stay).")
         # An edited citation that says so already is not told twice.
-        win._base_citation_override = (
+        win.citation.edited = (
             "Maryland v. King, 567 U.S. 1301 (2012) (Roberts, C.J., in "
             "chambers)")
         self.assertEqual(
-            win._bluebook_citation("1303")[0],
+            win._case_citation("1303")[0],
             "Maryland v. King, 567 U.S. 1301, 1303 (2012) (Roberts, C.J., in "
             "chambers).")
 
     def test_writer_then_omission(self):
-        plain, rtf = self._window()._bluebook_citation(
-            "47", "Rutledge, J., dissenting", ("footnote omitted",))
+        plain, rtf = self._window()._case_citation(
+            "47", "Rutledge, J., dissenting", omissions=("footnote omitted",))
         self.assertEqual(
             plain,
             "Wolf v. Colorado, 338 U.S. 25, 47 (1949) "
@@ -5333,7 +5150,7 @@ class CitationParentheticalOrderTests(unittest.TestCase):
         self.assertIn("(Rutledge, J., dissenting) (footnote omitted).", rtf)
 
     def test_the_quotation_follows_the_writer(self):
-        plain, rtf = self._window()._bluebook_citation(
+        plain, rtf = self._window()._case_citation(
             "47", "Rutledge, J., dissenting", inline=True,
             explanatory=("“It’s so.” (footnote omitted)",
                          "\\u8220?It\\u8217?s so.\\u8221? (footnote omitted)"),
@@ -5352,7 +5169,7 @@ class CitationParentheticalOrderTests(unittest.TestCase):
         win = self._window(
             "Wolf v. Colorado, 338 U.S. 25 (1949), "
             "overruled by Mapp v. Ohio, 367 U.S. 643 (1961)")
-        plain, rtf = win._bluebook_citation(
+        plain, rtf = win._case_citation(
             "47", "Rutledge, J., dissenting",
             explanatory=("“So.”", "\\u8220?So.\\u8221?"),
         )
@@ -5370,7 +5187,7 @@ class CitationParentheticalOrderTests(unittest.TestCase):
         win = self._window(
             "Wolf v. Colorado, 338 U.S. 25 (1949), aff'g 187 P.2d 926 "
             "(Colo. 1947)")
-        plain, _rtf = win._bluebook_citation(None, "Rutledge, J., dissenting")
+        plain, _rtf = win._case_citation(None, "Rutledge, J., dissenting")
         self.assertEqual(
             plain,
             "Wolf v. Colorado, 338 U.S. 25 (1949) (Rutledge, J., dissenting), "
@@ -5381,9 +5198,7 @@ class CitationParentheticalOrderTests(unittest.TestCase):
 class MappedUsReportsCitationTests(unittest.TestCase):
     @staticmethod
     def _window():
-        win = object.__new__(_ScholarTextWindow)
-        win._base_citation_override = ""
-        win._bb = {
+        win = cited_reader({
             "name": "Ramos v. Louisiana",
             "cite": "140 S. Ct. 1390",
             "display_cite": "140 S. Ct. 1390",
@@ -5391,12 +5206,12 @@ class MappedUsReportsCitationTests(unittest.TestCase):
             "year": "2020",
             "omit_parenthetical": "",
             "pin_kind": "page",
-        }
+        })
         return win
 
     def test_copy_only_override_uses_us_reporter_and_pin(self):
-        plain, _rtf = self._window()._bluebook_citation(
-            "91", cite_override="590 U.S. 83",
+        plain, _rtf = self._window()._case_citation(
+            "91", report="590 U.S. 83",
         )
         self.assertEqual(
             plain, "Ramos v. Louisiana, 590 U.S. 83, 91 (2020)."
@@ -5404,92 +5219,14 @@ class MappedUsReportsCitationTests(unittest.TestCase):
 
     def test_manual_citation_remains_authoritative(self):
         win = self._window()
-        win._base_citation_override = (
+        win.citation.edited = (
             "Ramos v. Louisiana, 140 S. Ct. 1390 (2020)"
         )
-        plain, _rtf = win._bluebook_citation(
-            "1395", cite_override="590 U.S. 83",
+        plain, _rtf = win._case_citation(
+            "1395", report="590 U.S. 83",
         )
         self.assertEqual(
             plain, "Ramos v. Louisiana, 140 S. Ct. 1390, 1395 (2020)."
-        )
-
-    def test_restarted_note_number_uses_its_own_writings_page(self):
-        class Text:
-            marks = {
-                "majority-note": "10.0", "majority-end": "11.0",
-                "dissent-note": "20.0", "dissent-end": "21.0",
-            }
-
-            def index(self, value):
-                return self.marks.get(value, value)
-
-            def compare(self, left, operator, right):
-                def key(value):
-                    line, char = self.index(value).split(".")
-                    return int(line), int(char)
-
-                lhs, rhs = key(left), key(right)
-                return {
-                    "<": lhs < rhs, ">": lhs > rhs,
-                    "<=": lhs <= rhs, ">=": lhs >= rhs,
-                }[operator]
-
-            @staticmethod
-            def get(_start, _end):
-                return ""
-
-        win = self._window()
-        win._text = Text()
-        win._fn_regions = [
-            ("majority-note", "majority-end", "1", None),
-            ("dissent-note", "dissent-end", "1", None),
-        ]
-        win._fn_region_fids = {
-            "majority-note": "majority-fn-1",
-            "dissent-note": "dissent-fn-1",
-        }
-        win._mapped_us_note_pages = {
-            "majority-fn-1": 90,
-            "dissent-fn-1": 121,
-        }
-        win._mapped_copy_cite = "590 U.S. 83"
-
-        self.assertEqual(
-            win._pin_with_footnotes(
-                "20.0", "21.0", mapped_us=True
-            ),
-            "121 n.1",
-        )
-
-
-class PdfReporterCitationInferenceTests(unittest.TestCase):
-    @staticmethod
-    def _window():
-        win = object.__new__(_ScholarTextWindow)
-        win._us_reports_cite = ""
-        win._item = {}
-        win._bb = {"cite": ""}
-        win._header_cites = []
-        win._case_law_pdf_choices = []
-        return win
-
-    def test_pdf_first_case_law_url_supplies_its_reporter(self):
-        win = self._window()
-        url = _static_case_law_url("754 F.2d 898")
-
-        self.assertEqual(win._pdf_reporter_cite(url), "754 F.2d 898")
-
-    def test_us_reports_url_can_use_item_parallel_citation(self):
-        win = self._window()
-        win._item = {"citation": ["140 S. Ct. 1390", "590 U.S. 83"]}
-
-        self.assertEqual(
-            win._pdf_reporter_cite(
-                "https://tile.loc.gov/storage-services/service/ll/usrep/"
-                "usrep590/usrep590083/usrep590083.pdf"
-            ),
-            "590 U.S. 83",
         )
 
 
@@ -5518,12 +5255,12 @@ class PdfFirstLocationPipelineTests(unittest.TestCase):
             "The next reporter page applies the governing rule and affirms "
             "the judgment."
         )
-        source = _CasePdfTextSource(
+        source = CasePdfTextSource(
             "case_law", "Text", "static.case.law", "case.json",
             f"{first} *899 {second}", {}, [], [],
         )
-        win = object.__new__(_PdfWindow)
-        win._url = _static_case_law_url("754 F.2d 898")
+        win = object.__new__(PdfWindow)
+        win._url = static_case_law_url("754 F.2d 898")
         win._text_source = source
         win._pdf_text_pages = [
             self._glyphs(first, 700.0),
@@ -5559,14 +5296,14 @@ class PdfFirstLocationPipelineTests(unittest.TestCase):
             "The following Supreme Court page applies that history and "
             "announces the controlling judgment."
         )
-        source = _CasePdfTextSource(
+        source = CasePdfTextSource(
             "courtlistener", "Text", "CourtListener", "opinion",
             f"*1390 {first} *1391 {second}",
             {"citation": ["140 S. Ct. 1390", "590 U.S. 83"]},
             [], [],
         )
-        win = object.__new__(_PdfWindow)
-        win._url = _static_case_law_url("590 U.S. 83")
+        win = object.__new__(PdfWindow)
+        win._url = static_case_law_url("590 U.S. 83")
         win._text_source = source
         win._pdf_text_pages = [
             self._glyphs(first, 700.0),
@@ -5645,32 +5382,17 @@ class PdfLocationAnalysisPipelineTests(unittest.TestCase):
 
     @staticmethod
     def _window(text):
-        win = object.__new__(_ScholarTextWindow)
-        win._pdf_analysis_cache = {}
-        win._pdf_analysis_running = set()
-        win._pdf_analysis_waiters = {}
-        win._pdf_url_keys = {}
-        win._pdf_map_jobs = set()
-        win._active_pdf_analysis_key = None
-        win._active_text_location_map = None
-        win._pdf_url = ""
-        win._mode = "courtlistener"
-        win._bb = {"cite": "754 F.2d 898"}
-        win._base_citation_override = ""
-        win._us_reports_cite = ""
+        win = object.__new__(ReaderWindow)
+        win.citation = citation({"cite": "754 F.2d 898"})
         win._item = {}
-        win._header_cites = []
-        win._case_law_pdf_choices = []
-        win._cl_primary = True
-        win._parts = []
-        win._scholar_text = ""
-        win._cl_parts = []
-        win._cl_text = text
+        win.copies = copies(scholar=False, plain=text)
         win._post = lambda fn, *args: fn(*args)
-        win._install_current_location_map = Mock()
-        win._ensure_cached_location_maps = (
-            _ScholarTextWindow._ensure_cached_location_maps.__get__(win)
-        )
+        win.scan_places = Mock()
+        win._saved_pages = Mock()
+        win._readings = scan_reading.ScanReadings(
+            win._post, sources=win._texts_to_align,
+            cite_of=case_law_reporter_cite, state_court=lambda: False,
+            shown_url=lambda: "", aligned=win._scan_aligned)
         return win
 
     def test_real_extraction_reaches_cache_callback_and_location_map(self):
@@ -5692,42 +5414,17 @@ class PdfLocationAnalysisPipelineTests(unittest.TestCase):
             def start(self):
                 self.target()
 
-        with patch("courtlistener_gui.threading.Thread", ImmediateThread):
-            key = win._request_pdf_analysis(
-                self._pdf(first, second),
-                _static_case_law_url("754 F.2d 898"),
-                callback,
-            )
+        url = static_case_law_url("754 F.2d 898")
+        with patch("scan_reading.threading.Thread", ImmediateThread):
+            win._readings.show(self._pdf(first, second), url, callback)
 
-        result = win._pdf_analysis_cache[key]
+        found = win._readings.map_for("courtlistener")
+        self.assertEqual([row.reporter_page for row in found.boundaries],
+                         [898, 899])
+        self.assertIs(win._readings.map_for("courtlistener", url), found)
+        (result,), _known = callback.call_args
         self.assertEqual(len(result["pages"]), 2)
-        self.assertIn("courtlistener", result["maps"])
-        self.assertEqual(
-            [row.reporter_page
-             for row in result["maps"]["courtlistener"].boundaries],
-            [898, 899],
-        )
-        callback.assert_called_once_with(result)
-
-    def test_finished_analysis_rechecks_text_sources_that_arrived_late(self):
-        win = self._window("Text that was loaded while PDF extraction ran.")
-        key = ("pdf", 1, b"late-source")
-        win._pdf_analysis_running.add(key)
-        win._ensure_cached_location_maps = Mock()
-
-        win._finish_pdf_analysis(
-            key,
-            {
-                "url": _static_case_law_url("754 F.2d 898"),
-                "pages": [],
-                "links": {},
-                "page_info": [],
-                "part_starts": {},
-                "maps": {},
-            },
-        )
-
-        win._ensure_cached_location_maps.assert_called_once_with(key)
+        win.scan_places.install.assert_called_once_with()
 
 
 def _scholar_page(cite_line: str, caption: str, *court_lines: str) -> str:
@@ -5753,8 +5450,8 @@ class TrialCourtParentheticalTests(unittest.TestCase):
 
     def test_the_file_name_gives_the_court(self):
         from google_scholar import parse_opinion_blocks
-        item = _scholar_item_from_blocks(parse_opinion_blocks(self.GILL))
-        self.assertEqual(_bluebook_display_name(item),
+        item = scholar_item_from_blocks(parse_opinion_blocks(self.GILL))
+        self.assertEqual(bluebook_display_name(item),
                          "In re Gill, 93 B.R. 684 (Bankr. W.D. Mo. 1988)")
 
     def test_so_does_the_saved_record(self):
@@ -5798,7 +5495,7 @@ class TrialCourtParentheticalTests(unittest.TestCase):
                 "United States Court of Appeals, Sixth Circuit."))
         self.assertEqual(record["court"], "ca6")
         self.assertEqual(record["name"], "In re 2016 Primary Election")
-        self.assertEqual(_bluebook_display_name({
+        self.assertEqual(bluebook_display_name({
             "caseName": record["name"], "citation": record["cites"],
             "court_id": record["court"], "dateFiled": "2016-09-06"}),
             "In re 2016 Primary Election, 836 F.3d 584 (6th Cir. 2016)")
@@ -5850,7 +5547,7 @@ class LinkedCompanionCaptionTests(unittest.TestCase):
     def test_the_linked_case_is_another(self):
         from opinion_db import _caption_name
         blocks = self._caption()
-        self.assertEqual(abbreviate_case_name(_scholar_caption_name(blocks)),
+        self.assertEqual(abbreviate_case_name(scholar_caption_name(blocks)),
                          "People v. Kevorkian")
         self.assertEqual(abbreviate_case_name(
             normal_case_caption(_caption_name(blocks))), "People v. Kevorkian")
@@ -5867,7 +5564,7 @@ class LinkedCompanionCaptionTests(unittest.TestCase):
 
     def test_unlinked_the_line_break_parts_them(self):
         blocks = self._caption(link_first=True)
-        self.assertEqual(abbreviate_case_name(_scholar_caption_name(blocks)),
+        self.assertEqual(abbreviate_case_name(scholar_caption_name(blocks)),
                          "People v. Kevorkian")
 
 
@@ -5886,13 +5583,13 @@ class LineBreakCompanionCaptionTests(unittest.TestCase):
                 Block("center", spans[:-1])]
 
     def _name(self, *lines):
-        return abbreviate_case_name(_scholar_caption_name(self._blocks(*lines)))
+        return abbreviate_case_name(scholar_caption_name(self._blocks(*lines)))
 
     def test_the_second_case_is_dropped(self):
         from opinion_db import _caption_name
         blocks = self._blocks("HOBBINS", "v.", "ATTORNEY GENERAL", "PEOPLE",
                               "v.", "KEVORKIAN NO 2")
-        self.assertEqual(abbreviate_case_name(_scholar_caption_name(blocks)),
+        self.assertEqual(abbreviate_case_name(scholar_caption_name(blocks)),
                          "Hobbins v. Att'y Gen.")
         self.assertEqual(abbreviate_case_name(
             normal_case_caption(_caption_name(blocks))),
@@ -5968,7 +5665,7 @@ class InReMatterNameTests(unittest.TestCase):
         from google_scholar import parse_opinion_blocks
         blocks = parse_opinion_blocks(
             _scholar_page("836 F.3d 584 (2016)", PRIMARY_ELECTION_CAPTION))
-        self.assertEqual(abbreviate_case_name(_scholar_caption_name(blocks)),
+        self.assertEqual(abbreviate_case_name(scholar_caption_name(blocks)),
                          "In re 2016 Primary Election")
 
     def test_a_name_stored_with_the_parties(self):
@@ -6072,7 +5769,7 @@ class LimitedTests(unittest.TestCase):
         blocks = parse_opinion_blocks(_scholar_page(
             "324 U.S. 215 (1945)",
             "CANADIAN AVIATOR, LIMITED<br/>v.<br/>UNITED STATES."))
-        self.assertEqual(abbreviate_case_name(_scholar_caption_name(blocks)),
+        self.assertEqual(abbreviate_case_name(scholar_caption_name(blocks)),
                          "Can. Aviator, Ltd. v. United States")
 
     def test_kept_as_ltd_with_no_other_mark_of_a_firm(self):
@@ -6120,7 +5817,7 @@ class LimitedTests(unittest.TestCase):
             with self.subTest(report=report):
                 blocks = parse_opinion_blocks(_scholar_page(report, caption))
                 self.assertEqual(
-                    abbreviate_case_name(_scholar_caption_name(blocks)), cited)
+                    abbreviate_case_name(scholar_caption_name(blocks)), cited)
 
     def test_so_is_every_spaced_form(self):
         from scholar_caption import caption_party
@@ -6162,7 +5859,7 @@ class LimitedTests(unittest.TestCase):
             with self.subTest(report=report):
                 blocks = parse_opinion_blocks(_scholar_page(report, caption))
                 self.assertEqual(
-                    abbreviate_case_name(_scholar_caption_name(blocks)), cited)
+                    abbreviate_case_name(scholar_caption_name(blocks)), cited)
 
     def test_as_it_is_from_any_source(self):
         for name, cited in (
@@ -6219,7 +5916,7 @@ class InitialedPersonTests(unittest.TestCase):
             "23 U.S. 473 (____)",
             "J. MANRO and others<br/>v.<br/>JOSEPH ALMEIDA, and the goods, "
             "chattels, and credits of the said ALMEIDA."))
-        self.assertEqual(abbreviate_case_name(_scholar_caption_name(blocks)),
+        self.assertEqual(abbreviate_case_name(scholar_caption_name(blocks)),
                          "Manro v. Almeida")
 
     def test_an_individual_s_initials_go(self):
@@ -6257,7 +5954,7 @@ class InRemResAdversaryTests(unittest.TestCase):
         from google_scholar import parse_opinion_blocks
         blocks = parse_opinion_blocks(_scholar_page("881 F.2d 73 (1989)",
                                                     self.CAPTION))
-        self.assertEqual(abbreviate_case_name(_scholar_caption_name(blocks)),
+        self.assertEqual(abbreviate_case_name(scholar_caption_name(blocks)),
                          "Salazar v. The Atlantic Sun")
 
     def test_a_res_the_opinion_calls_a_vessel(self):
@@ -6317,7 +6014,7 @@ class OldEtAlTests(unittest.TestCase):
         blocks = parse_opinion_blocks(_scholar_page(
             "3 U.S. 6 (1794)",
             "GLASS AND AL.<br/>v.<br/>THE SLOOP BETSEY AND AL."))
-        self.assertEqual(abbreviate_case_name(_scholar_caption_name(blocks)),
+        self.assertEqual(abbreviate_case_name(scholar_caption_name(blocks)),
                          "Glass v. Sloop Betsey")
 
 
@@ -6340,7 +6037,7 @@ class OneProceduralPhraseTests(unittest.TestCase):
         from google_scholar import parse_opinion_blocks
         blocks = parse_opinion_blocks(_scholar_page(
             "1 U.S. 1 (1800)", "EX PARTE IN RE SMITH."))
-        self.assertEqual(abbreviate_case_name(_scholar_caption_name(blocks)),
+        self.assertEqual(abbreviate_case_name(scholar_caption_name(blocks)),
                          "Ex parte Smith")
 
 
@@ -6365,7 +6062,7 @@ class HyphenatedNumberCaseTests(unittest.TestCase):
             "364 U.S. 19 (1960)",
             "CONTINENTAL GRAIN CO.<br/>v.<br/>BARGE FBL-585 ET AL.",
         ).replace("<p>Opinion.</p>", f"<p>{self.BODY}</p>"))
-        self.assertEqual(abbreviate_case_name(_scholar_caption_name(blocks)),
+        self.assertEqual(abbreviate_case_name(scholar_caption_name(blocks)),
                          "Cont'l Grain Co. v. Barge FBL-585")
 
 
@@ -6406,7 +6103,7 @@ class LetterAndDigitCodeCaseTests(unittest.TestCase):
             "&amp; DECKER (U.S.) INC.; Black &amp; Decker Corporation, "
             "Defendants-Appellees.",
         ).replace("<p>Opinion.</p>", f"<p>{self.BODY}</p>"))
-        self.assertEqual(abbreviate_case_name(_scholar_caption_name(blocks)),
+        self.assertEqual(abbreviate_case_name(scholar_caption_name(blocks)),
                          "SD3, LLC v. Black & Decker (U.S.) Inc.")
 
 
@@ -6472,7 +6169,7 @@ class CaptionLeftoverTests(unittest.TestCase):
                 blocks = parse_opinion_blocks(
                     _scholar_page("600 F.2d 1148 (1979)", caption))
                 self.assertEqual(
-                    abbreviate_case_name(_scholar_caption_name(blocks)), want)
+                    abbreviate_case_name(scholar_caption_name(blocks)), want)
 
     def test_a_slip_opinion_s_own_caption(self):
         # CourtListener's text of a slip opinion has no caption Scholar's
@@ -6511,7 +6208,7 @@ class CaptionLeftoverTests(unittest.TestCase):
             with self.subTest(want=want):
                 blocks = [Block("para", [Span(p)]) for p in paras]
                 self.assertEqual(
-                    abbreviate_case_name(_scholar_caption_name(blocks)), want)
+                    abbreviate_case_name(scholar_caption_name(blocks)), want)
 
     def test_a_court_named_as_a_party_is_no_heading(self):
         from scholar_caption import slip_caption_name
@@ -6672,7 +6369,7 @@ class PersonWithAStatesLettersTests(unittest.TestCase):
         from google_scholar import parse_opinion_blocks
         blocks = parse_opinion_blocks(_scholar_page(
             "576 U.S. 1 (2015)", self.CAPTION))
-        self.assertEqual(abbreviate_case_name(_scholar_caption_name(blocks)),
+        self.assertEqual(abbreviate_case_name(scholar_caption_name(blocks)),
                          "Zivotofsky ex rel. Zivotofsky v. Kerry")
         # …and the 2012 decision's, the parents' surname in capitals too.
         blocks = parse_opinion_blocks(_scholar_page(
@@ -6680,7 +6377,7 @@ class PersonWithAStatesLettersTests(unittest.TestCase):
             "Menachem Binyamin ZIVOTOFSKY, by his parents and guardians, Ari "
             "Z. and Naomi Siegman ZIVOTOFSKY, Petitioner<br/>v.<br/>Hillary "
             "Rodham CLINTON, Secretary of State."))
-        self.assertEqual(abbreviate_case_name(_scholar_caption_name(blocks)),
+        self.assertEqual(abbreviate_case_name(scholar_caption_name(blocks)),
                          "Zivotofsky ex rel. Zivotofsky v. Clinton")
 
     def test_a_space_between_words_is_no_abbreviation_s(self):
@@ -6815,7 +6512,7 @@ class FirmPairAndSlashInitialsTests(unittest.TestCase):
             "NOVO NORDISK A/S and Novo Nordisk, Inc., Plaintiffs-Appellants,"
             "<br/>v.<br/>CARACO PHARMACEUTICAL LABORATORIES, LTD., and Sun "
             "Pharmaceutical Industries, Ltd., Defendants-Appellees."))
-        self.assertEqual(abbreviate_case_name(_scholar_caption_name(blocks)),
+        self.assertEqual(abbreviate_case_name(scholar_caption_name(blocks)),
                          "Novo Nordisk A/S v. Caraco Pharm. Lab'ys, Ltd.")
 
     def test_letters_and_slashes_are_initials(self):
@@ -6855,7 +6552,7 @@ class InReCapitalsCaptionTests(unittest.TestCase):
     def _cited(self, caption: str, cite_line: str = "1 F.3d 1 (2000)") -> str:
         from google_scholar import parse_opinion_blocks
         blocks = parse_opinion_blocks(_scholar_page(cite_line, caption))
-        return abbreviate_case_name(_scholar_caption_name(blocks))
+        return abbreviate_case_name(scholar_caption_name(blocks))
 
     def test_the_capitals_are_the_name(self):
         for caption, cited in (
@@ -6933,7 +6630,7 @@ class InitialedPartyTests(unittest.TestCase):
             "960 F.3d 367 (2020)",
             "J.K.J. and M.J.J., Plaintiffs-Appellees, v. POLK COUNTY and "
             "Darryl L. Christensen, Defendants-Appellants."))
-        self.assertEqual(abbreviate_case_name(_scholar_caption_name(blocks)),
+        self.assertEqual(abbreviate_case_name(scholar_caption_name(blocks)),
                          "J.K.J. v. Polk County")
         for name, cited in (
                 ("J.K.J. & M.J.J. v. Polk County", "J.K.J. v. Polk County"),
@@ -6969,7 +6666,7 @@ class LonePetitionerTests(unittest.TestCase):
                 blocks = parse_opinion_blocks(
                     _scholar_page("131 U.S. 176 (1889)", caption))
                 self.assertEqual(
-                    abbreviate_case_name(_scholar_caption_name(blocks)), cited)
+                    abbreviate_case_name(scholar_caption_name(blocks)), cited)
                 self.assertEqual(abbreviate_case_name(
                     normal_case_caption(_caption_name(blocks))), cited)
         for name, cited in (("Nielsen, Petitioner", "In re Nielsen"),
@@ -7035,7 +6732,7 @@ class CollectiveCaseNameTests(unittest.TestCase):
                 blocks = parse_opinion_blocks(_scholar_page(cite_line,
                                                             caption))
                 self.assertEqual(
-                    abbreviate_case_name(_scholar_caption_name(blocks)),
+                    abbreviate_case_name(scholar_caption_name(blocks)),
                     cited)
                 # The opinion database reads the caption the same way.
                 from opinion_db import _caption_name
@@ -7072,7 +6769,7 @@ class CollectiveCaseNameTests(unittest.TestCase):
                 (["3 S. Ct. 18", "27 L. Ed. 835", "109 U.S. 3"],
                  "109 U.S. 3")):
             with self.subTest(cites=cites):
-                self.assertEqual(_bluebook_display_name({
+                self.assertEqual(bluebook_display_name({
                     "caseName": stanley, "citation": cites,
                     "court_id": "scotus", "dateFiled": "1883-10-15"}),
                     f"Civil Rights Cases, {cited} (1883)")
@@ -7112,7 +6809,7 @@ class SpelledOutSeparatorTests(unittest.TestCase):
     def _cited(self, caption: str, cite_line: str = "13 How. Pr. 454 (1856)"):
         from google_scholar import parse_opinion_blocks
         blocks = parse_opinion_blocks(_scholar_page(cite_line, caption))
-        return abbreviate_case_name(_scholar_caption_name(blocks))
+        return abbreviate_case_name(scholar_caption_name(blocks))
 
     def test_agt_is_v(self):
         for caption in ("LOWBER agt. WELLS.",
@@ -7162,7 +6859,7 @@ class PartnersCapacityTests(unittest.TestCase):
                 blocks = parse_opinion_blocks(
                     _scholar_page("309 U.S. 280 (1940)", caption))
                 self.assertEqual(
-                    abbreviate_case_name(_scholar_caption_name(blocks)),
+                    abbreviate_case_name(scholar_caption_name(blocks)),
                     "Russell v. Todd")
         # A name stored or listed that way, too.
         self.assertEqual(abbreviate_case_name(
@@ -7201,14 +6898,14 @@ class CapitalizedFirstPartyTests(unittest.TestCase):
         from opinion_db import extract_record
         return (
             abbreviate_case_name(
-                _scholar_caption_name(parse_opinion_blocks(page))),
+                scholar_caption_name(parse_opinion_blocks(page))),
             extract_record("https://scholar.google.com/scholar_case?case=1",
                            page)["name"])
 
     def test_isabell(self):
         from google_scholar import parse_opinion_blocks
         self.assertEqual(
-            _bluebook_display_name(_scholar_item_from_blocks(
+            bluebook_display_name(scholar_item_from_blocks(
                 parse_opinion_blocks(self.ISABELL))),
             "Isabell v. Trs. of Ind. Univ., 432 F. Supp. 3d 786 (N.D. Ind. "
             "2020)")
@@ -7329,7 +7026,7 @@ class FirmInitialsCaptionTests(unittest.TestCase):
     def _cited(self, cite_line: str, caption: str) -> str:
         from google_scholar import parse_opinion_blocks
         blocks = parse_opinion_blocks(_scholar_page(cite_line, caption))
-        return abbreviate_case_name(_scholar_caption_name(blocks))
+        return abbreviate_case_name(scholar_caption_name(blocks))
 
     def test_a_firm_s_initials_stay(self):
         self.assertEqual(
@@ -7431,7 +7128,7 @@ class LegislatorAndInterestCaptionTests(unittest.TestCase):
             "ASPHALT CASES.<br/>STATE OF ALASKA et al., Plaintiffs-"
             "Appellants,<br/>v.<br/>STANDARD OIL COMPANY OF CALIFORNIA et "
             "al., Defendants-Appellees."))
-        self.assertEqual(abbreviate_case_name(_scholar_caption_name(blocks)),
+        self.assertEqual(abbreviate_case_name(scholar_caption_name(blocks)),
                          "In re W. Liquid Asphalt Cases")
         for name, cited in (
                 ("In re Coordinated Pretrial Proceedings in Petroleum "
@@ -7474,7 +7171,7 @@ class RelatorCaptionTests(unittest.TestCase):
         from google_scholar import parse_opinion_blocks
         blocks = parse_opinion_blocks(self.KENDALL)
         self.assertEqual(
-            abbreviate_case_name(_scholar_caption_name(blocks)),
+            abbreviate_case_name(scholar_caption_name(blocks)),
             "Kendall v. United States ex rel. Stokes")
 
     def test_and_kept_in_the_saved_record(self):
@@ -7496,7 +7193,7 @@ class RelatorCaptionTests(unittest.TestCase):
                 blocks = parse_opinion_blocks(_scholar_page("1 U.S. 1",
                                                             caption))
                 self.assertEqual(
-                    abbreviate_case_name(_scholar_caption_name(blocks)),
+                    abbreviate_case_name(scholar_caption_name(blocks)),
                     cited)
 
     # Washington v. Chimei Innolux Corp., 659 F.3d 842 (9th Cir. 2011), was
@@ -7517,9 +7214,9 @@ class RelatorCaptionTests(unittest.TestCase):
 
     def test_a_co_partys_relator_is_not_the_first_partys(self):
         from google_scholar import parse_opinion_blocks
-        item = _scholar_item_from_blocks(parse_opinion_blocks(self.CHIMEI))
+        item = scholar_item_from_blocks(parse_opinion_blocks(self.CHIMEI))
         self.assertEqual(
-            _bluebook_display_name(item),
+            bluebook_display_name(item),
             "Washington v. Chimei Innolux Corp., 659 F.3d 842 "
             "(9th Cir. 2011)")
 
@@ -7548,7 +7245,7 @@ class JudgeNameCaseTests(unittest.TestCase):
     """A judge's name from an all-caps byline, in the case it is written."""
 
     def test_names_with_capitals_inside(self):
-        from courtlistener_gui import _fix_name_case
+        from bylines import fix_name_case
         for caps, name in (
                 ("O’CONNOR", "O’Connor"), ("O'CONNOR", "O'Connor"),
                 ("O'SCANNLAIN", "O'Scannlain"), ("D'AMATO", "D'Amato"),
@@ -7567,12 +7264,12 @@ class JudgeNameCaseTests(unittest.TestCase):
                 ("MR. JUSTICE HOLMES", "Mr. Justice Holmes"),
                 ("Wood", "Wood"), ("O'Connor", "O'Connor")):
             with self.subTest(caps=caps):
-                self.assertEqual(_fix_name_case(caps), name)
+                self.assertEqual(fix_name_case(caps), name)
 
     def test_a_line_up_keeps_its_prose(self):
-        from courtlistener_gui import _fix_name_case
+        from bylines import fix_name_case
         self.assertEqual(
-            _fix_name_case("O’CONNOR, J., delivered the opinion of the "
+            fix_name_case("O’CONNOR, J., delivered the opinion of the "
                            "Court, in which BURGER, C. J., and WHITE, JJ., "
                            "joined."),
             "O’Connor, J., delivered the opinion of the Court, in which "
@@ -7585,16 +7282,13 @@ class LeadOpinionLabelTests(unittest.TestCase):
 
     @staticmethod
     def _label(first_line, label="Majority Opinion", dissent=False):
-        win = object.__new__(_ScholarTextWindow)
-        win._is_scotus = False
         lead = OpinionPart(label, "majority", [
             Block("para", [Span(first_line)]),
             Block("para", [Span("The judgment is affirmed.")])])
         parts = [lead] + ([OpinionPart("Dissent", "dissent", [
             Block("para", [Span("SMITH, J., dissenting.")])])]
             if dissent else [])
-        win._parts = parts
-        win._refine_part_labels(parts)
+        writers(*parts).label_lead(parts)
         return lead.label
 
     def test_the_surname_alone(self):
@@ -7606,8 +7300,6 @@ class LeadOpinionLabelTests(unittest.TestCase):
     def test_the_bench_s_surname_over_a_list_of_writings_full_name(self):
         # Andrx Pharms., Inc. v. Biovail Corp. Int'l, 256 F.3d 799 (D.C. Cir.
         # 2001): "Opinion (Karen Lecraft Henderson, J.)".
-        win = object.__new__(_ScholarTextWindow)
-        win._is_scotus = False
         header = OpinionPart("Header", "header", [
             Block("para", [Span("Before: HENDERSON, RANDOLPH and GARLAND, "
                                 "Circuit Judges.")]),
@@ -7616,8 +7308,8 @@ class LeadOpinionLabelTests(unittest.TestCase):
         lead = OpinionPart("Majority Opinion", "majority", [
             Block("para", [Span("KAREN LECRAFT HENDERSON, Circuit Judge:")]),
             Block("para", [Span("The district court dismissed.")])])
-        win._parts = [header, lead]
-        win._refine_part_labels(win._parts)
+        win = writers(header, lead)
+        win.label_lead(win._parts())
         self.assertEqual(lead.label, "Opinion (Henderson, J.)")
 
     def test_a_state_court_s_byline(self):
@@ -7632,8 +7324,6 @@ class LeadOpinionLabelTests(unittest.TestCase):
     def test_who_delivered_it_after_the_court_s_caption(self):
         # CourtListener's text of Werner Enters., Inc. v. Blake, 719 S.W.3d
         # 525 (Tex. 2025): the line comes after the caption and the counsel.
-        win = object.__new__(_ScholarTextWindow)
-        win._is_scotus = False
         lead = OpinionPart("Lead Opinion (Blacklock)", "majority", [
             Block("para", [Span(t)]) for t in (
                 "Supreme Court of Texas ══════════ No. 23-0493 ══════════",
@@ -7645,15 +7335,13 @@ class LeadOpinionLabelTests(unittest.TestCase):
                 "in which Justice Devine and Justice Busby joined.",
                 "A negligent actor incurs liability only for damages "
                 "proximately caused by his negligence.")])
-        win._parts = [lead]
-        win._refine_part_labels(win._parts)
+        win = writers(lead)
+        win.label_lead(win._parts())
         self.assertEqual(lead.label, "Opinion (Blacklock, C.J.)")
 
     def test_the_writer_who_signs_it(self):
         # Missouri names the writer only under the opinion: "Zel M. Fischer,
         # Judge" (D.J. ex rel. R.J. v. First Student, Inc., 707 S.W.3d 581).
-        win = object.__new__(_ScholarTextWindow)
-        win._is_scotus = False
         lead = OpinionPart("Opinion", "majority", [
             Block("para", [Span(t)]) for t in (
                 "SUPREME COURT OF MISSOURI en banc D.J. ) v. ) First Student",
@@ -7665,8 +7353,8 @@ class LeadOpinionLabelTests(unittest.TestCase):
         dissent = OpinionPart("Dissenting Opinion (Paul C. Wilson, Judge)",
                               "dissent", [Block("para", [Span(
                                   "I respectfully dissent.")])])
-        win._parts = [lead, dissent]
-        win._refine_part_labels(win._parts)
+        win = writers(lead, dissent)
+        win.label_lead(win._parts())
         self.assertEqual(lead.label, "Majority Opinion (Fischer, J.)")
 
     def test_a_byline_run_on_into_the_opinion(self):
@@ -7693,10 +7381,6 @@ class LeadOpinionLabelTests(unittest.TestCase):
 
 class WriterParentheticalTests(unittest.TestCase):
     @staticmethod
-    def _win():
-        return object.__new__(_ScholarTextWindow)
-
-    @staticmethod
     def _part(kind: str, first_line: str, label: str = "") -> OpinionPart:
         return OpinionPart(
             label or first_line[:90], kind,
@@ -7707,7 +7391,6 @@ class WriterParentheticalTests(unittest.TestCase):
         # PHH Corp. v. CFPB, 881 F.3d 75 (D.C. Cir. 2018) (en banc): the
         # byline prints "KAREN LeCRAFT HENDERSON", the bench and the list
         # of writings "Henderson" — she had been "LeCraft Henderson, J.".
-        win = self._win()
         header = OpinionPart("Header", "header", [
             Block("para", [Span(
                 "Before: Garland, Chief Judge, Henderson, Rogers, Tatel, "
@@ -7718,28 +7401,26 @@ class WriterParentheticalTests(unittest.TestCase):
                 "Dissenting opinion filed by Circuit Judge Henderson.")])])
         dissent = self._part(
             "dissent", "KAREN LeCRAFT HENDERSON, Circuit Judge, dissenting:")
-        win._parts = [header, dissent]
-        self.assertEqual(win._writer_parenthetical(dissent),
+        win = writers(header, dissent)
+        self.assertEqual(win.parenthetical(dissent),
                          "Henderson, J., dissenting")
         # The Ninth Circuit's list of writings names her as she is cited:
         # "Yvonne Gonzalez Rogers" is Gonzalez Rogers, though the Federal
         # Judicial Center files her as Rogers.
-        win = self._win()
         header = OpinionPart("Header", "header", [Block("para", [Span(
             "Opinion by Judge Wardlaw; Concurrence by Judge Gonzalez "
             "Rogers")])])
         rogers = self._part(
             "concurrence",
             "YVONNE GONZALEZ ROGERS, District Judge, concurring:")
-        win._parts = [header, rogers]
-        self.assertEqual(win._writer_parenthetical(rogers),
+        win = writers(header, rogers)
+        self.assertEqual(win.parenthetical(rogers),
                          "Gonzalez Rogers, J., concurring")
 
     def test_the_surname_the_court_s_list_of_writings_gives(self):
         # Wise v. Circosta, 978 F.3d 93 (4th Cir. 2020) (en banc): the
         # byline prints "DIANA GRIBBON MOTZ", the Fourth Circuit's list of
         # writings "Judge Motz" — she had been "Gribbon Motz, J.".
-        win = self._win()
         header = OpinionPart("Header", "header", [Block("para", [Span(
             "Judge Wynn wrote an opinion on the denial of emergency "
             "injunctive relief. Judge Motz wrote a concurring opinion. Judge "
@@ -7748,8 +7429,8 @@ class WriterParentheticalTests(unittest.TestCase):
         motz = self._part(
             "concurrence", "DIANA GRIBBON MOTZ, Circuit Judge, concurring in "
             "the denial of emergency injunctive relief:")
-        win._parts = [header, motz]
-        self.assertEqual(win._writer_parenthetical(motz),
+        win = writers(header, motz)
+        self.assertEqual(win.parenthetical(motz),
                          "Motz, J., concurring in the denial of emergency "
                          "injunctive relief")
 
@@ -7780,9 +7461,8 @@ class WriterParentheticalTests(unittest.TestCase):
             with self.subTest(line=line[:30]):
                 part = self._part("dissent" if "dissent" in line
                                   else "concurrence", line)
-                win = self._win()
-                win._parts = [part]
-                self.assertEqual(win._writer_parenthetical(part), cited)
+                win = writers(part)
+                self.assertEqual(win.parenthetical(part), cited)
 
     def test_an_opinion_in_chambers(self):
         # Rule 10.6.1: Maryland v. King, 567 U.S. 1301 (2012) (Roberts,
@@ -7801,24 +7481,22 @@ class WriterParentheticalTests(unittest.TestCase):
                 ("IN CHAMBERS", "MR. JUSTICE DOUGLAS.",
                  "Douglas, J., in chambers")):
             with self.subTest(byline=byline):
-                win = self._win()
                 head = OpinionPart("Header", "header", [
                     Block("para", [Span(header)])])
                 lead = OpinionPart("Majority Opinion", "majority", [
                     Block("para", [Span(byline)]),
                     Block("para", [Span("The application is denied.")])])
-                win._parts = [head, lead]
-                self.assertEqual(win._writer_parenthetical(lead), cited)
-                win._refine_part_labels(win._parts)
+                win = writers(head, lead)
+                self.assertEqual(win.parenthetical(lead), cited)
+                win.label_lead(win._parts())
                 self.assertEqual(
                     lead.label,
                     f"Opinion in Chambers ({cited[:-len(', in chambers')]})")
         # A Justice's byline alone is the Court's opinion's.
-        win = self._win()
         lead = OpinionPart("Majority Opinion", "majority", [
             Block("para", [Span("MR. JUSTICE DOUGLAS.")])])
-        win._parts = [lead]
-        self.assertEqual(win._writer_parenthetical(lead), "")
+        win = writers(lead)
+        self.assertEqual(win.parenthetical(lead), "")
 
     def test_judges_writing_together(self):
         # Rule 10.6.1, as the Bluebook names several: an ampersand before
@@ -7860,7 +7538,7 @@ class WriterParentheticalTests(unittest.TestCase):
             with self.subTest(line=line[:30]):
                 part = self._part("dissent" if "dissent" in line
                                   else "concurrence", line)
-                self.assertEqual(self._win()._writer_parenthetical(part),
+                self.assertEqual(writers().parenthetical(part),
                                  cited)
 
     def test_the_judges_joining_are_left_out(self):
@@ -7895,13 +7573,12 @@ class WriterParentheticalTests(unittest.TestCase):
             with self.subTest(line=line[:30]):
                 part = self._part("concurrence" if "concurring" in line
                                   or "CONCURS" in line else "dissent", line)
-                self.assertEqual(self._win()._writer_parenthetical(part),
+                self.assertEqual(writers().parenthetical(part),
                                  cited)
 
     def test_a_judge_the_bench_names_in_full_to_tell_apart(self):
         # The Seventh Circuit names every judge by surname but Diane P. Wood
         # (Harlington Wood sat on it too); she had been "P. Wood, J.".
-        win = self._win()
         header = OpinionPart("Header", "header", [Block("para", [Span(
             "Before POSNER, Chief Judge, and CUMMINGS, BAUER, CUDAHY, "
             "COFFEY, FLAUM, EASTERBROOK, MANION, KANNE, ROVNER, DIANE P. "
@@ -7914,8 +7591,8 @@ class WriterParentheticalTests(unittest.TestCase):
         lead = OpinionPart("Majority Opinion", "majority", [Block("para", [
             Span("Judge Wood’s opinion for the panel had held that "
                  "Ellerth could proceed.")])])
-        win._parts = [header, lead, wood]
-        self.assertEqual(win._writer_parenthetical(wood),
+        win = writers(header, lead, wood)
+        self.assertEqual(win.parenthetical(wood),
                          "Diane P. Wood, J., concurring and dissenting")
         # A bench that prints every name in full sets none apart, and the
         # given names go with the initials after them.
@@ -7925,13 +7602,12 @@ class WriterParentheticalTests(unittest.TestCase):
                 ("DEBRA ANN LIVINGSTON, Circuit Judge, concurring.",
                  "Livingston, J., concurring")):
             with self.subTest(line=line):
-                win = self._win()
                 header = OpinionPart("Header", "header", [Block("para", [
                     Span("Before: ROSEMARY S. POOLER, DEBRA ANN "
                          "LIVINGSTON, and DENNY CHIN, Circuit Judges.")])])
                 part = self._part("concurrence", line)
-                win._parts = [header, part]
-                self.assertEqual(win._writer_parenthetical(part), cited)
+                win = writers(header, part)
+                self.assertEqual(win.parenthetical(part), cited)
 
     def test_a_statement_respecting_an_order(self):
         # Acad. of Allergy & Asthma in Primary Care v. Amerigroup Tenn.,
@@ -7943,7 +7619,6 @@ class WriterParentheticalTests(unittest.TestCase):
                 Block("para", [Span(f"{heading} __________________")]),
                 Block("para", [Span(byline)]),
                 Block("para", [Span("I concur in nothing said here.")])])
-        win = self._win()
         header = OpinionPart("Header", "header", [Block("para", [Span(
             "Before: SUTTON, Chief Judge; KETHLEDGE and MURPHY, Circuit "
             "Judges.")])])
@@ -7954,13 +7629,13 @@ class WriterParentheticalTests(unittest.TestCase):
                       "MURPHY, Circuit Judge, with whom SUTTON, Chief Judge, "
                       "and KETHLEDGE, Circuit Judge, join, concurring in the "
                       "denial of rehearing en banc.")
-        win._parts = [header, bush, murphy]
+        win = writers(header, bush, murphy)
         self.assertEqual(
-            win._writer_parenthetical(bush),
+            win.parenthetical(bush),
             "statement of Bush, J., respecting the denial of rehearing en "
             "banc")
         self.assertEqual(
-            win._writer_parenthetical(murphy),
+            win.parenthetical(murphy),
             "Murphy, J., concurring in the denial of rehearing en banc")
         # The Supreme Court's own form.
         for line, cited in (
@@ -7973,7 +7648,7 @@ class WriterParentheticalTests(unittest.TestCase):
                  "statement of Kavanaugh, J., respecting the denial of "
                  "certiorari")):
             with self.subTest(line=line[:30]):
-                self.assertEqual(self._win()._writer_parenthetical(
+                self.assertEqual(writers().parenthetical(
                     self._part("separate", line)), cited)
 
     def test_a_label_naming_a_writing_that_dissents_in_part(self):
@@ -7983,7 +7658,7 @@ class WriterParentheticalTests(unittest.TestCase):
             "Concurrence in Part & Dissent in Part (STAPLETON, Circuit Judge)",
             "dissent", [Block("para", [Span("I agree with the majority's "
                                             "treatment of the first claim.")])])
-        self.assertEqual(self._win()._writer_parenthetical(part),
+        self.assertEqual(writers().parenthetical(part),
                          "Stapleton, J., concurring in part and dissenting in "
                          "part")
 
@@ -7992,7 +7667,7 @@ class WriterParentheticalTests(unittest.TestCase):
         # Student, Inc., 707 S.W.3d 581): the caption the court repeats and
         # the title lead the writing.
         def cited(label, kind):
-            return self._win()._writer_parenthetical(OpinionPart(
+            return writers().parenthetical(OpinionPart(
                 label, kind, [Block("para", [Span(t)]) for t in (
                     "10 SUPREME COURT OF MISSOURI en banc D.J. ) v. ) No. "
                     "SC100702", label.split(" (")[0].upper(),
@@ -8012,18 +7687,17 @@ class WriterParentheticalTests(unittest.TestCase):
         part = self._part(
             "concurrence",
             "GRIFFITH, Circuit Judge, concurring in the judgment:[1]")
-        self.assertEqual(self._win()._writer_parenthetical(part),
+        self.assertEqual(writers().parenthetical(part),
                          "Griffith, J., concurring in the judgment")
 
     def test_a_two_letter_surname_is_cased(self):
         # United States v. Rahimi, 61 F.4th 443 (5th Cir. 2023).
-        win = self._win()
         header = OpinionPart("Header", "header", [Block("para", [Span(
             "Before JONES, HO, and WILSON, Circuit Judges.")])])
         ho = self._part("concurrence",
                         "JAMES C. HO, Circuit Judge, concurring:")
-        win._parts = [header, ho]
-        self.assertEqual(win._writer_parenthetical(ho),
+        win = writers(header, ho)
+        self.assertEqual(win.parenthetical(ho),
                          "Ho, J., concurring")
 
     def test_joinder_byline_without_role_uses_part_kind(self):
@@ -8036,7 +7710,7 @@ class WriterParentheticalTests(unittest.TestCase):
             "MR. JUSTICE BLACK join.",
         )
         self.assertEqual(
-            self._win()._writer_parenthetical(part),
+            writers().parenthetical(part),
             "Blackmun, J., dissenting",
         )
 
@@ -8048,7 +7722,7 @@ class WriterParentheticalTests(unittest.TestCase):
             "dissent",
             "JUSTICE O’CONNOR, with whom THE CHIEF JUSTICE, JUSTICE SCALIA, "
             "and JUSTICE THOMAS join, dissenting.")
-        self.assertEqual(self._win()._writer_parenthetical(part),
+        self.assertEqual(writers().parenthetical(part),
                          "O’Connor, J., dissenting")
 
     def test_a_page_marker_with_a_letter_is_no_part_of_the_name(self):
@@ -8060,11 +7734,11 @@ class WriterParentheticalTests(unittest.TestCase):
                   "POWELL, and JUSTICE STEVENS join, dissenting.")
         marked = OpinionPart(byline[:90], "dissent", [Block("para", [
             Span("*55B", pagenum=True), Span(" " + byline)])])
-        self.assertEqual(self._win()._writer_parenthetical(marked),
+        self.assertEqual(writers().parenthetical(marked),
                          "Brennan, J., dissenting")
         # And as text, the way a CourtListener opinion carries it.
         self.assertEqual(
-            self._win()._writer_parenthetical(
+            writers().parenthetical(
                 self._part("dissent", "*55B " + byline)),
             "Brennan, J., dissenting")
 
@@ -8073,7 +7747,7 @@ class WriterParentheticalTests(unittest.TestCase):
             "dissent", "Separate opinion of MR. JUSTICE McREYNOLDS."
         )
         self.assertEqual(
-            self._win()._writer_parenthetical(part),
+            writers().parenthetical(part),
             "McReynolds, J., dissenting",
         )
 
@@ -8081,19 +7755,17 @@ class WriterParentheticalTests(unittest.TestCase):
         part = self._part(
             "separate", "Separate opinion of MR. JUSTICE STORY."
         )
-        win = self._win()
+        writer = writers().parenthetical(part)
         self.assertEqual(
-            win._writer_parenthetical(part),
+            writer,
             "Story, J., separate opinion",
         )
-        win._base_citation_override = ""
-        win._bb = {
+        win = cited_reader({
             "name": "Example v. Example", "cite": "1 U.S. 10",
             "display_cite": "1 U.S. 10", "court": "", "year": "1800",
             "omit_parenthetical": "", "pin_kind": "page",
-        }
-        plain, _rtf = win._bluebook_citation(
-            None, win._writer_parenthetical(part))
+        })
+        plain, _rtf = win._case_citation(None, writer)
         self.assertEqual(
             plain,
             "Example v. Example, 1 U.S. 10 (1800) "
@@ -8109,7 +7781,7 @@ class WriterParentheticalTests(unittest.TestCase):
             "JUSTICE O'CONNOR announced the judgment of the Court and "
             "delivered an opinion, in which THE CHIEF JUSTICE, JUSTICE "
             "STEVENS, and JUSTICE SOUTER join.")
-        self.assertEqual(self._win()._writer_parenthetical(part),
+        self.assertEqual(writers().parenthetical(part),
                          "plurality opinion")
 
     def test_the_opinion_of_the_court_but_for_some_parts(self):
@@ -8128,12 +7800,12 @@ class WriterParentheticalTests(unittest.TestCase):
                 "II and III-A."):
             with self.subTest(byline=byline[:40]):
                 part = self._part("majority", byline)
-                self.assertEqual(self._win()._writer_parenthetical(part), "")
+                self.assertEqual(writers().parenthetical(part), "")
 
     def test_spelled_out_bare_judge_byline(self):
         part = self._part("concurrence", "CLINTON, Judge.")
         self.assertEqual(
-            self._win()._writer_parenthetical(part),
+            writers().parenthetical(part),
             "Clinton, J., concurring",
         )
 
@@ -8142,7 +7814,7 @@ class WriterParentheticalTests(unittest.TestCase):
         # dissenting."
         part = self._part("dissent", "Justice, ALITO, dissenting.")
         self.assertEqual(
-            self._win()._writer_parenthetical(part),
+            writers().parenthetical(part),
             "Alito, J., dissenting",
         )
 
@@ -8153,14 +7825,14 @@ class WriterParentheticalTests(unittest.TestCase):
             "BENJAMIN join, concurring:",
         )
         self.assertEqual(
-            self._win()._writer_parenthetical(part),
+            writers().parenthetical(part),
             "Heytens, J., concurring",
         )
         # Disambiguating initials survive (two Nelsons on the CA9 bench).
         part = self._part(
             "dissent", "R. NELSON, Circuit Judge, dissenting:")
         self.assertEqual(
-            self._win()._writer_parenthetical(part),
+            writers().parenthetical(part),
             "R. Nelson, J., dissenting",
         )
 
@@ -8171,7 +7843,7 @@ class CombinedOpinionCompletenessTests(unittest.TestCase):
             "type": "010combined",
             "plain_text": "Lead opinion.\n\nJustice Jones, dissenting.\n\nI dissent.",
         }
-        self.assertIs(_pick_combined_opinion([combined]), combined)
+        self.assertIs(pick_combined_opinion([combined]), combined)
 
     def test_truncated_combined_cannot_hide_typed_separate_writings(self):
         opinions = [
@@ -8182,7 +7854,7 @@ class CombinedOpinionCompletenessTests(unittest.TestCase):
         ]
         combined_parts = [OpinionPart("Opinion", "majority", [])]
 
-        self.assertFalse(_combined_parts_cover_typed(opinions, combined_parts))
+        self.assertFalse(combined_parts_cover_typed(opinions, combined_parts))
 
     def test_more_complete_combined_document_remains_eligible(self):
         opinions = [
@@ -8196,7 +7868,7 @@ class CombinedOpinionCompletenessTests(unittest.TestCase):
             SimpleNamespace(kind="dissent"),
         ]
 
-        self.assertTrue(_combined_parts_cover_typed(opinions, combined_parts))
+        self.assertTrue(combined_parts_cover_typed(opinions, combined_parts))
 
 
 class FederalCasesLookupTests(unittest.TestCase):

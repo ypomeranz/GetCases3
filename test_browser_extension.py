@@ -23,6 +23,7 @@ otherwise.
 
 import json
 import os
+import queue
 import re
 import shutil
 import socket
@@ -32,17 +33,27 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+import webbrowser
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import citation_opener
 import browser_bridge
+import browser_clicks
 import browser_links
+import case_law_files
+import cite_forms
 import citations
 import eng_rep
+import eng_rep_pdf
+import scholar_extension
+import typed_lookup
 
 ROOT = Path(__file__).resolve().parent
 EXTENSION = ROOT / "browser_extension"
 import export_extension_patterns as export_patterns
+import us_code
+import us_reports_scans
 
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 
@@ -564,9 +575,9 @@ class BrowserUrlTests(unittest.TestCase):
 
     @unittest.skipUnless(HAVE_TK, "tkinter not installed")
     def test_the_apps_right_click_opens_the_same_page(self):
-        import courtlistener_gui
-        with patch.object(courtlistener_gui.webbrowser, "open") as browse:
-            courtlistener_gui._open_citation_in_browser(("usc", "42:1983:"))
+        import open_links
+        with patch.object(webbrowser, "open") as browse:
+            open_links.open_citation_in_browser(("usc", "42:1983:"))
         browse.assert_called_once_with(self.url("usc", "42:1983:"))
 
 
@@ -628,24 +639,23 @@ class CaseScanTests(unittest.TestCase):
 
     @unittest.skipUnless(HAVE_TK, "tkinter not installed")
     def test_the_same_scans_the_app_opens(self):
-        import courtlistener_gui as gui
         for rep in ("F.", "F.2d", "F. Supp. 2d", "F. App'x", "N.E.2d",
                     "N. E.", "Cal. App. 4th", "So. 2d", "N.Y.2d", "Wash. 2d",
                     "Johns. Ch.", "Pa.", "Okla. Crim.", "Ct. Cl."):
             with self.subTest(rep=rep):
                 self.assertEqual(browser_links.case_law_slug(rep),
-                                 gui._slugify_reporter(rep))
+                                 case_law_files.slugify_reporter(rep))
         for cite in ("1 Cranch 137", "18 How. 272", "21 Wall. 162",
                      "1 Otto 1", "3 Dall. 386"):
             with self.subTest(cite=cite):
                 m = re.fullmatch(r"(\d+) (.+) (\d+)", cite)
                 vol = browser_links.us_reports_volume(int(m[1]), m[2])
                 self.assertEqual(f"{vol} U.S. {m[3]}",
-                                 gui._us_reports_cite(cite))
+                                 cite_forms.us_reports_cite(cite))
         for vol, page in ((5, 137), (410, 113), (542, 692), (550, 544)):
             cite = f"{vol} U.S. {page}"
-            app = [gui._us_reports_loc_url(cite),
-                   (gui._us_reports_govinfo_url(cite) or (None, None))[1]]
+            app = [us_reports_scans.us_reports_loc_url(cite),
+                   (us_reports_scans.us_reports_govinfo_url(cite) or (None, None))[1]]
             with self.subTest(cite=cite):
                 # The same files: the Library's under its CDN's other name.
                 ours = {u.split("/usrep/")[-1] if "loc.gov" in u else u
@@ -1008,100 +1018,88 @@ class UsCodeFormsTests(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_TK, "tkinter not installed")
 class AppOpensWhatTheBrowserSendsTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        import courtlistener_gui
-        cls.gui = courtlistener_gui
-
     def app(self):
-        win = object.__new__(self.gui.CourtListenerGUI)
-        win.root = Mock()
-        win._status_var = Mock()
-        win._quick_popup = None
-        win._spotlight_toggle_at = 0.0
-        return win
+        """The app's parts that a click opens something with."""
+        app = Mock(spotlight=Mock(popup=None))
+        app.typed_lookup = typed_lookup.TypedLookup(app)
+        app.browser_clicks = browser_clicks.BrowserClicks(app)
+        return app
 
     def test_a_detected_link_opens_as_a_brief_link_does(self):
         win = self.app()
-        with patch.object(self.gui, "_follow_brief_action") as follow:
-            win._open_from_browser({"kind": "cite", "value": "410 U.S. 113@153",
+        with patch.object(citation_opener, "follow_citation") as follow:
+            win.browser_clicks.open({"kind": "cite", "value": "410 U.S. 113@153",
                                     "text": "Roe v. Wade,\n410 U.S. 113, 153"})
         follow.assert_called_once_with(
             win, win.root, ("cite", "410 U.S. 113@153"),
             win._status_var.set, snippet="Roe v. Wade, 410 U.S. 113, 153")
-        self.assertGreater(win._browser_raise_until, time.monotonic())
+        self.assertGreater(win.browser_clicks._raise_until, time.monotonic())
 
     def test_only_the_kinds_of_link_the_app_has(self):
         win = self.app()
-        with patch.object(self.gui, "_follow_brief_action") as follow:
-            win._open_from_browser({"kind": "shell", "value": "rm -rf"})
+        with patch.object(citation_opener, "follow_citation") as follow:
+            win.browser_clicks.open({"kind": "shell", "value": "rm -rf"})
             # A link-out opens a web page, never a file or a program.
-            win._open_from_browser({"kind": "browse",
+            win.browser_clicks.open({"kind": "browse",
                                     "value": "file:///C:/Windows/calc.exe"})
-            win._open_from_browser({"kind": "statpdf",
+            win.browser_clicks.open({"kind": "statpdf",
                                     "value": "javascript:alert(1)"})
         follow.assert_not_called()
 
     def test_a_citation_as_text_opens_as_typed_into_spotlight(self):
         win = self.app()
-        with patch.object(self.gui.CourtListenerGUI, "_open_lookup_query",
-                          autospec=True, return_value=True) as lookup, \
-                patch.object(self.gui.CourtListenerGUI, "_spotlight_search",
-                             autospec=True) as search:
-            win._open_from_browser({"text": "42 U.S.C. § 1983"})
-        lookup.assert_called_once_with(win, "42 U.S.C. § 1983")
-        search.assert_not_called()
+        with patch.object(win.typed_lookup, "open",
+                          return_value=True) as lookup:
+            win.browser_clicks.open({"text": "42 U.S.C. § 1983"})
+        lookup.assert_called_once_with("42 U.S.C. § 1983")
+        win.spotlight.search.assert_not_called()
 
     def test_other_text_is_searched_for_in_spotlight(self):
         win = self.app()
-        with patch.object(self.gui.CourtListenerGUI, "_open_lookup_query",
-                          autospec=True, return_value=False), \
-                patch.object(self.gui.CourtListenerGUI, "_spotlight_search",
-                             autospec=True) as search:
-            win._open_from_browser({"text": "Roe v. Wade"})
-        search.assert_called_once_with(win, "Roe v. Wade")
+        with patch.object(win.typed_lookup, "open",
+                          return_value=False):
+            win.browser_clicks.open({"text": "Roe v. Wade"})
+        win.spotlight.search.assert_called_once_with("Roe v. Wade")
 
     def test_the_lookup_reads_statutes_and_leaves_names(self):
         win = self.app()
         before = Mock()
-        with patch.object(self.gui, "_open_statute_action") as opened:
-            self.assertTrue(win._open_lookup_query("42 USC 1983",
+        with patch.object(citation_opener, "open_statute_action") as opened:
+            self.assertTrue(win.typed_lookup.open("42 USC 1983",
                                                    before_open=before))
         before.assert_called_once_with()
         self.assertEqual(opened.call_args[0][1], ("usc", "42:1983:"))
-        with patch.object(self.gui, "_spotlight_case_action",
+        with patch.object(typed_lookup, "only_case_cited",
                           return_value=None), \
-                patch.object(self.gui, "_parse_citation_line",
+                patch.object(typed_lookup, "parse_citation_line",
                              return_value=None):
-            self.assertFalse(win._open_lookup_query("Roe v. Wade"))
+            self.assertFalse(win.typed_lookup.open("Roe v. Wade"))
 
     def test_a_statute_says_why_it_cannot_open_and_falls_back_to_the_web(self):
         # The main window is usually hidden: a statute GetCases can't open
         # used to fail without a word, so the click seemed to do nothing.
         win = self.app()
-        with patch.object(self.gui, "_open_statute_action") as opened, \
-                patch.object(self.gui, "_follow_brief_action") as follow:
-            win._open_from_browser({"kind": "usc", "value": "42:1983:",
+        with patch.object(citation_opener, "open_statute_action") as opened, \
+                patch.object(citation_opener, "follow_citation") as follow:
+            win.browser_clicks.open({"kind": "usc", "value": "42:1983:",
                                     "text": "42 U.S.C. § 1983"})
         follow.assert_not_called()
         args, kwargs = opened.call_args
         self.assertEqual(args[1], ("usc", "42:1983:"))
-        self.assertEqual(kwargs["on_missing"], win._notify_lookup_miss)
+        self.assertEqual(kwargs["on_missing"], win.tell_not_found)
         # uscode.house.gov didn't answer the app: its page opens instead.
-        with patch.object(self.gui.webbrowser, "open") as browse, \
-                patch.object(self.gui.CourtListenerGUI, "_notify_lookup_miss",
-                             autospec=True) as told:
+        with patch.object(webbrowser, "open") as browse:
             kwargs["on_unreachable"]("Couldn't open 42 U.S.C. § 1983: "
                                      "uscode.house.gov: timed out")
         browse.assert_called_once_with(
             browser_links.browser_url(("usc", "42:1983:")))
-        self.assertEqual(told.call_args.args[1],
+        self.assertEqual(win.tell_not_found.call_args.args[0],
                          "GetCases couldn't reach uscode.house.gov for 42 "
                          "U.S.C. § 1983, so it is open in your browser "
                          "instead.")
 
     def test_a_missing_section_is_told_and_a_dead_source_reported(self):
-        # _fetch_statute_window: "no such section" goes to on_missing; the
+        # fetch_statute_window: "no such section" goes to on_missing; the
         # source failing goes to on_unreachable when there is one.
         calls = []
 
@@ -1120,28 +1118,26 @@ class AppOpensWhatTheBrowserSendsTests(unittest.TestCase):
                           (RuntimeError("uscode.house.gov: timed out"),
                            "unreachable")):
             calls.clear()
-            with patch.object(self.gui.us_code, "load_section",
+            with patch.object(us_code, "load_section",
                               side_effect=exc), \
-                    patch.object(self.gui.threading, "Thread", Sync):
-                self.gui._fetch_statute_window(
+                    patch.object(threading, "Thread", Sync):
+                citation_opener.fetch_statute_window(
                     Parent(), "usc", "42:99999:",
                     on_missing=lambda m: calls.append(("missing", m)),
                     on_unreachable=lambda m: calls.append(("unreachable", m)))
             self.assertEqual([k for k, _m in calls], [want])
 
     def test_requests_queued_off_the_tk_thread_open_on_it(self):
-        import queue
-        win = self.app()
-        win._browser_requests = queue.SimpleQueue()
-        win._browser_requests.put({"text": "a"})
-        win._browser_requests.put({"text": "b"})
-        with patch.object(self.gui.CourtListenerGUI, "_open_from_browser",
-                          autospec=True) as opened:
-            win._drain_browser_requests()
-        self.assertEqual([c.args[1] for c in opened.call_args_list],
+        clicks = self.app().browser_clicks
+        clicks._requests = queue.SimpleQueue()
+        clicks._requests.put({"text": "a"})
+        clicks._requests.put({"text": "b"})
+        with patch.object(clicks, "open") as opened:
+            clicks._take_requests()
+        self.assertEqual([c.args[0] for c in opened.call_args_list],
                          [{"text": "a"}, {"text": "b"}])
-        win.root.after.assert_called_once_with(
-            100, win._drain_browser_requests)
+        clicks._app.root.after.assert_called_once_with(
+            100, clicks._take_requests)
 
 
 @unittest.skipUnless(HAVE_TK, "tkinter not installed")
@@ -1150,8 +1146,6 @@ class WindowComesForwardTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        import courtlistener_gui
-        cls.gui = courtlistener_gui
         try:
             cls.root = tkinter.Tk()
         except tkinter.TclError as exc:  # pragma: no cover - no display
@@ -1163,25 +1157,22 @@ class WindowComesForwardTests(unittest.TestCase):
         cls.root.destroy()
 
     def app(self):
-        win = object.__new__(self.gui.CourtListenerGUI)
-        win.root = self.root
-        win._quick_popup = None
-        return win
+        return browser_clicks.BrowserClicks(
+            Mock(root=self.root, spotlight=Mock(popup=None)))
 
     def mapped(self, win, top):
-        with patch.object(self.gui.CourtListenerGUI, "_bring_to_front",
-                          autospec=True) as front:
-            win._on_window_mapped(Mock(widget=top))
+        with patch.object(browser_clicks, "bring_to_front") as front:
+            win._window_opened(Mock(widget=top))
             self.root.update()
         return front
 
     def test_the_first_window_after_a_click(self):
         win = self.app()
-        win._browser_raise_until = time.monotonic() + 30
+        win._raise_until = time.monotonic() + 30
         top = tkinter.Toplevel(self.root)
         try:
             front = self.mapped(win, top)
-            front.assert_called_once_with(win, top)
+            front.assert_called_once_with(top)
             # Only the first: the next window the reader opens is theirs.
             front = self.mapped(win, tkinter.Toplevel(self.root))
             front.assert_not_called()
@@ -1190,11 +1181,11 @@ class WindowComesForwardTests(unittest.TestCase):
 
     def test_not_once_the_time_is_up(self):
         win = self.app()
-        win._browser_raise_until = time.monotonic() - 1
+        win._raise_until = time.monotonic() - 1
         top = tkinter.Toplevel(self.root)
         try:
             self.mapped(win, top).assert_not_called()
-            self.assertEqual(win._browser_raise_until, 0.0)
+            self.assertEqual(win._raise_until, 0.0)
         finally:
             top.destroy()
 
@@ -1209,56 +1200,50 @@ class WindowComesForwardTests(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_TK, "tkinter not installed")
 class BridgeLifetimeTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        import courtlistener_gui
-        cls.gui = courtlistener_gui
-
     def app(self):
-        win = object.__new__(self.gui.CourtListenerGUI)
-        win.root = Mock()
-        win._hotkey_yielded = False
-        return win
+        return browser_clicks.BrowserClicks(
+            Mock(hotkey=Mock(given_up=False)))
 
     def test_turned_off_in_settings(self):
         win = self.app()
-        with patch.object(self.gui, "_load_config",
+        with patch.object(browser_clicks, "load_config",
                           return_value={"browser_extension": False}), \
                 patch.object(browser_bridge, "BrowserBridge") as bridge:
-            self.assertIsNone(win._start_browser_bridge())
+            win.start()
+        self.assertIsNone(win.bridge)
         bridge.assert_not_called()
 
     def test_on_by_default_on_the_configured_port(self):
         win = self.app()
-        extension = self.gui.scholar_extension
-        with patch.object(self.gui, "_load_config",
+        extension = scholar_extension
+        with patch.object(browser_clicks, "load_config",
                           return_value={"browser_bridge_port": 31999}), \
                 patch.object(browser_bridge, "BrowserBridge") as bridge, \
                 patch.object(extension, "bridge", None), \
                 patch.object(extension, "on_answered", None):
-            self.assertIs(win._start_browser_bridge(), bridge.return_value)
+            win.start()
+            self.assertIs(win.bridge, bridge.return_value)
             # Scholar's CAPTCHA can be put to the reader in their browser.
             self.assertIs(extension.bridge, bridge.return_value)
-            win._stop_browser_bridge()
+            win.stop()
             self.assertIsNone(extension.bridge)
         self.assertEqual(bridge.call_args.kwargs["port"], 31999)
         bridge.return_value.start.assert_called_once_with()
         # It takes what the extension hands over from a check passed in the
         # browser too.
         self.assertIs(bridge.call_args.kwargs["on_clearance"],
-                      self.gui.CourtListenerGUI._extension_clearance)
+                      browser_clicks.take_clearance)
         self.assertIs(bridge.call_args.kwargs["on_page"],
                       extension.deliver_page)
 
     def test_what_the_extension_hands_over_goes_to_its_site_s_module(self):
-        gui = self.gui
-        with patch.object(gui.scholar_extension, "accept_clearance",
+        with patch.object(scholar_extension, "accept_clearance",
                           return_value={"ok": True}) as scholar, \
-                patch.object(gui.eng_rep_pdf, "accept_browser_clearance",
+                patch.object(eng_rep_pdf, "accept_browser_clearance",
                              return_value=True) as commonlii:
-            gui.CourtListenerGUI._extension_clearance(
+            browser_clicks.take_clearance(
                 {"url": "https://scholar.google.com/scholar?q=x"})
-            gui.CourtListenerGUI._extension_clearance(
+            browser_clicks.take_clearance(
                 {"url": "https://www.commonlii.org/uk/cases/EngR/1854/296.html"})
         self.assertEqual(scholar.call_count, 1)
         self.assertEqual(commonlii.call_count, 1)
@@ -1268,14 +1253,15 @@ class BridgeLifetimeTests(unittest.TestCase):
         closing = threading.Event()
         bridge = Mock()
         bridge.close.side_effect = closing.set
-        win._browser_bridge = bridge
-        win._stop_browser_bridge()
+        win.bridge = bridge
+        win.stop()
         self.assertTrue(closing.wait(5))
-        self.assertIsNone(win._browser_bridge)
+        self.assertIsNone(win.bridge)
         # And, having stepped back, it does not take the port again.
-        win._hotkey_yielded = True
+        win._app.hotkey.given_up = True
         with patch.object(browser_bridge, "BrowserBridge") as made:
-            self.assertIsNone(win._start_browser_bridge())
+            win.start()
+        self.assertIsNone(win.bridge)
         made.assert_not_called()
 
 

@@ -3,7 +3,7 @@
 The scan and Google Scholar's text race, and whichever comes first is what
 the case opens on; the other is handed to that window when it arrives.
 static.case.law's and CourtListener's texts open only once Scholar has failed
-or had its head start and no scan has come either (see _CaseOpenRace).
+or had its head start and no scan has come either (see CaseOpenRace).
 
 Google Scholar's side: the one-second hop from a search to the opinion page
 it found, once per case opened; the record of the cases Scholar has no copy
@@ -23,8 +23,26 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from link_fakes import links
+import gc_timer
 import courtlistener_gui as gui
+import reader_window
+import pdf_pane
+import case_race
+import case_records
+import scan_finder
+import source_texts
+import text_links
+import web_session
+import us_reports_pdf
+import us_reports_scans
+import case_law_files
+import pdf_fetch
+import load_watch
+import pdf_text
 import google_scholar as gs
+from text_ahead import TextAhead
+from case_race import CaseOpenRace
 from google_scholar import GoogleScholarFetcher, ScholarResult
 
 
@@ -40,13 +58,16 @@ class _App:
         self.scans: list = []
         self.asked: list = []
 
-    def _post_root(self, fn, *args):
+    def post_root(self, fn, *args):
         fn(*args)
 
-    def _show_cited_case_pdf(self, *args, **kw):
+    def open_text_reader(self, host, url="", html="", **kw):
+        return _Reader(host, self, url, html, **kw)
+
+    def show_cited_case(self, *args, **kw):
         self.scans.append((args, kw))
 
-    def _ask_which_scholar_case(self, *args):
+    def ask_which_scholar_case(self, *args):
         self.asked.append(args)
 
 
@@ -67,7 +88,7 @@ class _Watch:
 
 
 class _Reader:
-    """Stands in for _ScholarTextWindow: what it was opened with, and what
+    """Stands in for ReaderWindow: what it was opened with, and what
     was handed to it afterwards."""
 
     opened: list = []
@@ -83,10 +104,10 @@ class _Reader:
     def race_scan_missing(self):
         self.handed.append(("no scan",))
 
-    def _attach_scholar_version(self, url, html, note=""):
+    def attach_scholar(self, url, html, note=""):
         self.handed.append(("scholar", url))
 
-    def _retry_scholar_link(self, cite, pin, url):
+    def retry_scholar(self, cite, url):
         self.handed.append(("retry", url))
 
     def jump_to_cite_page(self, cite, pin):
@@ -113,13 +134,10 @@ class RaceDecisionTests(unittest.TestCase):
         self.watch = _Watch()
         self.nothing: list = []
         self.status: list = []
-        self.race = gui._CaseOpenRace(
+        self.race = CaseOpenRace(
             self.app, "parent", cite="365 U.S. 167", name="Monroe v. Pape",
             watch=self.watch, status=self.status.append,
             on_nothing=lambda: self.nothing.append(1))
-        patcher = mock.patch.object(gui, "_ScholarTextWindow", _Reader)
-        patcher.start()
-        self.addCleanup(patcher.stop)
 
     def _after(self, seconds: float) -> None:
         """As if *seconds* had passed since the case was asked for."""
@@ -250,7 +268,7 @@ class RaceDecisionTests(unittest.TestCase):
         self.assertTrue(self.race.may_ask())
         self.race._settle("scholar", True, PAGE)
         self.assertEqual(_Reader.opened, [])     # the reader is choosing
-        other = gui._CaseOpenRace(self.app, "parent", cite="365 U.S. 167",
+        other = CaseOpenRace(self.app, "parent", cite="365 U.S. 167",
                                   watch=_Watch())
         other._settle("scholar", True, PAGE)
         self.assertFalse(other.may_ask())
@@ -313,18 +331,18 @@ class ScanUrlTests(unittest.TestCase):
     """The scan a citation names on its face, downloaded ahead."""
 
     def test_the_library_s_copy_through_501(self):
-        urls = gui._scan_urls_for_cite("410 U.S. 113")
+        urls = source_texts.scan_urls_for_cite("410 U.S. 113")
         self.assertEqual(len(urls), 1)
         self.assertIn("usrep410113", urls[0])
 
     def test_gpo_s_after(self):
-        urls = gui._scan_urls_for_cite("520 U.S. 1")
+        urls = source_texts.scan_urls_for_cite("520 U.S. 1")
         self.assertTrue(urls and all("govinfo.gov" in u for u in urls))
 
     def test_static_case_law_for_any_other_reporter(self):
-        with mock.patch.object(gui, "_case_law_listed_url",
+        with mock.patch.object(case_law_files, "case_law_listed_url",
                                side_effect=lambda cite, url: url):
-            self.assertEqual(gui._scan_urls_for_cite("253 F.3d 34"),
+            self.assertEqual(source_texts.scan_urls_for_cite("253 F.3d 34"),
                              ["https://static.case.law/f3d/253/case-pdfs/"
                               "0034-01.pdf"])
 
@@ -333,7 +351,7 @@ class RaceLaneTests(unittest.TestCase):
     """What the lanes ask for."""
 
     def _race(self, cite, name="", year="", fetcher=None, **kw):
-        race = gui._CaseOpenRace(_App(), "parent", cite=cite, name=name,
+        race = CaseOpenRace(_App(), "parent", cite=cite, name=name,
                                  year=year, fetcher=fetcher, watch=_Watch(),
                                  **kw)
         race.lesser = []
@@ -390,7 +408,7 @@ class RaceLaneTests(unittest.TestCase):
         fetcher = self._fetcher(missed="1842")
         race = self._race("45 Mass. 111", "Commonwealth v. Hunt",
                           fetcher=fetcher)
-        with mock.patch.object(gui, "_citation_search_variants",
+        with mock.patch.object(case_race, "citation_search_variants",
                                return_value=("45 Mass. 111",
                                              "45 Mass 111")):
             race._run_scholar()
@@ -402,7 +420,7 @@ class RaceLaneTests(unittest.TestCase):
         fetcher = self._fetcher(missed="1986")
         race = self._race("253 F.3d 34", "United States v. Microsoft Corp.",
                           fetcher=fetcher)
-        with mock.patch.object(gui, "_citation_search_variants",
+        with mock.patch.object(case_race, "citation_search_variants",
                                return_value=("253 F.3d 34", "253 F. 3d 34")):
             race._settled["scan"].set()          # a scan was found
             race._state["scan"] = "ok"
@@ -439,9 +457,9 @@ class RaceLaneTests(unittest.TestCase):
     def test_the_official_scan_is_looked_for_before_courtlistener(self):
         app = _App()
         seen = []
-        app._resolve_pdf_url = lambda client, item: (
+        app.find_scan = lambda client, item: (
             seen.append(dict(item)) or "https://loc.test/x.pdf")
-        race = gui._CaseOpenRace(app, "p", cite="1 Cranch 137",
+        race = CaseOpenRace(app, "p", cite="1 Cranch 137",
                                  name="Marbury v. Madison", watch=_Watch())
         item, url = race.official_scan()
         self.assertEqual(url, "https://loc.test/x.pdf")
@@ -451,37 +469,36 @@ class RaceLaneTests(unittest.TestCase):
 
     def test_but_not_without_the_case_s_name(self):
         app = _App()
-        app._resolve_pdf_url = mock.Mock()
-        race = gui._CaseOpenRace(app, "p", cite="410 U.S. 113",
+        app.find_scan = mock.Mock()
+        race = CaseOpenRace(app, "p", cite="410 U.S. 113",
                                  watch=_Watch())
         self.assertIsNone(race.official_scan())
-        app._resolve_pdf_url.assert_not_called()
+        app.find_scan.assert_not_called()
 
     def test_courtlistener_is_asked_once_for_every_lane(self):
         app = _App()
-        app._cited_case_pdf_item = mock.Mock(
+        lookup = mock.Mock(
             return_value={"cluster_id": 7, "citation": ["365 U.S. 167"]})
-        race = gui._CaseOpenRace(app, "p", cite="365 U.S. 167",
-                                 watch=_Watch())
+        race = CaseOpenRace(app, "p", cite="365 U.S. 167", watch=_Watch())
         results = []
         threads = [threading.Thread(target=lambda: results.append(
             race.cl_item())) for _ in range(4)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join(5)
-        app._cited_case_pdf_item.assert_called_once()
+        with mock.patch.object(case_records, "cited_case_item", lookup):
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(5)
+        lookup.assert_called_once()
         self.assertEqual([r["cluster_id"] for r in results], [7] * 4)
         results[0]["citation"].append("mutated")     # each its own copy
         self.assertEqual(race.cl_item()["citation"], ["365 U.S. 167"])
 
     def test_a_result_s_cluster_is_not_looked_up_again(self):
-        app = SimpleNamespace()
         item = {"cluster_id": 9, "caseName": "Roe v. Wade",
                 "citation": ["410 U.S. 113"]}
-        with mock.patch.object(gui, "_cl_item_for_citation") as lookup:
-            got = gui.CourtListenerGUI._cited_case_pdf_item(
-                app, "client", "410 U.S. 113", "Roe v. Wade", known=item)
+        with mock.patch.object(case_records, "cl_item_for_citation") as lookup:
+            got = case_records.cited_case_item(
+                "client", "410 U.S. 113", "Roe v. Wade", known=item)
         lookup.assert_not_called()
         self.assertEqual(got["cluster_id"], 9)
 
@@ -496,39 +513,41 @@ class WarmedFromTheRaceTests(unittest.TestCase):
         def start(self):
             self._target()
 
-    def _app(self, fetcher):
-        return SimpleNamespace(
-            _get_scholar=lambda: fetcher,
-            _token_var=SimpleNamespace(get=lambda: "tok"),
-            _get_client=lambda: "client")
+    @staticmethod
+    def _ahead(fetcher, **given):
+        given = {"on_page": lambda *_page: None, "client": "client",
+                 "on_record": lambda _record: None,
+                 "on_source": lambda _source: None, **given}
+        TextAhead("365 U.S. 167", "Monroe v. Pape", fetcher=fetcher,
+                  **given).start()
 
     def test_scholar_s_page_is_the_race_s(self):
         fetcher = mock.Mock()
-        race = SimpleNamespace(wait=lambda lane, timeout=None:
+        race = SimpleNamespace(t0=0, wait=lambda lane, timeout=None:
                                PAGE if lane == "scholar" else None)
         pages = []
-        with mock.patch.object(gui.threading, "Thread", self._Inline):
-            gui.CourtListenerGUI._warm_case_text(
-                self._app(fetcher), "365 U.S. 167", "Monroe v. Pape",
-                on_page=lambda *page: pages.append(page), race=race)
+        with mock.patch.object(threading, "Thread", self._Inline), \
+                mock.patch.object(threading, "Timer"):
+            self._ahead(fetcher, race=race,
+                        on_page=lambda *page: pages.append(page))
         self.assertEqual(pages, [PAGE])
         fetcher.fetch_by_citation.assert_not_called()
 
     def test_without_it_the_lanes_texts_follow(self):
         source = _text("courtlistener")
         race = SimpleNamespace(
-            wait=lambda lane, timeout=None: source if lane == "cl" else None,
+            t0=0,
+            wait=lambda lane, timeout=None: None,
+            courtlistener_text=lambda: source,
             case_law_for_scan=lambda url: None)
         got = []
-        with mock.patch.object(gui.threading, "Thread", self._Inline), \
-                mock.patch.object(gui.threading, "Timer"), \
-                mock.patch.object(gui, "_case_law_text_for_scan",
+        with mock.patch.object(threading, "Thread", self._Inline), \
+                mock.patch.object(threading, "Timer"), \
+                mock.patch.object(source_texts, "case_law_text_for_scan",
                                   return_value=None), \
-                mock.patch.object(gui, "_courtlistener_text_source") as cl:
-            gui.CourtListenerGUI._warm_case_text(
-                self._app(mock.Mock()), "365 U.S. 167", "Monroe v. Pape",
-                on_text_source=got.append, race=race,
-                scan_url="https://loc.test/x.pdf")
+                mock.patch.object(source_texts, "courtlistener_text_source") as cl:
+            self._ahead(mock.Mock(), on_source=got.append, race=race,
+                        scan_url="https://loc.test/x.pdf")
         self.assertEqual(got, [source])
         cl.assert_not_called()
 
@@ -538,13 +557,14 @@ class WarmedFromTheRaceTests(unittest.TestCase):
         fallback_ready = threading.Event()
         fetcher = mock.Mock()
         fetcher.fetch_by_citation.side_effect = lambda *a, **kw: release.wait(8) and PAGE
-        with mock.patch.object(gui, "_courtlistener_text_source",
-                               return_value=_text("courtlistener")) as read:
+        with mock.patch.object(source_texts, "courtlistener_text_source",
+                               return_value=_text("courtlistener")) as read, \
+                mock.patch.object(source_texts, "case_law_text_for_scan",
+                                  return_value=None):
             try:
-                gui.CourtListenerGUI._warm_case_text(
-                    self._app(fetcher), "365 U.S. 167", "Monroe v. Pape",
-                    on_page=lambda *page: page_ready.set(),
-                    on_text_source=lambda source: fallback_ready.set())
+                self._ahead(
+                    fetcher, on_page=lambda *page: page_ready.set(),
+                    on_source=lambda source: fallback_ready.set())
                 self.assertFalse(fallback_ready.wait(0.2))
                 self.assertTrue(fallback_ready.wait(4))
                 self.assertFalse(page_ready.is_set())
@@ -553,17 +573,80 @@ class WarmedFromTheRaceTests(unittest.TestCase):
             self.assertTrue(page_ready.wait(3))
             read.assert_called_once()
 
+    def test_static_case_law_s_text_meanwhile_spares_courtlistener(self):
+        release, shown = threading.Event(), []
+        ready = threading.Event()
+        fetcher = mock.Mock()
+        fetcher.fetch_by_citation.side_effect = (
+            lambda *a, **kw: release.wait(8) and None)
+        source = _text("caselaw")
+        with mock.patch.object(source_texts,
+                               "courtlistener_text_source") as asked, \
+                mock.patch.object(source_texts, "case_law_text_for_scan",
+                                  return_value=source) as read, \
+                mock.patch("text_ahead._ALONE_S", 0.05):
+            try:
+                self._ahead(fetcher, on_source=lambda each: (
+                    shown.append(each), ready.set()))
+                self.assertTrue(ready.wait(4))
+            finally:
+                release.set()
+            for thread in threading.enumerate():
+                if thread is not threading.current_thread():
+                    thread.join(1)
+        self.assertEqual(shown, [source])       # not shown twice
+        read.assert_called_once()
+        asked.assert_not_called()
+
+
+class CourtListenersTextTests(unittest.TestCase):
+    """CourtListener is not asked for a text static.case.law has."""
+
+    def _race(self, printed):
+        race = CaseOpenRace(_App(), "p", cite="159 F.2d 169", client="client",
+                            watch=_Watch())
+        race._caselaw_started = True
+        race._settle("caselaw", printed is not None, printed)
+        return race
+
+    def _run(self, race, what):
+        with mock.patch.object(case_records, "cited_case_item",
+                               return_value={"cluster_id": 7,
+                                             "citation": ["159 F.2d 169"]}), \
+                mock.patch.object(source_texts, "courtlistener_text_source",
+                                  return_value="theirs") as read:
+            return what(race), read
+
+    def test_it_is_left_at_that(self):
+        answer, read = self._run(self._race(_text("caselaw")),
+                                 lambda race: race._run_cl())
+        self.assertEqual(answer, (False, None))
+        read.assert_not_called()
+
+    def test_it_is_asked_where_there_is_none(self):
+        answer, read = self._run(self._race(None), lambda race: race._run_cl())
+        self.assertEqual(answer, (True, "theirs"))
+        read.assert_called_once()
+
+    def test_and_by_one_with_no_use_for_static_case_law_s(self):
+        def both(race):
+            race._settle("cl", *race._run_cl())
+            return race.courtlistener_text()
+        answer, read = self._run(self._race(_text("caselaw")), both)
+        self.assertEqual(answer, "theirs")
+        read.assert_called_once()
+
 
 class DecidedBefore1900Tests(unittest.TestCase):
 
     def test_by_year(self):
-        self.assertTrue(gui._decided_before_1900("1842"))
-        self.assertFalse(gui._decided_before_1900("1900"))
+        self.assertTrue(source_texts.decided_before_1900("1842"))
+        self.assertFalse(source_texts.decided_before_1900("1900"))
 
     def test_by_the_u_s_reports_volume(self):
-        self.assertTrue(gui._decided_before_1900("", ["45 U.S. 1"]))
-        self.assertFalse(gui._decided_before_1900("", ["175 U.S. 1"]))
-        self.assertFalse(gui._decided_before_1900("", ["253 F.3d 34"]))
+        self.assertTrue(source_texts.decided_before_1900("", ["45 U.S. 1"]))
+        self.assertFalse(source_texts.decided_before_1900("", ["175 U.S. 1"]))
+        self.assertFalse(source_texts.decided_before_1900("", ["253 F.3d 34"]))
 
 
 # ---------------------------------------------------------------------------
@@ -575,15 +658,15 @@ class SharedFetchTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        patcher = mock.patch.object(gui, "_SCAN_CACHE_DIR",
+        patcher = mock.patch.object(pdf_fetch, "SCAN_CACHE_DIR",
                                     Path(self._tmp.name))
         patcher.start()
         self.addCleanup(patcher.stop)
-        gui._SHARED_NET.clear()
-        self.addCleanup(gui._SHARED_NET.clear)
+        pdf_fetch.SHARED_NET.clear()
+        self.addCleanup(pdf_fetch.SHARED_NET.clear)
 
     def test_one_fetch_answers_everyone_asking_meanwhile(self):
-        shared = gui._SharedFetches()
+        shared = pdf_fetch.SharedFetches()
         release = threading.Event()
         calls = []
 
@@ -606,7 +689,7 @@ class SharedFetchTests(unittest.TestCase):
         self.assertEqual(shared.get("k", lambda: b"other"), b"pdf")  # kept
 
     def test_nothing_and_failures_are_asked_again(self):
-        shared = gui._SharedFetches()
+        shared = pdf_fetch.SharedFetches()
         self.assertIsNone(shared.get("k", lambda: None))
         self.assertEqual(shared.get("k", lambda: b"pdf"), b"pdf")
         with self.assertRaises(OSError):
@@ -614,22 +697,22 @@ class SharedFetchTests(unittest.TestCase):
         self.assertEqual(shared.get("e", lambda: b"up"), b"up")
 
     def test_keep_false_shares_only_while_it_is_coming(self):
-        shared = gui._SharedFetches()
+        shared = pdf_fetch.SharedFetches()
         self.assertEqual(shared.get("h", lambda: 200, keep=False), 200)
         self.assertEqual(shared.get("h", lambda: 404, keep=False), 404)
 
     def test_a_download_under_way_answers_the_check_that_it_is_there(self):
-        gui._SHARED_NET.clear()
-        self.addCleanup(gui._SHARED_NET.clear)
+        pdf_fetch.SHARED_NET.clear()
+        self.addCleanup(pdf_fetch.SHARED_NET.clear)
         url = "https://loc.test/usrep410113.pdf"
-        self.assertFalse(gui._shared_pdf_answer(url))
-        with mock.patch.object(gui, "_fetch_pdf_bytes",
+        self.assertFalse(pdf_fetch.shared_pdf_answer(url))
+        with mock.patch.object(pdf_fetch, "fetch_pdf_bytes",
                                return_value=(b"%PDF", url)) as fetch:
-            gui._shared_pdf_bytes(url, probe=True)
-            self.assertEqual(gui._shared_pdf_bytes(url), (b"%PDF", url))
+            pdf_fetch.shared_pdf_bytes(url, probe=True)
+            self.assertEqual(pdf_fetch.shared_pdf_bytes(url), (b"%PDF", url))
         fetch.assert_called_once()
         self.assertEqual(fetch.call_args.kwargs["max_hops"], 1)
-        self.assertTrue(gui._shared_pdf_answer(url))
+        self.assertTrue(pdf_fetch.shared_pdf_answer(url))
 
 
 class ScanCacheTests(SharedFetchTests):
@@ -639,58 +722,57 @@ class ScanCacheTests(SharedFetchTests):
            "usrep410/usrep410113/usrep410113.pdf")
 
     def _fetch(self, url=LOC):
-        return mock.patch.object(gui, "_fetch_pdf_bytes",
+        return mock.patch.object(pdf_fetch, "fetch_pdf_bytes",
                                  return_value=(b"%PDF-1.4 roe", url + "#x"))
 
     def test_a_scan_fetched_once_is_read_from_disk_after(self):
         with self._fetch() as fetch:
-            first = gui._shared_pdf_bytes(self.LOC)
-        gui._SHARED_NET.clear()            # a later run of the app
+            first = pdf_fetch.shared_pdf_bytes(self.LOC)
+        pdf_fetch.SHARED_NET.clear()            # a later run of the app
         with self._fetch() as fetch_again:
-            again = gui._shared_pdf_bytes(self.LOC)
+            again = pdf_fetch.shared_pdf_bytes(self.LOC)
         fetch.assert_called_once()
         fetch_again.assert_not_called()
         self.assertEqual(again, first)
-        self.assertTrue(gui._shared_pdf_answer(self.LOC))
+        self.assertTrue(pdf_fetch.shared_pdf_answer(self.LOC))
 
     def test_only_the_reports_and_static_case_law_are_kept(self):
         other = "https://www.supremecourt.gov/opinions/24pdf/1_abc.pdf"
         with self._fetch(other):
-            gui._shared_pdf_bytes(other)
+            pdf_fetch.shared_pdf_bytes(other)
         self.assertEqual(list(Path(self._tmp.name).glob("*.pdf")), [])
 
     def test_what_is_not_a_pdf_is_not_kept(self):
-        with mock.patch.object(gui, "_fetch_pdf_bytes",
+        with mock.patch.object(pdf_fetch, "fetch_pdf_bytes",
                                return_value=(b"<html>", self.LOC)):
-            gui._shared_pdf_bytes(self.LOC)
+            pdf_fetch.shared_pdf_bytes(self.LOC)
         self.assertEqual(list(Path(self._tmp.name).glob("*.pdf")), [])
 
     def test_the_oldest_go_past_the_limit(self):
         urls = [f"https://static.case.law/f3d/{v}/case-pdfs/0001-01.pdf"
                 for v in (1, 2, 3)]
-        with mock.patch.object(gui, "_SCAN_CACHE_MAX_BYTES", 40):
+        with mock.patch.object(pdf_fetch, "SCAN_CACHE_MAX_BYTES", 40):
             for i, url in enumerate(urls):
-                with mock.patch.object(gui, "_fetch_pdf_bytes",
+                with mock.patch.object(pdf_fetch, "fetch_pdf_bytes",
                                        return_value=(b"%PDF-1.4" + b"x" * 12,
                                                      url)):
-                    gui._shared_pdf_bytes(url)
+                    pdf_fetch.shared_pdf_bytes(url)
                 time.sleep(0.02)           # distinct ages
-        kept = [u for u in urls if gui._scan_cache_read(u) is not None]
+        kept = [u for u in urls if pdf_fetch.scan_cache_read(u) is not None]
         self.assertEqual(kept, urls[1:])
 
     def test_the_library_s_preferred_copy_is_checked_by_downloading_it(self):
-        app = object.__new__(gui.CourtListenerGUI)
         session = mock.Mock(headers={})
         with self._fetch() as fetch, \
-                mock.patch.object(gui, "_anon_session", session), \
-                mock.patch.object(gui, "_us_reports_loc_url",
+                mock.patch.object(web_session, "anon_session", session), \
+                mock.patch.object(us_reports_scans, "us_reports_loc_url",
                                   return_value=self.LOC), \
-                mock.patch.object(gui, "_us_reports_govinfo_url",
+                mock.patch.object(us_reports_scans, "us_reports_govinfo_url",
                                   return_value=None), \
-                mock.patch.object(gui, "_us_reports_page_opinions",
+                mock.patch.object(us_reports_scans, "us_reports_page_opinions",
                                   return_value=[]):
-            url = gui.CourtListenerGUI._resolve_pdf_url(
-                app, None, {"citation": ["410 U.S. 113"],
+            url = scan_finder.find_scan(
+                None, {"citation": ["410 U.S. 113"],
                             "_us_reports_cite": "410 U.S. 113",
                             "_official_only": True})
         self.assertEqual(url, self.LOC)
@@ -713,22 +795,21 @@ class OfficialOnlyTests(unittest.TestCase):
                 headers={"Content-Type": "application/pdf"})
 
     def _resolve(self, item, ok):
-        app = object.__new__(gui.CourtListenerGUI)
         loc = "https://loc.test/{}.pdf"
-        with mock.patch.object(gui, "_anon_session", self.Session(ok)), \
-                mock.patch.object(gui, "_us_reports_loc_url",
+        with mock.patch.object(web_session, "anon_session", self.Session(ok)), \
+                mock.patch.object(us_reports_scans, "us_reports_loc_url",
                                   side_effect=lambda c: loc.format(
                                       c.replace(" ", ""))), \
-                mock.patch.object(gui, "_us_reports_govinfo_url",
+                mock.patch.object(us_reports_scans, "us_reports_govinfo_url",
                                   side_effect=lambda c: (
                                       "https://gov.test/link/" + c,
                                       "https://gov.test/file/" + c)), \
-                mock.patch.object(gui, "_us_reports_page_opinions",
+                mock.patch.object(us_reports_scans, "us_reports_page_opinions",
                                   return_value=[]), \
-                mock.patch.object(gui.us_reports_pdf, "extract_citation",
+                mock.patch.object(us_reports_pdf, "extract_citation",
                                   return_value=None), \
-                mock.patch.object(gui, "_gather_all_citations") as gather:
-            url = gui.CourtListenerGUI._resolve_pdf_url(app, None, item)
+                mock.patch.object(case_records, "gather_all_citations") as gather:
+            url = scan_finder.find_scan(None, item)
         return url, gather
 
     def test_found_it_needs_no_courtlistener(self):
@@ -781,7 +862,7 @@ class _FetcherFixture(unittest.TestCase):
         self.fetcher._save_state = mock.Mock()   # leave the real state be
 
     def tearDown(self):
-        self.fetcher._db.close()
+        self.fetcher.close_cache()
         self._tmp.cleanup()
 
 
@@ -874,7 +955,7 @@ class MissMemoryTests(_FetcherFixture):
 
     def test_kept_across_runs(self):
         self.fetcher.note_miss(["45 Mass. 111"], "1842")
-        self.fetcher._db.close()
+        self.fetcher.close_cache()
         self.fetcher = GoogleScholarFetcher(
             cache_path=Path(self._tmp.name) / "cache.db", delay=0.0)
         self.fetcher._save_state = mock.Mock()
@@ -956,8 +1037,8 @@ class PartialMeasureTests(unittest.TestCase):
 
     def test_only_the_first_pages_are_read_before_the_scan_shows(self):
         data = _pdf(*[TEXT_BLOCK] * 5)
-        meta = gui._PdfPane.measure_pdf(data, first=2)
-        self.assertIsInstance(meta, gui._ProvisionalMeta)
+        meta = pdf_pane.PdfPane.measure_pdf(data, first=2)
+        self.assertIsInstance(meta, pdf_pane.ProvisionalMeta)
         self.assertEqual(meta.measured, 2)
         self.assertEqual(len(meta), 5)
         # The rest are given the box the first pages share.
@@ -965,17 +1046,17 @@ class PartialMeasureTests(unittest.TestCase):
         self.assertNotEqual(meta[0][2], (0.0, 0.0, 1.0, 1.0))
 
     def test_a_short_scan_is_read_whole(self):
-        meta = gui._PdfPane.measure_pdf(_pdf(TEXT_BLOCK, TEXT_BLOCK), first=6)
-        self.assertNotIsInstance(meta, gui._ProvisionalMeta)
+        meta = pdf_pane.PdfPane.measure_pdf(_pdf(TEXT_BLOCK, TEXT_BLOCK), first=6)
+        self.assertNotIsInstance(meta, pdf_pane.ProvisionalMeta)
 
     def test_without_first_every_page_is_read(self):
-        meta = gui._PdfPane.measure_pdf(_pdf(TEXT_BLOCK, WIDER))
-        self.assertNotIsInstance(meta, gui._ProvisionalMeta)
+        meta = pdf_pane.PdfPane.measure_pdf(_pdf(TEXT_BLOCK, WIDER))
+        self.assertNotIsInstance(meta, pdf_pane.ProvisionalMeta)
         self.assertNotEqual(meta[0][2], meta[1][2])
 
     def test_pages_of_different_sizes_are_guessed_whole(self):
         full = (0.0, 0.0, 1.0, 1.0)
-        guessed = gui._PdfPane._provisional(
+        guessed = pdf_pane.PdfPane._provisional(
             [(612, 792, (0.1, 0.1, 0.9, 0.9)), (300, 400, None)])
         self.assertEqual(guessed[1][2], full)
 
@@ -987,19 +1068,19 @@ class PartialMeasureTests(unittest.TestCase):
             _view_anchor=mock.Mock(return_value=(3, 0.25)),
             _restore_anchor=mock.Mock())
         pane._apply_uniform_crop = (
-            lambda: gui._PdfPane._apply_uniform_crop(pane))
+            lambda: pdf_pane.PdfPane._apply_uniform_crop(pane))
         return pane
 
     def test_the_rest_read_as_guessed_leaves_the_pages_be(self):
         box = (0.1, 0.1, 0.9, 0.9)
         pane = self._pane([(612, 792, box)] * 4)
-        gui._PdfPane._take_measured(pane, 2, [(612, 792, box)] * 2, True)
+        pdf_pane.PdfPane._take_measured(pane, 2, [(612, 792, box)] * 2, True)
         pane._layout.assert_not_called()
 
     def test_the_rest_read_otherwise_lays_them_out_again_in_place(self):
         box, wider = (0.1, 0.1, 0.9, 0.9), (0.05, 0.1, 0.95, 0.9)
         pane = self._pane([(612, 792, box)] * 4)
-        gui._PdfPane._take_measured(
+        pdf_pane.PdfPane._take_measured(
             pane, 2, [(612, 792, box), (612, 792, wider)], True)
         pane._layout.assert_called_once()
         pane._restore_anchor.assert_called_once_with((3, 0.25))
@@ -1009,7 +1090,7 @@ class PartialMeasureTests(unittest.TestCase):
     def test_a_closed_pane_is_left_alone(self):
         pane = self._pane([(612, 792, (0.1, 0.1, 0.9, 0.9))] * 4)
         pane._disposed = True
-        gui._PdfPane._take_measured(pane, 2, [(1, 1, (0, 0, 1, 1))] * 2, True)
+        pdf_pane.PdfPane._take_measured(pane, 2, [(1, 1, (0, 0, 1, 1))] * 2, True)
         pane._layout.assert_not_called()
 
 
@@ -1020,14 +1101,14 @@ class PartialMeasureTests(unittest.TestCase):
 class UiFirstTests(unittest.TestCase):
 
     def tearDown(self):
-        gui._UI_FIRST["until"] = 0.0
+        load_watch.UI_FIRST["until"] = 0.0
 
     def _waited(self) -> float:
         took = []
 
         def work():
             start = time.monotonic()
-            gui._yield_to_ui()
+            load_watch.yield_to_ui()
             took.append(time.monotonic() - start)
 
         t = threading.Thread(target=work)
@@ -1036,63 +1117,63 @@ class UiFirstTests(unittest.TestCase):
         return took[0]
 
     def test_a_reader_waits_while_a_window_goes_up(self):
-        gui._ui_first(0.3)
+        load_watch.ui_first(0.3)
         self.assertGreaterEqual(self._waited(), 0.25)
 
     def test_and_goes_on_once_it_is_up(self):
-        gui._ui_first(5.0)
-        gui._ui_first(0.0)          # built: the gate opens
+        load_watch.ui_first(5.0)
+        load_watch.ui_first(0.0)          # built: the gate opens
         self.assertLess(self._waited(), 0.1)
 
     def test_never_for_long(self):
-        gui._ui_first(60.0)
-        with mock.patch.object(gui, "_UI_FIRST_MAX_S", 0.2):
+        load_watch.ui_first(60.0)
+        with mock.patch.object(load_watch, "UI_FIRST_MAX_S", 0.2):
             self.assertLess(self._waited(), 1.0)
 
     def test_the_tk_thread_never_waits_on_itself(self):
-        gui._ui_first(60.0)
+        load_watch.ui_first(60.0)
         start = time.monotonic()
-        gui._yield_to_ui()
+        load_watch.yield_to_ui()
         self.assertLess(time.monotonic() - start, 0.05)
 
     def test_a_scroll_holds_readers_back_a_moment(self):
-        gui._ui_busy(0.3)
+        load_watch.ui_busy(0.3)
         self.assertGreaterEqual(self._waited(), 0.25)
 
     def test_but_never_opens_a_gate_a_window_closed(self):
-        gui._ui_first(60.0)
-        gui._ui_busy(0.0)
-        self.assertGreater(gui._UI_FIRST["until"] - time.monotonic(), 50)
+        load_watch.ui_first(60.0)
+        load_watch.ui_busy(0.0)
+        self.assertGreater(load_watch.UI_FIRST["until"] - time.monotonic(), 50)
 
     def test_the_reader_holds_them_only_when_the_opinion_moves(self):
         # Tk also reports the fractions while it is still measuring a long
         # opinion's lines; that moves nothing on screen.
-        win = object.__new__(gui._ScholarTextWindow)
+        win = object.__new__(reader_window.ReaderWindow)
         win._vsb = None
-        win._draw_page_column = mock.Mock()
+        win._margins = mock.Mock()
         win._text = mock.Mock()
         tops = iter(["1.0", "1.0", "14.3"])
         win._text.index.side_effect = lambda _i: next(tops)
-        with mock.patch.object(gui, "_ui_busy") as busy:
+        with mock.patch.object(load_watch, "ui_busy") as busy:
             win._on_yscroll("0.0", "0.1")      # first drawn
             win._on_yscroll("0.0", "0.08")     # re-measured: same line
             win._on_yscroll("0.2", "0.28")     # scrolled
         self.assertEqual(busy.call_count, 2)
-        self.assertEqual(win._draw_page_column.call_count, 3)
+        self.assertEqual(win._margins.text_scrolled.call_count, 3)
 
     def test_text_extraction_gives_way_page_by_page(self):
         calls = []
-        gui._extract_pdf_text_and_style(
+        pdf_text.extract_pdf_text_and_style(
             _pdf(TEXT_BLOCK, TEXT_BLOCK, TEXT_BLOCK),
             between_pages=lambda: calls.append(1))
         self.assertEqual(len(calls), 3)
 
     def test_the_citation_scan_gives_way_page_by_page(self):
         data = _pdf(TEXT_BLOCK, TEXT_BLOCK, TEXT_BLOCK)
-        pages, italics = gui._extract_pdf_text_and_style(data)
+        pages, italics = pdf_text.extract_pdf_text_and_style(data)
         calls = []
-        with mock.patch.object(gui, "detect_brief_links", return_value=[]):
-            gui._citation_links_from_visible_pdf_text(
+        with mock.patch.object(pdf_text, "detect_links", return_value=[]):
+            pdf_text.citation_links_from_visible_pdf_text(
                 data, pages, italics, between_pages=lambda: calls.append(1))
         # A page at a time in the look for OCR scans, and in the reading.
         self.assertEqual(len(calls), 6)
@@ -1130,9 +1211,9 @@ class GcTimerTests(unittest.TestCase):
         self.clock = [1000.0]
         clock = SimpleNamespace(monotonic=lambda: self.clock[0])
         patches = [
-            mock.patch.object(gui, "time", clock),
-            mock.patch.object(gui, "gc"),
-            mock.patch.object(gui, "_UI_FIRST", {"until": 0.0}),
+            mock.patch.object(gc_timer, "time", clock),
+            mock.patch.object(gc_timer, "gc"),
+            mock.patch.object(load_watch, "UI_FIRST", {"until": 0.0}),
         ]
         for p in patches:
             p.start()
@@ -1143,56 +1224,56 @@ class GcTimerTests(unittest.TestCase):
     def _collections(self) -> list:
         """The generations collected so far (2: the whole heap)."""
         return [c.args[0] if c.args else 2
-                for c in gui.gc.collect.call_args_list]
+                for c in gc_timer.gc.collect.call_args_list]
 
     def _next_tick_at(self) -> float:
         return self.clock[0] + self.root.queued[0][0] / 1000
 
     def _scrolling(self) -> None:
         """The reader scrolls just before the next tick."""
-        gui._UI_FIRST["until"] = self._next_tick_at() + gui._SCROLL_HOLD_S
+        load_watch.UI_FIRST["until"] = self._next_tick_at() + load_watch.SCROLL_HOLD_S
 
     def test_the_young_are_collected_each_second(self):
-        gui._start_gc_timer(self.root, (self.loading,))
+        gc_timer.start_gc_timer(self.root, (self.loading,))
         self.assertEqual(self.root.tick(), 1000)
         self.assertEqual(self.root.tick(), 1000)
         self.assertEqual(self._collections(), [1, 1])
-        gui.gc.freeze.assert_not_called()
+        gc_timer.gc.freeze.assert_not_called()
 
     def test_once_the_indexes_are_in_what_lives_is_frozen_out(self):
-        gui._start_gc_timer(self.root, (self.loading,))
+        gc_timer.start_gc_timer(self.root, (self.loading,))
         self.root.tick()
         self.loading.is_alive.return_value = False
         self.root.tick()
         self.root.tick()
         self.assertEqual(self._collections(), [1, 2, 1])
-        gui.gc.freeze.assert_called_once()
+        gc_timer.gc.freeze.assert_called_once()
 
     def test_but_not_while_a_window_is_open(self):
         # What lives in it dies with it — frozen, it never would.
         self.loading.is_alive.return_value = False
         self.root.children.append(object.__new__(gui.tk.Toplevel))
-        gui._start_gc_timer(self.root, (self.loading,))
+        gc_timer.start_gc_timer(self.root, (self.loading,))
         self.root.tick()
-        gui.gc.freeze.assert_not_called()
+        gc_timer.gc.freeze.assert_not_called()
         self.root.children.clear()
         self.root.tick()
-        gui.gc.freeze.assert_called_once()
+        gc_timer.gc.freeze.assert_called_once()
 
     def test_nothing_is_collected_while_the_reader_scrolls(self):
-        gui._start_gc_timer(self.root, (self.loading,))
+        gc_timer.start_gc_timer(self.root, (self.loading,))
         self.root.tick()
         self._scrolling()
         self.root.tick()
-        self.assertEqual(self.root.queued[0][0], gui._GC_RECHECK_MS)
+        self.assertEqual(self.root.queued[0][0], gc_timer.RECHECK_MS)
         self.assertEqual(self._collections(), [1])
         while len(self._collections()) == 1:
             self.root.tick()
         # Collected once the scroll had stopped.
-        self.assertGreaterEqual(self.clock[0], gui._UI_FIRST["until"])
+        self.assertGreaterEqual(self.clock[0], load_watch.UI_FIRST["until"])
 
     def test_nor_put_off_for_ever(self):
-        gui._start_gc_timer(self.root, (self.loading,))
+        gc_timer.start_gc_timer(self.root, (self.loading,))
         self.root.tick()
         for _ in range(200):
             self._scrolling()
@@ -1200,21 +1281,21 @@ class GcTimerTests(unittest.TestCase):
             if len(self._collections()) > 1:
                 break
         self.assertEqual(self._collections(), [1, 1])
-        self.assertLess(self.clock[0], gui._UI_FIRST["until"])
-        self.assertLess(self.clock[0] - 1002.0, gui._GC_PUT_OFF_MAX_S + 0.5)
+        self.assertLess(self.clock[0], load_watch.UI_FIRST["until"])
+        self.assertLess(self.clock[0] - 1002.0, gc_timer.PUT_OFF_MAX_S + 0.5)
 
     def test_the_whole_heap_waits_for_the_reader_to_be_still(self):
         self.loading.is_alive.return_value = False
-        gui._start_gc_timer(self.root, (self.loading,))
+        gc_timer.start_gc_timer(self.root, (self.loading,))
         self.root.tick()                  # frozen, with the whole heap
-        self.clock[0] += gui._GC_FULL_EVERY_S
+        self.clock[0] += gc_timer.FULL_EVERY_S
         # The reader has only just stopped scrolling: the young alone.
-        gui._UI_FIRST["until"] = self._next_tick_at()
+        load_watch.UI_FIRST["until"] = self._next_tick_at()
         self.root.tick()
         self.assertEqual(self._collections(), [2, 1])
         # Still for a moment since: the whole heap.
-        self.assertGreaterEqual(self._next_tick_at() - gui._UI_FIRST["until"],
-                                gui._GC_FULL_QUIET_S)
+        self.assertGreaterEqual(self._next_tick_at() - load_watch.UI_FIRST["until"],
+                                gc_timer.FULL_QUIET_S)
         self.root.tick()
         self.assertEqual(self._collections(), [2, 1, 2])
 
@@ -1228,41 +1309,41 @@ class LinkScanCacheTests(unittest.TestCase):
     FOUND = [(0, 4, ("cite", "410 U.S. 113"))]
 
     def setUp(self):
-        gui._TEXT_LINK_SCANS.clear()
-        self.addCleanup(gui._TEXT_LINK_SCANS.clear)
+        text_links.TEXT_LINK_SCANS.clear()
+        self.addCleanup(text_links.TEXT_LINK_SCANS.clear)
 
     def test_the_same_text_is_scanned_once(self):
-        with mock.patch.object(gui, "detect_brief_links",
+        with mock.patch.object(text_links, "detect_links",
                                return_value=list(self.FOUND)) as detect:
-            first = gui._detected_text_links("Roe.", [False] * 4)
+            first = text_links.detected_text_links("Roe.", [False] * 4)
             first.append("a caller's own change")
-            again = gui._detected_text_links("Roe.", [False] * 4)
+            again = text_links.detected_text_links("Roe.", [False] * 4)
         detect.assert_called_once()
         self.assertEqual(again, self.FOUND)
 
     def test_other_text_or_other_italics_is_scanned_afresh(self):
-        with mock.patch.object(gui, "detect_brief_links",
+        with mock.patch.object(text_links, "detect_links",
                                return_value=[]) as detect:
-            gui._detected_text_links("Roe.", [False] * 4)
-            gui._detected_text_links("Roe.", [True] * 4)
-            gui._detected_text_links("Doe.", [False] * 4)
+            text_links.detected_text_links("Roe.", [False] * 4)
+            text_links.detected_text_links("Roe.", [True] * 4)
+            text_links.detected_text_links("Doe.", [False] * 4)
         self.assertEqual(detect.call_count, 3)
 
     def test_the_text_behind_a_scan_is_scanned_as_it_comes(self):
         html = ('<div id="gs_opinion"><p>See <i>Roe</i> v. <i>Wade</i>, '
                 '410 U.S. 113 (1973).</p></div>')
-        with mock.patch.object(gui, "detect_brief_links",
-                               wraps=gui.detect_brief_links) as detect:
-            gui._scan_opinion_links_ahead(html)
-            parts = gui.segment_blocks(gui.parse_opinion_blocks(html))
-            gui._text_opinion_link_ranges(parts)   # the window, later
+        with mock.patch.object(text_links, "detect_links",
+                               wraps=text_links.detect_links) as detect:
+            text_links.scan_opinion_links_ahead(html)
+            parts = text_links.parsed_opinion(html)[1]
+            text_links.text_opinion_link_ranges(parts)   # the window, later
         detect.assert_called_once()
 
 
 class LinkInPlaceTests(unittest.TestCase):
     """A long opinion shown before its citations are read: they are linked
     where they lie afterwards, past the justification's padding, with
-    nothing drawn again (see _ScholarTextWindow._link_block_in_place)."""
+    nothing drawn again (see OpinionLinks._link_block)."""
 
     PAD = "justify-pad"
     HIDE = "justify-hide"
@@ -1277,21 +1358,7 @@ class LinkInPlaceTests(unittest.TestCase):
         self.addCleanup(self.root.destroy)
         self.txt = tk.Text(self.root)
         self.txt.tag_configure(self.HIDE, elide=True)
-        win = SimpleNamespace(_JUSTIFY_PAD_TAG=self.PAD, _link_actions={},
-                              _link_n=0)
-
-        def new_link(action):
-            win._link_n += 1
-            name = f"lnk{win._link_n}"
-            win._link_actions[name] = action
-            return name
-
-        win._new_link = new_link
-        win._scholar_link_action = lambda text, href: ("url", href)
-        win._justify_padding = (
-            lambda txt, mark, upto: gui._ScholarTextWindow._justify_padding(
-                win, txt, mark, upto))
-        self.win = win
+        self.links = links(self.txt, mark_of=lambda _block: "blk")
 
     def _block(self, *spans):
         from google_scholar import Span
@@ -1304,8 +1371,8 @@ class LinkInPlaceTests(unittest.TestCase):
         return block
 
     def _link(self, block, ranges):
-        gui._ScholarTextWindow._link_block_in_place(
-            self.win, self.txt, "blk", block, ranges)
+        self.links._ranges = {id(block): ranges}
+        self.links._link_block(block)
 
     def _linked(self, name):
         """The opinion's own text under *name*, padding left out."""
@@ -1321,7 +1388,7 @@ class LinkInPlaceTests(unittest.TestCase):
     def test_a_citation_is_linked_on_its_own_characters(self):
         block = self._block({"text": "See Roe v. Wade, 410 U.S. 113 (1973)."})
         self._link(block, [(4, 29, ("cite", "410 U.S. 113"))])
-        name, = self.win._link_actions
+        name, = self.links.actions
         self.assertEqual(self._linked(name), "Roe v. Wade, 410 U.S. 113")
 
     def test_past_the_justification_s_padding(self):
@@ -1331,7 +1398,7 @@ class LinkInPlaceTests(unittest.TestCase):
         self.txt.insert("blk + 4 chars", "  ", (self.PAD,))
         self.txt.insert("blk + 2 chars", " ", (self.PAD,))
         self._link(block, [(4, 29, ("cite", "410 U.S. 113"))])
-        name, = self.win._link_actions
+        name, = self.links.actions
         self.assertEqual(self._linked(name), "Roe v. Wade, 410 U.S. 113")
         # The padding spaces themselves are not underlined as the link.
         for a, b in zip(*[iter(self.txt.tag_ranges(self.PAD))] * 2):
@@ -1343,7 +1410,7 @@ class LinkInPlaceTests(unittest.TestCase):
         self.txt.insert("blk + 4 chars", "Wak-\n", (self.PAD,))
         self.txt.tag_add(self.HIDE, "blk + 9 chars", "blk + 12 chars")
         self._link(block, [(4, 31, ("cite", "6 Binn. 316"))])
-        name, = self.win._link_actions
+        name, = self.links.actions
         self.assertEqual(self._linked(name), "Wakely v. Hart, 6 Binn. 316")
         self.assertIn(name, self.txt.tag_names("blk + 4 chars"))
 
@@ -1353,9 +1420,9 @@ class LinkInPlaceTests(unittest.TestCase):
             {"text": "Roe v. Wade, 410 U.S. 113", "link": "https://s/roe"},
             {"text": " (1973)."})
         self._link(block, [(17, 29, ("cite", "410 U.S. 113"))])
-        actions = set(self.win._link_actions.values())
+        actions = set(self.links.actions.values())
         self.assertEqual(actions, {("cite", "410 U.S. 113")})
-        name, = self.win._link_actions
+        name, = self.links.actions
         self.assertEqual(self._linked(name), "Roe v. Wade, 410 U.S. 113")
 
     def test_one_no_citation_touches_is_a_link_of_its_own(self):
@@ -1364,8 +1431,9 @@ class LinkInPlaceTests(unittest.TestCase):
             {"text": "Doe v. Bolton", "link": "https://s/doe"},
             {"text": ", supra."})
         self._link(block, [])
-        name, = self.win._link_actions
-        self.assertEqual(self.win._link_actions[name], ("url", "https://s/doe"))
+        name, = self.links.actions
+        self.assertEqual(self.links.actions[name], (
+            "url", "https://s/doe\tname=Doe v. Bolton"))
         self.assertEqual(self._linked(name), "Doe v. Bolton")
 
 
@@ -1377,11 +1445,11 @@ class CaseLawScanTests(unittest.TestCase):
     URL = "https://static.case.law/ny/248/case-pdfs/0339-01.pdf"
 
     def _race(self, cite="248 N.Y. 339", name="Palsgraf v. Long Island R.R."):
-        return gui._CaseOpenRace(_App(), "p", cite=cite, name=name,
+        return CaseOpenRace(_App(), "p", cite=cite, name=name,
                                  watch=_Watch())
 
     def _choices(self, *choices):
-        return mock.patch.object(gui, "_case_law_pdf_choices_for_cites",
+        return mock.patch.object(case_law_files, "case_law_pdf_choices_for_cites",
                                  return_value=list(choices))
 
     def test_the_cited_reporter_s_scan_needs_no_courtlistener(self):

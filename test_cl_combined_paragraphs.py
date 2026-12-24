@@ -8,7 +8,7 @@ import unittest
 os.environ["GETCASES_SKIP_DEPENDENCY_PROMPT"] = "1"
 
 from cl_parse import parse_cl_html
-from courtlistener_gui import _assemble_case_parts
+from case_text import assemble_case_parts
 
 
 def _cite(text: str) -> str:
@@ -26,11 +26,10 @@ class _Client:
 
     def get_cluster(self, cluster_id, fields=""):
         return {"case_name": "Acad. of Allergy & Asthma in Primary Care v. "
-                             "Amerigroup Tenn., Inc.",
-                "sub_opinions": ["https://cl/opinions/1/"]}
+                             "Amerigroup Tenn., Inc."}
 
-    def _get_url(self, url, params=None):
-        return {"type": "010combined", "html_with_citations": self.html}
+    def cluster_opinions(self, cluster_id, fields):
+        return [{"type": "010combined", "html_with_citations": self.html}]
 
 
 class PreChunkParagraphTests(unittest.TestCase):
@@ -60,7 +59,7 @@ class PreChunkParagraphTests(unittest.TestCase):
             + _pre(". " + filler + "\n\n" + filler)
         )
         self.assertGreater(len(html), 4000)
-        parts = _assemble_case_parts(_Client(html), {"cluster_id": 1,
+        parts = assemble_case_parts(_Client(html), {"cluster_id": 1,
                                                      "court_id": "ca6"})[0]
         kinds = [(p.kind, p.label) for p in parts]
         self.assertIn(("majority", "Order"), kinds)
@@ -124,7 +123,7 @@ class SlipTextTests(unittest.TestCase):
                             for t in texts))
 
     def test_and_its_writings_are_found(self):
-        parts = _assemble_case_parts(_Client(self._wise()),
+        parts = assemble_case_parts(_Client(self._wise()),
                                      {"cluster_id": 1, "court_id": "ca4"})[0]
         concurrence = next(p for p in parts if p.kind == "concurrence")
         self.assertTrue(concurrence.label.startswith("DIANA GRIBBON MOTZ"))
@@ -145,7 +144,7 @@ class SlipTextTests(unittest.TestCase):
                  ["Dissenting Opinion by Justice Evans", ""] + body),
             page("Evans, J., dissenting", body),
             page("Evans, J., dissenting", body + ["I dissent."])]))
-        parts = _assemble_case_parts(_Client(html), {"cluster_id": 1,
+        parts = assemble_case_parts(_Client(html), {"cluster_id": 1,
                                                      "court_id": "cal"})[0]
         self.assertLessEqual(sum(1 for p in parts if p.kind == "dissent"), 1,
                              [(p.kind, p.label) for p in parts])

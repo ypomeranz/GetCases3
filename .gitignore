@@ -21,6 +21,10 @@ _case_law_build/
 # product, sec_index.tsv.gz, lives in the repo root.
 _sec_build/
 
+# What tools/build_scotus_index.py fetches.  The builder and its product,
+# scotus_index.tsv.gz, are tracked.
+_scotus_build/
+
 # Opinion database: opinions.jsonl IS committed (the source of truth that syncs
 # via GitHub), but the local SQLite search index is derived from it and rebuilt
 # on demand, so it is never tracked.
@@ -37,3 +41,11 @@ dist/
 data/opinions.47924.tmp
 data/opinions.29416.tmp
 data/opinions.65956.tmp
+
+# What tools/build_appeals_index.py fetches.  The builder and its product,
+# appeals_index.tsv.gz, are tracked.
+_appeals_build/
+
+# What tools/build_states_index.py fetches.  The builder and its product,
+# states_index.tsv.gz, are tracked.
+_states_build/

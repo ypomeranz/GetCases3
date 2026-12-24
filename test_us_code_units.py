@@ -17,7 +17,9 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import statute_window
 import courtlistener_gui
+import reading_cache
 import us_code
 from us_code import (
     UnitEntry,
@@ -437,12 +439,12 @@ class ViewerTests(unittest.TestCase):
             _open_section_here=lambda t, s: calls.append(("section", t, s)),
             _open_unit_entry=lambda i: calls.append(("unit", i)),
         )
-        courtlistener_gui._StatuteWindow._follow_link(window, "lnk1")
-        courtlistener_gui._StatuteWindow._follow_link(window, "lnk2")
+        statute_window.StatuteWindow._follow_link(window, "lnk1")
+        statute_window.StatuteWindow._follow_link(window, "lnk2")
         self.assertEqual(calls, [("section", "42", "1985"), ("unit", 3)])
 
     def test_a_bookmarked_section_keeps_its_place_in_the_code(self):
-        doc = courtlistener_gui._SavedStatuteDoc({
+        doc = reading_cache.SavedStatuteDoc({
             "paras": [["sechead", 0, "§1983. Civil action"]],
             "kind": "usc", "label": "42 U.S.C. § 1983",
             "crumbs": [["title42", "TITLE 42"],
@@ -453,14 +455,14 @@ class ViewerTests(unittest.TestCase):
         # and its section number, for marking it in a table of contents
         window = SimpleNamespace(_doc=doc)
         self.assertEqual(
-            courtlistener_gui._StatuteWindow._doc_section(window), "1983")
+            statute_window.StatuteWindow._doc_section(window), "1983")
 
     def test_a_section_load_leaves_the_table_of_contents(self):
         import inspect
 
-        source = inspect.getsource(courtlistener_gui._StatuteWindow._load_doc)
+        source = inspect.getsource(statute_window.StatuteWindow._load_doc)
         self.assertIn("self._unit = None", source)
-        render = inspect.getsource(courtlistener_gui._StatuteWindow._render)
+        render = inspect.getsource(statute_window.StatuteWindow._render)
         self.assertLess(render.index("self._render_unit()"),
                         render.index("txt.delete"))
 

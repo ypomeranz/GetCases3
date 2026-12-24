@@ -10,13 +10,10 @@ when it is offered and when it is not.
 footnote-position lookup is lifted out of ``courtlistener_gui`` with ``ast``.
 """
 
-import ast
-import pathlib
-import re
-import typing
 import unittest
 
 import slip_opinion as so
+from opinion_notes import OpinionNotes
 
 
 def _glyphs(text: str, x: float, y: float, size: float = 10.0):
@@ -148,7 +145,7 @@ class StartAtTests(unittest.TestCase):
 
 class GivingWayTests(unittest.TestCase):
     """A worker reading the parts stands aside a page at a time while the
-    window is busy (the GUI passes its _yield_to_ui), and reads the same."""
+    window is busy (the GUI passes its yield_to_ui), and reads the same."""
 
     def test_each_pass_gives_way_page_by_page(self):
         calls = []
@@ -171,24 +168,6 @@ class GivingWayTests(unittest.TestCase):
 # The reader's footnote markers, which have to survive justification
 # ---------------------------------------------------------------------------
 
-def _load_fn_marker_pos():
-    src = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
-    tree = ast.parse(src)
-    wanted = ("_fn_marker_pos", "_fn_link_map")
-    found = {}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef) and node.name in wanted:
-            found[node.name] = ast.get_source_segment(src, node)
-    missing = [w for w in wanted if w not in found]
-    if missing:
-        raise AssertionError(f"not found: {missing}")
-    ns = {"re": re, "tk": type("tk", (), {"TclError": Exception}),
-          "Optional": typing.Optional}
-    for name in wanted:
-        exec(found[name], ns)
-    return ns
-
-
 class _FakeText:
     """Just enough Text for the marker lookup: tags with movable ranges."""
 
@@ -207,64 +186,54 @@ class FootnoteMarkerTests(unittest.TestCase):
     characters, so it still points at the marker.
     """
 
-    @classmethod
-    def setUpClass(cls):
-        ns = _load_fn_marker_pos()
-        cls.Reader = type("Reader", (), {
-            "_fn_marker_pos": ns["_fn_marker_pos"],
-            "_fn_link_map": ns["_fn_link_map"],
-        })
-
-    def _reader(self, actions, ranges, ref_pos=None, def_pos=None):
-        r = self.Reader()
-        r._link_actions = actions
-        r._text = _FakeText(ranges)
-        r._fn_ref_pos = ref_pos or {}
-        r._fn_def_pos = def_pos or {}
-        return r
+    @staticmethod
+    def _notes(actions, ranges, ref_pos=None, def_pos=None):
+        notes = OpinionNotes(_FakeText(ranges), actions)
+        notes._placed = {"fnref": ref_pos or {}, "fndef": def_pos or {}}
+        return notes
 
     def test_position_comes_from_the_tag_not_the_stored_index(self):
-        r = self._reader(
+        r = self._notes(
             actions={"lnk1": ("fnref", "f4"), "lnk2": ("fndef", "f4")},
             # Where the tags are *now*, after justification moved them.
             ranges={"lnk1": ("12.30", "12.31"), "lnk2": ("80.4", "80.5")},
             # Where they were when the text was first laid out.
             ref_pos={"f4": "12.5"}, def_pos={"f4": "77.0"},
         )
-        self.assertEqual(r._fn_marker_pos("fnref", "f4"), "12.30")
-        self.assertEqual(r._fn_marker_pos("fndef", "f4"), "80.4")
+        self.assertEqual(r.marker("fnref", "f4"), "12.30")
+        self.assertEqual(r.marker("fndef", "f4"), "80.4")
 
     def test_the_stored_index_is_the_fallback(self):
         # A marker never rendered as a link has no tag to read.
-        r = self._reader(actions={}, ranges={},
+        r = self._notes(actions={}, ranges={},
                          ref_pos={"f4": "12.5"}, def_pos={"f4": "77.0"})
-        self.assertEqual(r._fn_marker_pos("fnref", "f4"), "12.5")
-        self.assertEqual(r._fn_marker_pos("fndef", "f4"), "77.0")
+        self.assertEqual(r.marker("fnref", "f4"), "12.5")
+        self.assertEqual(r.marker("fndef", "f4"), "77.0")
 
     def test_an_unknown_footnote_has_no_position(self):
-        r = self._reader(actions={}, ranges={})
-        self.assertIsNone(r._fn_marker_pos("fnref", "nope"))
+        r = self._notes(actions={}, ranges={})
+        self.assertIsNone(r.marker("fnref", "nope"))
 
     def test_a_tag_with_no_range_left_falls_back(self):
-        r = self._reader(actions={"lnk1": ("fnref", "f4")}, ranges={"lnk1": ()},
+        r = self._notes(actions={"lnk1": ("fnref", "f4")}, ranges={"lnk1": ()},
                          ref_pos={"f4": "12.5"})
-        self.assertEqual(r._fn_marker_pos("fnref", "f4"), "12.5")
+        self.assertEqual(r.marker("fnref", "f4"), "12.5")
 
     def test_the_first_reference_wins_when_a_note_is_cited_twice(self):
-        r = self._reader(
+        r = self._notes(
             actions={"a": ("fnref", "f4"), "b": ("fnref", "f4")},
             ranges={"a": ("10.1", "10.2"), "b": ("40.1", "40.2")},
         )
-        self.assertEqual(r._fn_marker_pos("fnref", "f4"), "10.1")
+        self.assertEqual(r.marker("fnref", "f4"), "10.1")
 
     def test_the_two_sides_do_not_cross(self):
-        r = self._reader(
+        r = self._notes(
             actions={"a": ("fnref", "f1"), "b": ("fndef", "f2")},
             ranges={"a": ("10.1", "10.2"), "b": ("90.1", "90.2")},
         )
-        self.assertEqual(r._fn_marker_pos("fnref", "f1"), "10.1")
-        self.assertIsNone(r._fn_marker_pos("fndef", "f1"))
-        self.assertIsNone(r._fn_marker_pos("fnref", "f2"))
+        self.assertEqual(r.marker("fnref", "f1"), "10.1")
+        self.assertIsNone(r.marker("fndef", "f1"))
+        self.assertIsNone(r.marker("fnref", "f2"))
 
 
 class ScanPartLabelTests(unittest.TestCase):

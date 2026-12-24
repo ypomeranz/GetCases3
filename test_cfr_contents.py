@@ -16,6 +16,7 @@ import ecfr
 
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 try:  # the app itself needs tkinter, which a headless run may not have
+    import statute_window
     import courtlistener_gui
 except Exception:  # pragma: no cover - depends on the machine
     courtlistener_gui = None
@@ -167,13 +168,13 @@ class ViewerTests(unittest.TestCase):
                                       ("29/part:1614", "Part 1614")])
         window = SimpleNamespace(_unit=None, _doc=doc,
                                  _show_unit=shown.append)
-        courtlistener_gui._StatuteWindow._go_up(window)
+        statute_window.StatuteWindow._go_up(window)
         self.assertEqual(shown, ["29/part:1614"])
 
     def test_its_contents_come_from_the_ecfr(self):
         window = SimpleNamespace(_doc=SimpleNamespace(kind="cfr"))
         self.assertIs(
-            courtlistener_gui._StatuteWindow._contents_source(window), ecfr)
+            statute_window.StatuteWindow._contents_source(window), ecfr)
 
 
 if __name__ == "__main__":

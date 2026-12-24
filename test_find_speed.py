@@ -25,6 +25,8 @@ os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 try:
     import tkinter as tk
     import courtlistener_gui as gui
+    import pdf_pane
+    import text_find
 except Exception:  # pragma: no cover - depends on the machine
     gui = None
 
@@ -57,7 +59,7 @@ class TextFinderTests(unittest.TestCase):
         self.txt = tk.Text(frame, height=3)
         self.txt.pack()
         self.txt.insert("1.0", TEXT)
-        self.finder = gui._TextFinder(self.root, self.txt, frame,
+        self.finder = text_find.TextFinder(self.root, self.txt, frame,
                                       bind_keys=False)
         self.finder._visible = True     # as open() leaves it
 
@@ -99,7 +101,7 @@ class TextFinderTests(unittest.TestCase):
             out, idx, n = [], "1.0", tk.IntVar(self.root)
             spaced = " " in needle or "\u00a0" in needle
             if spaced:
-                needle = gui._find_pattern(needle)
+                needle = text_find.find_pattern(needle)
             while True:
                 idx = self.txt.search(needle, idx, stopindex="end",
                                       nocase=True, count=n, regexp=spaced)
@@ -115,7 +117,7 @@ class TextFinderTests(unittest.TestCase):
                 self.assertEqual(self.find(query), one_at_a_time(query))
 
     def test_every_match_is_highlighted_a_batch_at_a_time(self):
-        with mock.patch.object(gui._TextFinder, "_TAG_BATCH", 2):
+        with mock.patch.object(text_find.TextFinder, "_TAG_BATCH", 2):
             self.finder._var.set("the")
             self.finder.refresh()
             # The first batch at once; the rest as the window has a moment.
@@ -128,7 +130,7 @@ class TextFinderTests(unittest.TestCase):
 
     def test_from_the_view_on_first(self):
         self.txt.yview("2.0")
-        with mock.patch.object(gui._TextFinder, "_TAG_BATCH", 1):
+        with mock.patch.object(text_find.TextFinder, "_TAG_BATCH", 1):
             self.finder._var.set("court")
             self.finder.refresh()
             self.assertEqual(self.highlighted(), [("2.33", "2.38")])
@@ -136,7 +138,7 @@ class TextFinderTests(unittest.TestCase):
         self.assertEqual(self.finder._count_var.get(), "2 of 3")
 
     def test_a_new_search_leaves_nothing_of_the_old_one(self):
-        with mock.patch.object(gui._TextFinder, "_TAG_BATCH", 1):
+        with mock.patch.object(text_find.TextFinder, "_TAG_BATCH", 1):
             self.finder._var.set("the")
             self.finder.refresh()           # batches still to come
             self.finder._var.set("story")
@@ -155,7 +157,7 @@ class TextFinderTests(unittest.TestCase):
         self.assertEqual(self.finder._count_var.get(), "1 of 1")
 
     def test_closing_stops_the_highlighting(self):
-        with mock.patch.object(gui._TextFinder, "_TAG_BATCH", 1):
+        with mock.patch.object(text_find.TextFinder, "_TAG_BATCH", 1):
             self.finder._var.set("the")
             self.finder.refresh()
             self.finder._bar.pack = mock.Mock()
@@ -170,7 +172,7 @@ class ScanFindTests(unittest.TestCase):
     """The PDF pane's find: on the scan's text layer."""
 
     def setUp(self):
-        pane = object.__new__(gui._PdfPane)
+        pane = object.__new__(pdf_pane.PdfPane)
         box = (0.0, 0.0, 1.0, 1.0)
         pane._search_pages = [[(ch, box) for ch in page]
                               for page in ("The Court held that", "the  court\nbelow")]
@@ -193,7 +195,7 @@ class ScanFindTests(unittest.TestCase):
         self.key()
         self.assertEqual(self.pane._search_matches, [])
         delay, run = self.pane.after.call_args.args
-        self.assertEqual(delay, gui._PdfPane._FIND_DELAY_MS)
+        self.assertEqual(delay, pdf_pane.PdfPane._FIND_DELAY_MS)
         run()
         self.assertEqual([pi for pi, _r in self.pane._search_matches], [0, 1])
 

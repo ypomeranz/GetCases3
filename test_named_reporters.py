@@ -37,6 +37,10 @@ from citations import (
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 try:  # the app itself needs tkinter, which a headless run may not have
     import courtlistener_gui as gui
+    import typed_citations
+    import case_law_files
+    import case_search
+    import cite_forms
 except Exception:  # pragma: no cover - depends on the machine
     gui = None
 
@@ -50,9 +54,9 @@ class LookupFormTests(unittest.TestCase):
     """The form each citation is looked up by, and where."""
 
     def assertLookedUpAs(self, text, cite, lookup):
-        got, _pin = gui._link_cite(text, {})
+        got, _pin = cite_forms.link_cite(text, {})
         self.assertEqual(got, cite)
-        self.assertIn(lookup, gui._citation_search_variants(got))
+        self.assertIn(lookup, cite_forms.citation_search_variants(got))
 
     def test_the_circuit_reporters_by_their_abbreviations(self):
         for text, cite, lookup in (
@@ -87,7 +91,7 @@ class LookupFormTests(unittest.TestCase):
                      "Taber v. United States, 1 Story, 1",
                      "The Mercer, 1 Sprague, 284"):
             with self.subTest(text=text):
-                self.assertTrue(gui._link_cite(text, {})[0])
+                self.assertTrue(cite_forms.link_cite(text, {})[0])
 
     def test_state_reports_under_their_reporters_names(self):
         for text, cite, lookup in (
@@ -140,8 +144,8 @@ class LookupFormTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertLookedUpAs(text, cite, lookup)
                 self.assertEqual(
-                    gui._static_case_law_url(cite),
-                    gui._static_case_law_url(lookup))
+                    case_law_files.static_case_law_url(cite),
+                    case_law_files.static_case_law_url(lookup))
 
     def test_the_renumbered_reports_in_their_official_series(self):
         for text, official in (
@@ -154,8 +158,8 @@ class LookupFormTests(unittest.TestCase):
             ("Kemper v. Hawkins, 1 Virg. Cas., 74", "3 Va. 74"),
         ):
             with self.subTest(text=text):
-                cite, _pin = gui._link_cite(text, {})
-                self.assertEqual(gui._official_series_cites(cite), [official])
+                cite, _pin = cite_forms.link_cite(text, {})
+                self.assertEqual(cite_forms.official_series_cites(cite), [official])
 
     def test_only_in_the_volumes_each_ran_to(self):
         # Iredell's Law has 13 volumes, Greenleaf 9, Dutcher 5.
@@ -233,7 +237,7 @@ class GeorgiaReporterLookupTests(unittest.TestCase):
 
     def test_by_the_names_courtlistener_files_them_under(self):
         # Both Charltons are "Charlton" there; a page both books begin a case
-        # on is told apart by the case's name (_cl_item_for_citation).
+        # on is told apart by the case's name (cl_item_for_citation).
         for text, cite, lookup in (
             ("State v. Doon, 1 R. Charlton 1", "1 R. Charlton 1",
              "1 Charlton 1"),
@@ -243,9 +247,9 @@ class GeorgiaReporterLookupTests(unittest.TestCase):
              "1 Georgia Decisions 1"),
         ):
             with self.subTest(text=text):
-                got, _pin = gui._link_cite(text, {})
+                got, _pin = cite_forms.link_cite(text, {})
                 self.assertEqual(got, cite)
-                self.assertIn(lookup, gui._citation_search_variants(got))
+                self.assertIn(lookup, cite_forms.citation_search_variants(got))
 
     def test_and_their_scans_in_static_case_law_s_folders(self):
         for cite, url in (
@@ -259,20 +263,20 @@ class GeorgiaReporterLookupTests(unittest.TestCase):
              "https://static.case.law/dudley-rep/1/case-pdfs/0007-01.pdf"),
         ):
             with self.subTest(cite=cite):
-                self.assertEqual(gui._static_case_law_url(cite), url)
+                self.assertEqual(case_law_files.static_case_law_url(cite), url)
 
     def test_a_name_both_books_go_by_has_no_folder_of_its_own(self):
         # "charlton" is R.M.'s folder, but "1 Charlton 13" may be T.U.P.'s:
-        # only its readings are looked for (see _readings_to_ask).
+        # only its readings are looked for (see readings_to_ask).
         for cite in ("1 Charlton 13", "1 Charlt. 13", "1 Dud. 7"):
             with self.subTest(cite=cite):
-                self.assertIsNone(gui._static_case_law_url(cite))
-                self.assertIsNone(gui._case_law_json_url(cite))
+                self.assertIsNone(case_law_files.static_case_law_url(cite))
+                self.assertIsNone(case_law_files.case_law_json_url(cite))
 
     def test_static_case_law_s_list_is_read_by_the_reporter_meant(self):
         # CAP lists State v. Doon as "1 Charlton 1"; T.U.P.'s cases as "1
         # Charlton Rep. 13".
-        key = gui._case_law_cite_key
+        key = case_law_files.case_law_cite_key
         self.assertEqual(key("1 R. Charlton 1"), key("1 Charlton 1"))
         self.assertEqual(key("1 T.U.P. Charlt. 13"),
                          key("1 Charlton Rep. 13"))
@@ -285,19 +289,19 @@ class GeorgiaReporterLookupTests(unittest.TestCase):
         # Sheftall v. Clay runs 1 Charlton 7–12.
         volume = (
             {key: (stem,) for key, stem in (
-                (gui._case_law_cite_key("1 Charlton 1"), "0001-01"),
-                (gui._case_law_cite_key("1 Charlton 7"), "0007-01"),
-                (gui._case_law_cite_key("1 Charlton 13"), "0013-01"))},
+                (case_law_files.case_law_cite_key("1 Charlton 1"), "0001-01"),
+                (case_law_files.case_law_cite_key("1 Charlton 7"), "0007-01"),
+                (case_law_files.case_law_cite_key("1 Charlton 13"), "0013-01"))},
             {"0001-01": "State v. Doon", "0007-01": "Sheftall v. Clay",
              "0013-01": "Wakefield v. Limbert"},
             {"0001-01": 4, "0007-01": 6, "0013-01": 2},
         )
-        with mock.patch.object(gui, "_case_law_volume", return_value=volume):
+        with mock.patch.object(case_law_files, "case_law_volume", return_value=volume):
             self.assertEqual(
-                gui._case_law_case_containing_page("1 R. Charlton 9"),
+                case_law_files.case_law_case_containing_page("1 R. Charlton 9"),
                 ("1 R. Charlton 7", "Sheftall v. Clay"))
             self.assertIsNone(
-                gui._case_law_case_containing_page("1 R. Charlton 7"))
+                case_law_files.case_law_case_containing_page("1 R. Charlton 7"))
 
 
 class AmpersandReporterTests(unittest.TestCase):
@@ -454,7 +458,7 @@ class PageInsideCaseTests(unittest.TestCase):
 
     def test_the_named_case_is_found_from_a_page_inside_it(self):
         client = self._client([self.CORFIELD])
-        self.assertIs(gui._cl_case_containing_page(
+        self.assertIs(case_search.cl_case_containing_page(
             client, "4 Wash. C.C. 380", "Corfield v. Coryell"), self.CORFIELD)
         query = client.search.call_args.args[0]
         self.assertIn('citation:("4 Wash. C. C.")', query)
@@ -462,7 +466,7 @@ class PageInsideCaseTests(unittest.TestCase):
 
     def test_only_the_case_the_name_names(self):
         client = self._client([self.COATS])
-        self.assertIsNone(gui._cl_case_containing_page(
+        self.assertIsNone(case_search.cl_case_containing_page(
             client, "4 Wash. 380", "Corfield v. Coryell"))
 
     def test_far_from_the_page_only_the_volume_s_one_case_of_the_name(self):
@@ -470,17 +474,17 @@ class PageInsideCaseTests(unittest.TestCase):
         # Court's "State v. Manuel, 20 N.C. 144" is page 20 of the printing
         # CourtListener and static.case.law have).
         client = self._client([self.CORFIELD])
-        self.assertIs(gui._cl_case_containing_page(
+        self.assertIs(case_search.cl_case_containing_page(
             client, "4 Wash. C.C. 900", "Corfield v. Coryell"), self.CORFIELD)
         again = dict(self.CORFIELD, cluster_id=9,
                      citation=["4 Wash. C. C. 600"])
         client = self._client([self.CORFIELD, again])
-        self.assertIsNone(gui._cl_case_containing_page(
+        self.assertIsNone(case_search.cl_case_containing_page(
             client, "4 Wash. C.C. 900", "Corfield v. Coryell"))
 
     def test_without_a_name_nothing_is_guessed(self):
         client = self._client([self.CORFIELD])
-        self.assertIsNone(gui._cl_case_containing_page(
+        self.assertIsNone(case_search.cl_case_containing_page(
             client, "4 Wash. C.C. 380", ""))
         client.search.assert_not_called()
 
@@ -493,17 +497,17 @@ class PageInsideCaseTests(unittest.TestCase):
                 "case_name": self.COATS["caseName"], "id": 2,
                 "citations": [{"volume": "4", "reporter": "Wash.",
                                "page": "375"}]}]}]
-        with mock.patch.object(gui, "_cl_case_containing_page",
+        with mock.patch.object(case_search, "cl_case_containing_page",
                                         return_value=self.CORFIELD) as inside:
-            got = gui._cl_item_for_citation(client, "4 Wash. 380",
+            got = case_search.cl_item_for_citation(client, "4 Wash. 380",
                                             name="Corfield v. Coryell")
         self.assertIs(got, self.CORFIELD)
         inside.assert_called_once()
 
     def test_the_name_from_the_span_survives_the_series_it_is_read_as(self):
-        self.assertEqual(gui._citation_link_name(
+        self.assertEqual(typed_citations.citation_link_name(
             "Warder vs. Arrell, 2 Wash. 298", "2 Va. 298"), "Warder vs. Arrell")
-        self.assertEqual(gui._citation_link_name(
+        self.assertEqual(typed_citations.citation_link_name(
             "Roe v. Wade, 410 U.S. 113", "411 U.S. 113"), "")
 
 

@@ -17,26 +17,21 @@ Usage:
 
     # Get a specific opinion cluster by ID
     cluster = client.get_cluster(94508)
-
-    # List SCOTUS opinions
-    opinions = client.list_opinions(court="scotus")
-
-    # Paginate through all results
-    for page in client.paginate(client.list_opinions, court="ca9", date_filed__gte="2020-01-01"):
-        for opinion in page:
-            print(opinion["id"], opinion.get("download_url"))
 """
 
 from __future__ import annotations
 
+import json
 import queue
 import re
 import threading
 import time
-from typing import Any, Generator, Iterator
+from collections import OrderedDict
+from typing import Any, Optional
 from urllib.parse import urlencode, urljoin, urlsplit
 
 import case_law_reprints
+from kept_answers import KeptAnswers
 
 try:
     import requests
@@ -191,6 +186,78 @@ class CourtListenerError(Exception):
         super().__init__(f"HTTP {status_code}: {message}")
 
 
+class RateLimitedError(CourtListenerError):
+    """CourtListener will answer no more for now.  By default an account may
+    ask 5 times a minute, 50 an hour and 125 a day; Free Law Project members,
+    and accounts in use before May 2026, more often."""
+
+    def __init__(self, wait_s: float) -> None:
+        self.wait_s = max(1, round(wait_s))
+        minutes = round(self.wait_s / 60)
+        wait = (f"{self.wait_s} seconds" if self.wait_s < 90
+                else f"{minutes} minutes" if minutes < 90
+                else f"{round(minutes / 60)} hours")
+        #: The same, short enough for a status line.
+        self.notice = f"CourtListener limit reached; try in {wait}"
+        super().__init__(429, "CourtListener's limit on how often your "
+                              f"account may ask is reached; try in {wait}.")
+
+
+#: How long an answer is kept, and how many.  CourtListener itself serves a
+#: search's answer again for ten minutes.
+_CACHE_FOR_S = 600.0
+_CACHE_ANSWERS = 128
+#: The longest answer kept, and the most of them all together: a case's whole
+#: text is asked for once, and a long one's is two million characters.
+_CACHE_MAX_CHARS = 5_000_000
+_CACHE_TOTAL_CHARS = 30_000_000
+#: The longest a request over the limit waits to be sent again.
+_SHORT_PAUSE_S = 5.0
+#: What its server answers when it is overloaded or being restarted, and how
+#: long to wait before asking once more.
+_OVERLOADED = (502, 503, 504)
+_OVERLOADED_PAUSE_S = 1.0
+
+
+def _retry_after(response: Response) -> float:
+    """The seconds a 429 says to wait, a minute when it does not say."""
+    try:
+        return max(1.0, float(response.headers.get("Retry-After") or 60))
+    except (TypeError, ValueError):
+        return 60.0
+
+
+class _AnswerCache:
+    """The last answers, by request, for _CACHE_FOR_S.  Text rather than what
+    it is read into, which callers are free to change."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._held: "OrderedDict[tuple, tuple[float, str]]" = OrderedDict()
+
+    def get(self, key: tuple) -> "str | None":
+        with self._lock:
+            at, text = self._held.get(key, (0.0, None))
+            if text is None:
+                return None
+            if time.monotonic() - at > _CACHE_FOR_S:
+                del self._held[key]
+                return None
+            self._held.move_to_end(key)
+            return text
+
+    def put(self, key: tuple, text: str) -> None:
+        if len(text) > _CACHE_MAX_CHARS:
+            return
+        with self._lock:
+            self._held[key] = (time.monotonic(), text)
+            self._held.move_to_end(key)
+            while (len(self._held) > _CACHE_ANSWERS
+                   or sum(len(kept) for _at, kept in self._held.values())
+                   > _CACHE_TOTAL_CHARS):
+                self._held.popitem(last=False)
+
+
 class CourtListenerClient:
     """
     Client for the CourtListener REST API v4.
@@ -204,10 +271,27 @@ class CourtListenerClient:
         Request timeout in seconds (default: 30).
     """
 
-    def __init__(self, api_token: str, timeout: int = 30) -> None:
+    def __init__(self, api_token: str, timeout: int = 30,
+                 kept: "Optional[KeptAnswers]" = None) -> None:
         self._session = api_session()
         self._session.headers.update({"Authorization": f"Token {api_token}"})
         self._timeout = timeout
+        self._cache = _AnswerCache()
+        self._kept = kept
+        self._limited_until = 0.0       # time.monotonic(), after a 429
+        self._trouble = ""              # with the last request
+
+    def notice(self) -> str:
+        """What to tell the reader where CourtListener's answers are missing —
+        the account may not ask for a while, or the last request failed — or
+        ""."""
+        wait = self.wait_s()
+        return (RateLimitedError(wait).notice if wait > _SHORT_PAUSE_S
+                else self._trouble)
+
+    def wait_s(self) -> float:
+        """The seconds till the account may ask again; 0 when it may now."""
+        return max(0.0, self._limited_until - time.monotonic())
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -217,34 +301,76 @@ class CourtListenerClient:
         """Perform a GET request and return parsed JSON — its citations of a
         volume CourtListener files by a reprint's pages put by the
         original's (see :func:`case_law_reprints.read`)."""
-        url = urljoin(BASE_URL, endpoint.lstrip("/"))
-        response: Response = self._session.get(url, params=params, timeout=self._timeout)
-        # print(f"[GET] {response.request.url}")
-        self._raise_for_status(response)
-        return case_law_reprints.read(response.json())
+        return self._get_url(urljoin(BASE_URL, endpoint.lstrip("/")), params)
 
     def _get_url(self, url: str, params: dict[str, Any] | None = None) -> dict:
         """Perform a GET request against an absolute URL (for pagination)."""
-        # print(f"[GET] {url}")
-        response: Response = self._session.get(url, params=params, timeout=self._timeout)
-        self._raise_for_status(response)
-        return case_law_reprints.read(response.json())
+        return case_law_reprints.read(json.loads(
+            self._request("GET", url, params=params)))
 
-    def _options(self, endpoint: str) -> dict:
-        """Perform an OPTIONS request to discover filterable fields."""
-        url = urljoin(BASE_URL, endpoint.lstrip("/"))
-        response: Response = self._session.options(url, timeout=self._timeout)
+    def _request(self, method: str, url: str, **kwargs: Any) -> str:
+        """The body of the answer to a request that changes nothing, asked of
+        CourtListener once in _CACHE_FOR_S however often the app wants it,
+        and one record's not again for days (see kept_answers):
+        opening a case reads its cluster from several places, and every
+        request counts against the reader's allowance.
+
+        Over that allowance, a request waits out a pause of a few seconds and
+        is sent again; a longer one is an error that says how long, and until
+        it is over nothing more is sent."""
+        key = (method, url, json.dumps(kwargs, sort_keys=True, default=str))
+        held = self._cache.get(key)
+        if held is not None:
+            return held
+        if self._kept is not None:
+            held = self._kept.get(*key)
+            if held is not None:
+                self._cache.put(key, held)
+                return held
+        for attempt in range(2):
+            wait = self._limited_until - time.monotonic()
+            if wait > _SHORT_PAUSE_S:
+                raise RateLimitedError(wait)
+            if wait > 0:
+                time.sleep(wait)
+            send = (self._session.post if method == "POST"
+                    else self._session.get)
+            try:
+                response: Response = send(url, timeout=self._timeout,
+                                          **kwargs)
+            except requests.RequestException:
+                self._trouble = "CourtListener did not answer"
+                raise
+            self._trouble = (
+                "CourtListener refused the API token"
+                if response.status_code in (401, 403)
+                else "CourtListener did not answer"
+                if response.status_code >= 500 else "")
+            if response.status_code == 429:
+                self._limited_until = (time.monotonic()
+                                       + _retry_after(response))
+            elif response.status_code in _OVERLOADED and not attempt:
+                time.sleep(_OVERLOADED_PAUSE_S)
+            else:
+                break
         self._raise_for_status(response)
-        return response.json()
+        self._cache.put(key, response.text)
+        if self._kept is not None:
+            self._kept.put(*key, response.text)
+        return response.text
 
     @staticmethod
     def _raise_for_status(response: Response) -> None:
         if response.ok:
             return
+        if response.status_code == 429:
+            raise RateLimitedError(_retry_after(response))
         try:
             detail = response.json().get("detail", response.text)
         except Exception:
-            detail = response.text
+            # A page for a browser, when the server itself is in trouble.
+            detail = ("CourtListener's server is not answering just now"
+                      if response.status_code >= 500 else response.text[:300])
         raise CourtListenerError(response.status_code, detail)
 
     @staticmethod
@@ -267,6 +393,7 @@ class CourtListenerClient:
         highlight: bool = False,
         cursor: str | None = None,
         page_size: int = 20,
+        semantic: bool = False,
         extra: dict[str, Any] | None = None,
     ) -> dict:
         """
@@ -275,7 +402,7 @@ class CourtListenerClient:
         Parameters
         ----------
         query:
-            Search query string. Supports keyword and semantic search.
+            Search query string.
         type:
             Result type. One of ``"o"`` (opinions, default), ``"oa"``
             (oral arguments), ``"p"`` (people/judges), ``"r"`` (RECAP
@@ -294,6 +421,11 @@ class CourtListenerClient:
             Cursor string for pagination (from a previous response).
         page_size:
             Number of results per page (default: 20, max: 20 for search).
+        semantic:
+            Find opinions by what the query means, not by its words: for a
+            question or a set of facts.  Case law only, and no use for a
+            case's name.  Opinions with the words in quotation marks, as
+            they stand, come first.
         extra:
             Any additional query parameters to pass through verbatim.
 
@@ -319,10 +451,26 @@ class CourtListenerClient:
             "court": court,
             "filed_after": date_filed_min,
             "filed_before": date_filed_max,
+            "semantic": "true" if semantic else None,
         }
         if extra:
             params.update(extra)
         return self._get("search/", self._clean_params(params))
+
+    # ------------------------------------------------------------------
+    # The account's allowance  (/api/rest/v4/api-usage/)
+    # ------------------------------------------------------------------
+
+    def api_usage(self) -> dict:
+        """What the account may ask and has asked: ``current_usage``, a row
+        for each limit; ``historical_usage``, the requests of each of the
+        last days; and ``membership``.  Asking counts against a limit of its
+        own, and works while the others are used up — so this passes by the
+        wait after a 429, and is never answered from the cache."""
+        response = self._session.get(
+            urljoin(BASE_URL, "api-usage/"), timeout=self._timeout)
+        self._raise_for_status(response)
+        return response.json()
 
     def lookup_citation(self, text: str) -> list[dict]:
         """Resolve the citation(s) in ``text`` to the exact matching clusters
@@ -342,54 +490,9 @@ class CourtListenerClient:
         case_law_reprints).
         """
         url = urljoin(BASE_URL, "citation-lookup/")
-        response: Response = self._session.post(
-            url, data={"text": case_law_reprints.asked(text)},
-            timeout=self._timeout
-        )
-        self._raise_for_status(response)
-        return case_law_reprints.answers(response.json(), text)
-
-    def search_iter(
-        self,
-        query: str,
-        *,
-        type: str = "o",
-        max_pages: int | None = None,
-        **kwargs: Any,
-    ) -> Iterator[dict]:
-        """
-        Iterate over all search results, following cursor-based pagination.
-
-        Yields individual result records.
-
-        Parameters
-        ----------
-        query:
-            Search query string.
-        type:
-            Result type (see :meth:`search`).
-        max_pages:
-            Stop after this many pages (``None`` = fetch all).
-        **kwargs:
-            Additional keyword arguments forwarded to :meth:`search`.
-        """
-        page = 0
-        cursor = None
-        while True:
-            if max_pages is not None and page >= max_pages:
-                break
-            data = self.search(query, type=type, cursor=cursor, **kwargs)
-            results = data.get("results", [])
-            yield from results
-            next_url = data.get("next")
-            if not next_url:
-                break
-            # Extract cursor from the next URL
-            from urllib.parse import parse_qs, urlparse
-            parsed = urlparse(next_url)
-            qs = parse_qs(parsed.query)
-            cursor = qs.get("cursor", [None])[0]
-            page += 1
+        answer = self._request(
+            "POST", url, data={"text": case_law_reprints.asked(text)})
+        return case_law_reprints.answers(json.loads(answer), text)
 
     # ------------------------------------------------------------------
     # Opinion Clusters  (/api/rest/v4/clusters/)
@@ -421,7 +524,6 @@ class CourtListenerClient:
         court: str | None = None,
         date_filed__gte: str | None = None,
         date_filed__lte: str | None = None,
-        case_name__icontains: str | None = None,
         precedential_status: str | None = None,
         citation: str | None = None,
         ordering: str | None = None,
@@ -440,8 +542,6 @@ class CourtListenerClient:
             Filed on or after this ISO-8601 date.
         date_filed__lte:
             Filed on or before this ISO-8601 date.
-        case_name__icontains:
-            Case name contains this string (case-insensitive).
         precedential_status:
             One of ``"Published"``, ``"Unpublished"``, ``"Errata"``,
             ``"Separate"``, ``"In-chambers"``, ``"Relating-to"``,
@@ -469,7 +569,6 @@ class CourtListenerClient:
             "docket__court": court,
             "date_filed__gte": date_filed__gte,
             "date_filed__lte": date_filed__lte,
-            "case_name__icontains": case_name__icontains,
             "precedential_status": precedential_status,
             "citation": citation,
             "ordering": ordering,
@@ -504,107 +603,25 @@ class CourtListenerClient:
         params = self._clean_params({"fields": fields})
         return self._get(f"opinions/{opinion_id}/", params or None)
 
-    def list_opinions(
-        self,
-        *,
-        court: str | None = None,
-        date_filed__gte: str | None = None,
-        date_filed__lte: str | None = None,
-        type: str | None = None,
-        cluster: int | None = None,
-        ordering: str | None = None,
-        fields: str | None = None,
-        page_size: int = 20,
-        extra: dict[str, Any] | None = None,
-    ) -> dict:
-        """
-        List opinions with optional filters.
-
-        Parameters
-        ----------
-        court:
-            Filter by court ID via the cluster→docket→court path.
-        date_filed__gte:
-            Filed on or after this ISO-8601 date (on the parent cluster).
-        date_filed__lte:
-            Filed on or before this ISO-8601 date.
-        type:
-            Opinion type code. Common values:
-            ``"010combined"`` (combined opinion),
-            ``"020lead"`` (lead opinion),
-            ``"030concurrence"`` (concurrence),
-            ``"040dissent"`` (dissent).
-        cluster:
-            Return only opinions belonging to this cluster ID.
-        ordering:
-            Sort field(s).  The opinions endpoint rejects the parameter
-            ("Unknown filter parameters are not allowed"), so none is
-            sent unless the caller asks for one.
-        fields:
-            Comma-separated list of fields to return.
-        page_size:
-            Results per page.
-        extra:
-            Additional raw query parameters.
-
-        Returns
-        -------
-        dict
-            Paginated response.
-        """
-        params: dict[str, Any] = {
-            "cluster__docket__court": court,
-            "cluster__date_filed__gte": date_filed__gte,
-            "cluster__date_filed__lte": date_filed__lte,
-            "type": type,
-            "cluster": cluster,
-            "ordering": ordering,
-            "fields": fields,
-            "page_size": page_size,
-        }
-        if extra:
-            params.update(extra)
-        return self._get("opinions/", self._clean_params(params))
-
-    def list_citing_opinions(
-        self,
-        *,
-        cited_opinion_id: int,
-        ordering: str = "-depth",
-        fields: str | None = None,
-        page_size: int = 20,
-        next_url: str | None = None,
-    ) -> dict:
-        """
-        Return citation objects for opinions that cite *cited_opinion_id*,
-        sorted by ``depth`` (number of times cited within that document)
-        descending by default.
-
-        Parameters
-        ----------
-        cited_opinion_id:
-            The numeric ID of the opinion being cited.
-        ordering:
-            Sort field.  ``"-depth"`` (default) puts the most thoroughly
-            citing opinions first.
-        fields:
-            Comma-separated list of fields to include in the response.
-        page_size:
-            Results per page (max 20 for cursor-paginated endpoints).
-        next_url:
-            If provided, fetch this URL directly (used for pagination).
-
-        Returns
-        -------
-        dict
-            Paginated response with ``results``, ``count``, ``next``,
-            and ``previous`` keys.  Each result contains at minimum:
-            ``citing_opinion`` (URL), ``cited_opinion`` (URL),
-            ``depth`` (int).
-        """
-        if next_url:
-            return self._get_url(next_url)
-        return self._get("opinions-cited/", {"cited_opinion": cited_opinion_id})
+    def cluster_opinions(self, cluster_id: int, fields: str) -> list[dict]:
+        """The *fields* of every opinion of a case, in one request where
+        asking for each takes as many as there are: eleven for Furman v.
+        Georgia, and over three seconds.  In the order of ``ordering_key``,
+        those without one last, by what they are — a lead opinion ahead of a
+        dissent — and of one opinion's versions the latest first.  Ask for
+        ``ordering_key`` and ``type`` to have them so."""
+        page = self._get("opinions/", {
+            "cluster": cluster_id, "fields": fields, "page_size": 20})
+        opinions = list(page.get("results") or [])
+        while page.get("next"):
+            page = self._get_url(page["next"])
+            opinions += page.get("results") or []
+        # They come latest first, and stay so where the rest is equal.
+        opinions.sort(key=lambda opinion: (
+            opinion.get("ordering_key") is None,
+            opinion.get("ordering_key") or 0,
+            opinion.get("type") or ""))
+        return opinions
 
     def get_opinion_text(self, opinion_id: int) -> str:
         """
@@ -658,7 +675,6 @@ class CourtListenerClient:
         self,
         *,
         court: str | None = None,
-        case_name__icontains: str | None = None,
         docket_number: str | None = None,
         date_filed__gte: str | None = None,
         date_filed__lte: str | None = None,
@@ -674,8 +690,6 @@ class CourtListenerClient:
         ----------
         court:
             Filter by court ID.
-        case_name__icontains:
-            Case name contains this string (case-insensitive).
         docket_number:
             Exact docket number string.
         date_filed__gte:
@@ -700,7 +714,6 @@ class CourtListenerClient:
         """
         params: dict[str, Any] = {
             "court": court,
-            "case_name__icontains": case_name__icontains,
             "docket_number": docket_number,
             "date_filed__gte": date_filed__gte,
             "date_filed__lte": date_filed__lte,
@@ -755,127 +768,13 @@ class CourtListenerClient:
         }
         return self._get("courts/", self._clean_params(params))
 
-    def get_court(self, court_id: str) -> dict:
-        """
-        Retrieve a single court by its string ID (e.g. ``"scotus"``).
-
-        Parameters
-        ----------
-        court_id:
-            The court's string identifier.
-
-        Returns
-        -------
-        dict
-            Court object with jurisdiction, name, and URL information.
-        """
-        return self._get(f"courts/{court_id}/")
-
     # ------------------------------------------------------------------
     # Generic pagination helper
     # ------------------------------------------------------------------
 
-    def paginate(
-        self,
-        list_fn,
-        *,
-        max_pages: int | None = None,
-        delay: float = 0.0,
-        **kwargs: Any,
-    ) -> Generator[list[dict], None, None]:
-        """
-        Iterate over all pages returned by any ``list_*`` method.
-
-        Yields a list of result records for each page.
-
-        Parameters
-        ----------
-        list_fn:
-            One of the ``list_*`` methods (e.g. ``client.list_opinions``).
-        max_pages:
-            Stop after this many pages (``None`` = fetch all).
-        delay:
-            Seconds to wait between requests (rate-limiting courtesy).
-        **kwargs:
-            Arguments forwarded to ``list_fn``.
-
-        Example
-        -------
-        ::
-
-            for page in client.paginate(client.list_clusters, court="ca9"):
-                for cluster in page:
-                    print(cluster["id"], cluster["case_name"])
-        """
-        page = 0
-        next_url: str | None = None
-
-        while True:
-            if max_pages is not None and page >= max_pages:
-                break
-
-            if next_url:
-                data = self._get_url(next_url)
-            else:
-                data = list_fn(**kwargs)
-
-            results = data.get("results", [])
-            if results:
-                yield results
-
-            next_url = data.get("next")
-            if not next_url:
-                break
-
-            page += 1
-            if delay:
-                time.sleep(delay)
-
     # ------------------------------------------------------------------
     # Metadata / introspection
     # ------------------------------------------------------------------
-
-    def discover_filters(self, endpoint: str) -> dict:
-        """
-        Return the filterable fields for a given endpoint.
-
-        Uses the HTTP OPTIONS method. Useful for discovering what
-        filters and lookups are available without reading docs.
-
-        Parameters
-        ----------
-        endpoint:
-            Endpoint path, e.g. ``"opinions/"`` or ``"clusters/"``.
-
-        Returns
-        -------
-        dict
-            Dictionary mapping field names to filter metadata.
-        """
-        data = self._options(endpoint)
-        return data.get("filters", data)
-
-    def count(self, endpoint: str, **filters: Any) -> int:
-        """
-        Return the total number of records matching the given filters
-        without fetching the actual data.
-
-        Parameters
-        ----------
-        endpoint:
-            Endpoint path, e.g. ``"opinions/"`` or ``"clusters/"``.
-        **filters:
-            Filter parameters as keyword arguments.
-
-        Returns
-        -------
-        int
-            Total matching record count.
-        """
-        params = self._clean_params({**filters, "count": "on"})
-        data = self._get(endpoint, params)
-        return data.get("count", 0)
-
 
 # ---------------------------------------------------------------------------
 # Federal Cases lookup by case number ("Case No. 10,126")
@@ -899,6 +798,19 @@ _FEDCAS_STOPWORDS = frozenset({
 
 # How many cluster fetches one lookup may spend verifying candidates.
 _FEDCAS_VERIFY_BUDGET = 6
+
+
+def _answer(session, endpoint: str, params: dict, timeout: int) -> dict:
+    """What CourtListener answers at *endpoint*, or ``{}`` when it cannot be
+    asked: for the finders below, which work without an account and have
+    another way to try when one fails."""
+    try:
+        response = session.get(urljoin(BASE_URL, endpoint), params=params,
+                               timeout=timeout)
+        return response.json() if response.status_code == 200 else {}
+    except Exception as exc:
+        print(f"[courtlistener] {endpoint}: {exc}")
+        return {}
 
 
 def _fcas_volume(citations) -> "int | None":
@@ -927,9 +839,8 @@ def _fcas_volume(citations) -> "int | None":
 
 
 def _fedcas_name_tokens(name: str) -> list[str]:
-    import re as _re
     toks = []
-    for w in _re.findall(r"[A-Za-z][A-Za-z'’]*", name or ""):
+    for w in re.findall(r"[A-Za-z][A-Za-z'’]*", name or ""):
         wl = w.lower().replace("’", "'").strip("'")
         if len(wl) >= 3 and wl not in _FEDCAS_STOPWORDS and wl not in toks:
             toks.append(wl)
@@ -961,21 +872,20 @@ def _fedcas_name_queries(name: "str | None") -> list[str]:
     as printed and de-hyphenated (OCR splits words: "Har-ney"), then its
     identifying tokens ANDed, then the tokens fuzzed one edit each — the
     OCR-forgiveness pass ("Chnsan~1" finds Chusan)."""
-    import re as _re
 
-    name = _re.sub(r"\s+", " ", (name or "")).strip(' ,;."')
+    name = re.sub(r"\s+", " ", (name or "")).strip(' ,;."')
     if not name:
         return []
     queries: list[str] = []
     variants = [name]
-    dehyph = _re.sub(r"(?<=[a-z])-(?=[a-z])", "", name)
+    dehyph = re.sub(r"(?<=[a-z])-(?=[a-z])", "", name)
     if dehyph != name:
         variants.append(dehyph)
     # Surname particles printed with a space often index joined ("Macy v.
     # De Wolf" is CourtListener's "Macy v. DeWolf") — neither the phrase,
     # the token AND, nor a one-edit fuzz bridges that, so search the joined
     # spelling as its own variant.
-    joined = _re.sub(r"\b(De|Di|Du|La|Le|Van|Von|Mc|Mac|O)[' ](?=[A-Z])",
+    joined = re.sub(r"\b(De|Di|Du|La|Le|Van|Von|Mc|Mac|O)[' ](?=[A-Z])",
                      r"\1", name)
     if joined != name:
         variants.append(joined)
@@ -1001,13 +911,12 @@ def _fedcas_headnote_number(headnotes: str) -> "str | None":
     """The case number opening a cluster's headnotes ("Case No. 2,717. …"),
     normalized ("2717"), or None.  Only the very start counts: numbers later
     in the headnotes are cross-references to other cases."""
-    import re as _re
-    txt = _re.sub(r"\s+", " ", _re.sub(r"<[^>]+>", " ", headnotes or "")).strip()
-    m = _re.match(r"[\[\s]*Case No\W{0,3}(\d[\d.,\- ]{0,8}\d|\d)([a-z])?",
+    txt = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", headnotes or "")).strip()
+    m = re.match(r"[\[\s]*Case No\W{0,3}(\d[\d.,\- ]{0,8}\d|\d)([a-z])?",
                   txt[:120])
     if not m:
         return None
-    digits = _re.sub(r"\D", "", m.group(1))
+    digits = re.sub(r"\D", "", m.group(1))
     return (str(int(digits)) + (m.group(2) or "")) if digits else None
 
 
@@ -1035,7 +944,6 @@ def find_fedcas_case(
     if num_key is None:
         return None
     s = session or api_session()
-    url = urljoin(BASE_URL, "search/")
 
     queries = _fedcas_name_queries(name)
     # Last resort (and the only key for a nameless citation): the number
@@ -1045,14 +953,13 @@ def find_fedcas_case(
     queries.append(f'"Case No. {fed_cas.pretty_number(case_no)}"')
 
     def item_from(result: dict) -> dict:
-        import re as _re
-        cites = [_re.sub(r"<[^>]+>", "", str(c))
+        cites = [re.sub(r"<[^>]+>", "", str(c))
                  for c in result.get("citation") or []]
         return {
             "cluster_id": result.get("cluster_id"),
-            "caseName": _re.sub(r"<[^>]+>", "",
+            "caseName": re.sub(r"<[^>]+>", "",
                                 result.get("caseName") or ""),
-            "case_name": _re.sub(r"<[^>]+>", "",
+            "case_name": re.sub(r"<[^>]+>", "",
                                  result.get("caseName") or ""),
             "citation": cites,
             "dateFiled": str(result.get("dateFiled") or "")[:10],
@@ -1063,15 +970,9 @@ def find_fedcas_case(
     checked: set = set()
     fallback: "tuple[float, dict] | None" = None
     for q in queries:
-        params = {"type": "o", "q": q, "filed_before": "1882-12-31",
-                  "page_size": 20}
-        try:
-            resp = s.get(url, params=params, timeout=timeout)
-            if resp.status_code != 200:
-                continue
-            results = resp.json().get("results") or []
-        except Exception:
-            continue
+        results = _answer(s, "search/", {
+            "type": "o", "q": q, "filed_before": "1882-12-31",
+            "page_size": 20}, timeout).get("results") or []
         candidates = []
         for it in results:
             vol = _fcas_volume(it.get("citation"))
@@ -1090,14 +991,9 @@ def find_fedcas_case(
             checked.add(cid)
             if verified_budget > 0:
                 verified_budget -= 1
-                try:
-                    r = s.get(
-                        urljoin(BASE_URL, f"clusters/{cid}/"),
-                        params={"fields": "id,headnotes"}, timeout=timeout)
-                    headnotes = (r.json().get("headnotes") or ""
-                                 if r.status_code == 200 else "")
-                except Exception:
-                    headnotes = ""
+                headnotes = _answer(
+                    s, f"clusters/{cid}/", {"fields": "id,headnotes"},
+                    timeout).get("headnotes") or ""
                 if _fedcas_headnote_number(headnotes) == str(case_no):
                     item = item_from(it)
                     item["matched_by"] = "headnote"
@@ -1148,19 +1044,18 @@ def _case_name_queries(case_name: str | None) -> list[str]:
     parties to a period ("Am. Int'l Indus.") or an apostrophe contraction
     ("Nat'l", "Ass'n") that the full case names on PACER dockets won't
     match, while the words left whole ("Peninsula Pathology") match fine."""
-    import re as _re
 
     name = (case_name or "").strip(" ,;")
     if not name:
         return []
     queries = [name]
     words: list[str] = []
-    for w in _re.findall(r"[A-Za-z][A-Za-z'’-]*\.?", name):
+    for w in re.findall(r"[A-Za-z][A-Za-z'’-]*\.?", name):
         wl = w.lower().replace("’", "'")
         if (w.endswith(".") or len(w) < 3 or w in words
                 or wl in ("the", "and", "for", "llc", "inc", "corp", "co",
                           "ltd", "llp", "plc")
-                or _re.search(r"'[a-z]{1,2}$", wl)):
+                or re.search(r"'[a-z]{1,2}$", wl)):
             continue
         words.append(w)
     tokens = " ".join(words[:4])
@@ -1179,21 +1074,20 @@ def _docket_variants(docket_number: str) -> list[str]:
     "12-6371"); and in PACER's own order, which is how the archive files a
     district court's dockets — "CR-90-135-JFM" is "1:90-cr-00135" there,
     and the search matches "90-cr-135"."""
-    import re as _re
 
     docket = (docket_number or "").strip()
     if not docket:
         return []
     variants = [docket]
-    core = _re.sub(r"(?<=\d)-[A-Za-z]{1,4}(?:-[A-Za-z]{1,4})*$", "", docket)
+    core = re.sub(r"(?<=\d)-[A-Za-z]{1,4}(?:-[A-Za-z]{1,4})*$", "", docket)
     if core != docket:
         variants.append(core)
-    m = _re.match(r"(?:\d:)?(cr|crim|cv|civ|mj|mc|bk)\.?[\s-]*(\d{2})-(\d{1,6})"
-                  r"\b", core, _re.IGNORECASE)
+    m = re.match(r"(?:\d:)?(cr|crim|cv|civ|mj|mc|bk)\.?[\s-]*(\d{2})-(\d{1,6})"
+                  r"\b", core, re.IGNORECASE)
     # The Southern District of New York's own order, the year first: "No. 08
     # Civ. 1034(SAS)" (Floyd v. City of New York) is "1:08-cv-01034".
-    year_first = _re.match(r"(?:Nos?\.\s*)?(\d{2})\s*(cr|crim|cv|civ|mj|mc)\."
-                           r"?\s*(\d{1,6})\b", core, _re.IGNORECASE)
+    year_first = re.match(r"(?:Nos?\.\s*)?(\d{2})\s*(cr|crim|cv|civ|mj|mc)\."
+                           r"?\s*(\d{1,6})\b", core, re.IGNORECASE)
     for year, kind, number in ([(m.group(2), m.group(1), m.group(3))]
                                if m else []) + (
             [(year_first.group(1), year_first.group(2), year_first.group(3))]
@@ -1239,24 +1133,16 @@ def find_recap_docket(
     defendant, all captioned for the first: United States v. Braxton, No.
     CR-90-135-JFM (D. Md.), is filed under United States v. Williams).
     ``None`` when no docket has the number."""
-    import re as _re
 
     s = session or api_session()
-    url = urljoin(BASE_URL, "search/")
-    wanted = {w.lower() for w in _re.findall(r"[A-Za-z]{4,}", case_name or "")
+    wanted = {w.lower() for w in re.findall(r"[A-Za-z]{4,}", case_name or "")
               } - {"united", "states", "america", "people", "state",
                    "commonwealth"}
     for variant in _docket_variants(docket_number):
         params = {"type": "r", "q": "", "docket_number": variant}
         if court:
             params["court"] = court
-        try:
-            resp = s.get(url, params=params, timeout=timeout)
-            if resp.status_code != 200:
-                continue
-            data = resp.json()
-        except Exception:
-            continue
+        data = _answer(s, "search/", params, timeout)
         results = data.get("results") or []
         count = data.get("count") or len(results)
         if not results or count > 40:
@@ -1266,7 +1152,7 @@ def find_recap_docket(
             names = " ".join([str(doc.get("caseName") or "")]
                              + [str(p) for p in doc.get("party") or []])
             return bool(wanted) and bool(
-                wanted & {w.lower() for w in _re.findall(r"[A-Za-z]{4,}",
+                wanted & {w.lower() for w in re.findall(r"[A-Za-z]{4,}",
                                                          names)})
 
         pick = next((doc for doc in results if named(doc)), None)
@@ -1316,16 +1202,10 @@ def recap_docket_documents(
     holds in all (see :func:`_recap_search_document` for each one's shape).
     ``(0, [])`` when it holds none or cannot be asked."""
     s = session or api_session()
-    try:
-        resp = s.get(urljoin(BASE_URL, "search/"), params={
-            "type": "rd", "q": f"docket_id:{int(docket_id)}",
-            "order_by": "entry_date_filed desc",
-        }, timeout=timeout)
-        if resp.status_code != 200:
-            return 0, []
-        data = resp.json()
-    except Exception:
-        return 0, []
+    data = _answer(s, "search/", {
+        "type": "rd", "q": f"docket_id:{int(docket_id)}",
+        "order_by": "entry_date_filed desc",
+    }, timeout)
     results = [d for d in data.get("results") or [] if isinstance(d, dict)]
     count = data.get("count")
     if not isinstance(count, int):
@@ -1374,10 +1254,8 @@ def find_recap_document(
         best match — ``pdf_url`` is ``None`` when the document exists but
         its PDF isn't in the archive — or ``None`` when nothing matched.
     """
-    import re as _re
 
     s = session or api_session()
-    url = urljoin(BASE_URL, "search/")
     attempts: list[dict] = []
     if docket_number:
         attempts += [{"docket_number": v}
@@ -1394,13 +1272,7 @@ def find_recap_document(
         }
         if court:
             params["court"] = court
-        try:
-            resp = s.get(url, params=params, timeout=timeout)
-            if resp.status_code != 200:
-                continue
-            data = resp.json()
-        except Exception:
-            continue
+        data = _answer(s, "search/", params, timeout)
         results = data.get("results") or []
         # A loose docket number can match hundreds of entries across
         # courts; that's noise, not the cited opinion.

@@ -101,7 +101,7 @@ class _FetcherFixture(unittest.TestCase):
         self._answer(429, "https://scholar.google.com/sorry/")
 
     def tearDown(self):
-        self.fetcher._db.close()
+        self.fetcher.close_cache()
         self._tmp.cleanup()
 
     @staticmethod
@@ -391,7 +391,7 @@ class DirectHTTPTests(_FetcherFixture):
             try:
                 self.assertEqual(resumed._blocked_until, 2840.0)
             finally:
-                resumed._db.close()
+                resumed.close_cache()
 
     def test_a_same_origin_canonical_redirect_is_followed_explicitly(self):
         target = URL + "&hl=en"
@@ -647,6 +647,29 @@ class ExtensionBrowserTests(_FetcherFixture):
         self.fetcher._extension_get.assert_not_called()
         self.fetcher._browser_get.assert_not_called()
         self.session.get.assert_not_called()
+
+    def test_a_quiet_request_goes_to_an_extension_that_shows_nothing(self):
+        self.fetcher._extension_get_quietly = mock.Mock(
+            return_value=gs._BrowserResponse(RESULTS, URL))
+        with mock.patch("scholar_extension.listening", return_value=True):
+            self.assertEqual(self.fetcher._get(URL, once=True, quiet=True)
+                             .text, RESULTS)
+        self.fetcher._extension_get_quietly.assert_called_once_with(URL)
+        self.fetcher._extension_get.assert_not_called()
+        # An extension from before quiet errands would show a CAPTCHA.
+        self.fetcher._browser_usable.return_value = False
+        with mock.patch("scholar_extension.listening", return_value=False), \
+                self.assertRaises(ScholarError):
+            self.fetcher._get(URL, once=True, quiet=True)
+        self.fetcher._extension_get.assert_not_called()
+        self.session.get.assert_not_called()
+
+    def test_a_quiet_request_that_fails_begins_no_cooldown(self):
+        self.fetcher._extension_get_quietly = mock.Mock(return_value=None)
+        with mock.patch("scholar_extension.listening", return_value=True), \
+                self.assertRaises(ScholarError):
+            self.fetcher._get(URL, once=True, quiet=True)
+        self.assertEqual(self.fetcher._get(URL).text, RESULTS)
 
     def test_a_cached_copy_check_uses_silent_firefox_with_both_available(self):
         self.fetcher._browser_get.return_value = gs._BrowserResponse(RESULTS, URL)

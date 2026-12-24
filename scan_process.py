@@ -18,8 +18,7 @@ the app depends on hangs on it: a request it cannot answer — the helper would
 not start, has died, took too long — raises :class:`Unavailable`, and the
 caller scans in-process as it always has.
 
-Only worker threads should send it anything (see ``_scan_off_thread`` in the
-GUI): the helper answers one request at a time, and the Tk thread must not
+Only worker threads should send it anything (see :func:`off_thread`): the helper answers one request at a time, and the Tk thread must not
 queue behind a long scan.
 """
 
@@ -212,6 +211,37 @@ def call(name: str, *args, **kwargs):
     if outcome == "ok":
         return value
     raise HelperError(value)
+
+
+def off_thread(name: str, here, *args, **kwargs):
+    """``here(*args, **kwargs)`` — one of citations' whole-document scans,
+    *name* in it — run in the helper when asked for off the Tk thread, so
+    that it takes no turns at the GIL from the window.  On the Tk thread,
+    which must not queue behind a scan already running there, and whenever
+    the helper cannot answer, it runs here."""
+    if threading.current_thread() is not threading.main_thread():
+        try:
+            return call(name, *args, **kwargs)
+        except Unavailable:
+            pass
+    return here(*args, **kwargs)
+
+
+# The scans themselves, for the application to call.  citations is imported
+# only now: this module is read before it, at the very start of the program.
+
+def detect_links(text: str, *, italic=None) -> list:
+    """:func:`citations.detect_links`, off the Tk thread's back."""
+    import citations
+    return off_thread("detect_links", citations.detect_links, text,
+                      italic=italic)
+
+
+def build_short_cite_index(text: str) -> dict:
+    """:func:`citations.build_short_cite_index`, likewise."""
+    import citations
+    return off_thread("build_short_cite_index",
+                      citations.build_short_cite_index, text)
 
 
 # --------------------------------------------------------------------------

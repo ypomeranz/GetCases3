@@ -16,6 +16,9 @@ import citations
 
 try:
     import courtlistener_gui as gui
+    import scholar_cases
+    import case_law_files
+    import case_search
 except ImportError:  # pragma: no cover - exercised on a bare checkout
     gui = None
 
@@ -78,9 +81,9 @@ class NameAndYearTests(unittest.TestCase):
     }
 
     def _official(self, name="", year=""):
-        with mock.patch.object(gui, "_case_law_metadata",
+        with mock.patch.object(case_law_files, "case_law_metadata",
                                side_effect=lambda c: self.META.get(c)):
-            return gui._official_series_for("2 Met. 100", name, year)
+            return case_law_files.official_series_for("2 Met. 100", name, year)
 
     def test_the_name_picks_the_state(self):
         self.assertEqual(self._official("Sanders v. Bank of Ky."),
@@ -96,9 +99,9 @@ class NameAndYearTests(unittest.TestCase):
         self.assertEqual(self._official(), ["43 Mass. 100", "59 Ky. 100"])
 
     def test_an_unambiguous_reporter_is_never_looked_up(self):
-        with mock.patch.object(gui, "_case_law_metadata") as meta:
+        with mock.patch.object(case_law_files, "case_law_metadata") as meta:
             self.assertEqual(
-                gui._official_series_for("19 Pick. 234", "Doe v. Roe"),
+                case_law_files.official_series_for("19 Pick. 234", "Doe v. Roe"),
                 ["36 Mass. 234"])
         meta.assert_not_called()
 
@@ -125,15 +128,15 @@ class ReadingsToAskTests(unittest.TestCase):
 
         def page_cases(reading):
             m = meta.get(reading)
-            return [gui._CaseLawPageOpinion(
+            return [case_law_files.CaseLawPageOpinion(
                 f"https://static.case.law/x/{reading}.pdf", "",
                 m["name_abbreviation"])] if m else []
 
-        with mock.patch.object(gui, "_case_law_metadata",
+        with mock.patch.object(case_law_files, "case_law_metadata",
                                side_effect=lambda c: meta.get(c)), \
-                mock.patch.object(gui, "_case_law_page_cases",
+                mock.patch.object(case_law_files, "case_law_page_cases",
                                   side_effect=page_cases):
-            return [(o.cite, o.name, o.paren) for o in gui._readings_to_ask(
+            return [(o.cite, o.name, o.paren) for o in scholar_cases.readings_to_ask(
                 cite, name, year, cited_in)]
 
     def test_bare_the_reader_is_asked(self):
@@ -156,9 +159,9 @@ class ReadingsToAskTests(unittest.TestCase):
             meta={"23 S.C.L. 7": self.META["23 S.C.L. 7"]}), [])
 
     def test_a_citation_of_one_book_is_never_looked_up(self):
-        with mock.patch.object(gui, "_case_law_metadata") as meta:
-            self.assertEqual(gui._readings_to_ask("1 Dudley Rep. 7"), [])
-            self.assertEqual(gui._readings_to_ask("19 Pick. 234"), [])
+        with mock.patch.object(case_law_files, "case_law_metadata") as meta:
+            self.assertEqual(scholar_cases.readings_to_ask("1 Dudley Rep. 7"), [])
+            self.assertEqual(scholar_cases.readings_to_ask("19 Pick. 234"), [])
         meta.assert_not_called()
 
     def test_a_state_parenthetical_settles_it_before_anything_is_asked(self):
@@ -177,14 +180,14 @@ class CourtListenerRecordTests(unittest.TestCase):
             "id": 7217775, "case_name": "Sanders v. Bank of Kentucky",
             "citations": [{"volume": 2, "reporter": "Met.", "page": 327}],
         }]}]
-        self.assertIsNone(gui._cl_item_for_citation(
+        self.assertIsNone(case_search.cl_item_for_citation(
             client, "2 Met. 329", name="Commonwealth v. Dana"))
         # One of the same name is taken, however written.
         client.lookup_citation.return_value = [{"status": 200, "clusters": [{
             "id": 6534076, "case_name": "Com. v. Dana",
             "citations": [{"volume": 43, "reporter": "Mass.", "page": 329}],
         }]}]
-        item = gui._cl_item_for_citation(client, "43 Mass. 329",
+        item = case_search.cl_item_for_citation(client, "43 Mass. 329",
                                          name="Commonwealth v. Dana")
         self.assertEqual(item["cluster_id"], 6534076)
 

@@ -22,6 +22,31 @@ from](#where-the-material-comes-from)).
 
 ## Getting started
 
+### On Windows: one file, nothing to install first
+
+1. Download **GetCases.exe** from the
+   [latest release](https://github.com/ypomeranz/GetCases3/releases/latest).
+2. Open it. Windows may say **Windows protected your PC**, because GetCases is
+   not from a registered company: click **More info**, then **Run anyway**. The
+   first start takes a quarter of a minute; once installed, it is quicker.
+3. **Set Up GetCases** opens. In a few steps, any of which you can skip, it
+   helps you get a free CourtListener token (it notices when you copy it), add
+   the extension to Chrome or Edge, and install GetCases with a desktop icon.
+
+Everything GetCases needs is in that file, so go on to [Look something
+up](#5-look-something-up). To see the setup again, right-click the scales by the
+clock and choose **Set Up GetCases…**. It stops opening by itself once you click
+**Finish** or tick **Don't show this when GetCases starts**.
+
+**To update,** use **Settings → Check for Updates…**, download the new
+GetCases.exe and open it: it offers to take the installed one's place. **To
+remove GetCases,** quit it and delete its shortcuts, the folders
+`%LOCALAPPDATA%\Programs\GetCases` (the program) and `%LOCALAPPDATA%\GetCases`
+(saved opinions and the extension), and `.config\courtlistener` in your home
+folder (settings and bookmarks).
+
+On a Mac or Linux, or to run GetCases from its source, follow the steps below.
+
 ### 1. Install Python
 
 You need **Python 3.9 or newer** with Tk:
@@ -37,7 +62,6 @@ You need **Python 3.9 or newer** with Tk:
 git clone https://github.com/ypomeranz/GetCases3.git
 cd GetCases3
 python -m pip install -r requirements.txt
-python -m pip install pynput selenium     # optional, see below
 ```
 
 (Or use **Code → Download ZIP** on GitHub and unzip it.) If a package is
@@ -56,11 +80,13 @@ it for you.
 
 ### 3. Get a free CourtListener API token
 
-1. Create a free account at [courtlistener.com](https://www.courtlistener.com/).
-2. Copy the API token from your account's API settings.
-3. Start GetCases. With no token saved, a setup dialog asks for one (its
-   **Get a token…** button takes you to the right page) and checks it before
-   saving.
+The first time GetCases starts, **Set Up GetCases** takes you through it:
+
+1. **Create an account** opens CourtListener's form. Click the link in the email
+   it sends you.
+2. **Open my token page** opens the page with your token.
+3. Copy the token there. GetCases notices, checks it and saves it; there is
+   nothing to paste.
 
 You can skip this step; everything except CourtListener still works. You can
 add or change the token any time under **Settings → API Token…**.
@@ -84,10 +110,10 @@ notification area at the right of the taskbar while it runs:
 - **Click** the scales to open Spotlight.
 - **Right-click** them for **Open Main Window** and **Quit GetCases**.
 
-So on Windows it starts in the background even without a terminal — run with
-`pythonw`, or packaged as an `.exe` with no console — and nothing appears
-until you open Spotlight. Elsewhere, started without a terminal, the main
-search window opens.
+**GetCases.exe** opens Spotlight when you start it, and again if you
+double-click it while it is running. Run with `pythonw`, GetCases starts in the
+background and nothing appears until you open Spotlight. On a Mac or Linux,
+started without a terminal, it opens the main search window.
 
 Closing the main window does **not** quit GetCases; it keeps running in the
 background. To quit, right-click the scales and choose **Quit GetCases**, or
@@ -108,6 +134,17 @@ Press **Ctrl+Space** and type one of these, then press Enter:
 | Legislative history | `116 Cong. Rec. 36481`, `S. Rep. No. 95-797` |
 | An SEC decision | `8 S.E.C. 893, 915` |
 | The English Reports | `156 Eng. Rep. 145` |
+
+**Supreme Court cases appear as you type**, from a list of the Court's opinions
+that comes with GetCases, so they need no connection to be found. Cases of other
+courts that you have opened before are suggested after them, and then the
+published opinions of the federal courts of appeals and about 510,000 state
+cases: those cited most, chiefly from the states' highest courts, to about 2018.
+A state case that is not suggested can still be found by pressing Enter. A
+citation is suggested from too (`248 N.Y. 3`). A Supreme Court
+case you opened recently comes before others that match equally well. ↓ and Enter (or
+a click) opens one; **Tab** puts its name in the box; Enter with nothing chosen
+searches for what you typed, everywhere, as usual.
 
 A citation opens straight away. A name shows a list of matching cases; choose one
 with ↑/↓ and Enter, or press Esc to close. If no case name matches your words,
@@ -234,6 +271,21 @@ maximized window takes the room from the page instead.
     **CourtListener's** citation graph instead, newest first, with the same
     controls. The panel says which you are looking at, and offers to try
     Scholar again.
+  - **⚠ Warnings** come first: citing cases that say this one was overruled,
+    abrogated, superseded, disapproved, reversed or vacated, each with the
+    passage that says so, and what did it when they name it (click it to open
+    it). If there are none of those, cases that questioned or would not follow
+    it are listed instead. A case further down the list whose own passage says so
+    is marked ⚠ too. Google Scholar and CourtListener are both searched, at
+    the same time, because each finds warnings that the other misses, and the
+    courts that could overrule the case (its own, and those above it) are
+    searched first. For a state case, those are its state's appellate courts
+    and the U.S. Supreme Court, and states' own words count too, such as
+    Florida's "receded from". What each finds is shown as it comes. If one is not
+    answering, or you have no CourtListener API token, the other's are shown
+    alone. Scholar shows you no CAPTCHA for this unless you click **Look for
+    warnings again**. **This is not a citator:** see
+    [What to double-check](#what-to-double-check).
 - **Recent SCOTUS:** the Supreme Court's latest opinions and opinions relating
   to orders.
 - **Docket:** for a Supreme Court case, the cert-stage and merits-stage
@@ -252,7 +304,7 @@ These menus are on every window: in the main window's menu bar, and as icons at
 the right end of a viewer's toolbar. Right-clicking the toolbar also offers
 History and bookmarking.
 
-- **History:** the last 15 documents you opened. At the bottom, below a line,
+- **History:** the last 15 documents you opened, as text or as a scan. At the bottom, below a line,
   the Supreme Court's latest opinions and opinions relating to orders, listed by
   case name and date.
 - **Bookmarks:** bookmark what you are looking at — a case, statute, rule or
@@ -271,6 +323,12 @@ and press Enter. Results from CourtListener appear on the left (with likely mino
 orders listed separately below them) and from Google Scholar on the right.
 Double-click a result to open it.
 
+Tick **By meaning** to have CourtListener go by what you describe instead of the
+words you use: ask a question or give the facts ("can a landlord be liable when a
+tenant's dog bites a visitor"). Cases containing any words you put in quotation
+marks come first. Google Scholar still searches the words, and a case's name or
+citation is always searched for as typed.
+
 Its menus:
 
 - **Look Up:** a U.S. Code or C.F.R. section (**Ctrl/Cmd+L**); **Open Citation
@@ -283,17 +341,69 @@ Its menus:
     by its Bluebook citation.
   - **Import PDF & Link Citations** keeps the PDF's own pages and makes their
     citations clickable.
+  - **Check a Brief's Quotations and Citations** reads a draft (or any brief or
+    article) and compares it with the cases themselves; see
+    [Checking a brief](#checking-a-brief). **Check Quotations…** in either brief
+    window does the same for the brief you have open.
   - **Recent Briefs** reopens PDF briefs you have opened in the last 30 days.
 - **Database:** every opinion GetCases fetches from Google Scholar is saved in a
   local database (`data/opinions.jsonl` in the app folder), which makes it
   faster to reopen and available offline. **Find Opinion in Database…** searches
   it; **Merge In Database File…** adds someone else's.
-- **Settings:** the API token, the Spotlight shortcut, **Open Citations Clicked
+- **Settings:** the API token, **CourtListener Allowance…** (how many of the
+  requests your account may make have been used), the Spotlight shortcut, **Open Citations Clicked
   in Chrome Here** (see [The Chrome extension](#the-chrome-extension)), and
   **Check for Updates…**, which downloads the latest version, keeps your saved
   opinions and restarts.
 
 ---
+
+### Checking a brief
+
+**Brief → Check a Brief's Quotations and Citations** shows the brief on one side
+and what was found on the other, in the brief's order, with the problems first.
+For each citation of a case it looks at:
+
+- **the quotation:** whether the words are the opinion's, with both wordings
+  side by side and the differences marked. Changes the brief owns up to
+  (brackets, ellipses, "citation omitted") are not counted;
+- **the page:** whether the words are on the page cited, and which page they are
+  on if not;
+- **who wrote them:** a dissent, concurrence or syllabus quoted without saying
+  so;
+- **pluralities:** a plurality opinion quoted or cited as if it were the
+  Court's (a recent case is looked at only if it is quoted). Where only some Parts of an opinion are a plurality's, as in
+  *Casey*, it goes by the Part the words are in, and says nothing if it can't
+  tell which that is;
+- **the citation itself:** whether there is such a case, and whether its name,
+  year and court are right.
+
+Click a passage in the brief to see what was found of it, or **Open the source**
+to see the case at the page. **Save Report…** writes it all to a Word-readable
+file. A brief usually takes 10 to 30 seconds, or longer with a new
+CourtListener account, which may ask only so often.
+
+**Look for Overruled Cases…**, at the bottom of the window, asks CourtListener
+what later opinions say of each case the brief cites, and lists those said to
+have been overruled, reversed or questioned, with the words that say so. This
+is separate because it can take a long time: a few minutes for a brief of 40
+cases, and far longer with a new account, whose daily limit may not be enough
+for all of them. It tells you how long before it begins. You can keep working
+meanwhile, stop it, or do the rest later. A case with no warning may still have
+been overruled.
+
+It does not replace a cite check:
+
+- Where it has no text to compare with, or none with the right page numbers, it
+  says "could not be checked". That is common for the newest cases, and for
+  pages cited only to Westlaw or LEXIS.
+- Quotations with no case clearly beside them are not checked; it says how many
+  there were.
+- Texts of older cases were read from scans by machine and have mistakes. Look
+  at the printed page before changing a quotation.
+- It does not judge whether a case supports what it is cited for. The search
+  for overruled cases is not a citator. The warnings in **Citing cases** also
+  ask Google Scholar, and so find somewhat more.
 
 ## Keyboard shortcuts
 
@@ -318,6 +428,7 @@ is **Ctrl+Space** on every platform; you can change it under
 | **s** | Open or close the case-details side panel |
 | **Ctrl/Cmd+C** | Copy (from the text: with its citation, in the chosen style) |
 | **x** | Switch to the next copy style |
+| **↓** / **↑**, **Tab** (Spotlight) | Choose a case from the list; put the chosen case's name in the box |
 | **Esc** | Close the find bar, Spotlight, the side panel (while you are in it) or a status window |
 | **Ctrl/Cmd+L** (main window) | Look up a U.S. Code / C.F.R. section |
 | **Ctrl/Cmd+B** (main window) | Open a brief |
@@ -376,11 +487,20 @@ Copying from the text adds the citation for you, in the style chosen in the
   parenthetical after it: *Case*, 410 U.S. 113, 153 (1973) ("…").
 - **Copy without citation:** the passage alone.
 
+A passage of a Supreme Court opinion too recent for any report to have numbered
+is cited to the page of the slip opinion: `No. 25-459, slip op. at 6 (U.S. Dec.
+9, 2026)`.
+
 A citation's parentheticals come in the Bluebook's order (rule 1.5(b)): the
-date, then the writer of a separate opinion (Scalia, J., dissenting), then
+date, then the writer of a separate opinion (Scalia, J., dissenting) or
+(plurality opinion), then
 (footnote omitted) when a footnote marker was left out of the passage. In a
 parenthetical copy, (footnote omitted) describes the quotation, so it goes
 inside the quotation's parenthetical: ("…" (footnote omitted)).
+
+Where a majority joined only some Parts of an opinion, (plurality opinion) is
+added to a passage from the others: one from Part IV of *Casey*, and not one
+from Part II.
 
 A small card shows exactly what was copied, italics and all, so you can check it
 before you paste. You can turn the card off in the same menu. If the citation
@@ -411,8 +531,11 @@ the PDFs you read in Chrome (or Edge, Brave and other Chromium browsers):
 - Select any text and right-click **Look up "…" in GetCases** to open it, or to
   search for it in Spotlight.
 
-To install it: open `chrome://extensions`, turn on **Developer mode**, click
-**Load unpacked** and choose the `browser_extension` folder. Its
+To install it, use **Settings → Set Up GetCases…**: its third step opens your
+browser, copies what you need to paste, and says when the extension is
+connected. Or do it by hand: open `chrome://extensions`, turn on **Developer
+mode** and leave it on, click **Load unpacked** and choose the
+`browser_extension` folder. Its
 [README](browser_extension/README.md) has the details: settings, privacy, and
 what to do when a click opens the web although GetCases is running.
 
@@ -476,21 +599,21 @@ footnotes at the foot of the column that cites them and a running head showing t
 reporter pages on each sheet. The syllabus or headnotes and each separate
 opinion begin on a page of their own. GetCases finds an installed LaTeX by itself.
 
-### A single GetCases.exe (Windows)
+### Building GetCases.exe or GetCases.app
 
-With [PyInstaller](https://pyinstaller.org/) (`pip install pyinstaller`), this
-command, run in the GetCases folder, builds `dist\GetCases.exe`: one file, no
-console window, carrying the saved opinions and every index GetCases reads.
+In the GetCases folder, on the kind of computer it is for:
 
 ```bash
-python -m PyInstaller --noconfirm --onefile --noconsole --name GetCases --add-data "firefox_handoff.js;." --add-data "data/opinions.jsonl;data" --add-data "person_names.tsv.gz;." --add-data "eng_rep_index.tsv.gz;." --add-data "eng_rep_nominate.tsv.gz;." --add-data "sec_index.tsv.gz;." --add-data "case_law_reprints.tsv.gz;." --add-data "crecb_index.tsv.gz;." --add-data "debates_index.tsv.gz;." courtlistener_gui.py
+python -m pip install -r requirements.txt pyinstaller
+python -m PyInstaller --noconfirm GetCases.spec
 ```
 
-The .exe runs in the background, with the scales in the taskbar. The first
-time it starts it creates a `data` folder beside itself, holding a copy of the
-opinions it carries, and from then on saves opinions there. Keep the folder
-with the .exe if you move it. A rebuilt .exe goes on using a `data` folder it
-finds rather than its own copy. To update a packaged GetCases, build it again.
+That makes `dist\GetCases.exe` on Windows and `dist/GetCases.app` on a Mac.
+[BUILDING.md](BUILDING.md) goes through both step by step, and says how to
+publish them.
+
+GetCases.exe keeps saved opinions in `%LOCALAPPDATA%\GetCases`, except that one
+with a `data` folder beside it, as earlier versions made, goes on using that.
 
 ---
 
@@ -503,6 +626,9 @@ finds rather than its own copy. To update a packaged GetCases, build it again.
 | [Caselaw Access Project](https://static.case.law/) (Harvard) | Scans of the printed state and federal reporters, and their text; coverage ends with volumes published in 2018 |
 | [Library of Congress](https://www.loc.gov/) and [GovInfo](https://www.govinfo.gov/) | Official U.S. Reports scans; the Statutes at Large, Federal Register, Congressional Record and congressional reports and documents |
 | [Supreme Court of the United States](https://www.supremecourt.gov/) | Recent opinions, slip opinions, bound volumes and preliminary prints, dockets |
+| The list of Supreme Court opinions (`scotus_index.tsv.gz`) | Names, citations and dates of about 29,000 opinions, built by `tools/build_scotus_index.py` from the Caselaw Access Project, GovInfo and the Court's own tables |
+| The list of state opinions (`states_index.tsv.gz`) | Names, citations, courts and years of about 510,000 opinions, to about 2018, built by `tools/build_states_index.py` from the Caselaw Access Project |
+| The list of federal appeals opinions (`appeals_index.tsv.gz`) | Names, citations, courts and years of about 443,000 published opinions, 1880 to 2026, built by `tools/build_appeals_index.py` from the Caselaw Access Project (F., F.2d, and F.3d to volume 935) and CourtListener (since) |
 | [Oyez](https://www.oyez.org/) | Supreme Court case summaries and line-ups |
 | [SCOTUSblog](https://www.scotusblog.com/) | Supreme Court docket briefs |
 | [Office of the Law Revision Counsel](https://uscode.house.gov/) | The U.S. Code |
@@ -542,6 +668,13 @@ automatic matching that can go wrong. In particular:
   the scans print, which it reads for nearly every page; beside a folded table
   or chart the placement can be a page or two out. Its years for SEC decisions
   are read the same way, from the decision's first page.
+- **No warning does not mean that a case is good law.** The warnings in
+  **Citing cases** are found by searching Google Scholar's and CourtListener's
+  opinions for words like "overruled" near the case's name. That misses cases
+  overruled without being named, by a statute, or in opinions neither has, and
+  now and then it misreads a passage. A warning can also rest on one dissent, or
+  concern a point you are not relying on, so read the passage it quotes. Use
+  KeyCite or Shepard's before you file.
 - **Coverage has gaps.** The Caselaw Access Project ends with volumes published
   in 2018. The newest cases may not have reporter pages yet. Google Scholar lacks
   some unpublished and some state decisions. Some sources occasionally go
@@ -554,7 +687,17 @@ automatic matching that can go wrong. In particular:
 - **Your searches go to these services.** Queries and the citations you open are
   sent to CourtListener, Google Scholar and the other sources above. A brief you
   open is read on your computer; nothing from it leaves your computer except
-  the citations you follow or download.
+  the citations you follow, download or have checked. Checking a brief looks up
+  the cases it cites and compares its words with them here; its text is not
+  sent anywhere.
+- **CourtListener's limits.** An account may make only so many requests, 125 a
+  day for a new one. So GetCases first looks a case up in its own index of the
+  Supreme Court's opinions and on static.case.law, which has no limit, and asks
+  CourtListener where those don't say for certain which case it is. What
+  CourtListener says of a case is kept on your computer for up to a month
+  (`~/.cache/courtlistener_answers.db`, at most 150 MB, safe to delete).
+  Searches by name, **Citing cases** and the search for overruled cases always
+  need it.
 - **Google Scholar pacing.** GetCases spaces direct requests apart and pauses
   when Scholar refuses a request or sends a retry delay. The pause survives
   an app restart. Browser access is described under [Firefox](#firefox).
@@ -562,9 +705,10 @@ automatic matching that can go wrong. In particular:
   `~/.config/courtlistener/` (a folder in your home folder); downloaded caches are
   there and in `~/.cache/`. The local opinion database is `data/opinions.jsonl` in
   the app folder, and downloaded Supreme Court volumes are kept in its
-  `US Reports` folder.
+  `US Reports` folder; GetCases.exe keeps both in `%LOCALAPPDATA%\GetCases`.
 - **Updating:** **Settings → Check for Updates…** installs the latest version
-  and keeps your saved opinions. It updates the Chrome extension's folder too;
+  and keeps your saved opinions (GetCases.exe opens the page to download the
+  new one). It updates the Chrome extension's folder too;
   click its reload arrow in `chrome://extensions` afterwards.
 - **The Chrome extension** sends a page's text only to GetCases, on your own
   computer, and only while GetCases is running. The cookies it reads are
@@ -582,7 +726,7 @@ automatic matching that can go wrong. In particular:
 | Ctrl+Space does nothing | Install `pynput`; on macOS, allow the terminal (or Python) under **System Settings → Privacy & Security → Accessibility** and **Input Monitoring** |
 | The scales aren't in the taskbar (Windows) | Windows 11 tucks new icons behind the **^** arrow. Drag the scales out onto the taskbar, or turn on Python (or your GetCases `.exe`) under **Settings → Personalization → Taskbar → Other system tray icons** |
 | Scans open in the browser instead of the app | Install `pypdfium2` and `Pillow` |
-| "CourtListener" results missing | Add your API token under **Settings → API Token…** |
+| "CourtListener" results missing | Add your API token under **Settings → API Token…**, or see whether your account's requests are used up under **Settings → CourtListener Allowance…** |
 | Google Scholar returns nothing, or says it is blocked | Allow the cooldown to finish. The background browser setting is under **Settings → Use GetCases Background Browser for Google Scholar**. For source installations where it is disabled, install `PySide6` and restart GetCases. |
 | English Reports ask you to pass a CloudFlare check | Click **Open in Chrome**, **Open in Edge** or **Open in Firefox** on the panel and let the check finish there; the scan then loads by itself. Chrome and Edge need the [extension](browser_extension/README.md), version 1.3 or later (1.5 or later to keep the page out of sight unless the check needs you) |
 | PDF export says LaTeX was not found | Install a [LaTeX distribution](#a-latex-distribution), or save the `.tex` source instead |

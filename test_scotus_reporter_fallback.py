@@ -10,7 +10,16 @@ from unittest import mock
 
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 
-import courtlistener_gui as gui
+from case_scan import CaseScan
+from citation_fakes import citation, copies
+import case_records
+import scan_finder
+import us_reports_cites
+import web_session
+import us_reports_pdf
+import us_reports_scans
+import case_law_files
+import cite_forms
 from google_scholar import GoogleScholarFetcher
 from opinion_db import OpinionDB
 
@@ -18,21 +27,21 @@ from opinion_db import OpinionDB
 class AgeGateTests(unittest.TestCase):
     def test_case_must_be_strictly_more_than_four_years_old(self):
         today = dt.date(2026, 7, 29)
-        self.assertTrue(gui._more_than_four_years_old(
+        self.assertTrue(us_reports_cites.more_than_four_years_old(
             {"dateFiled": "2022-07-28"}, today,
         ))
-        self.assertFalse(gui._more_than_four_years_old(
+        self.assertFalse(us_reports_cites.more_than_four_years_old(
             {"dateFiled": "2022-07-29"}, today,
         ))
-        self.assertFalse(gui._more_than_four_years_old(
+        self.assertFalse(us_reports_cites.more_than_four_years_old(
             {"dateFiled": "2022-07-30"}, today,
         ))
 
     def test_bare_year_is_used_conservatively(self):
         today = dt.date(2026, 7, 29)
-        self.assertTrue(gui._more_than_four_years_old({"year": "2021"}, today))
-        self.assertFalse(gui._more_than_four_years_old({"year": "2022"}, today))
-        self.assertFalse(gui._more_than_four_years_old(
+        self.assertTrue(us_reports_cites.more_than_four_years_old({"year": "2021"}, today))
+        self.assertFalse(us_reports_cites.more_than_four_years_old({"year": "2022"}, today))
+        self.assertFalse(us_reports_cites.more_than_four_years_old(
             {"dateFiled": "not-a-date"}, today,
         ))
 
@@ -56,7 +65,7 @@ class ScholarParallelCitationTests(unittest.TestCase):
             ),
         ])
         self.assertEqual(
-            gui._us_reports_cite_from_scholar_parallel(
+            us_reports_cites.us_reports_cite_from_scholar_parallel(
                 fetcher, "Ramos v. Louisiana", "140 S. Ct. 1390",
             ),
             "590 U.S. 83",
@@ -81,7 +90,7 @@ class ScholarParallelCitationTests(unittest.TestCase):
             ),
         ])
         self.assertIsNone(
-            gui._us_reports_cite_from_scholar_parallel(
+            us_reports_cites.us_reports_cite_from_scholar_parallel(
                 fetcher, "Ramos v. Louisiana", "140 S. Ct. 1390",
             )
         )
@@ -111,7 +120,7 @@ class CitingTextTests(unittest.TestCase):
             "590 U. S. 83, 90, 140 S. Ct. 1390 (2020)."
         )
         self.assertEqual(
-            gui._us_reports_cite_in_citing_text(
+            us_reports_cites.us_reports_cite_in_citing_text(
                 text, "Ramos v. Louisiana", "140 S. Ct. 1390",
             ),
             "590 U.S. 83",
@@ -119,7 +128,7 @@ class CitingTextTests(unittest.TestCase):
 
     def test_accepts_target_short_name_when_sct_cite_was_dropped(self):
         self.assertEqual(
-            gui._us_reports_cite_in_citing_text(
+            us_reports_cites.us_reports_cite_in_citing_text(
                 "See Ramos, 590 U.S. 83, 90 (2020).",
                 "Ramos v. Louisiana",
                 "140 S. Ct. 1390",
@@ -129,7 +138,7 @@ class CitingTextTests(unittest.TestCase):
 
     def test_rejects_unrelated_us_cite_after_semicolon(self):
         self.assertIsNone(
-            gui._us_reports_cite_in_citing_text(
+            us_reports_cites.us_reports_cite_in_citing_text(
                 "Ramos v. Louisiana, 140 S. Ct. 1390; "
                 "Roe v. Wade, 410 U.S. 113.",
                 "Ramos v. Louisiana",
@@ -189,7 +198,7 @@ class CitingOpinionPaginationTests(unittest.TestCase):
             },
         )
         self.assertEqual(
-            gui._us_reports_cite_from_citing_opinions(
+            us_reports_cites.us_reports_cite_from_citing_opinions(
                 client, self.target, "Ramos v. Louisiana",
                 "140 S. Ct. 1390",
             ),
@@ -228,7 +237,7 @@ class CitingOpinionPaginationTests(unittest.TestCase):
             }
         client = FakeCitingClient(pages, texts)
         self.assertIsNone(
-            gui._us_reports_cite_from_citing_opinions(
+            us_reports_cites.us_reports_cite_from_citing_opinions(
                 client, self.target, "Ramos v. Louisiana",
                 "140 S. Ct. 1390",
             )
@@ -248,15 +257,15 @@ class FallbackOrderingTests(unittest.TestCase):
     def test_scholar_success_skips_citing_opinions(self):
         with (
             mock.patch.object(
-                gui, "_us_reports_cite_from_scholar_parallel",
+                us_reports_cites, "us_reports_cite_from_scholar_parallel",
                 return_value="590 U.S. 83",
             ) as scholar,
             mock.patch.object(
-                gui, "_us_reports_cite_from_citing_opinions",
+                us_reports_cites, "us_reports_cite_from_citing_opinions",
             ) as citing,
         ):
             self.assertEqual(
-                gui._late_scotus_us_reports_cite(
+                us_reports_cites.late_scotus_us_reports_cite(
                     object(), object(), self.old_item, self.cites,
                     today=dt.date(2026, 7, 29),
                 ),
@@ -269,13 +278,13 @@ class FallbackOrderingTests(unittest.TestCase):
         item = dict(self.old_item, dateFiled="2024-04-20")
         with (
             mock.patch.object(
-                gui, "_us_reports_cite_from_scholar_parallel",
+                us_reports_cites, "us_reports_cite_from_scholar_parallel",
             ) as scholar,
             mock.patch.object(
-                gui, "_us_reports_cite_from_citing_opinions",
+                us_reports_cites, "us_reports_cite_from_citing_opinions",
             ) as citing,
         ):
-            self.assertIsNone(gui._late_scotus_us_reports_cite(
+            self.assertIsNone(us_reports_cites.late_scotus_us_reports_cite(
                 object(), object(), item, self.cites,
                 today=dt.date(2026, 7, 29),
             ))
@@ -345,22 +354,18 @@ class RecoveredCitationPersistenceTests(unittest.TestCase):
                 db.add(self._record())
                 db.save_parallel_citation("123456", "590 U.S. 83")
 
-                window = object.__new__(gui._ScholarTextWindow)
-                window._app = SimpleNamespace(
-                    _get_opinion_db=lambda wait=False: db,
-                )
-                window._item = {}
-                window._scholar_url = self._record()["url"]
-                window._is_scotus = True
-                window._blocks = []
-                window._us_reports_cite = ""
-                window._header_cites = ["140 S. Ct. 1390"]
-                window._bb = {
-                    "name": "Ramos v. Louisiana",
-                    "cite": "140 S. Ct. 1390",
-                }
+                scan = CaseScan(
+                    SimpleNamespace(
+                        opinions=SimpleNamespace(
+                            get=lambda wait=False: db)),
+                    {}, citation(
+                        {"name": "Ramos v. Louisiana",
+                         "cite": "140 S. Ct. 1390"},
+                        header_cites=["140 S. Ct. 1390"], is_scotus=True),
+                    copies(url=self._record()["url"]), None,
+                    printed_cite=None, changed=None, looked=None)
 
-                item = window._pdf_item()
+                item = scan.record()
 
                 self.assertEqual(item["scholar_id"], "123456")
                 # The saved U.S. Reports cite leads: it is the first thing
@@ -390,25 +395,21 @@ class HarvardScanTests(unittest.TestCase):
 
         def get_cluster(self, _cluster_id, fields=None):
             self.fields = fields
-            return {"sub_opinions": [
-                "https://www.courtlistener.com/api/rest/v4/opinions/5463621/"],
-                "filepath_pdf_harvard": self.harvard}
+            return {"filepath_pdf_harvard": self.harvard}
 
-        def _get_url(self, _url, _params=None):
-            return {"local_path": None, "download_url": None}
+        def cluster_opinions(self, _cluster_id, _fields):
+            return [{"local_path": None, "download_url": None}]
 
     def _resolve(self, client):
-        app = object.__new__(gui.CourtListenerGUI)
-        app._get_scholar = lambda: None
         item = {"cluster_id": 5618666, "caseName": "Pierson v. Post",
                 "citation": ["3 Cai. Cas. 175"], "court_id": "nysupct"}
         with (
-            mock.patch.object(gui, "_gather_all_citations",
+            mock.patch.object(case_records, "gather_all_citations",
                               return_value=["3 Cai. Cas. 175"]),
-            mock.patch.object(gui, "_case_law_pdf_choices_for_cites",
+            mock.patch.object(case_law_files, "case_law_pdf_choices_for_cites",
                               return_value=[]),
         ):
-            return gui.CourtListenerGUI._resolve_pdf_url(app, client, item)
+            return scan_finder.find_scan(client, item)
 
     def test_the_cluster_s_harvard_scan(self):
         client = self.Client("harvard_pdf/5618666.pdf")
@@ -429,13 +430,10 @@ class ResolverIntegrationTests(unittest.TestCase):
             return SimpleNamespace(status_code=200)
 
     def test_recovered_cite_retries_official_pdf_paths(self):
-        app = object.__new__(gui.CourtListenerGUI)
-        app._get_scholar = lambda: object()
         opinion_db = SimpleNamespace(
             stored_citations=lambda _sid: [],
             save_parallel_citation=mock.Mock(return_value=True),
         )
-        app._get_opinion_db = lambda: opinion_db
         item = {
             "caseName": "Ramos v. Louisiana",
             "court_id": "scotus",
@@ -448,32 +446,33 @@ class ResolverIntegrationTests(unittest.TestCase):
             "usrep590/usrep590083/usrep590083.pdf"
         )
         with (
-            mock.patch.object(gui, "_anon_session", self.Session()),
+            mock.patch.object(web_session, "anon_session", self.Session()),
             mock.patch.object(
-                gui, "_us_reports_loc_url",
+                us_reports_scans, "us_reports_loc_url",
                 side_effect=lambda cite: (
-                    expected if gui._normalized_us_cite(cite) == "590 U.S. 83"
+                    expected if cite_forms.normalized_us_cite(cite) == "590 U.S. 83"
                     else None
                 ),
             ),
             mock.patch.object(
-                gui, "_us_reports_govinfo_url", return_value=None,
+                us_reports_scans, "us_reports_govinfo_url", return_value=None,
             ),
             mock.patch.object(
-                gui.us_reports_pdf, "extract_citation", return_value=None,
+                us_reports_pdf, "extract_citation", return_value=None,
             ),
             mock.patch.object(
-                gui, "_scotus_slip_pdf_url", return_value=None,
+                case_records, "scotus_slip_pdf_url", return_value=None,
             ),
             mock.patch.object(
-                gui, "_courtlistener_pdf_fallback_item", return_value=None,
+                case_records, "courtlistener_pdf_fallback_item", return_value=None,
             ),
             mock.patch.object(
-                gui, "_late_scotus_us_reports_cite",
+                us_reports_cites, "late_scotus_us_reports_cite",
                 return_value="590 U.S. 83",
             ),
         ):
-            url = gui.CourtListenerGUI._resolve_pdf_url(app, None, item)
+            url = scan_finder.find_scan(
+                None, item, opinions=lambda: opinion_db)
         self.assertEqual(url, expected)
         self.assertEqual(item["_us_reports_cite"], "590 U.S. 83")
         opinion_db.save_parallel_citation.assert_called_once_with(
@@ -481,14 +480,12 @@ class ResolverIntegrationTests(unittest.TestCase):
         )
 
     def test_saved_parallel_cite_is_used_before_late_fallback(self):
-        app = object.__new__(gui.CourtListenerGUI)
         opinion_db = SimpleNamespace(
             stored_citations=lambda _sid: [
                 "140 S. Ct. 1390", "590 U.S. 83",
             ],
             save_parallel_citation=mock.Mock(return_value=False),
         )
-        app._get_opinion_db = lambda: opinion_db
         item = {
             "caseName": "Ramos v. Louisiana",
             "court_id": "scotus",
@@ -501,25 +498,26 @@ class ResolverIntegrationTests(unittest.TestCase):
             "usrep590/usrep590083/usrep590083.pdf"
         )
         with (
-            mock.patch.object(gui, "_anon_session", self.Session()),
+            mock.patch.object(web_session, "anon_session", self.Session()),
             mock.patch.object(
-                gui, "_us_reports_loc_url",
+                us_reports_scans, "us_reports_loc_url",
                 side_effect=lambda cite: (
-                    expected if gui._normalized_us_cite(cite) == "590 U.S. 83"
+                    expected if cite_forms.normalized_us_cite(cite) == "590 U.S. 83"
                     else None
                 ),
             ),
             mock.patch.object(
-                gui, "_us_reports_govinfo_url", return_value=None,
+                us_reports_scans, "us_reports_govinfo_url", return_value=None,
             ),
             mock.patch.object(
-                gui.us_reports_pdf, "extract_citation", return_value=None,
+                us_reports_pdf, "extract_citation", return_value=None,
             ),
             mock.patch.object(
-                gui, "_late_scotus_us_reports_cite",
+                us_reports_cites, "late_scotus_us_reports_cite",
             ) as late_fallback,
         ):
-            url = gui.CourtListenerGUI._resolve_pdf_url(app, None, item)
+            url = scan_finder.find_scan(
+                None, item, opinions=lambda: opinion_db)
 
         self.assertEqual(url, expected)
         self.assertIn("590 U.S. 83", item["citation"])
@@ -529,7 +527,6 @@ class ResolverIntegrationTests(unittest.TestCase):
         # GovInfo redirects a PDF it does not hold to an HTML "page not found"
         # that answers 200.  Taken for the scan, it kept a volume GovInfo is
         # asked for first (502-542) from ever reaching the LOC copy.
-        app = object.__new__(gui.CourtListenerGUI)
         link = "https://www.govinfo.gov/link/usreports/536/101"
         direct = ("https://www.govinfo.gov/content/pkg/USREPORTS-536/pdf/"
                   "USREPORTS-536-101.pdf")
@@ -556,29 +553,28 @@ class ResolverIntegrationTests(unittest.TestCase):
             "citation": ["536 U.S. 101"],
         }
         with (
-            mock.patch.object(gui, "_anon_session", Session()),
+            mock.patch.object(web_session, "anon_session", Session()),
             mock.patch.object(
-                gui, "_us_reports_govinfo_url", return_value=(link, direct),
+                us_reports_scans, "us_reports_govinfo_url", return_value=(link, direct),
             ),
-            mock.patch.object(gui, "_us_reports_loc_url", return_value=loc),
+            mock.patch.object(us_reports_scans, "us_reports_loc_url", return_value=loc),
             mock.patch.object(
-                gui, "_us_reports_page_opinions", return_value=[],
+                us_reports_scans, "us_reports_page_opinions", return_value=[],
             ),
         ):
-            url = gui.CourtListenerGUI._resolve_pdf_url(app, None, item)
+            url = scan_finder.find_scan(None, item)
 
         self.assertEqual(url, loc)
 
     def _resolve_order(self, item, pages=(1, 1, 1, 2)):
         """Resolve *item* against 498 U.S. 807, a page of orders: no official
         scan anywhere, and CAP's file for each order on it (*pages* long)."""
-        app = object.__new__(gui.CourtListenerGUI)
         base = "https://static.case.law/us/498"
         names = ("Hoffman v. Native Village of Noatak",
                  "California v. Hodari D.", "California v. Acevedo",
                  "Carnival Cruise Lines, Inc. v. Shute")
         orders = [
-            gui._CaseLawPageOpinion(
+            case_law_files.CaseLawPageOpinion(
                 f"{base}/case-pdfs/0807-{i:02d}.pdf",
                 f"{base}/cases/0807-{i:02d}.json", name, pages=length)
             for i, (name, length) in enumerate(zip(names, pages), 1)
@@ -596,18 +592,18 @@ class ResolverIntegrationTests(unittest.TestCase):
         loc = ("https://tile.loc.gov/storage-services/service/ll/usrep/"
                "usrep498/usrep498807/usrep498807.pdf")
         with (
-            mock.patch.object(gui, "_anon_session", Session()),
-            mock.patch.object(gui, "_us_reports_loc_url", return_value=loc),
+            mock.patch.object(web_session, "anon_session", Session()),
+            mock.patch.object(us_reports_scans, "us_reports_loc_url", return_value=loc),
             mock.patch.object(
-                gui, "_us_reports_govinfo_url", return_value=None),
+                us_reports_scans, "us_reports_govinfo_url", return_value=None),
             mock.patch.object(
-                gui.us_reports_pdf, "extract_citation", return_value=None),
+                us_reports_pdf, "extract_citation", return_value=None),
             mock.patch.object(
-                gui, "_case_law_page_cases", return_value=orders),
+                case_law_files, "case_law_page_cases", return_value=orders),
             mock.patch.object(
-                gui, "_late_scotus_us_reports_cite") as late,
+                us_reports_cites, "late_scotus_us_reports_cite") as late,
         ):
-            url = gui.CourtListenerGUI._resolve_pdf_url(app, None, item)
+            url = scan_finder.find_scan(None, item)
         late.assert_not_called()    # nothing below the orders is asked
         return url
 
@@ -664,13 +660,10 @@ class ResolverIntegrationTests(unittest.TestCase):
             "https://static.case.law/us/498/case-pdfs/0807-04.pdf")
 
     def test_recovered_cite_is_saved_even_when_pdf_probe_fails(self):
-        app = object.__new__(gui.CourtListenerGUI)
-        app._get_scholar = lambda: object()
         opinion_db = SimpleNamespace(
             stored_citations=lambda _sid: [],
             save_parallel_citation=mock.Mock(return_value=True),
         )
-        app._get_opinion_db = lambda: opinion_db
         item = {
             "caseName": "Ramos v. Louisiana",
             "court_id": "scotus",
@@ -679,25 +672,26 @@ class ResolverIntegrationTests(unittest.TestCase):
             "scholar_id": "123456",
         }
         with (
-            mock.patch.object(gui, "_us_reports_loc_url", return_value=None),
+            mock.patch.object(us_reports_scans, "us_reports_loc_url", return_value=None),
             mock.patch.object(
-                gui, "_us_reports_govinfo_url", return_value=None,
+                us_reports_scans, "us_reports_govinfo_url", return_value=None,
             ),
             mock.patch.object(
-                gui.us_reports_pdf, "extract_citation", return_value=None,
+                us_reports_pdf, "extract_citation", return_value=None,
             ),
             mock.patch.object(
-                gui, "_scotus_slip_pdf_url", return_value=None,
+                case_records, "scotus_slip_pdf_url", return_value=None,
             ),
             mock.patch.object(
-                gui, "_courtlistener_pdf_fallback_item", return_value=None,
+                case_records, "courtlistener_pdf_fallback_item", return_value=None,
             ),
             mock.patch.object(
-                gui, "_late_scotus_us_reports_cite",
+                us_reports_cites, "late_scotus_us_reports_cite",
                 return_value="590 U.S. 83",
             ),
         ):
-            url = gui.CourtListenerGUI._resolve_pdf_url(app, None, item)
+            url = scan_finder.find_scan(
+                None, item, opinions=lambda: opinion_db)
 
         self.assertIsNone(url)
         self.assertEqual(item["_us_reports_cite"], "590 U.S. 83")

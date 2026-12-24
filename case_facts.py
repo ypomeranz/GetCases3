@@ -1,0 +1,453 @@
+"""What an opinion's own pages say about how the case is cited.
+
+:func:`read_facts` reads one copy of an opinion into the facts a citation is
+worded from (see case_citation): the caption's name, the reporter whose pages
+the copy's star pages follow, the court and the year.  A search result's or
+CourtListener's record of the case fills in what the pages leave out.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Iterable, NamedTuple, Optional
+
+import case_name_usage
+import decision_year
+import fed_cas
+import scotus_index
+from bluebook_names import (
+    EjectmentNames,
+    abbreviate_case_name,
+    caption_case_reference_tokens,
+    ejectment_case_names,
+    group_case_name,
+    normal_case_caption,
+    refine_caption_case,
+    settled_case_name,
+    settled_year,
+    simplify_historical_entity_caption,
+)
+from case_matching import state_court_cite
+from citations import TEXT_CITE_RE
+from cite_forms import (
+    CITE_PARSE_RE,
+    REGIONAL_REPORTER_RE,
+    bluebook_reporter_spelling,
+    cluster_citations_to_strings,
+    court_for_paren,
+    decision_date_paren,
+    docket_cite,
+    is_unpaged_cite,
+    is_paginable_cite,
+    nominative_display_cite,
+    pick_citation,
+    respace_reporter_in_cite,
+    wisconsin_display_cite,
+)
+from court_catalog import state_of_court
+from court_hints import scholar_court_id, scholar_trial_court
+from opinion_db import decision_year_from_blocks
+from scholar_caption import scholar_body_text, scholar_caption_name
+
+# The CourtListener metadata header can put all parallels on one centered
+# comma-separated line.  Scan each field rather than recognizing only its
+# first citation.
+_HEADER_CITE_SCAN_RE = re.compile(
+    r"(?<!\w)(\d{1,4})\s+([A-Z][A-Za-z0-9.'’ ]{0,24}?)\s+(\d{1,5})"
+    r"(?=\s*(?:[,;(]|$))"
+)
+_TERM_LINE_RE = re.compile(
+    r"\b(?:January|February|March|April|May|June|July|August|"
+    r"September|October|November|December)\s+Term,?\s+"
+    r"(1[6-9]\d{2}|20\d{2})\b", re.IGNORECASE)
+#: How far into a case its star pages can begin: a volume's worth of pages.
+_PAGES_PAST_CITE = 400
+
+
+def cite_key(cite: str) -> str:
+    """*cite* as it is compared with others, however it is spaced."""
+    return re.sub(r"\s+", "", cite).lower()
+
+
+def _add_new(cites: list[str], more: Iterable[str]) -> list[str]:
+    """*cites*, and those of *more* it does not have yet."""
+    out = list(cites)
+    seen = {cite_key(c) for c in out}
+    for cite in more:
+        if cite_key(cite) not in seen:
+            seen.add(cite_key(cite))
+            out.append(cite)
+    return out
+
+
+def first_star_page(blocks: list) -> Optional[int]:
+    """The first page a copy of an opinion marks in its text."""
+    for block in blocks:
+        for span in getattr(block, "spans", None) or ():
+            if span.pagenum:
+                m = re.search(r"\d+", span.text)
+                if m:
+                    return int(m.group(0))
+    return None
+
+
+def pages_past(cite: str, first_star: int) -> Optional[int]:
+    """How far past *cite*'s first page a copy's *first_star* page is, where
+    its pages can be that report's: a case's first star falls just past its
+    first page.  None where they cannot."""
+    m = CITE_PARSE_RE.match(cite or "")
+    past = first_star - int(m.group(3)) if m else -1
+    return past if 0 <= past <= _PAGES_PAST_CITE else None
+
+
+def _us_spelled(text: str) -> str:
+    """*text* with the U.S. Reports as the app writes them: "410 US 113"."""
+    text = re.sub(r"\bU\.\s+S\.", "U.S.", text)
+    return re.sub(r"\b(\d{1,4})\s+US\s+(\d{1,5})\b", r"\1 U.S. \2", text)
+
+
+def _front_lines(blocks: list) -> list[str]:
+    """The centered lines and headings an opinion opens with."""
+    return [b.text() for b in blocks[:16] if b.kind in ("center", "heading")]
+
+
+def _printed_cites(blocks: list) -> list[str]:
+    """Every parallel reporter cite printed above the case name — Scholar
+    often lists two or three (U.S., S. Ct., L. Ed.), each on its own line."""
+    found = []
+    for line in _front_lines(blocks):
+        line = _us_spelled(re.sub(r"\s+", " ", line).strip())
+        for m in _HEADER_CITE_SCAN_RE.finditer(line):
+            found.append(
+                f"{m.group(1)} {m.group(2).strip(' ,')} {m.group(3)}")
+    return _add_new([], found)
+
+
+def _reporter_cite(blocks: list, printed: list[str], recorded: list,
+                   first_star: Optional[int]) -> str:
+    """The cite to give the case: the reporter its star pages follow, or
+    without them a recognized national or regional reporter, the Bluebook
+    default for state cases."""
+    printed = [c for c in printed if is_paginable_cite(c)]
+    if first_star is not None:
+        # The star pagination may follow a reporter that isn't printed in the
+        # opinion's own header — CourtListener's combined opinions carry no
+        # parallel-cite header at all.  So the record's cites count too;
+        # otherwise the pin cite is computed against the wrong reporter (e.g.
+        # an A.3d first page when the stars are really N.J. Reports pages).
+        spaced = (re.sub(r"\s+", " ", str(c)).strip() for c in recorded)
+        cites = _add_new(printed, (c for c in spaced if is_paginable_cite(c)
+                                   and CITE_PARSE_RE.match(c)))
+        # Parallel cites can tie exactly — an early SCOTUS case prints "5
+        # U.S. 299" and "1 Cranch 299", the same page in both — so break ties
+        # toward the recognized national reporter ("5 U.S. 299"): it's the
+        # Bluebook form, and the nominative form is ambiguous downstream
+        # (CourtListener resolves "1 Cranch 299" to two different cases).
+        fits = [(pages_past(c, first_star),
+                 0 if TEXT_CITE_RE.fullmatch(c) else 1, c)
+                for c in cites if pages_past(c, first_star) is not None]
+        if fits:
+            return min(fits)[2]
+    if printed:
+        return next((c for c in printed if TEXT_CITE_RE.fullmatch(c)),
+                    printed[0])
+    m = TEXT_CITE_RE.search(_us_spelled("  ".join(_front_lines(blocks))))
+    if m:
+        return re.sub(r"\s+", " ", m.group(0))
+    return pick_citation(recorded)
+
+
+def _first_name(blocks: list) -> str:
+    """A name to fall back on: what the first line says before a cite."""
+    first = blocks[0].text().strip()
+    return re.split(r",\s*\d{1,4}\s", first)[0].strip().rstrip(",")[:120]
+
+
+def _term_line_year(blocks: list) -> str:
+    """The year of the term an opinion is headed by.
+
+    The earliest U.S. Reports volumes print no year in the citation line
+    (Scholar renders "2 U.S. 409 (____)"); a centered term line ("February
+    Term, 1803.") carries the decision year.  Only front-matter blocks are
+    trusted: the reporter's statement of the case narrates earlier terms ("AT
+    the December term 1801, William Marbury … moved" — Marbury was decided in
+    1803), so a prose scan would print the wrong year, which is worse than
+    printing none."""
+    for line in _front_lines(blocks):
+        m = _TERM_LINE_RE.search(line)
+        if m:
+            return m.group(1)
+    return ""
+
+
+class _Year(NamedTuple):
+    year: str
+    #: The year again where it may be its term's rather than the decision's,
+    #: to be looked up; "" when there is no doubt.
+    term: str = ""
+
+
+def _decided(blocks: list, item: dict, cites: tuple,
+             is_scotus: bool) -> _Year:
+    """The year the case was decided.
+
+    A search result can carry a rehearing's date, or an amendment's, as the
+    decision's — CourtListener occasionally supplies the rehearing-denial
+    date as ``date_filed``.  The year the opinion's own front matter states,
+    after its citation ("323 U.S. 214 (1944)") or by its decision date,
+    therefore controls; a Supreme Court opinion's, even one the front matter
+    only suggests.  Never a later event's the header also records ("Judgment
+    Affirmed April 17, 1978.", "Rehearing Denied January 23, 1990."), a
+    docket line's ("No. 20-794 (R46-44/OT 2020)"), or a star page's ("*2066
+    Syllabus" in Cedar Point)."""
+    filed = item.get("dateFiled") or item.get("date_filed") or ""
+    front = decision_year_from_blocks(blocks)
+    stated = decision_year_from_blocks(blocks, guess=False)
+    year = (filed[:4] if len(filed) >= 4 else "") or front
+    if stated or (is_scotus and front):
+        year = stated or front
+    if not year:
+        year = _term_line_year(blocks)
+    # A case its source dates by its term is cited by the year it was
+    # decided: 59 U.S. 272 "(1855)" is Murray's Lessee (1856).  A year known
+    # already is used now.  The Supreme Court's own list of its decisions
+    # gives it where the reports give none ("5 U.S. 137 (____)") or the
+    # term's.
+    settled = settled_year(*cites) or (
+        scotus_index.decision_year(*cites) if is_scotus else "")
+    if settled:
+        return _Year(settled)
+    # One the page gives that may be its term's — no decision date printed, a
+    # term that ran into the next year — is left to be asked about.
+    if year and year == front and decision_year.term_year_uncertain(
+            blocks, year, is_scotus=is_scotus):
+        found = decision_year.remembered_decision_year(year, *cites)
+        return _Year(found) if found else _Year(year, term=year)
+    return _Year(year)
+
+
+class _Name(NamedTuple):
+    cited: str
+    #: The caption's name unabbreviated, for a textual sentence's form of it
+    #: (see case_citation.name_in_text): not all abbreviations can be read
+    #: back ("Tr." is Trust or Trustee).
+    caption: str
+    #: The forms of an ejectment party still to be asked about.
+    ejectment: Optional[EjectmentNames]
+    #: Its words whose capitals the opinion does not settle.
+    unresolved: tuple[str, ...]
+
+
+def _named(caption: str, body: str, cite: str, cites: tuple,
+           court_state: str) -> _Name:
+    """The case's name as it is cited, from its *caption*."""
+    unresolved = caption_case_reference_tokens(caption, body)
+    # An ejectment party ("John Den, ex dem. James B. Murray") is cited the
+    # way the opinions citing the case cite it — "Murray's Lessee", but "Doe"
+    # in Doe v. Considine.  An answer had before is used now; otherwise the
+    # caption's own form stands until the citing opinions have been asked.
+    ejectment = ejectment_case_names(
+        caption, court_state=court_state, body_text=body)
+    name = abbreviate_case_name(
+        caption, court_state=court_state, body_text=body)
+    if ejectment is not None and cite:
+        known = case_name_usage.remembered_form(
+            case_name_usage.cache_key(cite, ejectment))
+        if known is not None:
+            name = ejectment.names.get(known, name)
+            ejectment = None
+    # Cases reported together under a name the caption leaves out are cited
+    # by it — Civil Rights Cases, 109 U.S. 3 (1883) — and nothing about the
+    # parties' names is left to settle.
+    group = group_case_name(*cites)
+    if group:
+        name, ejectment, unresolved = group, None, ()
+    # …and an ejectment case the courts settled on citing by one form of its
+    # party is cited by it, without asking the citing opinions: Murray's
+    # Lessee v. Hoboken Land & Improvement Co.
+    settled = settled_case_name(name, *cites)
+    if settled:
+        name, ejectment = settled, None
+    return _Name(name, caption, ejectment, unresolved)
+
+
+def _listed_name(name: _Name, cites: tuple) -> _Name:
+    """The Supreme Court's list names a case whose caption names none: 67
+    U.S. 635, headed by its citation alone, is the Prize Cases."""
+    if re.search(r"[A-Za-z]{2}",
+                 re.sub(r"^(?:Ex parte|In re)\b", "", name.cited)):
+        return name
+    listed = scotus_index.opinion_at(*cites)
+    if listed is None:
+        return name
+    return name._replace(cited=listed.name, caption=listed.name)
+
+
+def _display_cite(cite: str, printed: list[str], known: list[str],
+                  court_id: str, is_scotus: bool, has_pages: bool) -> str:
+    """*cite* as the citation gives it, or another report it gives instead."""
+    shown = cite
+    if is_scotus:
+        shown = nominative_display_cite(cite, known) or cite
+    elif not has_pages:
+        # With no page markers there is no pin-pagination reason to prefer a
+        # regional reporter.  A printed official state reporter in the source
+        # header gives a stable citation regardless of whether the case was
+        # opened through Scholar or CourtListener.
+        official = next((c for c in printed if (
+            is_paginable_cite(c)
+            and not REGIONAL_REPORTER_RE.search(f" {c} ")
+            and not re.search(r"\s(?:U\.S\.|S\. Ct\.|L\. Ed\.|F\.)\s",
+                              f" {c} ")
+        )), "")
+        if official:
+            shown = respace_reporter_in_cite(official)
+    # The reporter as the Bluebook spells it, as every other line the app
+    # writes has it: "154 App. Div. 413" where the page prints the courts'
+    # "154 A.D. 413", "104 Wash. 2d 677" for "104 Wn.2d 677".
+    return bluebook_reporter_spelling(shown, court_id)
+
+
+def _court_abbreviation(cite: str, shown: str, court_id: str, item: dict,
+                        blocks: list) -> str:
+    """The court the date parenthetical names: the one the reporter cited
+    doesn't (rule 10.4)."""
+    named = str(item.get("court") or court_id).strip()
+    court = court_for_paren(cite, court_id, named if court_id else "")
+    if not court and not court_id:
+        # A federal district/bankruptcy court read from the Scholar header —
+        # ``scholar_court_id`` leaves those unmapped, but an F. Supp. / B.R.
+        # date parenthetical requires the court (rule 10.4(a)): "627 F. Supp.
+        # 3d 520 (M.D.N.C. 2022)".
+        court = scholar_trial_court(blocks)
+    if court_id and shown and cite_key(shown) != cite_key(cite):
+        # The official reports a regional cite gave way to may name it
+        # already — "207 N.C. 545 (1935)", never "(N.C. 1935)" (Osborne v.
+        # Atl. Ice & Coal Co., read under 177 S.E. 796).
+        court = court_for_paren(shown, court_id, named)
+    return court
+
+
+def _unreported(item: dict, blocks: list, court: str) -> tuple[str, str]:
+    """An opinion the reporters have not reached yet — anything decided in
+    the last year or two — has no volume and page to be cited by, and the
+    Court itself prints "606 U. S. ____".  Rule 10.8.1(b) cites it by docket
+    number and exact date instead: here as (number, parenthetical)."""
+    number = docket_cite(item, blocks)
+    decided = decision_date_paren(item, blocks)
+    if not (number and decided):
+        return "", ""
+    return number, " ".join(p for p in (court, decided) if p)
+
+
+def _federal_cases_number(cite: str, blocks: list) -> str:
+    """A Federal Cases citation carries the case's number (table T1): "Ex
+    parte Merryman, 17 F. Cas. 144 (C.C.D. Md. 1861) (No. 9487)" — read off
+    the report's head matter, and checked against the volume."""
+    m = re.match(r"\s*(\d+)\s+F(?:ed)?\.\s?Cas\.\s", cite)
+    if not m:
+        return ""
+    return fed_cas.case_number_in(
+        " ".join(b.text() for b in blocks[:12]), m.group(1))
+
+
+def read_facts(blocks: list, item: dict) -> dict:
+    """The parts of the case's citation, as the copy of the opinion in
+    *blocks* gives them, with *item* its record.
+
+    Besides what case_citation words a citation from, the facts carry what
+    is still to be settled about it (see citation_lookup): ``_term_year``,
+    ``_ejectment``, ``_caption_case_unresolved``."""
+    # Not the "610 U.S. ___" a case is listed under until its page is known.
+    record_cites = [cite for cite in item.get("citation") or []
+                    if not is_unpaged_cite(str(cite))]
+    printed = _printed_cites(blocks)
+    first_star = first_star_page(blocks)
+    cite = _reporter_cite(blocks, printed, record_cites, first_star)
+    known = _add_new(printed, cluster_citations_to_strings(record_cites))
+    # What the case is looked up by in the lists of cases known by a cite.
+    cites = (cite, *printed, *record_cites)
+
+    court_id = (str(item.get("court_id") or "").strip().lower()
+                or scholar_court_id(blocks))
+    is_scotus = "scotus" in court_id or bool(
+        re.match(r"\d+\s+(U\.S\.|S\.\s?Ct\.|L\.\s?Ed\.)", cite))
+    # Rule 10.2.1(f) needs the deciding court to finish a "People of the
+    # State of …" party: its own state's courts cite it as "People v.
+    # Zackowitz", everyone else's as "New York v. Zackowitz".
+    court_state = state_of_court(court_id, str(item.get("court") or ""))
+
+    # The opened opinion owns its caption.  Search-result/API metadata is
+    # only a fallback when no caption can be read from the opinion itself.
+    caption = scholar_caption_name(blocks) or re.sub(
+        r"<[^>]+>", "", item.get("caseName") or item.get("case_name") or ""
+    ).strip()
+    if not caption and blocks:
+        caption = _first_name(blocks)
+    body = scholar_body_text(blocks)
+    caption = refine_caption_case(normal_case_caption(caption), body)
+    caption = simplify_historical_entity_caption(caption, body)
+    name = _named(caption, body, cite, cites, court_state)
+    if is_scotus:
+        name = _listed_name(name, cites)
+    decided = _decided(blocks, item, cites, is_scotus)
+
+    cite = respace_reporter_in_cite(cite)
+    shown = _display_cite(cite, printed, known, court_id, is_scotus,
+                          has_pages=first_star is not None)
+    court = "" if is_scotus else _court_abbreviation(
+        cite, shown, court_id, item, blocks)
+    paragraphs = (wisconsin_display_cite(known)
+                  if court_id.startswith("wis") else "")
+    number = docket_paren = ""
+    if not cite or is_scotus:
+        # The Supreme Court Reporter's citation comes before its pages do, and
+        # until then a passage is cited to the slip opinion.
+        number, docket_paren = _unreported(
+            item, blocks, "U.S." if is_scotus else court)
+    if not (cite or number):
+        shown = next((str(each) for each in item.get("citation") or []
+                      if is_unpaged_cite(str(each))), "")
+    return {
+        "name": name.cited,
+        "cite": cite,
+        "display_cite": paragraphs or shown,
+        "court": court,
+        # The court ``court`` was abbreviated from, for a title cited to
+        # another reporter, whose parenthetical may need less of it (see
+        # case_citation.with_citation_facts); "" where there was no id.
+        "court_id": "" if is_scotus else court_id,
+        "year": decided.year,
+        "fedcas_no": _federal_cases_number(paragraphs or shown or cite,
+                                           blocks),
+        # Kept apart from ``cite``, which everything keyed by reporter (the
+        # official-PDF resolver, the pin cites) parses as a volume.
+        "docket_cite": number,
+        "docket_paren": docket_paren,
+        "omit_parenthetical": "1" if paragraphs else "",
+        "pin_kind": "paragraph" if paragraphs else "page",
+        "_term_year": decided.term,
+        "_caption_name": name.caption,
+        "_court_state": court_state,
+        "_caption_case_unresolved": name.unresolved,
+        "_ejectment": name.ejectment,
+        # Every parallel cite this copy prints above its caption, kept so the
+        # PDF lookups can try them all, not just the one chosen here.
+        "_header_cites": printed,
+        "_is_scotus": is_scotus,
+    }
+
+
+def is_state_case(item: dict, blocks: list, header_cites: list) -> bool:
+    """Whether an opinion is a state court's, where a Constitution citation
+    that does not name the United States ("Article I, § 7") is as likely the
+    state's own: by the court its record (*item*) or its *blocks* name, or
+    failing both by its citations."""
+    court_id = str(item.get("court_id") or "").strip().lower()
+    court_name = str(item.get("court") or "")
+    if not court_id and blocks:
+        court_id = scholar_court_id(blocks)
+    if court_id or court_name:
+        return bool(state_of_court(court_id, court_name))
+    cites = [*(item.get("citation") or []), *header_cites]
+    return any(state_court_cite(str(cite)) for cite in cites)

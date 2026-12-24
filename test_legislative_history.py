@@ -6,17 +6,19 @@ those, the Internet Archive (with HathiTrust left to the browser).
 The citations below are taken from opinions in the database.
 """
 
-import ast
-import io
-import json
 import pathlib
 import unittest
 import urllib.parse
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import citations
+import app_source
+import citation_opener
 import courtlistener_gui
 import legislative_history as lh
+from saved_documents import SavedDocuments
+from citation_reader import CitationReader
 import leghist_fetch
 import pdf_range
 
@@ -480,16 +482,19 @@ class DetectLinksTests(unittest.TestCase):
         self.assertEqual([a[0] for _h, a in got], ["recap"])
 
 
-SRC = pathlib.Path(courtlistener_gui.__file__).read_text(encoding="utf-8")
+SRC = app_source.SRC
 LINKS_SRC = (pathlib.Path(courtlistener_gui.__file__).with_name("browser_links.py")
              .read_text(encoding="utf-8"))
 
 
 class GuiWiringTests(unittest.TestCase):
     def test_every_dispatch_opens_legislative_history(self):
-        # The text window, briefs and scans (via the statute dispatcher), the
-        # statute viewer's cross-references, the browser fallback, Spotlight.
-        self.assertGreaterEqual(SRC.count("_open_leghist("), 5)
+        # The text window, the statute viewer's cross-references, briefs and
+        # scans.
+        with patch.object(citation_opener, "open_leghist") as opened:
+            self.assertTrue(citation_opener.open_authority(
+                "app", "parent", ("leghist", "spec"), "status"))
+        opened.assert_called_once_with("parent", "spec", "status", app="app")
         # The browser fallback is browser_links', shared with the extension.
         self.assertIn("url = browser_links.browser_url(action, text)", SRC)
         self.assertIn('if kind == "leghist":\n        return leghist_fetch.browser_url(value)',
@@ -497,10 +502,20 @@ class GuiWiringTests(unittest.TestCase):
         self.assertIn("legislative_history.parse_query(query)", SRC)
 
     def test_history_and_bookmarks_reopen_it(self):
-        self.assertEqual(SRC.count('if kind == "leghist":\n            spec = str(payload.get("spec") or "")'), 2)
+        app = SimpleNamespace(root=object())
+        opener = SavedDocuments(app).opener(
+            {"type": "leghist", "spec": "116 Cong. Rec. 1"}, "116 Cong. Rec. 1")
+        with patch("saved_documents.LegHistPdfWindow") as window:
+            opener()
+        window.assert_called_once_with(app.root, "116 Cong. Rec. 1", app=app)
 
     def test_an_id_after_a_record_cite_in_the_text_window(self):
-        self.assertIn("legislative_history.with_page(la[1], pin)", SRC)
+        text = "See 116 Cong. Rec. 36481 (1970). Id., at 36482."
+        links = CitationReader({}, {}).read(text).links
+        spec = links[0][2][1]
+        self.assertEqual([action for _start, _end, action in links], [
+            ("leghist", spec),
+            ("leghist", lh.with_page(spec, "36482"))])
 
 
 if __name__ == "__main__":

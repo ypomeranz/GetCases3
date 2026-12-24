@@ -81,8 +81,8 @@ def _tell(hook, *args) -> None:
     if hook is not None:
         try:
             hook(*args)
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[leghist] telling of a step: {exc}")
 
 
 def _session():
@@ -682,7 +682,8 @@ def _internet_archive(s: dict) -> Optional[Pages]:
         ident = doc.get("identifier")
         try:
             meta = _session().get(f"https://archive.org/metadata/{ident}", timeout=TIMEOUT).json()
-        except Exception:
+        except Exception as exc:
+            print(f"[leghist] the Internet Archive's record of {ident}: {exc}")
             continue
         files = meta.get("files") or []
         pdfs = [f["name"] for f in files if f.get("name", "").lower().endswith(".pdf")]
@@ -702,7 +703,8 @@ def _internet_archive(s: dict) -> Optional[Pages]:
                 print(f"[leghist] Internet Archive pages failed: {exc}")
         try:
             data, _final = _get_pdf(pdf_url)
-        except Exception:
+        except Exception as exc:
+            print(f"[leghist] {pdf_url}: {exc}")
             continue
         return _at_pin(data, s, "Internet Archive", page_url)
     return None
@@ -718,7 +720,8 @@ def _ia_leaf(ident: str, files: list, pin: str) -> Optional[int]:
     try:
         data = _session().get(f"https://archive.org/download/{ident}/{name}",
                               timeout=TIMEOUT).json()
-    except Exception:
+    except Exception as exc:
+        print(f"[leghist] {name}, of the Internet Archive's {ident}: {exc}")
         return None
     pages = data.get("pages") or []
     for i, p in enumerate(pages):
@@ -742,7 +745,8 @@ def _hathitrust_records(lookfor: str) -> list[str]:
             "lookfor": lookfor, "type": "all", "pagesize": 20},
             timeout=TIMEOUT)
         return list(dict.fromkeys(re.findall(r"/Record/(\d+)\?", r.text)))
-    except Exception:
+    except Exception as exc:
+        print(f"[leghist] HathiTrust's catalogue: {exc}")
         return []
 
 
@@ -770,7 +774,8 @@ def _hathitrust(s: dict) -> str:
                 d = _session().get(
                     f"https://catalog.hathitrust.org/api/volumes/full/recordnumber/{rec}.json",
                     timeout=TIMEOUT).json()
-            except Exception:
+            except Exception as exc:
+                print(f"[leghist] HathiTrust's record {rec}: {exc}")
                 continue
             for rv in (d.get("records") or {}).values():
                 marc = rv.get("marc-xml", "")

@@ -12,21 +12,30 @@ Swope v. Chambers.  The reader is now asked which, in a window like the
 English Reports' for a page several cases share.
 """
 
-import ast
 import unittest
-from pathlib import Path
 from unittest import mock
+
+from key_fakes import press
 
 try:
     import tkinter as tk
 
+    import case_chooser
     import courtlistener_gui as gui
+    import reader_window
+    import scholar_cases
+    import source_texts
+    import case_text
+    import case_search
+    import cited_text
+    import us_reports_cites
+    import case_matching
     from google_scholar import ScholarResult
+    from spotlight_fakes import make_search
+    from typed_lookup import TypedLookup
 except ImportError:  # pragma: no cover - exercised on a bare checkout
     gui = None
 
-SRC = Path(__file__).with_name("courtlistener_gui.py").read_text(
-    encoding="utf-8")
 
 SUMMUM = "Pleasant Grove City, Utah v. Summum"
 
@@ -56,18 +65,18 @@ class NameMatchTests(unittest.TestCase):
 
     def test_one_party_cannot_answer_for_both(self):
         self.assertEqual(
-            gui._name_match_score("Pleasants v Pleasants", SUMMUM), 0.5)
-        self.assertEqual(gui._name_match_score(
+            case_matching.name_match_score("Pleasants v Pleasants", SUMMUM), 0.5)
+        self.assertEqual(case_matching.name_match_score(
             "Smith v. Jones", "Smith Jones v. Brown"), 0.5)
 
     def test_a_match_on_either_side_still_counts(self):
-        self.assertEqual(gui._name_match_score(
+        self.assertEqual(case_matching.name_match_score(
             "Pleasants v Pleasants", "Pleasants v. Pleasants"), 1.0)
         self.assertEqual(
-            gui._name_match_score("Roe v. Wade", "Wade v. Roe"), 1.0)
+            case_matching.name_match_score("Roe v. Wade", "Wade v. Roe"), 1.0)
 
     def test_a_hit_on_its_name_alone_must_be_the_case(self):
-        named = gui._is_the_named_case
+        named = case_matching.is_the_named_case
         self.assertFalse(named("Pleasants v Pleasants", SUMMUM))
         self.assertFalse(named("Pleasants v Pleasants",
                                "State ex rel. Billing v. Point Pleasant"))
@@ -96,46 +105,46 @@ class SameNameAnotherCaseTests(unittest.TestCase):
     VA = (["2 Va 319", "2 Va. 319"], "1822", "virginia")
 
     def test_the_state_a_citation_or_a_byline_names(self):
-        self.assertEqual(gui._cite_state("2 Va 319"), "virginia")
-        self.assertEqual(gui._cite_state("100 W. Va. 1"), "west virginia")
-        self.assertEqual(gui._cite_state("10 Mont. 5"), "montana")
-        self.assertEqual(gui._cite_state("12 N.Y.S.2d 345"), "new york")
-        self.assertEqual(gui._cite_state("46 Wn.2d 197"), "washington")
+        self.assertEqual(case_matching.cite_state("2 Va 319"), "virginia")
+        self.assertEqual(case_matching.cite_state("100 W. Va. 1"), "west virginia")
+        self.assertEqual(case_matching.cite_state("10 Mont. 5"), "montana")
+        self.assertEqual(case_matching.cite_state("12 N.Y.S.2d 345"), "new york")
+        self.assertEqual(case_matching.cite_state("46 Wn.2d 197"), "washington")
         for regional in ("543 P.3d 440", "708 NE 2d 943", "2 Call 319",
                          "410 U.S. 113"):
-            self.assertEqual(gui._cite_state(regional), "", regional)
-        self.assertEqual(gui._scholar_result_state(MASS_CARTER),
+            self.assertEqual(case_matching.cite_state(regional), "", regional)
+        self.assertEqual(scholar_cases.scholar_result_state(MASS_CARTER),
                          "massachusetts")
-        self.assertEqual(gui._scholar_result_state(ScholarResult(
+        self.assertEqual(scholar_cases.scholar_result_state(ScholarResult(
             "Barnette", "u", "319 US 624 - Supreme Court, 1943")), "")
 
     def test_the_same_name_from_another_state_and_year_is_not_it(self):
-        self.assertFalse(gui._named_hit_is_the_case(
+        self.assertFalse(scholar_cases.named_hit_is_the_case(
             MASS_CARTER, "Commonwealth v. Carter", *self.VA))
 
     def test_nor_from_the_same_state_another_year(self):
         later = ScholarResult("Commonwealth v. Carter", "u",
                               "100 Va. 1 - Va: Supreme Court, 1902")
-        self.assertFalse(gui._named_hit_is_the_case(
+        self.assertFalse(scholar_cases.named_hit_is_the_case(
             later, "Commonwealth v. Carter", *self.VA))
 
     def test_its_year_from_its_state_is_it(self):
         call = ScholarResult("Commonwealth v. Carter", "u",
                              "4 Va. 319 - Va: General Court, 1822")
-        self.assertTrue(gui._named_hit_is_the_case(
+        self.assertTrue(scholar_cases.named_hit_is_the_case(
             call, "Commonwealth v. Carter", *self.VA))
 
     def test_so_is_one_bearing_another_of_its_citations(self):
         parallel = ScholarResult("Commonwealth v. Carter", "u",
                                  "4 Va. 319 - Google Scholar")
-        self.assertTrue(gui._named_hit_is_the_case(
+        self.assertTrue(scholar_cases.named_hit_is_the_case(
             parallel, "Commonwealth v. Carter",
             ["2 Va. 319", "4 Va. 319"], "", ""))
 
     def test_a_year_or_state_unknown_proves_nothing(self):
         call = ScholarResult("Commonwealth v. Carter", "u",
                              "Va: General Court, 1822")
-        self.assertFalse(gui._named_hit_is_the_case(
+        self.assertFalse(scholar_cases.named_hit_is_the_case(
             call, "Commonwealth v. Carter", ["2 Call 319"], "1822", ""))
 
     def test_courtlistener_s_text_opens_instead(self):
@@ -148,19 +157,19 @@ class SameNameAnotherCaseTests(unittest.TestCase):
                   "citation": ["2 Va. 319"], "dateFiled": "1822-11-15"}
         app = object.__new__(gui.CourtListenerGUI)
         app.root = object()
-        app._post_root = mock.Mock()
-        with mock.patch.object(gui, "_case_law_text_source",
+        app.post_root = mock.Mock()
+        with mock.patch.object(source_texts, "case_law_text_source",
                                return_value=None), \
-                mock.patch.object(gui, "_cl_item_for_citation",
+                mock.patch.object(cited_text, "cl_item_for_citation",
                                   return_value=target) as lookup, \
-                mock.patch.object(gui, "_assemble_case_parts",
+                mock.patch.object(case_text, "assemble_case_parts",
                                   return_value=([], [], "WHITE, J;", {})):
-            self.assertTrue(app._try_open_citation(
+            self.assertTrue(app.open_cited_text(
                 "Commonwealth v. Carter", "2 Va 319", "", fetcher, object()))
         fetcher.fetch_by_url.assert_not_called()
         lookup.assert_called_once()          # asked once, used twice
-        (open_cl,), _kw = app._post_root.call_args
-        with mock.patch.object(gui, "_ScholarTextWindow") as window:
+        (open_cl,), _kw = app.post_root.call_args
+        with mock.patch.object(reader_window, "ReaderWindow") as window:
             open_cl()
         self.assertIs(window.call_args.kwargs["item"], target)
 
@@ -172,7 +181,7 @@ class LastResortTests(unittest.TestCase):
     def _app(self):
         win = object.__new__(gui.CourtListenerGUI)
         win.root = object()
-        win._post_root = mock.Mock()
+        win.post_root = mock.Mock()
         return win
 
     def test_the_text_of_the_case_not_another_case_opens(self):
@@ -186,18 +195,18 @@ class LastResortTests(unittest.TestCase):
         target = {"caseName": "Pleasants v. Pleasants", "cluster_id": 7730722,
                   "citation": ["2 Va. 319"]}
         app = self._app()
-        with mock.patch.object(gui, "_case_law_text_source",
+        with mock.patch.object(source_texts, "case_law_text_source",
                                return_value=None), \
-                mock.patch.object(gui, "_cl_item_for_citation",
+                mock.patch.object(cited_text, "cl_item_for_citation",
                                   return_value=target) as lookup, \
-                mock.patch.object(gui, "_assemble_case_parts",
+                mock.patch.object(case_text, "assemble_case_parts",
                                   return_value=([], [], "ROANE, Judge.", {})):
-            self.assertTrue(app._try_open_citation(
+            self.assertTrue(app.open_cited_text(
                 "Pleasants v Pleasants", "2 Va 319", "", fetcher, object()))
         fetcher.fetch_by_url.assert_not_called()
         lookup.assert_called_once()
-        (open_cl,), _kw = app._post_root.call_args
-        with mock.patch.object(gui, "_ScholarTextWindow") as window:
+        (open_cl,), _kw = app.post_root.call_args
+        with mock.patch.object(reader_window, "ReaderWindow") as window:
             open_cl()
         self.assertIs(window.call_args.kwargs["item"], target)
 
@@ -222,11 +231,11 @@ class ConsolidatedOrderTests(unittest.TestCase):
         client = mock.Mock()
         client.lookup_citation.return_value = self._orders(*clusters)
         client.search.return_value = {"results": []}
-        with mock.patch.object(gui, "_cl_case_containing_page",
+        with mock.patch.object(case_search, "cl_case_containing_page",
                                return_value=None), \
-                mock.patch.object(gui, "_cl_unreported_case",
+                mock.patch.object(case_search, "cl_unreported_case",
                                   return_value=None):
-            item = gui._cl_item_for_citation(client, "568 U.S. 1140",
+            item = case_search.cl_item_for_citation(client, "568 U.S. 1140",
                                              name=name)
         return item and item.get("cluster_id")
 
@@ -262,7 +271,7 @@ class SharedCitationTests(unittest.TestCase):
         client = mock.Mock()
         client.lookup_citation.side_effect = (
             lambda cite: VA_319 if cite == "2 Va. 319" else [])
-        self.assertEqual(gui._cases_bearing_citation(client, "2 Va 319"),
+        self.assertEqual(case_search.cases_bearing_citation(client, "2 Va 319"),
                          THREE)
 
     def test_one_case_is_no_choice(self):
@@ -270,29 +279,29 @@ class SharedCitationTests(unittest.TestCase):
         client.lookup_citation.return_value = [{"status": 200, "clusters": [
             _cluster("Pleasants v. Pleasants", 1, "1800-04-15"),
             _cluster("Pleasants v. Pleasants", 2, "1800-04-15")]}]
-        self.assertEqual(gui._cases_bearing_citation(client, "2 Va. 319"),
+        self.assertEqual(case_search.cases_bearing_citation(client, "2 Va. 319"),
                          [{"name": "Pleasants v. Pleasants", "year": "1800"}])
 
     def _sig(self, name, cite="2 Va. 319"):
-        return gui._case_signature(name, cite, "")
+        return case_matching.case_signature(name, cite, "")
 
     def test_cases_sharing_a_citation_are_listed_apart(self):
-        self.assertFalse(gui._same_case(self._sig("Pleasants v. Pleasants"),
+        self.assertFalse(case_matching.same_case(self._sig("Pleasants v. Pleasants"),
                                         self._sig("Commonwealth v. Carter")))
         # A frequent name in common is no party in common.
-        self.assertFalse(gui._same_case(self._sig("Commonwealth v. Carter"),
+        self.assertFalse(case_matching.same_case(self._sig("Commonwealth v. Carter"),
                                         self._sig("Commonwealth v. Smith")))
 
     def test_one_case_named_two_ways_is_still_one(self):
-        self.assertTrue(gui._same_case(
+        self.assertTrue(case_matching.same_case(
             self._sig(SUMMUM, "555 U.S. 460"),
             self._sig("Pleasant Grove City v. Summum", "555 U.S. 460")))
-        self.assertTrue(gui._same_case(
+        self.assertTrue(case_matching.same_case(
             self._sig("Com. v. Pleasants"),
             self._sig("Commonwealth v. Pleasants")))
         # A reverse-caption row carries no name to disagree with.
-        self.assertTrue(gui._same_case(
-            gui._case_signature("Wade v. Roe", "410 U.S. 113", "",
+        self.assertTrue(case_matching.same_case(
+            case_matching.case_signature("Wade v. Roe", "410 U.S. 113", "",
                                 include_name=False),
             self._sig("Roe v. Wade", "410 U.S. 113")))
 
@@ -300,11 +309,11 @@ class SharedCitationTests(unittest.TestCase):
 class _NowThread:
     """threading.Thread, run where it is started."""
 
-    def __init__(self, target=None, daemon=None, **_kw):
-        self._target = target
+    def __init__(self, target=None, daemon=None, args=()):
+        self._target, self._args = target, args
 
     def start(self):
-        self._target()
+        self._target(*self._args)
 
 
 @unittest.skipIf(gui is None, "courtlistener_gui needs tkinter")
@@ -314,57 +323,58 @@ class WhichCaseTests(unittest.TestCase):
     def _app(self):
         win = object.__new__(gui.CourtListenerGUI)
         win.root = object()
-        win._post_root = mock.Mock()
+        win.post_root = mock.Mock()
         win._status_var = mock.Mock()
         win.open_cited_case_pdf = mock.Mock(return_value=False)  # no scan
-        win._try_open_citation = mock.Mock(return_value=False)  # no text
+        win.open_cited_text = mock.Mock(return_value=False)  # no text
+        win.typed_lookup = TypedLookup(win)
         return win
 
     def _open(self, app, name="", choose=True):
         client = mock.Mock()
-        with mock.patch.object(gui, "_cases_bearing_citation",
+        with mock.patch.object(us_reports_cites, "cases_bearing_citation",
                                return_value=THREE), \
                 mock.patch.object(gui.threading, "Thread", _NowThread):
-            app._open_typed_case_citation("2 Va 319", name, "2 Va 319", "",
+            app.typed_lookup.open_case("2 Va 319", name, "2 Va 319", "",
                                           "", None, client, choose=choose)
         return client
 
     def test_nothing_opening_at_a_shared_citation_asks_which(self):
         app = self._app()
         client = self._open(app)
-        app._post_root.assert_called_once_with(
-            app._ask_which_cited_case, "2 Va 319", "2 Va 319", "", THREE,
-            None, client)
+        app.post_root.assert_called_once_with(
+            app.typed_lookup._ask_which, "2 Va 319", "2 Va 319", "", THREE,
+            None, client, "")
 
     def test_the_case_picked_opens_by_its_name_and_year(self):
         app = self._app()
-        app._open_typed_case_citation = mock.Mock()
-        with mock.patch.object(gui, "_choose_cited_case",
+        app.typed_lookup.open_case = mock.Mock()
+        with mock.patch.object(case_chooser, "choose_cited_case",
                                return_value=THREE[0]) as choose:
-            app._ask_which_cited_case("2 Va 319", "2 Va 319", "", THREE,
+            app.typed_lookup._ask_which("2 Va 319", "2 Va 319", "", THREE,
                                       "fetcher", "client")
         choose.assert_called_once_with(app.root, "2 Va 319", THREE,
-                                       bring_to_front=app._bring_to_front,
+                                       bring_to_front=mock.ANY,
                                        name="")
-        app._open_typed_case_citation.assert_called_once_with(
+        app.typed_lookup.open_case.assert_called_once_with(
             "2 Va 319", "Pleasants v. Pleasants", "2 Va 319", "", "1800",
             "fetcher", "client", choose=False)
 
     def test_cancelling_opens_nothing(self):
         app = self._app()
-        app._open_typed_case_citation = mock.Mock()
-        with mock.patch.object(gui, "_choose_cited_case", return_value=None):
-            app._ask_which_cited_case("2 Va 319", "2 Va 319", "", THREE,
+        app.typed_lookup.open_case = mock.Mock()
+        with mock.patch.object(case_chooser, "choose_cited_case", return_value=None):
+            app.typed_lookup._ask_which("2 Va 319", "2 Va 319", "", THREE,
                                       None, None)
-        app._open_typed_case_citation.assert_not_called()
+        app.typed_lookup.open_case.assert_not_called()
 
     def test_asked_once_a_miss_is_a_miss(self):
         # The case picked that cannot be opened either is not asked about
         # again.
         app = self._app()
         self._open(app, name="Pleasants v. Pleasants", choose=False)
-        (fn, message), _kw = app._post_root.call_args
-        self.assertEqual(fn, app._notify_lookup_miss)
+        (fn, message), _kw = app.post_root.call_args
+        self.assertEqual(fn, app.tell_not_found)
         self.assertEqual(message,
                          "No case found for Pleasants v. Pleasants, 2 Va 319.")
 
@@ -387,10 +397,10 @@ class WhichCaseTests(unittest.TestCase):
                     "Swope v. Chambers  ·  1845"))
                 lb.selection_clear(0, "end")
                 lb.selection_set(1)
-                dlg.event_generate("<Return>")
+                press(dlg, "Return")
 
             root.after(200, pick_second)
-            self.assertEqual(gui._choose_cited_case(root, "2 Va 319", THREE),
+            self.assertEqual(case_chooser.choose_cited_case(root, "2 Va 319", THREE),
                              THREE[1])
         finally:
             root.destroy()
@@ -405,15 +415,28 @@ def _descendants(widget):
 class DropdownTests(unittest.TestCase):
 
     def test_the_dropdown_takes_every_case_at_the_citation(self):
-        tree = ast.parse(SRC)
-        body = next(n.body for n in tree.body
-                    if isinstance(n, ast.ClassDef)
-                    and n.name == "CourtListenerGUI")
-        node = next(n for n in body if isinstance(n, ast.FunctionDef)
-                    and n.name == "_show_spotlight_dropdown")
-        src = ast.get_source_segment(SRC, node)
-        self.assertIn('entry.get("status") not in (200, 300)', src)
-        self.assertIn("_scholar_bears_citation(r, c)", src)
+        client = mock.Mock()
+        client.lookup_citation.return_value = [{
+            "status": 300, "clusters": [
+                _cluster("Pleasants v. Pleasants", 1, "1800-01-01"),
+                _cluster("Commonwealth v. Carter", 2, "1822-01-01"),
+                _cluster("Swope v. Chambers", 3, "1845-01-01")]}]
+        search = make_search("2 Va 319", client=client)
+        self.assertEqual(
+            [it["caseName"] for it in search._cl_cited()],
+            ["Pleasants v. Pleasants", "Commonwealth v. Carter",
+             "Swope v. Chambers"])
+        client.search.assert_not_called()
+
+    def test_of_scholars_only_the_cases_that_bear_it(self):
+        # Its full-text search answers "2 Va 319" with opinions that merely
+        # have the numbers.
+        borne = ScholarResult("Pleasants v. Pleasants", "u1",
+                              "2 Va. 319 - Va: Court of Appeals, 1800")
+        other = ScholarResult("Hirabayashi v. United States", "u2",
+                              "319 U.S. 624 - Supreme Court, 1943")
+        search = make_search("2 Va. 319")
+        self.assertEqual(search._rank_scholar([other, borne]), [borne])
 
 
 if __name__ == "__main__":

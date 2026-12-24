@@ -38,3 +38,9 @@ lz4
 
 # The desktop app's background Scholar browser uses Qt WebEngine.
 PySide6
+
+# Ctrl+Space from any program (the global shortcut that opens Spotlight).
+pynput
+
+# Reaching Google Scholar through Firefox when Google turns the app away.
+selenium

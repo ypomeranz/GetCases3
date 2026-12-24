@@ -13,25 +13,31 @@ import ast
 import os
 import pathlib
 import threading
-import time
 import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+import opinion_links
+from link_fakes import links
+import app_source
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 
 import citations
-import courtlistener_gui as gui
+import brief_windows
+
+import text_links
+import pdf_text
 import scan_process
+from google_scholar import blocks_to_text
 
 HERE = pathlib.Path(__file__).parent
-SRC = (HERE / "courtlistener_gui.py").read_text(encoding="utf-8")
+SRC = app_source.SRC
 
 
 def _opinion_text(name="johnson_scholar.html"):
     html = (HERE / "test_data" / name).read_text(encoding="utf-8")
-    blocks, _parts = gui._parsed_opinion(html)
-    return gui.blocks_to_text(blocks)
+    blocks, _parts = text_links.parsed_opinion(html)
+    return blocks_to_text(blocks)
 
 
 class HelperTests(unittest.TestCase):
@@ -77,7 +83,7 @@ class HelperTests(unittest.TestCase):
         here = mock.Mock(side_effect=AssertionError("scanned in-process"))
         out = {}
         worker = threading.Thread(target=lambda: out.update(found=(
-            gui._scan_off_thread("detect_links", here, "410 U.S. 113"))))
+            scan_process.off_thread("detect_links", here, "410 U.S. 113"))))
         worker.start()
         worker.join(60)
         self.assertEqual(out["found"], citations.detect_links("410 U.S. 113"))
@@ -89,7 +95,7 @@ class RoutingTests(unittest.TestCase):
         # It must not queue behind a worker's scan in the helper.
         with mock.patch.object(scan_process, "call") as call:
             self.assertEqual(
-                gui._scan_off_thread("detect_links", lambda t: ["here"], "x"),
+                scan_process.off_thread("detect_links", lambda t: ["here"], "x"),
                 ["here"])
         call.assert_not_called()
 
@@ -98,7 +104,7 @@ class RoutingTests(unittest.TestCase):
         with mock.patch.object(scan_process, "call",
                                side_effect=scan_process.Unavailable("gone")):
             worker = threading.Thread(target=lambda: out.update(found=(
-                gui._scan_off_thread("detect_links", lambda t: ["here"],
+                scan_process.off_thread("detect_links", lambda t: ["here"],
                                      "x"))))
             worker.start()
             worker.join(10)
@@ -110,18 +116,27 @@ class RoutingTests(unittest.TestCase):
                 scan_process.call("detect_links", "x")
 
     def test_the_whole_document_scans_go_through_it(self):
-        # Every caller of the GUI's detect_brief_links — the opinion text's
-        # scan, a PDF's text layer's — and of its short-cite index.
-        for name, scan in (("detect_brief_links", "detect_links"),
-                           ("_build_short_cite_index",
-                            "build_short_cite_index")):
-            node = next(n for n in ast.parse(SRC).body
-                        if isinstance(n, ast.FunctionDef) and n.name == name)
-            self.assertIn(f'_scan_off_thread("{scan}"',
-                          ast.get_source_segment(SRC, node), name)
+        # A brief's text, the opinion text's scan, a PDF's text layer's — and
+        # the short-cite index.
+        self.assertIs(brief_windows.detect_brief_links,
+                      scan_process.detect_links)
+        self.assertIs(text_links.detect_links, scan_process.detect_links)
+        self.assertIs(text_links.build_short_cite_index,
+                      scan_process.build_short_cite_index)
+        self.assertIs(pdf_text.detect_links, scan_process.detect_links)
+        for scan in ("detect_links", "build_short_cite_index"):
+            out = {}
+            with mock.patch.object(scan_process, "call",
+                                   return_value="the helper's") as call:
+                worker = threading.Thread(target=lambda: out.update(
+                    found=getattr(scan_process, scan)("410 U.S. 113")))
+                worker.start()
+                worker.join(10)
+            self.assertEqual(out["found"], "the helper's")
+            self.assertEqual(call.call_args.args, (scan, "410 U.S. 113"))
 
     def test_the_tk_thread_s_scan_is_this_process_s(self):
-        self.assertEqual(gui.detect_brief_links("See 410 U.S. 113, 152."),
+        self.assertEqual(scan_process.detect_links("See 410 U.S. 113, 152."),
                          citations.detect_links("See 410 U.S. 113, 152."))
 
 
@@ -135,59 +150,52 @@ class EntryPointTests(unittest.TestCase):
     def test_it_is_read_before_any_window_or_dependency_check(self):
         switch = SRC.index(scan_process.WORKER_FLAG)
         self.assertLess(switch, SRC.index("import tkinter as tk"))
-        self.assertLess(switch, SRC.index("def _ensure_dependencies"))
+        self.assertLess(switch, SRC.index("dependencies.ensure()"))
 
     def test_the_app_starts_it(self):
-        node = next(n for n in ast.parse(SRC).body
+        node = next(n for n in app_source.TREE.body
                     if isinstance(n, ast.FunctionDef) and n.name == "main")
-        self.assertIn("scan_process.start", ast.get_source_segment(SRC, node))
+        self.assertIn("scan_process.start", app_source.segment(node))
 
 
 class LinkSliceTests(unittest.TestCase):
     """Linking a long opinion in place is spread over slices of the Tk
     thread's time, and stops if the opinion is drawn again meanwhile."""
 
-    def _reader(self, slice_s=0.0):
-        linked, scheduled = [], []
-        reader = SimpleNamespace(
-            _location_render_seq=1, _text=object(),
-            _LINK_SLICE_S=slice_s,
-            _location_block_marks={b: f"m{b}" for b in range(5)},
-            _link_block_in_place=lambda txt, mark, block, ranges:
-                linked.append(block),
-            _win=SimpleNamespace(after=lambda ms, fn, *a:
-                                 scheduled.append((fn, a))),
-        )
-        reader._link_slice = gui._ScholarTextWindow._link_slice.__get__(reader)
-        return reader, linked, scheduled
+    def setUp(self):
+        self.linked, self.scheduled = [], []
+        text = SimpleNamespace(after=lambda _ms, fn, *args:
+                               self.scheduled.append((fn, args)))
+        self.links = links(text)
+        self.links._link_block = self.linked.append
+        self.blocks = [f"block{n}" for n in range(5)]
 
-    def _run(self, reader, scheduled):
-        while scheduled:
-            fn, args = scheduled.pop(0)
-            fn(*args)
+    def _link(self, slice_s=0.0):
+        with mock.patch.object(opinion_links, "_SLICE_S", slice_s):
+            self.links._link_slice(self.blocks, self.links._drawing)
+
+    def _run(self):
+        with mock.patch.object(opinion_links, "_SLICE_S", 0.0):
+            while self.scheduled:
+                fn, args = self.scheduled.pop(0)
+                fn(*args)
 
     def test_every_block_is_linked_in_order(self):
-        reader, linked, scheduled = self._reader()
-        blocks = {b: f"block{b}" for b in range(5)}
-        reader._link_slice(list(range(5)), blocks, {}, 1)
-        self.assertTrue(scheduled)          # not all in one go
-        self._run(reader, scheduled)
-        self.assertEqual(linked, [f"block{b}" for b in range(5)])
+        self._link()
+        self.assertTrue(self.scheduled)     # not all in one go
+        self._run()
+        self.assertEqual(self.linked, self.blocks)
 
     def test_a_new_drawing_stops_it(self):
-        reader, linked, scheduled = self._reader()
-        blocks = {b: f"block{b}" for b in range(5)}
-        reader._link_slice(list(range(5)), blocks, {}, 1)
-        reader._location_render_seq = 2    # drawn again: it linked them all
-        self._run(reader, scheduled)
-        self.assertEqual(linked, ["block0"])
+        self._link()
+        self.links.start([], "")            # drawn again: it linked them all
+        self._run()
+        self.assertEqual(self.linked, ["block0"])
 
     def test_a_short_opinion_is_linked_at_once(self):
-        reader, linked, scheduled = self._reader(slice_s=60.0)
-        blocks = {b: f"block{b}" for b in range(5)}
-        reader._link_slice(list(range(5)), blocks, {}, 1)
-        self.assertEqual(len(linked), 5)
-        self.assertEqual(scheduled, [])
+        self._link(slice_s=60.0)
+        self.assertEqual(self.linked, self.blocks)
+        self.assertEqual(self.scheduled, [])
 
 
 if __name__ == "__main__":

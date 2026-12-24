@@ -492,6 +492,9 @@ _NONCASE_REPORTERS = {
     # 4567 (1977)", "1 Annals of Cong. 451 (1789)", "7 Reg. Deb. 123
     # (1831)" — is debate, not decision; no case source can open it.
     "congrec", "annalsofcong", "regdeb", "congglobe",
+    # And its bills and resolutions, after the page number that ends the
+    # line before in a table of authorities: "… 13\nH.R. 1554, 101st Cong."
+    "hr", "s", "hres", "sres", "hjres", "sjres", "hconres", "sconres",
     # American Law Reports annotations ("12 A.L.R.4th 611") are commentary.
     # A case A.L.R. reprints is cited to its reporter too, which still links.
     "alr", "alr2d", "alr3d", "alr4th", "alr5th", "alr6th", "alr7th",

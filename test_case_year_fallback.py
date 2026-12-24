@@ -11,22 +11,22 @@ opens the case's pages at once, as a search result does, with the text
 coming in behind them — also when typed over an earlier search's results.
 """
 
-import ast
-import pathlib
-import sys
-import types
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 from unittest.mock import Mock, patch
 
-import courtlistener_gui
-from courtlistener_gui import (
-    CourtListenerGUI,
-    _bluebook_display_name,
-    _fallback_decision_year,
-    _ScholarTextWindow,
+import source_texts
+import opinion_db
+from text_ahead import TextAhead, page_record
+from cite_forms import (
+    bluebook_display_name,
 )
+from source_texts import fallback_decision_year
+from citation_fakes import cited_reader
+from citation_lookup import Learned
 from google_scholar import GoogleScholarFetcher, ScholarResult
+from typed_lookup import TypedLookup
 
 MILLIGAN = "https://scholar.google.com/scholar_case?case=111"
 OTHER = "https://scholar.google.com/scholar_case?case=222"
@@ -99,11 +99,11 @@ class FallbackOrderTests(unittest.TestCase):
     def fallback(self, scholar="", courtlistener="", cap=""):
         fetcher = Mock()
         fetcher.decision_year.return_value = scholar
-        with patch.object(_ScholarTextWindow, "_cl_court_and_year",
+        with patch.object(source_texts, "cl_court_and_year",
                           return_value=("scotus", courtlistener)) as cl, \
-                patch("courtlistener_gui._case_law_decision_year",
+                patch("source_texts.case_law_decision_year",
                       return_value=cap) as case_law:
-            year = _fallback_decision_year(
+            year = fallback_decision_year(
                 ["71 U.S. 2", "4 Wall. 2"], "Ex parte Milligan", MILLIGAN,
                 fetcher=fetcher, client=object())
         return year, fetcher, cl, case_law
@@ -130,14 +130,10 @@ class FallbackOrderTests(unittest.TestCase):
 
 class ReporterViewRecordTests(unittest.TestCase):
     def describe(self, record, year_for):
-        fake = types.ModuleType("opinion_db")
-        fake.extract_record = lambda url, html: dict(record)
-        got = []
-        with patch.dict(sys.modules, {"opinion_db": fake}):
-            CourtListenerGUI._describe_warmed_case(
-                (MILLIGAN, "<html></html>"), "Ex parte Milligan", got.append,
-                year_for=year_for)
-        return got[0]
+        with patch.object(opinion_db, "extract_record",
+                          lambda url, html: dict(record)):
+            return page_record((MILLIGAN, "<html></html>"),
+                               "Ex parte Milligan", year_for)
 
     def test_a_page_with_no_year_gets_one_from_elsewhere(self):
         asked = []
@@ -163,7 +159,7 @@ class ReporterViewRecordTests(unittest.TestCase):
 
     def test_the_title_the_viewer_gets(self):
         self.assertEqual(
-            _bluebook_display_name({
+            bluebook_display_name({
                 "caseName": "Ex parte Milligan",
                 "citation": ["71 U.S. 2", "4 Wall. 2"],
                 "dateFiled": "1866-01-01", "court_id": "scotus"}),
@@ -174,83 +170,65 @@ class TextWindowTests(unittest.TestCase):
     def test_the_text_window_asks_scholar_first_for_the_year(self):
         fetcher = Mock()
         fetcher.decision_year.return_value = "1866"
-        win = object.__new__(_ScholarTextWindow)
-        win._bb = {"name": "Ex parte Milligan", "cite": "71 U.S. 2",
-                   "court": "", "year": ""}
-        win._is_scotus = True
-        win._item = {}
-        win._header_cites = ["4 Wall. 2"]
-        win._base_citation_override = ""
-        win._scholar_url = MILLIGAN
+        win = cited_reader(
+            {"name": "Ex parte Milligan", "cite": "71 U.S. 2", "court": "",
+             "year": ""}, header_cites=["4 Wall. 2"], is_scotus=True,
+            url=MILLIGAN)
         win._app = SimpleNamespace(
             _token_var=SimpleNamespace(get=lambda: ""),
-            _get_scholar=lambda: fetcher)
+            scholar_fetcher=lambda: fetcher)
         win._post = Mock()
         with patch("courtlistener_gui.threading.Thread", Now):
-            win._enrich_citation()
+            win._look_up_citation()
         fetcher.decision_year.assert_called_once_with(
             "71 U.S. 2", case_name="Ex parte Milligan", case_url=MILLIGAN)
         win._post.assert_called_once_with(
-            win._apply_enriched_citation, "", "1866", "Ex parte Milligan")
+            win._citation_learned,
+            Learned("", "1866", "Ex parte Milligan"))
 
     def test_federal_cases_text_comes_from_static_case_law(self):
         # Scholar finds hardly any Federal Cases by citation.
         scholar = Mock()
-        gui = SimpleNamespace(
-            _get_scholar=lambda: scholar,
-            _token_var=SimpleNamespace(get=lambda: ""),
-            _describe_warmed_case=lambda *_a, **_k: None)
         kept = []
-        with patch("courtlistener_gui.threading.Thread", Now), \
-                patch("courtlistener_gui._case_law_text_for_scan",
+        with patch("threading.Thread", Now), \
+                patch("source_texts.case_law_text_for_scan",
                       return_value="the report's text"):
-            CourtListenerGUI._warm_case_text(
-                gui, "17 F. Cas. 144", "Ex parte Merryman",
-                on_text_source=kept.append,
+            TextAhead(
+                "17 F. Cas. 144", "Ex parte Merryman", fetcher=scholar,
+                client=None, on_page=Mock(), on_record=Mock(),
+                on_source=kept.append,
                 scan_url="https://static.case.law/f-cas/17/case-pdfs/"
-                         "0144-02.pdf")
+                         "0144-02.pdf").start()
         scholar.fetch_by_citation.assert_not_called()
         self.assertEqual(kept, ["the report's text"])
 
 
-SRC = pathlib.Path(courtlistener_gui.__file__).read_text(encoding="utf-8")
-TREE = ast.parse(SRC)
+class _NowThread:
+    """threading.Thread, run where it is started."""
 
+    def __init__(self, target=None, daemon=None, args=()):
+        self._run = lambda: target(*args)
 
-def gui_source(name):
-    return ast.get_source_segment(SRC, next(
-        n for c in TREE.body if isinstance(c, ast.ClassDef)
-        and c.name == "CourtListenerGUI" for n in c.body
-        if isinstance(n, ast.FunctionDef) and n.name == name))
+    def start(self):
+        self._run()
 
 
 class SpotlightCitationTests(unittest.TestCase):
     def test_a_typed_citation_opens_its_pages_with_the_text_behind(self):
-        # Spotlight reads a typed citation through _open_lookup_query.
-        self.assertIn("self._open_lookup_query(query",
-                      gui_source("_toggle_quick_search_popup"))
-        self.assertIn("self._open_typed_case_citation(",
-                      gui_source("_open_lookup_query"))
-        src = gui_source("_open_typed_case_citation")
-        self.assertIn("self.open_cited_case_pdf(", src)
-        self.assertIn("fallback=as_text", src)
-
-    def test_so_does_one_typed_over_an_earlier_searchs_results(self):
-        self.assertIn("popup._spotlight_submit = _submit",
-                      gui_source("_toggle_quick_search_popup"))
-        self.assertIn('getattr(popup, "_spotlight_submit", None)',
-                      gui_source("_show_spotlight_dropdown"))
-
-    def test_return_runs_one_search_however_many_came_before(self):
-        # CTkEntry.bind adds to the bindings before it: a dropdown binding
-        # Return on each search ran every earlier dropdown's handler too
-        # (one Scholar search, then two, then four).  The keys are bound
-        # once, with the popup, and the dropdown takes them over.
-        self.assertNotIn("entry.bind(", gui_source("_show_spotlight_dropdown"))
-        self.assertIn("popup._spotlight_keys.update(",
-                      gui_source("_show_spotlight_dropdown"))
-        self.assertIn('popup._spotlight_keys = {"<Return>": _submit}',
-                      gui_source("_toggle_quick_search_popup"))
+        app = mock.Mock()
+        self.assertTrue(TypedLookup(app).open(
+            "Monroe v. Pape, 365 U.S. 167, 171 (1961)"))
+        asked = app.open_cited_case_pdf.call_args
+        self.assertEqual(asked.args[:3], (
+            app.root, ("cite", "365 U.S. 167@171"),
+            "Monroe v. Pape, 365 U.S. 167, 171 (1961)"))
+        self.assertEqual((asked.kwargs["name"], asked.kwargs["year"]),
+                         ("Monroe v. Pape", "1961"))
+        app.open_cited_text.assert_not_called()
+        # No scan anywhere: its text.
+        with mock.patch("threading.Thread", _NowThread):
+            asked.kwargs["fallback"]()
+        app.open_cited_text.assert_called_once()
 
 
 if __name__ == "__main__":

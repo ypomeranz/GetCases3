@@ -9,15 +9,15 @@ Quit, and the app starts out of sight.
 """
 
 import ctypes
-import queue
 import sys
 import threading
-import time
 import unittest
 from unittest.mock import Mock, patch
 
 import tray_icon
+from app_tray import AppTray
 from courtlistener_gui import CourtListenerGUI
+from spotlight_window import SpotlightWindow
 
 on_windows = unittest.skipUnless(sys.platform == "win32", "Windows only")
 
@@ -147,39 +147,37 @@ class IconTests(unittest.TestCase):
 def app():
     win = object.__new__(CourtListenerGUI)
     win.root = Mock()
-    win._quick_popup = None
-    win._hotkey_listener = Mock()
-    win._spotlight_hotkey = "<ctrl>+<space>"
-    win._tray_requests = queue.SimpleQueue()
+    win.spotlight = SpotlightWindow(win, has_scholar=False)
+    win.hotkey = Mock(live=True, label="Ctrl+Space")
+    win.tray = AppTray(win)
+    win.browser_clicks = Mock()
     return win
 
 
 class AppTests(unittest.TestCase):
     def drain(self, win, *requests):
         for request in requests:
-            win._tray_requests.put((request, 12.5))
-        with patch.object(CourtListenerGUI, "_toggle_quick_search_popup",
-                          autospec=True) as toggle, \
-                patch.object(CourtListenerGUI, "_show_main_window",
+            win.tray._requests.put((request, 12.5))
+        with patch.object(win.spotlight, "toggle") as toggle, \
+                patch.object(CourtListenerGUI, "show_main_window",
                              autospec=True) as show, \
-                patch.object(CourtListenerGUI, "_bring_to_front",
-                             autospec=True) as front:
-            win._drain_tray_requests()
+                patch("app_tray.bring_to_front") as front:
+            win.tray._take_requests()
         return toggle, show, front
 
     def test_a_click_toggles_the_spotlight_like_the_hotkey(self):
         win = app()
         toggle, _show, _front = self.drain(win, "toggle")
-        toggle.assert_called_once_with(win, pressed_at=12.5)
+        toggle.assert_called_once_with(pressed_at=12.5)
 
     def test_the_menu_opens_the_spotlight_or_brings_it_forward(self):
         win = app()
         toggle, _show, front = self.drain(win, "spotlight")
-        toggle.assert_called_once_with(win, pressed_at=12.5)
-        win._quick_popup = popup = Mock()
+        toggle.assert_called_once_with(pressed_at=12.5)
+        win.spotlight.popup = popup = Mock()
         toggle, _show, front = self.drain(win, "spotlight")
         toggle.assert_not_called()                  # not closing it
-        front.assert_called_once_with(win, popup)
+        front.assert_called_once_with(popup)
 
     def test_the_menu_opens_the_main_window(self):
         win = app()
@@ -195,27 +193,27 @@ class AppTests(unittest.TestCase):
 
     def test_the_menu_names_the_shortcut(self):
         win = app()
-        items = win._tray_menu()
+        items = win.tray._menu()
         self.assertEqual(items[0].label, "Open Spotlight\tCtrl+Space")
         self.assertTrue(items[0].default)
-        self.assertIn("Ctrl+Space", win._tray_tooltip())
-        win._hotkey_listener = None                 # no hotkey to name
-        self.assertEqual(win._tray_menu()[0].label, "Open Spotlight")
-        self.assertNotIn("Ctrl", win._tray_tooltip())
+        self.assertIn("Ctrl+Space", win.tray._tip())
+        win.hotkey.live = False                 # no hotkey to name
+        self.assertEqual(win.tray._menu()[0].label, "Open Spotlight")
+        self.assertNotIn("Ctrl", win.tray._tip())
 
     def test_choosing_from_the_menu_only_queues_it_for_the_tk_thread(self):
         win = app()
-        items = [i for i in win._tray_menu() if i is not tray_icon.SEPARATOR]
+        items = [i for i in win.tray._menu() if i is not tray_icon.SEPARATOR]
         for item in items:
             item.action()
         self.assertEqual(win.root.method_calls, [])
-        requests = [win._tray_requests.get_nowait()[0] for _ in items]
-        self.assertEqual(requests, ["spotlight", "window", "quit"])
+        requests = [win.tray._requests.get_nowait()[0] for _ in items]
+        self.assertEqual(requests, ["spotlight", "window", "setup", "quit"])
 
     def test_with_the_icon_up_closing_the_window_only_hides_it(self):
         win = app()
-        win._hotkey_listener = None
-        win._tray = Mock()
+        win.hotkey.live = False
+        win.tray._icon = Mock()
         with patch("courtlistener_gui._stdin_is_tty", return_value=False), \
                 patch.object(CourtListenerGUI, "_print_background_help"):
             self.assertTrue(win._can_run_headless())
@@ -225,19 +223,19 @@ class AppTests(unittest.TestCase):
 
     def test_a_copy_that_steps_back_takes_its_icon_down(self):
         win = app()
-        win._hotkey_yielded = False
-        win._tray = tray = Mock()
+        win.tray._icon = icon = Mock()
         with patch.object(CourtListenerGUI, "_anything_on_screen",
-                          return_value=True), \
-                patch.object(CourtListenerGUI, "_stop_browser_bridge"):
+                          return_value=True):
             win._step_back_for_newer_instance()
-        tray.close.assert_called_once()
-        self.assertIsNone(win._tray)
+        icon.close.assert_called_once()
+        self.assertFalse(win.tray.showing)
+        win.browser_clicks.stop.assert_called_once()
 
     def test_no_icon_off_windows(self):
         win = app()
-        with patch("courtlistener_gui.sys.platform", "darwin"):
-            self.assertIsNone(win._start_tray_icon())
+        with patch("app_tray.sys.platform", "darwin"):
+            win.tray.start()
+        self.assertFalse(win.tray.showing)
 
 
 if __name__ == "__main__":

@@ -1,7 +1,8 @@
 import unittest
-from pathlib import Path
 
+import requests
 import scotus_docket
+import web_session
 
 
 OFFICIAL_FIXTURE = """
@@ -554,10 +555,13 @@ class ContentEncodingTests(unittest.TestCase):
             self.assertIn("Accept-Encoding", headers)
 
     def test_shared_gui_session_does_not_hardcode_brotli(self):
-        source = Path("courtlistener_gui.py").read_text(encoding="utf-8")
-
-        self.assertIn('"Accept-Encoding": _ACCEPT_ENCODING,', source)
-        self.assertNotIn('"gzip, deflate, br"', source)
+        offered = [part.strip() for part in web_session.anon_session.headers[
+            "Accept-Encoding"].split(",")]
+        self.assertIn("gzip", offered)
+        self.assertEqual("br" in offered, _brotli_decoder_installed())
+        self.assertEqual(
+            offered, [part.strip() for part in requests.utils
+                      .DEFAULT_ACCEPT_ENCODING.split(",")])
 
 
 class DocketFetchAndPanelTests(unittest.TestCase):
@@ -589,35 +593,6 @@ class DocketFetchAndPanelTests(unittest.TestCase):
             document.stage == "cert"
             for document in result.documents[:5]
         ))
-
-    def test_right_panel_exposes_docket_mode_and_cover_color_tags(self):
-        source = Path("courtlistener_gui.py").read_text(encoding="utf-8")
-
-        # The panel now names its views in a tuple and drops the docket for
-        # any court but the Supreme Court, rather than appending it.
-        self.assertIn(
-            '_DETAILS_VIEWS = ("Case details", "Citing cases", "Docket",',
-            source)
-        self.assertIn(
-            '_SCAN_DETAILS_VIEWS = ("Case details", "Citing cases", "Docket",',
-            source)
-        self.assertIn('if name != "Docket" or self._is_scotus', source)
-        self.assertIn('if sel == "Docket":', source)
-        self.assertIn('elif mode == "docket":', source)
-        self.assertIn('f"docket_{cover}"', source)
-        self.assertIn('f"docket_{document.cover}"', source)
-        self.assertIn('"docket_plain", foreground="#25232e"', source)
-
-    def test_right_panel_has_a_fixed_width_and_wraps_its_entries(self):
-        source = Path("courtlistener_gui.py").read_text(encoding="utf-8")
-
-        self.assertIn(
-            "else self._text_frame,\n"
-            "                width=self._details_panel_w,",
-            source,
-        )
-        self.assertIn("f.pack_propagate(False)", source)
-        self.assertIn('f, width=1, wrap="word"', source)
 
 
 class FrontMatterDocketTests(unittest.TestCase):

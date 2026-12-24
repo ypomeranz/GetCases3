@@ -7,15 +7,20 @@ The citations are from SEC v. Chenery Corp., 332 U.S. 194, 197-98 (1947),
 and from decisions whose citations and years are well known.
 """
 
-import json
-import pathlib
 import unittest
+import webbrowser
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import brief_compiler
+from citation_reader import CitationReader
 import citations
-import courtlistener_gui
+import app_source
+import citation_opener
+import open_links
+import pdf_pane
+from saved_documents import SavedDocuments
+from typed_citations import only_case_cited
 import sec_decisions as sec
 
 CHENERY = (
@@ -194,65 +199,47 @@ class BriefCompilerTests(unittest.TestCase):
 class GuiTests(unittest.TestCase):
     def setUp(self):
         self.opened = []
-        patcher = patch.object(courtlistener_gui.webbrowser, "open",
+        patcher = patch.object(webbrowser, "open",
                                side_effect=self.opened.append)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.app = SimpleNamespace(root=object(), record_case_view=Mock())
+        self.app = SimpleNamespace(root=object(), history=Mock())
 
     def test_a_citation_opens_the_cited_page_in_the_browser(self):
         status = Mock()
-        courtlistener_gui._open_sec(None, sec.make_spec(8, 893, 915), status, app=self.app)
+        open_links.open_sec(None, sec.make_spec(8, 893, 915), status, app=self.app)
         self.assertEqual(self.opened,
                          ["https://babel.hathitrust.org/cgi/pt?id=osu.32435025999830&seq=935"])
         self.assertIn("8 S.E.C. 893, 915 (1941)", status.call_args[0][0])
 
     def test_history_keeps_one_entry_a_decision(self):
-        courtlistener_gui._open_sec(None, sec.make_spec(8, 893, 915), app=self.app)
-        key, label, reopen, payload = self.app.record_case_view.call_args[0]
+        open_links.open_sec(None, sec.make_spec(8, 893, 915), app=self.app)
+        key, label, payload = self.app.history.record.call_args[0]
         self.assertEqual(key, f"sec:{sec.make_spec(8, 893)}")
         self.assertEqual(label, "8 S.E.C. 893, 915 (1941)")
         self.assertEqual(payload, {"type": "sec", "spec": sec.make_spec(8, 893, 915)})
-        reopen()
-        self.assertEqual(len(self.opened), 2)
 
     def test_history_reopens_it_after_a_restart(self):
         fake = SimpleNamespace(root=object(), _status_var=Mock())
-        opener = courtlistener_gui.CourtListenerGUI._history_opener_from_payload(
-            fake, {"type": "sec", "spec": sec.make_spec(10, 200)}, "10 S.E.C. 200 (1941)")
-        with patch.object(courtlistener_gui, "_open_sec") as open_sec:
+        opener = SavedDocuments(fake).opener(
+            {"type": "sec", "spec": sec.make_spec(10, 200)}, "10 S.E.C. 200 (1941)")
+        with patch.object(open_links, "open_sec") as open_sec:
             opener()
         self.assertEqual(open_sec.call_args[0][1], sec.make_spec(10, 200))
 
     def test_briefs_and_scans_open_it_too(self):
         # A brief's link, a scan's link and Spotlight's all go this way.
-        courtlistener_gui._follow_brief_action(
+        citation_opener.follow_citation(
             self.app, None, ("sec", sec.make_spec(10, 200)), Mock())
         self.assertEqual(self.opened,
                          ["https://babel.hathitrust.org/cgi/pt?id=osu.32435056042609&seq=218"])
-        self.assertEqual(courtlistener_gui._brief_action_category("sec"), "case")
-        self.assertIn("sec", courtlistener_gui._SPOTLIGHT_CASE_ACTIONS)
+        self.assertEqual(pdf_pane.brief_action_category("sec"), "case")
+        self.assertEqual(only_case_cited("10 S.E.C. 200 (1941)")[2][0], "sec")
 
     def test_right_click_opens_the_page_in_the_browser(self):
-        courtlistener_gui._open_citation_in_browser(("sec", sec.make_spec(10, 200)))
+        open_links.open_citation_in_browser(("sec", sec.make_spec(10, 200)))
         self.assertEqual(self.opened,
                          ["https://babel.hathitrust.org/cgi/pt?id=osu.32435056042609&seq=218"])
-
-
-class _Text:
-    """Just enough of a Tk Text widget to watch the linker write into it."""
-
-    def __init__(self):
-        self.runs = []
-
-    def insert(self, _index, text, tags=()):
-        self.runs.append((text, tags))
-
-    def index(self, _what):
-        return "1.0"
-
-    def tag_add(self, *_args):
-        pass
 
 
 class TextWindowLinkerTests(unittest.TestCase):
@@ -260,27 +247,8 @@ class TextWindowLinkerTests(unittest.TestCase):
     pass can't run) links the same way."""
 
     def links(self, text):
-        win = object.__new__(courtlistener_gui._ScholarTextWindow)
-        win._text = _Text()
-        win._pending_id = None
-        win._recap_spec_index = {}
-        win._short_cite_index = {}
-        win._const_linked = set()
-        win._last_cite_action = None
-        actions = []
-
-        def new_link(action):
-            actions.append(action)
-            return f"link{len(actions) - 1}"
-
-        win._new_link = new_link
-        win._insert_plain_with_links(text, ())
-        out = []
-        for run, tags in win._text.runs:
-            tag = next((t for t in tags if t.startswith("link")), None)
-            if tag is not None:
-                out.append((run, actions[int(tag[4:])]))
-        return out
+        return [(text[start:end], action) for start, end, action
+                in CitationReader({}, {}).read(text).links]
 
     def test_chenery_and_an_id_after_it(self):
         self.assertEqual(self.links(CHENERY + " Id., at 205."), [
@@ -290,19 +258,20 @@ class TextWindowLinkerTests(unittest.TestCase):
         ])
 
 
-SRC = pathlib.Path(courtlistener_gui.__file__).read_text(encoding="utf-8")
+SRC = app_source.SRC
 
 
 class GuiWiringTests(unittest.TestCase):
     def test_every_window_opens_it(self):
         # The text window, the statute viewer's cross-references, briefs and
-        # scans (via _follow_brief_action), Spotlight, History.
-        self.assertGreaterEqual(SRC.count("_open_sec("), 6)
-        self.assertIn("sec_decisions.parse_query(query)", SRC)
+        # scans.
+        with patch.object(open_links, "open_sec") as opened:
+            self.assertTrue(citation_opener.open_authority(
+                "app", "parent", ("sec", "spec"), "status"))
+        opened.assert_called_once_with("parent", "spec", "status", app="app")
 
-    def test_the_text_windows_own_linker_knows_it(self):
-        self.assertIn("sec_decisions.iter_cites(text)", SRC)
-        self.assertIn("sec_decisions.with_page(la[1], pin)", SRC)
+    def test_spotlight_reads_it(self):
+        self.assertIn("sec_decisions.parse_query(query)", SRC)
 
 
 if __name__ == "__main__":

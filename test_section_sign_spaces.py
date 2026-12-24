@@ -9,6 +9,7 @@ it when the space is typed as an ordinary one.
 """
 
 import unittest
+import reader_window
 
 import case_law_parse
 import cl_parse
@@ -20,7 +21,12 @@ from google_scholar import (
 try:
     import tkinter as tk
 
+    import statute_window
     import courtlistener_gui as gui
+    import text_find
+    import latex_output
+    import rtf_output
+    import reading_cache
 except ImportError:  # pragma: no cover - exercised on a bare checkout
     gui = None
 
@@ -84,15 +90,15 @@ class ParsersTests(unittest.TestCase):
 class ExportAndFindTests(unittest.TestCase):
 
     def test_rtf_writes_its_own_non_breaking_space(self):
-        self.assertEqual(gui._rtf_escape("§" + NBSP + "1983"),
+        self.assertEqual(rtf_output.rtf_escape("§" + NBSP + "1983"),
                          "\\u167?\\~1983")
 
     def test_latex_too(self):
-        self.assertEqual(gui._latex_escape("§" + NBSP + "1983"),
+        self.assertEqual(latex_output.latex_escape("§" + NBSP + "1983"),
                          "\\S{}~1983")
 
     def test_a_saved_copy_is_bound_when_reopened(self):
-        block = gui._block_from_json(
+        block = reading_cache.block_from_json(
             {"kind": "para", "spans": [{"text": "See § 1983."}]})
         self.assertEqual(block.text(), "See §" + NBSP + "1983.")
 
@@ -108,7 +114,7 @@ class ExportAndFindTests(unittest.TestCase):
             found = []
             n = tk.IntVar()
             idx = "1.0"
-            pattern = gui._find_pattern("u.s.c. § 1983 (a)")
+            pattern = text_find.find_pattern("u.s.c. § 1983 (a)")
             while True:
                 idx = txt.search(pattern, idx, stopindex="end", nocase=True,
                                  count=n, regexp=True)
@@ -143,7 +149,7 @@ class MacReaderTextTests(unittest.TestCase):
         self.addCleanup(self.root.destroy)
 
     def text(self, mac: bool = True):
-        txt = gui._ReaderText(self.root)
+        txt = reader_window.ReaderText(self.root)
         txt._PLAIN_SPACES = mac
         return txt
 
@@ -191,17 +197,17 @@ class MacReaderTextTests(unittest.TestCase):
     def test_so_copies_and_exports_keep_it(self):
         txt = self.text()
         txt.insert("end", "Under §" + NBSP, (), "1983", ("citelink",), ".", ())
-        plain = gui._plain_without_layout_chars(txt, "1.0", "end-1c")
+        plain = rtf_output.plain_without_layout_chars(txt, "1.0", "end-1c")
         self.assertEqual(plain, "Under §" + NBSP + "1983.")
-        paras = gui._dump_export_paragraphs(txt, [("1.0", "end-1c")], {})
+        paras = latex_output.dump_export_paragraphs(txt, [("1.0", "end-1c")], {})
         self.assertEqual("".join(r.text for r in paras[0].runs), plain)
-        self.assertIn("\\~1983", gui._rtf_escape(plain))
+        self.assertIn("\\~1983", rtf_output.rtf_escape(plain))
 
     def test_a_typed_space_still_finds_it(self):
         txt = self.text()
         txt.insert("1.0", self.BOUND)
         n = tk.IntVar()
-        idx = txt.search(gui._find_pattern("§ 1983"), "1.0", stopindex="end",
+        idx = txt.search(text_find.find_pattern("§ 1983"), "1.0", stopindex="end",
                          regexp=True, count=n)
         self.assertEqual(txt.get(idx, f"{idx}+{n.get()}c"), "§" + NBSP + "1983")
 
@@ -212,7 +218,7 @@ class MacReaderTextTests(unittest.TestCase):
 
     def test_only_on_a_mac(self):
         import sys
-        self.assertEqual(gui._ReaderText._PLAIN_SPACES,
+        self.assertEqual(reader_window.ReaderText._PLAIN_SPACES,
                          sys.platform == "darwin")
 
 
@@ -234,7 +240,7 @@ class StatuteCopyTests(unittest.TestCase):
         from types import SimpleNamespace
         from unittest import mock
 
-        win = object.__new__(gui._StatuteWindow)
+        win = object.__new__(statute_window.StatuteWindow)
         win._win = self.root
         win._text = tk.Text(self.root)
         win._text.insert("1.0", "Every person who, under color of any "
@@ -249,7 +255,7 @@ class StatuteCopyTests(unittest.TestCase):
             got.update(rtf=rtf, plain=plain)
             return "rich text"
 
-        with mock.patch.object(gui, "_copy_rich_clipboard", clip):
+        with mock.patch.object(rtf_output, "copy_rich_clipboard", clip):
             win._copy_cite()
         return got["rtf"], got["plain"]
 
@@ -262,7 +268,7 @@ class StatuteCopyTests(unittest.TestCase):
             with self.subTest(cite=cite):
                 rtf, plain = self.copied(cite)
                 self.assertTrue(plain.endswith(bound + "\n"), plain)
-                self.assertIn(gui._rtf_escape(bound), rtf)
+                self.assertIn(rtf_output.rtf_escape(bound), rtf)
                 self.assertIn("\\u167?\\~", rtf)
 
     def test_and_the_provision_s_own(self):

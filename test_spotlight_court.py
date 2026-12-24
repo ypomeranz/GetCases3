@@ -1,41 +1,14 @@
 """Filling in a spotlight result's court when the search source gave none.
 
-``_court_for_citation`` is lifted out of ``courtlistener_gui`` with ``ast``:
-that module imports tkinter, which a headless test run does not have.  Both
-sources it consults are stubbed, so the test covers the decision logic — which
-source wins, what a miss returns — without touching the network.
+Both sources ``case_records.court_for_citation`` consults are stubbed, so the
+test covers the decision logic — which source wins, what a miss returns —
+without touching the network.
 """
 
-import ast
-import pathlib
-import re
 import unittest
+from unittest import mock
 
-
-def _load(*names):
-    src = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text()
-    tree = ast.parse(src)
-    found = {n.name: ast.get_source_segment(src, n)
-             for n in tree.body
-             if isinstance(n, ast.FunctionDef) and n.name in names}
-    missing = [n for n in names if n not in found]
-    if missing:
-        raise AssertionError(f"not found at module level: {missing}")
-    consts = {}
-    for node in tree.body:
-        if (isinstance(node, ast.Assign) and len(node.targets) == 1
-                and isinstance(node.targets[0], ast.Name)
-                and node.targets[0].id == "_CAP_SCOTUS_RE"):
-            consts["_CAP_SCOTUS_RE"] = ast.get_source_segment(src, node)
-    ns = {"re": re, "_cl_item_for_citation": None, "_case_law_metadata": None}
-    for body in consts.values():
-        exec(body, ns)
-    for name in names:
-        exec(found[name], ns)
-    return ns
-
-
-NS = _load("_court_for_citation")
+import case_records
 
 
 class _Client:
@@ -46,12 +19,21 @@ class CourtForCitationTests(unittest.TestCase):
     def setUp(self):
         self.cl_calls = []
         self.cap_calls = []
-        NS["_cl_item_for_citation"] = self._cl
-        NS["_case_law_metadata"] = self._cap
+        for owner, name, stub in (
+                (case_records, "cl_item_for_citation", self._cl),
+                (case_records, "printed_record", self._printed),
+                (case_records.case_law_files, "case_law_metadata", self._cap)):
+            patcher = mock.patch.object(owner, name, stub)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.printed = None
         self.cl_item = None
         self.cap_data = None
         self.cl_raises = False
         self.cap_raises = False
+
+    def _printed(self, cite, name="", year="", partly=False):
+        return self.printed
 
     def _cl(self, client, cite, name=""):
         self.cl_calls.append((cite, name))
@@ -66,9 +48,15 @@ class CourtForCitationTests(unittest.TestCase):
         return self.cap_data
 
     def call(self, cite, name="", client=None):
-        return NS["_court_for_citation"](client, cite, name)
+        return case_records.court_for_citation(client, cite, name)
 
-    # -- CourtListener, the preferred source ------------------------------
+    def test_what_the_reports_say_spares_courtlistener(self):
+        self.printed = {"court_id": "ca4"}
+        self.assertEqual(self.call("819 F.3d 880", client=_Client()),
+                         ("ca4", ""))
+        self.assertEqual(self.cl_calls, [])
+
+    # -- CourtListener, where that is not certain -------------------------
     def test_courtlistener_court_id_wins(self):
         self.cl_item = {"court_id": "ca4"}
         self.cap_data = {"court": {"name_abbreviation": "Somewhere Else"}}

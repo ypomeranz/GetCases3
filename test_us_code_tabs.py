@@ -15,6 +15,7 @@ named in each test (November 2026).
 import pathlib
 import unittest
 
+import app_source
 import us_code
 from us_code import _class_depth, parse_section, statute_paths
 
@@ -480,21 +481,20 @@ class ViewerTests(unittest.TestCase):
     statute_paths rather than from the indent — which in the U.S. Code is
     the page's, not a depth."""
 
-    SRC = pathlib.Path(__file__).with_name("courtlistener_gui.py").read_text(
-        encoding="utf-8")
+    SRC = app_source.SRC
 
     @classmethod
     def render_source(cls) -> str:
         import ast
 
-        tree = ast.parse(cls.SRC)
+        tree = app_source.TREE
         window = next(node for node in tree.body
                       if isinstance(node, ast.ClassDef)
-                      and node.name == "_StatuteWindow")
+                      and node.name == "StatuteWindow")
         method = next(node for node in window.body
                       if isinstance(node, ast.FunctionDef)
                       and node.name == "_render")
-        return ast.get_source_segment(cls.SRC, method)
+        return app_source.segment(method)
 
     def test_the_viewer_asks_statute_paths_for_the_us_code(self):
         render = self.render_source()

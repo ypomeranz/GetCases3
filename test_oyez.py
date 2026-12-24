@@ -19,6 +19,8 @@ import unittest
 from unittest import mock
 
 import oyez
+import panel_fakes
+import panel_views
 
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 try:  # the app itself needs tkinter, which a headless run may not have
@@ -216,36 +218,23 @@ class _Block:
         return self._text
 
 
-class _Inline:
-    """A thread that runs its target at start()."""
-
-    def __init__(self, target=None, daemon=None):
-        self.target = target
-
-    def start(self):
-        self.target()
-
-
 @unittest.skipIf(gui is None, "courtlistener_gui needs tkinter")
 class DetailsPaneTests(unittest.TestCase):
     """The case details pane asks Oyez with the docket numbers too."""
 
     def _asked(self, item=None, front=()):
-        win = object.__new__(gui._ScholarTextWindow)
-        win._bb = {"cite": "564 U.S. 786", "year": "2011",
-                   "name": "Brown v. Ent. Merchs. Ass'n"}
-        win._is_scotus = True
-        win._header_cites = ["564 U.S. 786", "131 S. Ct. 2729"]
-        win._item = item or {}
-        win._blocks = [_Block(t) for t in front]
-        win._app = None
-        win._set_details = mock.Mock()
-        win._post = lambda fn, *args: None
-        win._details_lines_parts = lambda: []
-        with mock.patch.object(gui.threading, "Thread", _Inline), \
-                mock.patch.object(gui.oyez, "lookup",
+        case = panel_views.OpenCase(
+            cite="564 U.S. 786", year="2011",
+            name="Brown v. Ent. Merchs. Ass'n", is_scotus=True,
+            header_cites=["564 U.S. 786", "131 S. Ct. 2729"],
+            item=item or {}, blocks=[_Block(t) for t in front])
+        view = panel_views.CaseDetailsView(
+            panel_fakes.FakePanel(), panel_fakes.window_around(case))
+        with mock.patch.object(panel_views.threading, "Thread",
+                               panel_fakes.Now), \
+                mock.patch.object(oyez, "lookup",
                                   return_value=None) as lookup:
-            win._load_details()
+            view.show()
         return lookup.call_args.kwargs
 
     def test_the_search_results_docket(self):

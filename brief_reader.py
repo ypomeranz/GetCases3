@@ -1,8 +1,10 @@
-"""Plain-text extraction for uploaded briefs (``.docx``, ``.rtf``, ``.doc``).
+"""Plain-text extraction for uploaded briefs (PDF, ``.docx``, ``.rtf``,
+``.doc``).
 
 Used by GetCases' "Open Brief…" feature: the extracted text is scanned for
 citations (see :mod:`citations`) and shown with every case/statute/rule cite
-highlighted and clickable.
+highlighted and clickable.  The brief checker (:mod:`brief_quotes`) reads
+:func:`text_in_order`, which sets a PDF's footnotes after its pages.
 
 Design notes
 ------------
@@ -29,7 +31,8 @@ import subprocess
 import zipfile
 from xml.etree import ElementTree as ET
 
-__all__ = ["extract_text", "superscript_digits", "SUPPORTED_EXTS"]
+__all__ = ["extract_text", "text_in_order", "superscript_digits",
+           "SUPPORTED_EXTS"]
 
 SUPPORTED_EXTS = (".pdf", ".docx", ".rtf", ".doc", ".txt")
 
@@ -71,6 +74,50 @@ def _pdf_text(path: str) -> str:
     while keeping paragraph structure.  Citations that wrap across a line are
     handled by the detector (its patterns tolerate the embedded newline), so
     line breaks are otherwise preserved to keep the brief's formatting."""
+    return _clean_pdf_text("\n\n".join(_pdf_pages(path)))
+
+
+def text_in_order(path: "str | bytes") -> str:
+    """The document's text as it is read, for matching what it quotes: a
+    PDF's pages joined without their numbers, and its footnotes after them,
+    so that neither falls in the middle of a sentence (see
+    :func:`_notes_start`).  Any other file's is :func:`extract_text`'s.
+    *path* may be a PDF's own bytes."""
+    if isinstance(path, str) and os.path.splitext(path)[1].lower() != ".pdf":
+        return extract_text(path)
+    body: list[str] = []
+    notes: list[str] = []
+    for page in _pdf_pages(path, _page_and_notes):
+        matter, _mark, below = page.partition(_NOTES_BELOW)
+        body.append(_without_furniture(matter))
+        if below.strip():
+            notes.append(_without_furniture(below))
+    text = "\n".join(body)
+    if notes:
+        text += "\n\n" + NOTES_HEADING + "\n\n" + "\n".join(notes)
+    return _clean_pdf_text(text)
+
+
+#: What :func:`text_in_order` puts ahead of the footnotes.
+NOTES_HEADING = "FOOTNOTES"
+#: Between a page's matter and its footnotes, as _page_and_notes gives them.
+_NOTES_BELOW = "\x0c"
+
+
+def _without_furniture(page: str) -> str:
+    """A page's text without its number and stamps, or blank lines at its
+    ends."""
+    import citations
+
+    page = page.replace("\r\n", "\n").replace("\r", "\n")
+    for start, end in sorted(citations.page_furniture(page), reverse=True):
+        page = page[:start] + page[end:]
+    return page.strip("\n ")
+
+
+def _pdf_pages(path: "str | bytes", read=None) -> list[str]:
+    """Each page's text, as *read* (:func:`_page_text`) gives it; "" for one
+    that cannot be read."""
     try:
         import pypdfium2 as pdfium
     except ImportError as exc:
@@ -81,6 +128,7 @@ def _pdf_text(path: str) -> str:
 
     from pdfium_lock import PDFIUM_LOCK
 
+    read = read or _page_text
     # Per-page locking (PDFium is not thread-safe): this may run on a worker
     # thread while the GUI's PDF pane renders pages on the main thread.
     with PDFIUM_LOCK:
@@ -94,7 +142,7 @@ def _pdf_text(path: str) -> str:
                 try:
                     tp = page.get_textpage()
                     try:
-                        pages.append(_page_text(tp))
+                        pages.append(read(tp))
                     finally:
                         tp.close()
                 except Exception:
@@ -104,7 +152,75 @@ def _pdf_text(path: str) -> str:
     finally:
         with PDFIUM_LOCK:
             doc.close()
-    return _clean_pdf_text("\n\n".join(pages))
+    return pages
+
+
+def _page_and_notes(tp) -> str:
+    """A text page's text with :data:`_NOTES_BELOW` where its footnotes
+    begin."""
+    text = _page_text(tp)
+    lines, at = [], 0
+    for line in text.splitlines(keepends=True):
+        lines.append((at, line))
+        at += len(line)
+    start = _notes_start(lines, _line_sizes(tp, lines)
+                         if len(text) == tp.count_chars() else [])
+    return text if start is None else (
+        text[:start] + _NOTES_BELOW + text[start:])
+
+
+def _line_sizes(tp, lines: list) -> list:
+    """The size each of *lines* is set in: its letters' height, by the font's
+    own, 0 where there are none to measure."""
+    import ctypes
+
+    try:
+        import pypdfium2.raw as pdfium_c
+        loose_box = pdfium_c.FPDFText_GetLooseCharBox
+        rect = pdfium_c.FS_RECTF()
+    except (ImportError, AttributeError):
+        return []
+    sizes = []
+    for at, line in lines:
+        letters = [i for i, ch in enumerate(line) if ch.islower()]
+        found = []
+        for i in letters[::max(1, len(letters) // 5)]:
+            if loose_box(tp.raw, at + i, ctypes.byref(rect)):
+                found.append(abs(rect.top - rect.bottom))
+        sizes.append(sorted(found)[len(found) // 2] if found else 0.0)
+    return sizes
+
+
+_NOTE_NUMBER_RE = re.compile(r"\s*([⁰¹²³⁴⁵⁶⁷⁸⁹]+)")
+# Not a line that happens to begin with a citation's volume ("18 U.S.C.").
+_NOTE_HEAD_RE = re.compile(
+    r"\s*(?:[⁰¹²³⁴⁵⁶⁷⁸⁹]+|[*†‡]|\d{1,2}\s+[“\"A-Z]"
+    r"(?!\.|[A-Z]\.|ed\.|tat\.|ong\.))")
+
+
+def _notes_start(lines: list, sizes: list) -> "int | None":
+    """Where a page's footnotes begin: at the smaller type the page ends in,
+    going by *sizes*, from where that is headed as a note is; else at the
+    first line headed by a raised number that no later line is headed by (one
+    that is may be the mark in the text)."""
+    measured = [size for size in sizes if size]
+    if len(measured) >= 4:
+        body = max(measured)
+        first = len(sizes)
+        while first and sizes[first - 1] < 0.93 * body:
+            first -= 1
+        while first < len(sizes) and not (
+                sizes[first] and _NOTE_HEAD_RE.match(lines[first][1])):
+            first += 1
+        if 0 < first < len(sizes):
+            return lines[first][0]
+    heads = [(at, m.group(1), line[m.end():].strip()) for at, line in lines
+             if (m := _NOTE_NUMBER_RE.match(line))]
+    numbers = [number for _at, number, _rest in heads]
+    for i, (at, number, rest) in enumerate(heads):
+        if rest and number not in numbers[i + 1:]:
+            return at
+    return None
 
 
 _SUPERSCRIPT_DIGITS = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
@@ -223,6 +339,8 @@ def superscript_digits(textpage, chars) -> set:
 
 def _clean_pdf_text(text: str) -> str:
     text = text.replace("\r\n", "\n").replace("\r", "\n")
+    # What PDFium gives for a hyphen at a line's end, with the break.
+    text = text.replace("\ufffe", "-\n")
     # De-hyphenate words split across a line break ("evi-\ndence" → "evidence").
     # A hyphen with a digit on either side is no break in a word but part of
     # what is written — a page range ("573 U.S. at 232-\n33"), a section or
@@ -247,13 +365,24 @@ _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 
 def _docx_text(path: str) -> str:
-    """Concatenate paragraph text from a .docx's word/document.xml."""
+    """The paragraphs of a .docx, and after them those of its footnotes and
+    endnotes."""
     with zipfile.ZipFile(path) as zf:
         try:
             xml = zf.read("word/document.xml")
         except KeyError as exc:  # not a Word document
             raise ValueError("this .docx has no word/document.xml") from exc
-    root = ET.fromstring(xml)
+        paras = _docx_paragraphs(ET.fromstring(xml))
+        for notes in ("word/footnotes.xml", "word/endnotes.xml"):
+            if notes in zf.namelist():
+                found = [text for text in _docx_paragraphs(
+                    ET.fromstring(zf.read(notes))) if text.strip()]
+                if found:
+                    paras += ["", *found]
+    return "\n".join(paras)
+
+
+def _docx_paragraphs(root) -> list[str]:
     paras: list[str] = []
     for p in root.iter(_W + "p"):
         runs: list[str] = []
@@ -261,12 +390,14 @@ def _docx_text(path: str) -> str:
             tag = node.tag
             if tag == _W + "t":
                 runs.append(node.text or "")
+            elif tag == _W + "noBreakHyphen":
+                runs.append("-")
             elif tag == _W + "tab":
                 runs.append("\t")
             elif tag in (_W + "br", _W + "cr"):
                 runs.append("\n")
         paras.append("".join(runs))
-    return "\n".join(paras)
+    return paras
 
 
 # ---------------------------------------------------------------------------

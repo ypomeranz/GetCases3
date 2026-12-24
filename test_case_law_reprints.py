@@ -11,6 +11,7 @@ hold.  case_law_reprints.tsv.gz says where each case begins in the
 original, read from the numbers the reprint prints in brackets ("[80]").
 """
 
+import json
 import os
 import unittest
 from types import SimpleNamespace
@@ -24,6 +25,9 @@ from courtlistener import CourtListenerClient
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 try:  # the app itself needs tkinter, which a headless run may not have
     import courtlistener_gui as gui
+    import scan_names
+    import web_session
+    import case_law_files
 except Exception:  # pragma: no cover - depends on the machine
     gui = None
 
@@ -216,6 +220,7 @@ class _Response:
         self._data = data
         self.ok = True
         self.status_code = 200
+        self.text = json.dumps(data)
 
     def json(self):
         return self._data
@@ -280,49 +285,49 @@ class BrowserLinkTests(unittest.TestCase):
 @unittest.skipIf(gui is None, "courtlistener_gui needs tkinter")
 class FileTests(unittest.TestCase):
     def test_the_file_a_citation_is_in(self):
-        self.assertEqual(gui._case_law_listed_url(
+        self.assertEqual(case_law_files.case_law_listed_url(
             "18 Wend. 79", f"{BASE}/case-pdfs/0079-01.pdf"),
             f"{BASE}/case-pdfs/0045-01.pdf")
-        self.assertEqual(gui._case_law_listed_url(
+        self.assertEqual(case_law_files.case_law_listed_url(
             "18 Wend. 79@85", f"{BASE}/cases/0079-01.json"),
             f"{BASE}/cases/0045-01.json")
 
     def test_no_file_where_no_case_begins(self):
-        self.assertEqual(gui._case_law_listed_url(
+        self.assertEqual(case_law_files.case_law_listed_url(
             "18 Wend. 45", f"{BASE}/case-pdfs/0045-01.pdf"), "")
 
     def test_a_file_s_citation(self):
-        self.assertEqual(gui._case_law_reporter_cite(
+        self.assertEqual(scan_names.case_law_reporter_cite(
             f"{BASE}/case-pdfs/0045-01.pdf"), "18 Wend. 79")
-        self.assertEqual(gui._case_law_true_cite(
+        self.assertEqual(case_law_files.case_law_true_cite(
             "18 Wend. 45", f"{BASE}/cases/0045-01.json"), "18 Wend. 79")
         # Another case's citation, or another file's, is left alone.
-        self.assertEqual(gui._case_law_true_cite(
+        self.assertEqual(case_law_files.case_law_true_cite(
             "18 Wend. 9", f"{BASE}/cases/0045-01.json"), "18 Wend. 9")
-        self.assertEqual(gui._case_law_true_cite(
+        self.assertEqual(case_law_files.case_law_true_cite(
             "19 Wend. 45", "https://static.case.law/wend/19/cases/"
             "0045-01.json"), "19 Wend. 45")
 
     def test_a_case_of_the_volume_bound_in(self):
         la = "https://static.case.law/la/17"
-        self.assertEqual(gui._case_law_listed_url(
+        self.assertEqual(case_law_files.case_law_listed_url(
             "17 La. 1", f"{la}/case-pdfs/0001-01.pdf"),
             f"{la}/case-pdfs/0005-01.pdf")
-        self.assertEqual(gui._case_law_true_cite(
+        self.assertEqual(case_law_files.case_law_true_cite(
             "17 La. 1", f"{la}/cases/0362-01.json"), "18 La. 1")
-        self.assertEqual(gui._case_law_true_cite(
+        self.assertEqual(case_law_files.case_law_true_cite(
             "17 La. 1", f"{la}/cases/0005-01.json"), "17 La. 1")
-        self.assertEqual(gui._case_law_reporter_cite(
+        self.assertEqual(scan_names.case_law_reporter_cite(
             f"{la}/case-pdfs/0362-01.pdf"), "18 La. 1")
 
     def test_the_cases_beginning_at_one_page(self):
-        mates = gui._case_law_page_opinions(f"{BASE}/case-pdfs/0268-04.pdf")
+        mates = case_law_files.case_law_page_opinions(f"{BASE}/case-pdfs/0268-04.pdf")
         self.assertEqual([m.name for m in mates],
                          ["Cross v. Franklin", "Davenport v. Hull",
                           "Ex parte Webber's Executors"])
         self.assertEqual(mates[2].url, f"{BASE}/case-pdfs/0269-01.pdf")
         self.assertEqual(
-            gui._case_law_page_opinions(f"{BASE}/case-pdfs/0045-01.pdf"), [])
+            case_law_files.case_law_page_opinions(f"{BASE}/case-pdfs/0045-01.pdf"), [])
 
     def test_the_volume_s_list_by_the_original_s_pages(self):
         listing = [
@@ -336,12 +341,12 @@ class FileTests(unittest.TestCase):
              "name_abbreviation": "Noyes & Pettingill v. Hewitt",
              "citations": [{"type": "official", "cite": "18 Wend. 77"}]}]
         answer = SimpleNamespace(status_code=200, json=lambda: listing)
-        with mock.patch.dict(gui._CASE_LAW_VOLUMES, clear=True), \
-                mock.patch.object(gui._anon_session, "get",
+        with mock.patch.dict(case_law_files.CASE_LAW_VOLUMES, clear=True), \
+                mock.patch.object(web_session.anon_session, "get",
                                   return_value=answer):
-            files, _names, lengths = gui._case_law_volume("wend", "18")
-            inside = gui._case_law_case_containing_page("18 Wend. 85")
-            begins = gui._case_law_case_containing_page("18 Wend. 79")
+            files, _names, lengths = case_law_files.case_law_volume("wend", "18")
+            inside = case_law_files.case_law_case_containing_page("18 Wend. 85")
+            begins = case_law_files.case_law_case_containing_page("18 Wend. 79")
         self.assertEqual(files, {"18wend9": ("0009-01",),
                                  "18wend79": ("0045-01",),
                                  "18wend141": ("0077-01",)})
@@ -361,7 +366,7 @@ class FileTests(unittest.TestCase):
                 '<article class="opinion" data-type="majority"><p>Then '
                 '<a class="page-label" data-label="46">*46</a>so. [80] '
                 'Reversed.</p></article></section>')
-        record = gui._case_law_text_record(
+        record = case_law_files.case_law_text_record(
             data, "18 Wend. 79", f"{BASE}/cases/0045-01.json", html)
         self.assertIn("18 Wend. 79", record.citation)
         self.assertEqual(record.item["citation"], ["18 Wend. 79"])
@@ -370,12 +375,12 @@ class FileTests(unittest.TestCase):
 
     def test_a_pin_in_the_scan(self):
         url = f"{BASE}/case-pdfs/0045-01.pdf"
-        jump = gui._scan_page_for_pin
+        jump = scan_names.scan_page_for_pin
         self.assertEqual(jump("18 Wend. 79", "85", "18 Wend. 79", url=url), 3)
         self.assertEqual(jump("18 Wend. 79", "79", url=url), 0)
         # The numbers printed at the pages' heads, where they were read,
         # say it — not the reprint's own at their feet.
-        with mock.patch.object(gui, "_printed_page_numbers",
+        with mock.patch.object(scan_names, "printed_page_numbers",
                                return_value={0: 45, 1: 80, 2: 82}):
             pages = [[]] * 16
             self.assertEqual(jump("18 Wend. 79", "80", url=url,

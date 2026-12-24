@@ -26,6 +26,7 @@ try:  # the app itself needs tkinter, which a headless run may not have
     import tkinter as tk
     from tkinter import ttk
     import courtlistener_gui as gui
+    import eng_rep_window
 except Exception:  # pragma: no cover - depends on the machine
     gui = None
 
@@ -422,15 +423,16 @@ class ScanPageTests(unittest.TestCase):
 class ViewerTests(unittest.TestCase):
 
     def test_a_pinned_citation_opens_at_its_page(self):
-        with mock.patch.object(gui, "_EngRepPdfWindow") as window:
-            gui._open_eng_rep(None, "n:exch:9:341@354")
+        with mock.patch.object(eng_rep_window, "EngRepPdfWindow") as window:
+            eng_rep_window.open_eng_rep(None, "n:exch:9:341@354")
         case = window.call_args.args[1]
         self.assertIn("Baxendale", case.name)
         self.assertEqual(window.call_args.kwargs["pin"], "354")
         self.assertTrue(window.call_args.kwargs["nominate"])
 
     def test_the_viewer_turns_to_it(self):
-        win = object.__new__(gui._EngRepPdfWindow)
+        win = object.__new__(eng_rep_window.EngRepPdfWindow)
+        win._app = None
         win._pin, win._float, win._pane = "151", mock.Mock(), None
         win._win = mock.Mock()
         win._win.after.side_effect = lambda _ms, fn: fn()
@@ -441,7 +443,8 @@ class ViewerTests(unittest.TestCase):
         self.assertIn("isn't marked", win._say.call_args.args[0])
 
     def test_a_refused_clearance_reaches_the_panel(self):
-        win = object.__new__(gui._EngRepPdfWindow)
+        win = object.__new__(eng_rep_window.EngRepPdfWindow)
+        win._app = None
         win._case = mock.Mock(year=1854, num=296, web_url="https://c/296.html")
         win._status_var, win._watch = mock.Mock(), None
         win._post = lambda fn, *args: fn(*args)
@@ -464,7 +467,8 @@ class ViewerTests(unittest.TestCase):
             "https://c/296.html", ua, "Firefox")
 
     def test_passing_the_check_in_firefox_loads_the_scan(self):
-        win = object.__new__(gui._EngRepPdfWindow)
+        win = object.__new__(eng_rep_window.EngRepPdfWindow)
+        win._app = None
         win._win = mock.Mock()
         win._post = lambda fn, *args: fn(*args)
         win._say = mock.Mock()
@@ -479,14 +483,15 @@ class ViewerTests(unittest.TestCase):
 
         marks = iter([("old",), ("old",), ("new",)])
         with mock.patch.object(gui.threading, "Thread", Inline), \
-                mock.patch.object(gui.time, "sleep"), \
+                mock.patch("time.sleep"), \
                 mock.patch.object(eng_rep_pdf, "clearance_mark",
                                   side_effect=lambda: next(marks)):
             win._watch_for_clearance(retry)
         retry.assert_called_once_with()
 
     def test_but_not_once_the_panel_is_gone(self):
-        win = object.__new__(gui._EngRepPdfWindow)
+        win = object.__new__(eng_rep_window.EngRepPdfWindow)
+        win._app = None
         win._win = mock.Mock()
         win._post = lambda fn, *args: fn(*args)
         win._say = mock.Mock()
@@ -501,7 +506,7 @@ class ViewerTests(unittest.TestCase):
                 self.target()
 
         with mock.patch.object(gui.threading, "Thread", Inline), \
-                mock.patch.object(gui.time, "sleep"), \
+                mock.patch("time.sleep"), \
                 mock.patch.object(eng_rep_pdf, "clearance_mark",
                                   side_effect=[("old",), ("new",)]):
             win._watch_for_clearance(retry)
@@ -536,7 +541,8 @@ class PanelTests(unittest.TestCase):
         self.root = tk.Tk()
         self.root.withdraw()
         self.addCleanup(self.root.destroy)
-        win = object.__new__(gui._EngRepPdfWindow)
+        win = object.__new__(eng_rep_window.EngRepPdfWindow)
+        win._app = None
         win._case = mock.Mock(web_url=self.WEB)
         win._body = ttk.Frame(self.root)
         win._win, win._status_var = mock.Mock(), mock.Mock()
@@ -552,7 +558,7 @@ class PanelTests(unittest.TestCase):
             p = mock.patch.object(eng_rep_pdf, name, return_value=value)
             p.start()
             self.addCleanup(p.stop)
-        p = mock.patch.object(gui, "_eng_rep_routes",
+        p = mock.patch.object(eng_rep_window, "eng_rep_routes",
                               return_value=eng_rep_pdf.ROUTES)
         p.start()
         self.addCleanup(p.stop)
@@ -562,7 +568,8 @@ class PanelTests(unittest.TestCase):
 
     def _with_extension(self, *browsers):
         """The GetCases extension in *browsers*, and the app listening."""
-        self.win._app = mock.Mock(_browser_bridge=mock.Mock(bound=True))
+        self.win._app = mock.Mock(
+            browser_clicks=mock.Mock(bridge=mock.Mock(bound=True)))
         p = mock.patch.object(eng_rep_pdf, "extension_browsers",
                               return_value=list(browsers))
         p.start()
@@ -623,7 +630,8 @@ class PanelTests(unittest.TestCase):
         # As an errand, through the app's bridge: out of sight until the
         # check wants the reader.
         launch.assert_called_once_with(
-            self.WEB, self.CHROME, self.win._app._browser_bridge, mock.ANY)
+            self.WEB, self.CHROME, self.win._app.browser_clicks.bridge,
+            mock.ANY)
         self.win._status_var.set.assert_called_with(
             "Passing the check in Chrome, out of sight — the scan loads here "
             "then (if the check wants you, Chrome comes to the front).")
@@ -657,7 +665,7 @@ class PanelTests(unittest.TestCase):
         # Settings ▸ Open Citations Clicked in Chrome Here is off: a check
         # passed in Chrome would never reach the app.
         self._with_extension(self.CHROME)
-        self.win._app._browser_bridge = None
+        self.win._app.browser_clicks.bridge = None
         self.win._need_clearance(self.WEB)
         self.assertNotIn("Open in Chrome", _buttons(self.win._body))
         self.assertIn("turn on Settings ▸ Open Citations Clicked in Chrome "

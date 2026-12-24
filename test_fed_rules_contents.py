@@ -13,11 +13,14 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+import us_code
 import fed_rules
 
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 try:  # the app itself needs tkinter, which a headless run may not have
+    import statute_window
     import courtlistener_gui
+    import reading_cache
 except Exception:  # pragma: no cover - depends on the machine
     courtlistener_gui = None
 
@@ -177,28 +180,28 @@ class ViewerTests(unittest.TestCase):
                                                 ("frcp/3", "Title III")])
         window = SimpleNamespace(_unit=None, _doc=doc,
                                  _show_unit=shown.append)
-        courtlistener_gui._StatuteWindow._go_up(window)
+        statute_window.StatuteWindow._go_up(window)
         self.assertEqual(shown, ["frcp/3"])
 
     def test_its_contents_come_from_the_rules(self):
         window = SimpleNamespace(_doc=SimpleNamespace(kind="rule"))
         self.assertIs(
-            courtlistener_gui._StatuteWindow._contents_source(window),
+            statute_window.StatuteWindow._contents_source(window),
             fed_rules)
         window = SimpleNamespace(_doc=SimpleNamespace(kind="usc"))
         self.assertIs(
-            courtlistener_gui._StatuteWindow._contents_source(window),
-            courtlistener_gui.us_code)
+            statute_window.StatuteWindow._contents_source(window),
+            us_code)
 
     def test_a_bookmarked_rule_keeps_its_place(self):
-        doc = courtlistener_gui._SavedStatuteDoc({
+        doc = reading_cache.SavedStatuteDoc({
             "paras": [["sechead", 0, "Rule 12. Defenses and Objections"]],
             "kind": "rule", "label": "Fed. R. Civ. P. 12",
             "crumbs": [["frcp", "Fed. R. Civ. P."], ["frcp/3", "Title III"]],
         })
         window = SimpleNamespace(_doc=doc)
         self.assertEqual(
-            courtlistener_gui._StatuteWindow._doc_section(window), "12")
+            statute_window.StatuteWindow._doc_section(window), "12")
         self.assertEqual(doc.crumbs[-1], ("frcp/3", "Title III"))
 
 

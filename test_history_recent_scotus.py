@@ -9,19 +9,21 @@ The list is read off the Tk thread and kept on the app: a menu never waits
 for supremecourt.gov.
 """
 
+import tempfile
 import tkinter as tk
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-import courtlistener_gui
+import app_settings
+import case_history
+import latest_opinions_menu
 import scotus_recent
-from courtlistener_gui import (
-    CourtListenerGUI,
-    _menu_window,
-    _recent_scotus_menu_label,
-    _recent_scotus_menu_rows,
-)
+from case_history import CaseHistory
+from latest_opinions_menu import menu_rows, row_label
+from saved_documents import SavedDocuments
+from window_menus import menu_window
 
 
 class FakeMenu(tk.Menu):
@@ -78,21 +80,17 @@ def order(name, date="2026-09-14", url="https://x/o.pdf#page=2"):
 
 
 def app(rows=None, history=()):
-    """Just enough of CourtListenerGUI for the History menu's methods."""
+    """What the History menu asks of the app, with its history."""
     gui = SimpleNamespace(
-        _case_history=[{"key": k, "label": k, "reopen": Mock()} for k in history],
-        _recent_scotus_rows=rows, _recent_scotus_at=0.0,
-        _recent_scotus_loading=False,
-        root=SimpleNamespace(after_idle=Mock()),
-        open_supreme_court_pdf=Mock(),
-        _RECENT_SCOTUS_MENU_TTL=CourtListenerGUI._RECENT_SCOTUS_MENU_TTL,
-        _RECENT_SCOTUS_MENU_RETRY=CourtListenerGUI._RECENT_SCOTUS_MENU_RETRY,
-    )
-    gui._post_root = lambda fn, *args: fn(*args)
-    for name in ("populate_history_menu", "post_history_menu",
-                 "_add_recent_scotus_to_menu", "_open_recent_scotus_row",
-                 "_refresh_recent_scotus_menu", "_recent_scotus_menu_read"):
-        setattr(gui, name, getattr(CourtListenerGUI, name).__get__(gui))
+        root=SimpleNamespace(after_idle=Mock()), bookmarks=Mock(),
+        open_supreme_court_pdf=Mock(), _status_var=Mock(),
+        post_root=lambda fn, *args: fn(*args))
+    gui.saved_documents = SavedDocuments(gui)
+    with patch.object(case_history, "load_config", return_value={}):
+        gui.history = CaseHistory(gui)
+    gui.history.entries = [
+        {"key": k, "label": k, "reopen": Mock()} for k in history]
+    gui.history.latest_opinions.rows = rows
     return gui
 
 
@@ -108,7 +106,7 @@ class Now:
 
 class MenuRowsTests(unittest.TestCase):
     def test_the_homepages_decisions_lead_when_there_are_any(self):
-        opinions, orders = _recent_scotus_menu_rows(
+        opinions, orders = menu_rows(
             [decision("NRSC v. FEC"), decision("No PDF v. Yet", url="")],
             [merits("Trump v. Slaughter")], [order("Postal Service v. California")])
 
@@ -124,7 +122,7 @@ class MenuRowsTests(unittest.TestCase):
         self.assertEqual(orders[0]["url"], "https://x/o.pdf#page=2")
 
     def test_otherwise_the_terms_latest_opinions(self):
-        opinions, _orders = _recent_scotus_menu_rows(
+        opinions, _orders = menu_rows(
             [], [merits("Trump v. Slaughter"),
                  merits("People Not Politicians v. Onder", url="")], [])
 
@@ -134,7 +132,7 @@ class MenuRowsTests(unittest.TestCase):
             "decided": "2026-06-29", "citation": "609/2", "writing": "merits"}])
 
     def test_ten_opinions_and_five_orders_at_most(self):
-        opinions, orders = _recent_scotus_menu_rows(
+        opinions, orders = menu_rows(
             [], [merits(f"Case {i}") for i in range(14)],
             [order(f"Order {i}") for i in range(8)])
         self.assertEqual((len(opinions), len(orders)), (10, 5))
@@ -143,13 +141,13 @@ class MenuRowsTests(unittest.TestCase):
 
 class MenuLabelTests(unittest.TestCase):
     def test_case_name_and_date(self):
-        self.assertEqual(_recent_scotus_menu_label("Trump v. Slaughter",
+        self.assertEqual(row_label("Trump v. Slaughter",
                                                    "June 29, 2026"),
                          "Trump v. Slaughter — June 29, 2026")
 
     def test_a_long_name_gives_way_the_date_does_not(self):
         name = "National Republican Senatorial Committee v. Federal Election Commission et al."
-        label = _recent_scotus_menu_label(name, "June 30, 2026")
+        label = row_label(name, "June 30, 2026")
         self.assertLessEqual(len(label), 72)
         self.assertTrue(label.endswith("… — June 30, 2026"))
         self.assertTrue(label.startswith("National Republican Senatorial"))
@@ -159,18 +157,18 @@ class MenuWindowTests(unittest.TestCase):
     def test_a_cascade_belongs_to_the_window_its_bar_hangs_from(self):
         window = FakeWindow()
         bar = FakeMenu(window)
-        self.assertIs(_menu_window(FakeMenu(bar)), window)
-        self.assertIs(_menu_window(FakeMenu(window)), window)
+        self.assertIs(menu_window(FakeMenu(bar)), window)
+        self.assertIs(menu_window(FakeMenu(window)), window)
 
 
 class HistoryMenuTests(unittest.TestCase):
-    ROWS = _recent_scotus_menu_rows(
+    ROWS = menu_rows(
         [], [merits("Trump v. Slaughter")], [order("Postal Service v. California")])
 
     def test_under_a_line_below_the_cases_viewed_last(self):
         gui = app(self.ROWS, history=["Roe v. Wade, 410 U.S. 113 (1973)"])
         menu = FakeMenu(FakeWindow())
-        gui.populate_history_menu(menu)
+        gui.history.fill(menu)
 
         self.assertEqual(menu.labels(), [
             "Roe v. Wade, 410 U.S. 113 (1973)",
@@ -190,7 +188,7 @@ class HistoryMenuTests(unittest.TestCase):
         gui = app(self.ROWS)
         window = FakeWindow()
         menu = FakeMenu(FakeMenu(window))       # a cascade of a menu bar
-        gui.populate_history_menu(menu)
+        gui.history.fill(menu)
         command = next(e[2] for e in menu.entries
                        if e[0].startswith("Postal Service"))
         command()
@@ -204,7 +202,7 @@ class HistoryMenuTests(unittest.TestCase):
         gui = app(self.ROWS)
         window = FakeWindow()
         menu = FakeMenu(window)
-        gui.populate_history_menu(menu)
+        gui.history.fill(menu)
         window.alive = False
         next(e[2] for e in menu.entries if e[0].startswith("Trump"))()
         self.assertIs(gui.open_supreme_court_pdf.call_args.args[0], gui.root)
@@ -212,16 +210,17 @@ class HistoryMenuTests(unittest.TestCase):
     def test_before_the_first_read_it_says_it_is_loading(self):
         gui = app(None)
         menu = FakeMenu(FakeWindow())
-        gui.populate_history_menu(menu)
+        gui.history.fill(menu)
         self.assertEqual(menu.labels()[-2:], [
             "separator", "Loading recent Supreme Court opinions…"])
         # The read is started from the event loop, never from the menu.
-        gui.root.after_idle.assert_called_once_with(gui._refresh_recent_scotus_menu)
+        gui.root.after_idle.assert_called_once_with(
+            gui.history.latest_opinions.refresh)
 
     def test_nothing_found_says_so(self):
         gui = app(([], []))
         menu = FakeMenu(FakeWindow())
-        gui.populate_history_menu(menu)
+        gui.history.fill(menu)
         self.assertEqual(menu.labels()[-1],
                          "No recent Supreme Court opinions could be loaded")
 
@@ -235,62 +234,145 @@ class HistoryMenuTests(unittest.TestCase):
             made.append(FakeMenu(master))
             return made[-1]
 
-        with patch.object(courtlistener_gui.tk, "Menu", side_effect=menu):
-            gui.post_history_menu(button)
+        with patch.object(case_history.tk, "Menu", side_effect=menu):
+            gui.history.drop_below(button)
         self.assertEqual(made[0].posted, [(10, 25)])
         self.assertIn("Recent Supreme Court opinions", made[0].labels())
 
 
 class RefreshTests(unittest.TestCase):
     def read(self, gui, found):
-        with patch("courtlistener_gui.threading.Thread", Now), \
-                patch("courtlistener_gui._fetch_recent_scotus",
+        with patch("latest_opinions_menu.threading.Thread", Now), \
+                patch("scotus_recent.latest_opinions",
                       return_value=found) as fetch:
-            gui._refresh_recent_scotus_menu()
+            gui.history.latest_opinions.refresh()
         return fetch
 
     def test_a_read_is_kept_and_not_repeated_while_fresh(self):
         gui = app(None)
         fetch = self.read(gui, ([decision("NRSC v. FEC")], [], []))
         fetch.assert_called_once()
-        self.assertEqual(gui._recent_scotus_rows[0][0]["name"], "NRSC v. FEC")
-        self.assertFalse(gui._recent_scotus_loading)
+        self.assertEqual(gui.history.latest_opinions.rows[0][0]["name"], "NRSC v. FEC")
+        self.assertFalse(gui.history.latest_opinions._reading)
         self.read(gui, ([], [], [])).assert_not_called()
 
     def test_a_stale_list_is_read_again(self):
         gui = app(None)
         self.read(gui, ([decision("NRSC v. FEC")], [], []))
-        gui._recent_scotus_at -= CourtListenerGUI._RECENT_SCOTUS_MENU_TTL + 1
+        gui.history.latest_opinions._read_at -= latest_opinions_menu.READ_AGAIN_S + 1
         self.read(gui, ([decision("Trump v. Barbara")], [], [])).assert_called_once()
-        self.assertEqual(gui._recent_scotus_rows[0][0]["name"], "Trump v. Barbara")
+        self.assertEqual(gui.history.latest_opinions.rows[0][0]["name"], "Trump v. Barbara")
 
     def test_finding_nothing_keeps_the_last_list(self):
         gui = app(None)
         self.read(gui, ([decision("NRSC v. FEC")], [], []))
-        gui._recent_scotus_at = 1.0
+        gui.history.latest_opinions._read_at -= 1e6
         self.read(gui, ([], [], []))
-        self.assertEqual(gui._recent_scotus_rows[0][0]["name"], "NRSC v. FEC")
+        self.assertEqual(gui.history.latest_opinions.rows[0][0]["name"], "NRSC v. FEC")
 
     def test_after_finding_nothing_it_tries_again_sooner(self):
         gui = app(None)
         self.read(gui, ([], [], []))
-        self.assertEqual(gui._recent_scotus_rows, ([], []))
-        gui._recent_scotus_at -= CourtListenerGUI._RECENT_SCOTUS_MENU_RETRY + 1
+        self.assertEqual(gui.history.latest_opinions.rows, ([], []))
+        gui.history.latest_opinions._read_at -= latest_opinions_menu.RETRY_S + 1
         self.read(gui, ([], [], [])).assert_called_once()
 
     def test_a_read_under_way_is_not_started_twice(self):
         gui = app(None)
-        gui._recent_scotus_loading = True
+        gui.history.latest_opinions._reading = True
         self.read(gui, ([], [], [])).assert_not_called()
 
     def test_a_failed_read_is_nothing_found(self):
         gui = app(None)
-        with patch("courtlistener_gui.threading.Thread", Now), \
-                patch("courtlistener_gui._fetch_recent_scotus",
+        with patch("latest_opinions_menu.threading.Thread", Now), \
+                patch("scotus_recent.latest_opinions",
                       side_effect=OSError("offline")):
-            gui._refresh_recent_scotus_menu()
-        self.assertEqual(gui._recent_scotus_rows, ([], []))
-        self.assertFalse(gui._recent_scotus_loading)
+            gui.history.latest_opinions.refresh()
+        self.assertEqual(gui.history.latest_opinions.rows, ([], []))
+        self.assertFalse(gui.history.latest_opinions._reading)
+
+
+class ViewedCasesTests(unittest.TestCase):
+    """The cases viewed last, kept from one run to the next."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        patcher = patch.object(app_settings, "CONFIG_PATH",
+                               Path(folder.name) / "config.json")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.gui = app()
+        self.history = self.gui.history
+
+    def view(self, key, label, **known):
+        self.history.record(key, label, {"type": "scholar", "url": key},
+                            **known)
+
+    def labels(self, history=None):
+        return [e["label"] for e in (history or self.history).entries]
+
+    def test_the_last_one_viewed_is_first_and_listed_once(self):
+        self.view("a", "Roe v. Wade")
+        self.view("b", "Marbury  v.\nMadison")
+        self.view("a", "Roe v. Wade")
+        self.assertEqual(self.labels(), ["Roe v. Wade", "Marbury v. Madison"])
+        # And its bookmark, if it has one, comes first on that menu.
+        self.gui.bookmarks.touch.assert_called_with("a")
+
+    def test_a_case_s_scan_and_its_text_are_not_both_listed(self):
+        self.view("scholar:1", "Roe v. Wade")
+        self.view("pdf:2", "Roe v. Wade")
+        self.assertEqual([e["key"] for e in self.history.entries], ["pdf:2"])
+
+    def test_fifteen_are_kept(self):
+        for i in range(20):
+            self.view(str(i), f"Case {i}")
+        self.assertEqual(len(self.history.entries), 15)
+        self.assertEqual(self.labels()[0], "Case 19")
+
+    def test_they_are_there_the_next_time_the_app_runs(self):
+        self.view("a", "Roe v. Wade")
+        self.view("b", "Marbury v. Madison")
+        again = CaseHistory(self.gui)
+        self.assertEqual(self.labels(again),
+                         ["Marbury v. Madison", "Roe v. Wade"])
+        self.assertTrue(all(callable(e["reopen"]) for e in again.entries))
+
+    def test_one_that_cannot_be_opened_again_is_left_out(self):
+        app_settings.save_config({"case_history": [
+            {"key": "a", "label": "Roe v. Wade", "payload": {"type": "?"}},
+            {"key": "b", "label": "", "payload": {"type": "scholar"}},
+            "nonsense"]})
+        self.assertEqual(CaseHistory(self.gui).entries, [])
+
+    def test_a_better_name_takes_the_place_of_the_first(self):
+        self.view("a", "347 U.S. 483")
+        self.view("b", "Roe v. Wade")
+        self.history.retitle("a", "Brown v. Bd. of Educ., 347 U.S. 483 (1954)")
+        self.assertEqual(self.labels(CaseHistory(self.gui)), [
+            "Roe v. Wade", "Brown v. Bd. of Educ., 347 U.S. 483 (1954)"])
+        self.gui.bookmarks.retitle.assert_called_once()
+
+    def test_what_a_window_has_in_hand_opens_it_until_the_app_quits(self):
+        reopen = Mock()
+        self.view("a", "Roe v. Wade", reopen=reopen)
+        self.assertIs(self.history.entries[0]["reopen"], reopen)
+
+    def test_an_opinion_opened_from_the_court_s_site_is_kept_too(self):
+        # So is an English report: both used to be gone the next time.
+        self.gui.open_slip_opinion = Mock()
+        self.history.record("slip:u", "Trump v. Slaughter (slip op.)", {
+            "type": "slip", "url": "https://x/op.pdf",
+            "title": "Trump v. Slaughter", "description": "d"})
+        self.history.record("engrep:1", "Donoghue", {
+            "type": "engrep", "case": {"vol": 1, "page": 2, "year": 1700,
+                                       "num": 3}})
+        report, slip = CaseHistory(self.gui).entries
+        self.assertEqual(report["key"], "engrep:1")
+        slip["reopen"]()
+        self.gui.open_slip_opinion.assert_called_once_with(
+            "https://x/op.pdf", "Trump v. Slaughter", "d")
 
 
 class SharedFetchTests(unittest.TestCase):
@@ -300,7 +382,7 @@ class SharedFetchTests(unittest.TestCase):
                       return_value=["m"]) as merits_fetch, \
                 patch("scotus_recent.recent_order_opinions",
                       return_value=["o"]) as orders_fetch:
-            self.assertEqual(courtlistener_gui._fetch_recent_scotus(),
+            self.assertEqual(scotus_recent.latest_opinions(),
                              ([], ["m"], ["o"]))
         merits_fetch.assert_called_once_with(10)
         orders_fetch.assert_called_once_with(5)
