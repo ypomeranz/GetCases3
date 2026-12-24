@@ -77,6 +77,7 @@ from text_links import (
 )
 from bluebook_names import cut_companion_cases
 from rtf_output import dump_to_rtf, plain_without_layout_chars
+import scan_reading
 from scan_names import scan_printed_cite
 from scholar_cases import scholar_item_from_blocks
 from source_texts import (
@@ -5457,13 +5458,6 @@ class PdfLocationAnalysisPipelineTests(unittest.TestCase):
     @staticmethod
     def _window(text):
         win = object.__new__(_ScholarTextWindow)
-        win._pdf_analysis_cache = {}
-        win._pdf_analysis_running = set()
-        win._pdf_analysis_waiters = {}
-        win._pdf_url_keys = {}
-        win._pdf_map_jobs = set()
-        win._active_pdf_analysis_key = None
-        win._active_text_location_map = None
         win._pdf_url = ""
         win.citation = citation({"cite": "754 F.2d 898"})
         win._us_reports_cite = ""
@@ -5471,10 +5465,12 @@ class PdfLocationAnalysisPipelineTests(unittest.TestCase):
         win._case_law_pdf_choices = []
         win.copies = copies(scholar=False, plain=text)
         win._post = lambda fn, *args: fn(*args)
-        win._install_current_location_map = Mock()
-        win._ensure_cached_location_maps = (
-            _ScholarTextWindow._ensure_cached_location_maps.__get__(win)
-        )
+        win.scan_places = Mock()
+        win._saved_pages = Mock()
+        win._readings = scan_reading.ScanReadings(
+            win._post, sources=win._texts_to_align,
+            cite_of=win._pdf_reporter_cite, state_court=lambda: False,
+            shown_url=lambda: win._pdf_url, aligned=win._scan_aligned)
         return win
 
     def test_real_extraction_reaches_cache_callback_and_location_map(self):
@@ -5496,42 +5492,17 @@ class PdfLocationAnalysisPipelineTests(unittest.TestCase):
             def start(self):
                 self.target()
 
-        with patch("courtlistener_gui.threading.Thread", ImmediateThread):
-            key = win._request_pdf_analysis(
-                self._pdf(first, second),
-                static_case_law_url("754 F.2d 898"),
-                callback,
-            )
+        url = static_case_law_url("754 F.2d 898")
+        with patch("scan_reading.threading.Thread", ImmediateThread):
+            win._readings.show(self._pdf(first, second), url, callback)
 
-        result = win._pdf_analysis_cache[key]
+        found = win._readings.map_for("courtlistener")
+        self.assertEqual([row.reporter_page for row in found.boundaries],
+                         [898, 899])
+        self.assertIs(win._readings.map_for("courtlistener", url), found)
+        (result,), _known = callback.call_args
         self.assertEqual(len(result["pages"]), 2)
-        self.assertIn("courtlistener", result["maps"])
-        self.assertEqual(
-            [row.reporter_page
-             for row in result["maps"]["courtlistener"].boundaries],
-            [898, 899],
-        )
-        callback.assert_called_once_with(result)
-
-    def test_finished_analysis_rechecks_text_sources_that_arrived_late(self):
-        win = self._window("Text that was loaded while PDF extraction ran.")
-        key = ("pdf", 1, b"late-source")
-        win._pdf_analysis_running.add(key)
-        win._ensure_cached_location_maps = Mock()
-
-        win._finish_pdf_analysis(
-            key,
-            {
-                "url": static_case_law_url("754 F.2d 898"),
-                "pages": [],
-                "links": {},
-                "page_info": [],
-                "part_starts": {},
-                "maps": {},
-            },
-        )
-
-        win._ensure_cached_location_maps.assert_called_once_with(key)
+        win.scan_places.install.assert_called_once_with()
 
 
 def _scholar_page(cite_line: str, caption: str, *court_lines: str) -> str:

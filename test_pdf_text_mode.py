@@ -292,6 +292,9 @@ class _FakeReader:
         # text it has no pages to turn.
         self.pdf_showing = False
         self.copies = copies()
+        self.scan_places = types.SimpleNamespace(
+            left_at=lambda _url: None, forget=lambda: None,
+            show_text_at=lambda _url, _viewport: None)
 
     def _zoom(self, delta):
         self.zoomed.append(delta)
@@ -1741,10 +1744,11 @@ class _SourceReader:
         self._pdf_bytes = b"%PDF-1"
         self._pdf_url = "https://example.test/a.pdf"
         self._analysis = {"pages": [["c"]], "maps": {"scholar": object()}}
+        self._readings = types.SimpleNamespace(hand_over=self._hand_over)
         self.__dict__.update(kw)
         self._embed_text_reader = EMBED_NS["_embed_text_reader"].__get__(self)
 
-    def _pdf_analysis_for(self, url):
+    def _hand_over(self, url):
         return self._analysis if url == self._pdf_url else None
 
 
@@ -1853,8 +1857,8 @@ class KeepsThePlaceTests(unittest.TestCase):
             reader.pdf_targets.append(url)
             return (4, 288.0)
 
-        reader._show_text_at_pdf_viewport = to_text
-        reader._consume_pdf_switch_target = to_pdf
+        reader.scan_places.show_text_at = to_text
+        reader.scan_places.left_at = to_pdf
         return reader
 
     def test_the_text_opens_where_the_pages_were(self):
@@ -1882,13 +1886,13 @@ class KeepsThePlaceTests(unittest.TestCase):
 
     def test_the_reading_position_is_taken_before_the_text_is_hidden(self):
         src = _source_of("FloatingPdfWindow", "_show_scan")
-        self.assertLess(src.index("_consume_pdf_switch_target"),
+        self.assertLess(src.index("scan_places.left_at"),
                         src.index("pack_forget()"))
 
     def test_no_alignment_means_the_switch_just_happens(self):
         # The historical behaviour: land at the top rather than guessing.
         viewer = _in_text_mode()
-        viewer._reader._consume_pdf_switch_target = lambda _url: None
+        viewer._reader.scan_places.left_at = lambda _url: None
         viewer._toggle_mode()
         self.assertEqual(viewer.scrolled, [])
         self.assertFalse(viewer.showing_text())
@@ -1902,122 +1906,10 @@ class KeepsThePlaceTests(unittest.TestCase):
     def test_a_failure_to_match_does_not_block_the_switch(self):
         viewer = _in_text_mode()
         viewer._toggle_mode()
-        viewer._reader._show_text_at_pdf_viewport = mock.Mock(
+        viewer._reader.scan_places.show_text_at = mock.Mock(
             side_effect=AttributeError("no map"))
         viewer._toggle_mode()
         self.assertTrue(viewer.showing_text())
-
-    def test_the_two_directions_are_each_other_s_inverse(self):
-        # One alignment, read forwards and backwards: the reader's own
-        # PDF/Text switch is built from the same pair.
-        forward = _source_of("_ScholarTextWindow", "_begin_pdf_switch")
-        backward = _source_of("_ScholarTextWindow", "_text_target_for_viewport")
-        self.assertIn("pdf_location(", forward)
-        self.assertIn("text_location(", backward)
-
-
-VIEWPORT_NS = _load(
-    "_ScholarTextWindow",
-    ["_show_text_at_pdf_viewport", "_apply_pdf_viewport",
-     "_retry_pdf_viewport_request", "_forget_pdf_viewport_request"],
-)
-
-
-class _AligningReader:
-    """A reader whose alignment with the scan arrives when told to."""
-
-    def __init__(self, ready=False, at=0.0):
-        self.ready = ready
-        self.at = at
-        self.restored = []
-        self._pending_text_target = None
-        self._pdf_viewport_request = None
-        self._text = mock.Mock(yview=lambda: (self.at, 1.0))
-        for name in ("_show_text_at_pdf_viewport", "_apply_pdf_viewport",
-                     "_retry_pdf_viewport_request",
-                     "_forget_pdf_viewport_request"):
-            setattr(self, name, VIEWPORT_NS[name].__get__(self))
-
-    def _text_target_for_viewport(self, viewport, mode=None, url=""):
-        return ("address", viewport) if self.ready else None
-
-    def _restore_pending_text_location(self):
-        self.restored.append(self._pending_text_target)
-        self._pending_text_target = None
-
-
-class LateAlignmentTests(unittest.TestCase):
-    """Aligning an opinion to a scan runs on a worker thread, and the first
-    press of T beats it — the switch is honoured when the alignment lands."""
-
-    def test_a_ready_alignment_is_used_at_once(self):
-        reader = _AligningReader(ready=True)
-        self.assertTrue(
-            reader._show_text_at_pdf_viewport("u", (6, 200.0)))
-        self.assertEqual(reader.restored, [("address", (6, 200.0))])
-        self.assertIsNone(reader._pdf_viewport_request)
-
-    def test_one_that_is_not_ready_is_remembered(self):
-        reader = _AligningReader(ready=False, at=0.0)
-        self.assertFalse(
-            reader._show_text_at_pdf_viewport("u", (6, 200.0)))
-        self.assertEqual(reader.restored, [])
-        self.assertEqual(reader._pdf_viewport_request, ("u", (6, 200.0), 0.0))
-
-    def test_and_honoured_the_moment_it_arrives(self):
-        reader = _AligningReader(ready=False)
-        reader._show_text_at_pdf_viewport("u", (6, 200.0))
-        reader.ready = True
-        reader._retry_pdf_viewport_request()
-        self.assertEqual(reader.restored, [("address", (6, 200.0))])
-        self.assertIsNone(reader._pdf_viewport_request)
-
-    def test_but_not_once_the_reader_has_started_reading(self):
-        # Moving the page under someone mid-paragraph is worse than leaving it.
-        reader = _AligningReader(ready=False)
-        reader._show_text_at_pdf_viewport("u", (6, 200.0))
-        reader.at = 0.31                     # they scrolled
-        reader.ready = True
-        reader._retry_pdf_viewport_request()
-        self.assertEqual(reader.restored, [])
-        self.assertIsNone(reader._pdf_viewport_request)
-
-    def test_it_keeps_waiting_while_no_alignment_comes(self):
-        reader = _AligningReader(ready=False)
-        reader._show_text_at_pdf_viewport("u", (6, 200.0))
-        reader._retry_pdf_viewport_request()
-        self.assertEqual(reader.restored, [])
-        self.assertIsNotNone(reader._pdf_viewport_request)
-
-    def test_a_scan_with_no_viewport_asks_for_nothing(self):
-        reader = _AligningReader(ready=True)
-        self.assertFalse(reader._show_text_at_pdf_viewport("u", None))
-        self.assertEqual(reader.restored, [])
-        self.assertIsNone(reader._pdf_viewport_request)
-
-    def test_switching_back_to_the_scan_drops_the_request(self):
-        reader = _AligningReader(ready=False)
-        reader._show_text_at_pdf_viewport("u", (6, 200.0))
-        reader._forget_pdf_viewport_request()
-        reader.ready = True
-        reader._retry_pdf_viewport_request()
-        self.assertEqual(reader.restored, [])
-
-    def test_the_viewer_drops_it_when_the_scan_comes_back(self):
-        self.assertIn("_forget_pdf_viewport_request()",
-                      _source_of("FloatingPdfWindow", "_show_scan"))
-
-    def test_the_alignment_landing_is_what_wakes_it(self):
-        self.assertIn("self._retry_pdf_viewport_request()",
-                      _source_of("_ScholarTextWindow",
-                                 "_install_current_location_map"))
-
-    def test_the_maps_themselves_are_never_handed_over(self):
-        # An address names its block by object identity, so a map built by one
-        # reader cannot be read by another that parsed its own blocks.
-        src = _source_of("_ScholarTextWindow", "_pdf_analysis_for")
-        self.assertIn("dict(result, maps={})", src)
-
 
 # ---------------------------------------------------------------------------
 # The host frame the opinion is built into

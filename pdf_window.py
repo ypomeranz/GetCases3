@@ -22,7 +22,6 @@ import pdf_fetch
 import pdf_pane
 import pdf_printing
 import print_citation
-import slip_opinion
 import widgets
 from case_law_files import (
     case_law_json_for_pdf_url,
@@ -37,10 +36,6 @@ from load_watch import reporting_to, yield_to_ui
 from open_links import open_citation_in_browser
 from pdf_fetch import is_courtlistener_url
 from pdf_pane import PdfPane
-from pdf_text import (
-    citation_links_from_visible_pdf_text,
-    extract_pdf_text_and_style,
-)
 from print_dialog import print_pdf_file
 from reader_keys import (
     accel_sequences,
@@ -59,7 +54,7 @@ from scan_names import (
 from scan_process import detect_links
 from scholar_caption import scholar_caption_name
 from source_texts import CasePdfTextSource, case_pdf_text_source
-from text_links import federal_constitution_only_pages
+from scan_reading import read_scan
 from widgets import (
     ensure_modern_ttk_styles,
     fit_toplevel_geometry,
@@ -622,6 +617,16 @@ class PdfWindow:
             return None
         return getattr(matched, "address", None) if matched else None
 
+    def _take_reading(self, read: dict) -> None:
+        """Keep what the scan says (see read_scan), and match the text found
+        for the case to it."""
+        self._pdf_text_pages = read["pages"]
+        self._pdf_text_italics = read["italics"]
+        self._pdf_text_links = read["links"]
+        self._pdf_quiet_pages = read["quiet"]
+        self._pdf_sections = read["sections"]
+        self._maybe_start_location_map()
+
     def _initial_pdf_analysis(self) -> "Optional[dict]":
         """Reusable extraction/map data for the text reader replacing us."""
         pages = self._pdf_text_pages
@@ -858,41 +863,13 @@ class PdfWindow:
         state_court = self._is_state_case()
 
         def run() -> None:
-            pages: list = []
-            italics: list = []
-            links: dict = {}
-            quiet: set = set()
-            sections: list = []
-            try:
-                pages, italics = extract_pdf_text_and_style(data)
-            except Exception as exc:
-                print(f"[reporter] text extraction failed: {exc}")
-            if any(pages or []) and self._is_case:
-                try:
-                    links, quiet = citation_links_from_visible_pdf_text(
-                        data, pages, italics)
-                    if state_court:
-                        # A state court's "Article I, § 7": its own.
-                        links = federal_constitution_only_pages(links)
-                except Exception as exc:
-                    print(f"[reporter] citation scan failed: {exc}")
-                try:
-                    sections = slip_opinion.detect_sections(pages)
-                except Exception as exc:
-                    print(f"[reporter] section detection failed: {exc}")
+            read = read_scan(data, url, state_court=state_court,
+                             is_case=self._is_case)
 
             def apply() -> None:
-                self._pdf_text_pages = pages
-                self._pdf_text_italics = italics
-                self._pdf_text_links = links
-                self._pdf_quiet_pages = quiet
-                self._pdf_sections = sections
-                self._maybe_start_location_map()
+                self._take_reading(read)
                 try:
-                    viewer.apply_analysis({
-                        "url": url, "pages": pages, "links": links,
-                        "quiet": quiet, "sections": sections,
-                    })
+                    viewer.apply_analysis(read)
                 except Exception as exc:
                     print(f"[reporter] attaching the text layer failed: {exc}")
 
@@ -955,39 +932,16 @@ class PdfWindow:
         state_court = self._is_state_case()
 
         def extract_text(d=data, p=pane) -> None:
-            try:
-                pages, italics = extract_pdf_text_and_style(d)
-            except Exception as exc:
-                print(f"[pdf-text] extraction failed: {exc}")
-                return
-            links: dict = {}
-            quiet: set = set()
-            sections: list = []
+            read = read_scan(d, self._url, state_court=state_court,
+                             is_case=self._is_case)
+            pages, links, quiet = read["pages"], read["links"], read["quiet"]
             if not any(pages or []):
                 return
-            if self._is_case:
-                try:
-                    links, quiet = citation_links_from_visible_pdf_text(
-                        d, pages, italics)
-                    if state_court:
-                        # A state court's "Article I, § 7": its own.
-                        links = federal_constitution_only_pages(links)
-                except Exception as exc:
-                    print(f"[pdf-links] citation scan failed: {exc}")
-                try:
-                    sections = slip_opinion.detect_sections(pages)
-                except Exception as exc:
-                    print(f"[pdf-parts] section detection failed: {exc}")
 
             def apply() -> None:
                 try:
                     if p.winfo_exists() and self._pane is p:
-                        self._pdf_text_pages = pages
-                        self._pdf_text_italics = italics
-                        self._pdf_text_links = links
-                        self._pdf_quiet_pages = quiet
-                        self._pdf_sections = sections
-                        self._maybe_start_location_map()
+                        self._take_reading(read)
                         if links:
                             p.set_citation_links(
                                 links,

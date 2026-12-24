@@ -15,6 +15,7 @@ from unittest import mock
 
 from citation_fakes import copies
 from opinion_copies import OpinionCopy
+from text_places import find_reading_place, reading_place
 import courtlistener_gui as gui
 
 
@@ -57,36 +58,36 @@ class ReadingAnchorTests(_TkCase):
     def test_the_passage_read_is_found_in_the_other_copy(self):
         self.fill(FILLER[:40] + [PASSAGE] + FILLER[40:])
         self.scroll_to(41)
-        runs, fraction = gui._reading_anchor(self.txt)
+        runs, fraction = reading_place(self.txt)
         self.assertEqual(runs[0][:4], ["The", "Fourth", "Amendment", "protects"])
         # Scholar's copy: a heading more at the top, the passage reworded only
         # by its markers and punctuation.
         self.fill(["SUPREME COURT OF THE UNITED STATES", ""]
                   + FILLER[:40] + [SCHOLAR_PASSAGE] + FILLER[40:])
-        index = gui._find_reading_anchor(self.txt, runs, fraction)
+        index = find_reading_place(self.txt, runs, fraction)
         self.assertEqual(index, "43.0")
 
     def test_of_two_places_the_one_nearer_where_the_reader_was(self):
         self.fill([PASSAGE] + FILLER + [PASSAGE] + FILLER)
         self.scroll_to(len(FILLER) + 2)
-        runs, fraction = gui._reading_anchor(self.txt)
-        index = gui._find_reading_anchor(self.txt, runs, fraction)
+        runs, fraction = reading_place(self.txt)
+        index = find_reading_place(self.txt, runs, fraction)
         self.assertEqual(index, f"{len(FILLER) + 2}.0")
 
     def test_a_line_not_in_the_other_copy_gives_way_to_the_next(self):
         self.fill(FILLER[:40] + ["Headnote words only this source prints",
                                  PASSAGE] + FILLER[40:])
         self.scroll_to(41)
-        runs, fraction = gui._reading_anchor(self.txt)
+        runs, fraction = reading_place(self.txt)
         self.fill(FILLER[:40] + [SCHOLAR_PASSAGE] + FILLER[40:])
-        self.assertEqual(gui._find_reading_anchor(self.txt, runs, fraction),
+        self.assertEqual(find_reading_place(self.txt, runs, fraction),
                          "41.0")
 
     def test_nothing_in_common_finds_nothing(self):
         self.fill(FILLER)
-        runs, fraction = gui._reading_anchor(self.txt)
+        runs, fraction = reading_place(self.txt)
         self.fill(["Entirely different words in every single line here."] * 50)
-        self.assertIsNone(gui._find_reading_anchor(self.txt, runs, fraction))
+        self.assertIsNone(find_reading_place(self.txt, runs, fraction))
 
 
 class ShowScholarInPlaceTests(_TkCase):
@@ -110,7 +111,8 @@ class ShowScholarInPlaceTests(_TkCase):
             _margins=SimpleNamespace(text_scrolled=lambda: None))
         if scholar and mode != "scholar":
             reader.copies.add(OpinionCopy("scholar", plain="text"))
-        reader._forget_pdf_viewport_request = lambda: reader.forgot.append(1)
+        reader.scan_places = SimpleNamespace(
+            forget=lambda: reader.forgot.append(1))
         return reader
 
     def test_scholar_s_text_opens_at_the_passage_being_read(self):

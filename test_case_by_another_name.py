@@ -198,11 +198,17 @@ class DialogTests(unittest.TestCase):
         seen = {}
 
         def answer():
-            dlg = next(w for w in self.root.winfo_children()
-                       if isinstance(w, tk.Toplevel))
+            dlg = next((w for w in self.root.winfo_children()
+                        if isinstance(w, tk.Toplevel)), None)
+            if dlg is None:
+                return
             seen["title"] = dlg.title()
             seen["texts"] = [w.cget("text") for w in _descendants(dlg)
                              if isinstance(w, tk.Label)]
+            # A key pressed while another program has the keyboard is lost,
+            # and the dialog would wait for ever: press until it closes.
+            self.root.after(200, answer)
+            dlg.focus_force()
             dlg.event_generate(key)
 
         self.root.after(200, answer)

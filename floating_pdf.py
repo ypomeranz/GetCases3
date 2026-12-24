@@ -867,7 +867,7 @@ class FloatingPdfWindow:
         self._mode = "text"
         self._sync_bar()
         try:
-            self._reader._show_text_at_pdf_viewport(self._url, viewport)
+            self._reader.scan_places.show_text_at(self._url, viewport)
         except (AttributeError, tk.TclError) as exc:
             print(f"[pdf-window] matching the text to the page failed: {exc}")
         try:
@@ -881,8 +881,8 @@ class FloatingPdfWindow:
         target = None
         if self._reader is not None:
             try:
-                self._reader._forget_pdf_viewport_request()
-                target = self._reader._consume_pdf_switch_target(self._url)
+                self._reader.scan_places.forget()
+                target = self._reader.scan_places.left_at(self._url)
             except (AttributeError, tk.TclError):
                 target = None
         if self._text_host is not None:

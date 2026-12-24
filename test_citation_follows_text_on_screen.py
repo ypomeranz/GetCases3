@@ -38,6 +38,7 @@ from opinion_copies import OpinionCopy
 from opinion_citation import OpinionCitation
 import courtlistener_gui as g
 import pin_cites
+import scan_reading
 from opinion_notes import Note, OpinionNotes
 from google_scholar import Block, Span
 
@@ -257,7 +258,7 @@ class AlignedAgainstEachCopysReporterTests(unittest.TestCase):
     def windows_sources(self, win):
         for held in win.copies:
             held.parts = [SimpleNamespace(blocks=held.blocks, footnotes=[])]
-        return win._location_sources()
+        return win._texts_to_align()
 
     def test_each_copy_s_own_reporter_while_courtlistener_s_is_shown(self):
         win = reader()
@@ -275,12 +276,10 @@ class AlignedAgainstEachCopysReporterTests(unittest.TestCase):
         self.assertEqual(sources["courtlistener"].native_cite, "105 N.J. 95")
 
     def test_the_alignment_takes_the_source_s_own(self):
-        win = reader()
         source = SimpleNamespace(native_cite="519 A.2d 820")
         with patch.object(g.opinion_location, "align_opinion_locations",
                           return_value="map") as align:
-            maps = win._align_location_sources({"scholar": source}, [],
-                                               "105 N.J. 95")
+            maps = scan_reading.align({"scholar": source}, [], "105 N.J. 95")
         self.assertEqual(maps, {"scholar": "map"})
         self.assertEqual(align.call_args.kwargs["native_cite"],
                          "519 A.2d 820")
@@ -314,8 +313,8 @@ class PinBeforeAnyStarPageTests(unittest.TestCase):
         end = f"{start}+{len(self.PASSAGE)}c"
         win._text = txt
         win._current_part = None
-        win._active_text_location_map = None    # no scan matched to it
-        win._mapped_copy_cite = ""
+        # No scan is matched to it.
+        win.scan_places = SimpleNamespace(cited_pages=lambda: None)
         win._notes = OpinionNotes(txt, {})
         if note:
             win._notes.notes.append(Note(start, end, "1", None))

@@ -17,6 +17,7 @@ needs tkinter, absent on a headless run) and driven against stubs.
 import ast
 import re
 import sys
+import types
 import typing
 import unittest
 from unittest import mock
@@ -522,7 +523,13 @@ class _Reader:
         self._pdf_bytes = None
         self._pdf_located = None
         self._pdf_float_win = None
-        self._active_pdf_analysis_key = None
+        self._readings = types.SimpleNamespace(
+            show=lambda _data, url, then=None: (
+                self.analysis_requests.append((url, then))),
+            hand_over=lambda _url: None)
+        self.scan_places = types.SimpleNamespace(
+            left_at=self._left_at, leave=lambda _url="": None,
+            forget=lambda: None, show_text_at=lambda *_where: None)
         self._status_var = _Var("")
         self._switch_target = switch_target
         self.consumed = []
@@ -542,7 +549,7 @@ class _Reader:
             setattr(self, name, READER_NS[name].__get__(self))
 
     # --- collaborators the extracted methods call ---
-    def _consume_pdf_switch_target(self, url):
+    def _left_at(self, url):
         self.consumed.append(url)
         return self._switch_target
 
@@ -559,10 +566,6 @@ class _Reader:
 
     def _on_pdf_error(self, msg):
         self.errors.append(msg)
-
-    def _request_pdf_analysis(self, data, url, callback=None):
-        self.analysis_requests.append((url, callback))
-        return ("key", url)
 
     def _download_pdf(self):
         pass
@@ -715,8 +718,6 @@ class FloatingHandoffTests(unittest.TestCase):
         self.assertEqual(url, "https://example.test/a.pdf")
         callback({"url": url, "pages": [["c"]]})
         self.assertEqual(len(_FakeFloatingWindow.opened[0].analyses), 1)
-        self.assertEqual(reader._active_pdf_analysis_key,
-                         ("key", "https://example.test/a.pdf"))
 
     def test_a_viewer_that_cannot_render_falls_back_to_the_error_path(self):
         reader = _Reader()

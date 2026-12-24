@@ -689,7 +689,7 @@ class ScanStillComingTests(unittest.TestCase):
 
     def test_and_the_pages_own_links_follow_when_they_are_read(self):
         src = _source_of("_ScholarTextWindow", "_offer_scan_to_host")
-        self.assertIn("self._request_pdf_analysis(", src)
+        self.assertIn("self._readings.read(", src)
         self.assertIn("self._apply_host_analysis(", src)
 
     def test_the_handlers_come_across_with_the_pages(self):
@@ -769,9 +769,9 @@ class ScanTitleTests(unittest.TestCase):
 # The scan window hands its pages to the viewer and steps aside
 # ---------------------------------------------------------------------------
 
-PDFWIN_NAMES = ["_hand_to_viewer", "_viewer_closed", "_dialog_parent",
-                "_reveal", "_say", "_show", "_reporter_analysis",
-                "_end_watch", "_is_state_case"]
+PDFWIN_NAMES = ["_take_reading", "_hand_to_viewer", "_viewer_closed",
+                "_dialog_parent", "_reveal", "_say", "_show",
+                "_reporter_analysis", "_end_watch", "_is_state_case"]
 
 
 class _HandoffViewer:
@@ -798,15 +798,13 @@ def _pdfwin_ns(pages=(("some text",),)):
         "PdfWindow", PDFWIN_NAMES,
         {"FloatingPdfWindow": _HandoffViewer,
          "PdfPane": _raise,
-         "extract_pdf_text_and_style": lambda data: (list(pages), []),
-         "citation_links_from_visible_pdf_text":
-             lambda data, pages, italics: ({1: ["link"]}, set()),
-         "slip_opinion": type("slip", (), {
-             "detect_sections": staticmethod(lambda pages: ["section"])}),
-         # These scans are no state court's: their Constitution links stay.
+         "read_scan": lambda data, url="", *, is_case=True, **_known: {
+             "url": url, "pages": list(pages), "italics": [],
+             "links": {1: ["link"]} if is_case and any(pages) else {},
+             "quiet": set(),
+             "sections": ["section"] if is_case and any(pages) else []},
          "detect_brief_links": lambda text: [],
          "state_court_cite": lambda cite: False,
-         "federal_constitution_only_pages": lambda links: links,
          },
     )
 

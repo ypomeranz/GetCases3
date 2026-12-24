@@ -13,7 +13,8 @@ import app_source
 #: have can be read off it.
 CLASSES = ("CourtListenerGUI", "_ScholarTextWindow", "CitationReader",
            "CopyFinder", "LinkFollower", "OpinionCitation", "OpinionCopier",
-           "OpinionExports", "OpinionLinks", "OpinionWriters", "PinJumps")
+           "OpinionExports", "OpinionLinks", "OpinionWriters", "PinJumps",
+           "SavedPages", "ScanPlaces", "ScanReadings", "TextPlaces")
 
 
 def _self_attributes(tree, context):

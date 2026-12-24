@@ -45,7 +45,6 @@ import tempfile
 import threading
 import time
 import tkinter as tk
-import urllib.parse
 import uuid
 import webbrowser
 
@@ -236,6 +235,15 @@ from opinion_copies import (
     OpinionCopy,
     scholar_copy,
 )
+from saved_pages import SavedPages, scholar_id_of
+from scan_places import ScanPlaces
+from scan_reading import (
+    ScanReadings,
+    cite_printed_on,
+    read_scan,
+    same_file,
+)
+from text_places import TextPlaces, find_reading_place, reading_place
 from opinion_citation import OpinionCitation
 from opinion_copy import OpinionCopier
 from opinion_export import OpinionDocument
@@ -248,7 +256,7 @@ from pdf_window import (
     open_case_law_pdf,
     stat_cite_from_url,
 )
-from pin_jumps import PageTracks, PinJumps
+from pin_jumps import PinJumps
 from print_dialog import (
     print_pdf_file,
 )
@@ -359,16 +367,13 @@ from typed_citations import (
     parse_statute_query,
 )
 import rtf_output
-from latex_output import FN_BODY_MARK_RE, tk_ix
+from latex_output import FN_BODY_MARK_RE
 from rtf_output import dump_statute_rtf, opinion_rtf_from_blocks, rtf_escape
 import case_citation
 import case_text
 import us_reports_cites
 from case_text import assemble_case_text
-from text_links import (
-    federal_constitution_only_pages,
-    scan_opinion_links_ahead,
-)
+from text_links import scan_opinion_links_ahead
 from us_reports_cites import us_reports_cite_via_courtlistener
 import case_law_files
 import load_watch
@@ -6150,48 +6155,15 @@ class CourtListenerGUI:
         button shows can be handed the pages already read off the scan and
         align itself to them rather than extracting them a second time."""
         def run() -> None:
-            pages: list = []
-            italics: list = []
-            links: dict = {}
-            quiet: set = set()
-            sections: list = []
             # The window comes first: its pages are being drawn just now.
             yield_to_ui()
-            try:
-                pages, italics = extract_pdf_text_and_style(
-                    data, between_pages=yield_to_ui)
-            except Exception as exc:
-                print(f"[cite-pdf] text extraction failed: {exc}")
-            if any(pages or []):
-                yield_to_ui()
-                try:
-                    links, quiet = citation_links_from_visible_pdf_text(
-                        data, pages, italics, between_pages=yield_to_ui)
-                    if state_court:
-                        # A state court's "Article I, § 7": its own.
-                        links = federal_constitution_only_pages(links)
-                except Exception as exc:
-                    print(f"[cite-pdf] citation scan failed: {exc}")
-                try:
-                    sections = slip_opinion.detect_sections(
-                        pages, between_pages=yield_to_ui)
-                except Exception as exc:
-                    print(f"[cite-pdf] section detection failed: {exc}")
-            # What the pages call themselves, where they say: a preliminary
-            # print carries its U.S. Reports citation in the running heads
-            # precisely so it can be cited before the bound volume exists, and
-            # that is the citation to name the window and count pins against.
-            printed_cite = ""
-            if any(pages or []) and is_us_reports_pdf(url):
-                try:
-                    printed_cite = opinion_location.us_reports_cite_from_pdf(
-                        pages)
-                except Exception as exc:
-                    print(f"[cite-pdf] reading the printed citation "
-                          f"failed: {exc}")
-            result = {"url": url, "pages": pages, "links": links,
-                      "quiet": quiet, "sections": sections,
-                      "pdf_cite": printed_cite}
+            result = read_scan(data, url, state_court=state_court,
+                               pause=yield_to_ui)
+            pages = result["pages"]
+            # What the pages call themselves, where they say: the citation to
+            # name the window by and count pins against.
+            result["pdf_cite"] = (cite_printed_on(pages)
+                                  if is_us_reports_pdf(url) else "")
             if named is not None:
                 named["analysis"] = result
 
@@ -10391,64 +10363,6 @@ class _ReaderText(tk.Text):
         return out
 
 
-def _reading_anchor(txt: tk.Text, lines: int = 6) -> tuple[list, float]:
-    """Where the reader is in *txt*, in a form another copy of the same
-    opinion can be searched for: the words opening each of the first few
-    lines on screen, from the top one down, and how far down the text the
-    view stands.  Words rather than an index, since another source's copy
-    lays its headings, notes and page markers out its own way."""
-    try:
-        fraction = float(txt.yview()[0])
-        start = txt.index("@0,0")
-    except tk.TclError:
-        return [], 0.0
-    runs: list = []
-    for _ in range(lines):
-        try:
-            text = txt.get(start, f"{start} lineend")
-            start = txt.index(f"{start} lineend +1c")
-            last = txt.compare(start, ">=", "end-1c")
-        except tk.TclError:
-            break
-        words = re.findall(r"[^\W\d_]+", text)[:8]
-        if len(words) >= 4:
-            runs.append(words)
-        if last:
-            break
-    return runs, fraction
-
-
-def _find_reading_anchor(txt: tk.Text, runs, fraction: float = 0.0
-                         ) -> Optional[str]:
-    """The index in *txt* where the first of *runs* (see _reading_anchor) to
-    be found begins — of several places it is found, the one nearest
-    *fraction* of the way down.  Between two of its words anything but a
-    letter may stand: punctuation, quotes either way up, a footnote's
-    number, a star page."""
-    try:
-        total = max(1, int(txt.index("end-1c").split(".")[0]))
-    except tk.TclError:
-        return None
-    for words in runs:
-        pattern = r"\m" + r"\W+(?:\w*\d\w*\W+)*".join(words)
-        found: list = []
-        index = "1.0"
-        try:
-            while len(found) < 20:
-                hit = txt.search(pattern, index, stopindex="end",
-                                 regexp=True, nocase=True)
-                if not hit:
-                    break
-                found.append(hit)
-                index = f"{hit} +1c"
-        except tk.TclError:
-            continue
-        if found:
-            return min(found, key=lambda ix: abs(
-                int(ix.split(".")[0]) / total - fraction))
-    return None
-
-
 class _ScholarTextWindow:
     """
     Rich viewer for a Google Scholar opinion.
@@ -10590,55 +10504,6 @@ class _ScholarTextWindow:
         if scan_pending and initial_pdf is None:
             self._pdf_locate_started = True
             self._pdf_prefetch_started = True
-        # PDF text extraction and opinion-to-PDF alignment are shared.  A
-        # prefetched PDF is analysed once in the background, then the same
-        # result powers PDF selection/search, location-preserving switches, and
-        # (for S. Ct.-only text) inferred U.S. Reports page boundaries.
-        self._pdf_analysis_cache: dict[tuple, dict] = {}
-        self._pdf_analysis_running: set[tuple] = set()
-        self._pdf_analysis_waiters: dict[tuple, list] = {}
-        self._pdf_url_keys: dict[str, tuple] = {}
-        self._pdf_map_jobs: set[tuple[tuple, str]] = set()
-        self._active_pdf_analysis_key: Optional[tuple] = None
-        if initial_pdf is not None and initial_pdf_analysis is not None:
-            initial_data, initial_url = initial_pdf
-            initial_key = self._pdf_analysis_key(initial_data, initial_url)
-            seeded = dict(initial_pdf_analysis)
-            seeded["url"] = initial_url
-            seeded["maps"] = dict(seeded.get("maps", {}))
-            self._pdf_analysis_cache[initial_key] = seeded
-            self._pdf_url_keys[initial_url] = initial_key
-            self._active_pdf_analysis_key = initial_key
-        self._active_text_location_map = None
-        self._location_render_seq = 0
-        self._location_block_marks: dict[int, str] = {}
-        self._location_block_mark_names: list[str] = []
-        self._location_map_mark_names: list[str] = []
-        self._live_location_anchors: list[tuple[str, object]] = []
-        self._mapped_us_page_pos: dict[int, str] = {}
-        # The text's own star pages → marks on them (see _reset_page_marks).
-        self._page_pos: dict[int, str] = {}
-        self._mapped_us_note_pages: dict[str, int] = {}
-        self._mapped_copy_cite = ""
-        # Reporter pagination recovered from an official scan in an earlier
-        # session and saved with the opinion: a stand-in location map that is
-        # ready before any PDF is fetched, so a pin cite lands at once.  The
-        # scan is still loaded in the background and replaces it (and the
-        # stored copy) if the alignment has changed.
-        self._stored_location_maps: dict[str, object] = {}
-        self._stored_pagination_started = False
-        self._saved_pagination_json: Optional[dict] = None
-        self._pending_pdf_switch = False
-        self._pending_pdf_target: Optional[tuple[int, float]] = None
-        # A switch from a scan to this text that arrived before the two were
-        # aligned: (pdf url, viewport, where the reader was left).
-        self._pdf_viewport_request: Optional[tuple] = None
-        # A standalone PDF-first case view can hand us the address matching
-        # its viewport.  It is consumed after the first text render; when no
-        # map was ready at the click, this remains None and preserves the
-        # historical top-of-text behavior.
-        self._pending_text_target = initial_text_target
-        self._part_region_marks: list[str] = []
         self._fonts: dict[str, tkfont.Font] = {}
         self.citation = OpinionCitation(first.blocks, self._item,
                                         url)
@@ -10649,6 +10514,19 @@ class _ScholarTextWindow:
         # labels name the lead opinion's author as they print it ("Opinion
         # (KAREN NELSON MOORE, Circuit Judge)"), or not at all.
         self._writers.label_lead(first.parts)
+        # A scan is read once, in the background.  What it says serves the
+        # pages' own links and search, going between the text and the scan at
+        # one place, and the U.S. Reports pages of a text that prints none.
+        self._readings = ScanReadings(
+            self._post, sources=self._texts_to_align,
+            cite_of=self._pdf_reporter_cite, state_court=self._is_state_case,
+            shown_url=lambda: self._pdf_url or "",
+            aligned=self._scan_aligned)
+        if initial_pdf is not None and initial_pdf_analysis is not None:
+            self._readings.take(*initial_pdf, initial_pdf_analysis)
+        self._saved_pages = SavedPages(
+            app, self._post, came=self._saved_pages_came,
+            measured=lambda: self._readings.map_for("scholar") is not None)
 
         # Chromeless, the caller has already made the frame this reader is to
         # fill; anywhere else the app decides between a window, a tab, and —
@@ -10690,6 +10568,8 @@ class _ScholarTextWindow:
         )
         self._win.minsize(430, 300)
         self._build_ui()
+        # A window showing the scan can hand over the place it was open at.
+        self.scan_places.arrive_at = initial_text_target
         self._render(first)
         if first.is_scholar:
             # Warm the official PDF in the background so "PDF" is instant.
@@ -10704,9 +10584,7 @@ class _ScholarTextWindow:
                 if self._is_fed_appx():
                     self._win.after(0, self._view_pdf)
         if self._pdf_prefetch is not None:
-            self._active_pdf_analysis_key = self._request_pdf_analysis(
-                *self._pdf_prefetch
-            )
+            self._readings.show(*self._pdf_prefetch)
         # Up: a moment more for its first screen to be drawn.
         ui_first(0.5)
         # Fill in whatever the opinion text can't give us for a proper Bluebook
@@ -10891,7 +10769,7 @@ class _ScholarTextWindow:
         self._margins = ReaderMargins(
             text_frame, txt, narrow=self._chromeless, size=self._base_size,
             background=self._READ_BG,
-            pages=lambda: (self._page_pos, self._mapped_us_page_pos),
+            pages=lambda: (self._places.pages, self.scan_places.pages),
             parts=self._parts_on_screen, on_width=self._fit_reading_column)
         self._justifier = Justifier(txt, base, self._justify_text,
                                     on_reflow=self._margins.redraw_soon)
@@ -10900,12 +10778,20 @@ class _ScholarTextWindow:
             return self._family, self._base_size
 
         self._fn_tip = FootnoteTip(txt, face)
+        self._places = TextPlaces(txt)
         self.links = OpinionLinks(
-            txt, self._follow_link, self._post,
-            lambda block: self._location_block_marks.get(id(block)))
+            txt, self._follow_link, self._post, self._places.block)
         self._notes = OpinionNotes(txt, self.links.actions)
         self._jumps = PinJumps(txt, self._notes, self._status_var,
-                               self._page_tracks)
+                               lambda: self.scan_places.tracks())
+        self.scan_places = ScanPlaces(
+            txt, self._places, self._notes, self.citation,
+            map_for=lambda url: self._readings.map_for(
+                self.copies.shown.mode, url),
+            saved=lambda: (self._saved_pages.map
+                           if self.copies.shown.is_scholar else None),
+            part=lambda: self._current_part, justifier=self._justifier,
+            margins=self._margins, jumps=self._jumps)
         self._follower = LinkFollower(
             self._app, self._win, self._status_var, post=self._post,
             parent=self._live_parent, say=self._safe_status,
@@ -11420,320 +11306,8 @@ class _ScholarTextWindow:
         return families[0]
 
     # ------------------------------------------------------------------
-    # Text/PDF location-map marks
+    # Putting the opinion on screen
     # ------------------------------------------------------------------
-
-    def _clear_location_map_marks(self) -> None:
-        txt = getattr(self, "_text", None)
-        for name in getattr(self, "_location_map_mark_names", []) or []:
-            try:
-                txt.mark_unset(name)
-            except (AttributeError, tk.TclError):
-                pass
-        self._location_map_mark_names = []
-        self._live_location_anchors = []
-        self._mapped_us_page_pos = {}
-        self._mapped_us_note_pages = {}
-        self._mapped_copy_cite = ""
-        self._active_text_location_map = None
-
-    def _reset_location_render_marks(self) -> None:
-        """Discard marks belonging to the old rendering before replacing it."""
-        self._justifier.text_replaced()
-        self._clear_location_map_marks()
-        txt = getattr(self, "_text", None)
-        for name in getattr(self, "_location_block_mark_names", []) or []:
-            try:
-                txt.mark_unset(name)
-            except (AttributeError, tk.TclError):
-                pass
-        self._location_render_seq += 1
-        self._location_block_marks = {}
-        self._location_block_mark_names = []
-
-    def _new_location_mark(self, stem: str, index: str) -> Optional[str]:
-        name = (
-            f"__oploc_{self._location_render_seq}_{stem}_"
-            f"{len(self._location_map_mark_names)}"
-        )
-        try:
-            self._text.mark_set(name, index)
-            self._text.mark_gravity(name, "left")
-        except tk.TclError:
-            return None
-        self._location_map_mark_names.append(name)
-        return name
-
-    def _reset_page_marks(self) -> None:
-        """Drop the star-page marks of the rendering being replaced."""
-        txt = getattr(self, "_text", None)
-        for name in getattr(self, "_page_mark_names", []) or []:
-            try:
-                txt.mark_unset(name)
-            except (AttributeError, tk.TclError):
-                pass
-        self._page_mark_names: list[str] = []
-        self._page_mark_seq = getattr(self, "_page_mark_seq", 0) + 1
-        self._page_pos = {}
-
-    def _new_page_mark(self, index: str) -> str:
-        """A mark on a star page's first character.
-
-        Justification threads padding spaces and hyphenation breaks through
-        the text, and every one of them shifts the "line.char" of everything
-        after it.  A star page recorded as a bare index was left pointing at
-        whatever had moved into its place, which is how the reporter page
-        numbers in the left margin came to sit beside the wrong lines.  Tk
-        carries a mark along with its text instead — the same thing the
-        inferred U.S. pages have always used.
-        """
-        name = f"__oppage_{self._page_mark_seq}_{len(self._page_mark_names)}"
-        try:
-            self._text.mark_set(name, index)
-            self._text.mark_gravity(name, "left")
-        except tk.TclError:
-            return index    # the recorded position, drift and all
-        self._page_mark_names.append(name)
-        return name
-
-    def _record_location_block_start(self, block) -> None:
-        """Remember a parsed block's exact start for alignment addresses."""
-        block_id = id(block)
-        if block_id in self._location_block_marks:
-            return
-        name = (
-            f"__oploc_{self._location_render_seq}_block_"
-            f"{len(self._location_block_mark_names)}"
-        )
-        try:
-            self._text.mark_set(name, "end-1c")
-            self._text.mark_gravity(name, "left")
-        except tk.TclError:
-            return
-        self._location_block_marks[block_id] = name
-        self._location_block_mark_names.append(name)
-
-    def _location_index_for_address(self, address) -> Optional[str]:
-        """Translate an alignment address into this rendering's Tk index."""
-        if address is None:
-            return None
-        block_id = getattr(address, "block_id", None)
-        if block_id is not None:
-            base = self._location_block_marks.get(block_id)
-            if base is None and block_id == 0 and not self._location_block_marks:
-                base = "1.0"
-            if base is None:
-                return None  # that block is outside the selected-part view
-            offset = max(0, int(getattr(address, "block_offset", 0) or 0))
-        else:
-            base = "1.0"
-            offset = max(0, int(getattr(address, "text_offset", 0) or 0))
-        try:
-            return self._text.index(f"{base}+{offset}c")
-        except tk.TclError:
-            return None
-
-    def _location_map_for(self, mode: str = "", url: str = ""):
-        mode = mode or self.copies.shown.mode
-        key = None
-        if url:
-            key = self._pdf_url_keys.get(url)
-            if key is None:
-                wanted = self._comparable_pdf_url(url)
-                key = next(
-                    (
-                        known_key
-                        for known_url, known_key in self._pdf_url_keys.items()
-                        if self._comparable_pdf_url(known_url) == wanted
-                    ),
-                    None,
-                )
-            if key is None:
-                return None
-        else:
-            key = self._active_pdf_analysis_key
-        result = self._pdf_analysis_cache.get(key) if key is not None else None
-        found = (result or {}).get("maps", {}).get(mode)
-        if found is not None or url:
-            # A named PDF is being asked about specifically; the pagination
-            # saved with the opinion is not an answer about that file.
-            return found
-        return self._stored_location_maps.get(mode)
-
-    @staticmethod
-    def _location_address(value):
-        return getattr(value, "address", value)
-
-    def _mapped_pages_are_us(self, location_map) -> bool:
-        """Whether this map supplies a second, inferred U.S. page track."""
-        cite = str(getattr(location_map, "copy_cite", "") or "")
-        if not cite or not getattr(location_map, "copy_ready", False):
-            return False
-        if not US_CITE_RE.search(cite):
-            return False
-        native = opinion_location.parse_reporter_cite(
-            self.citation.cite
-        )
-        if (native is not None and native.reporter_key == "us"
-                 and bool(getattr(self, "_page_pos", None))):
-            return False  # the visible native U.S. stars already do this job
-        return True
-
-    def _mapped_copy_is_us(self, location_map) -> bool:
-        """Whether copied text should use this map's U.S. reporter and pins."""
-        if not self._mapped_pages_are_us(location_map):
-            return False
-        edited = self.citation.edited
-        if not edited:
-            return True
-        # A manual citation remains authoritative.  It may still use inferred
-        # pins when the user explicitly chose the same U.S. Reports volume;
-        # otherwise an S. Ct. pin would be attached to a U.S. citation.
-        manual = opinion_location.parse_reporter_cite(edited)
-        mapped = opinion_location.parse_reporter_cite(
-            getattr(location_map, "copy_cite", "")
-        )
-        return bool(
-            manual and mapped
-            and manual.reporter_key == mapped.reporter_key == "us"
-            and manual.volume == mapped.volume
-            and manual.page == mapped.page
-        )
-
-    def _install_current_location_map(self) -> None:
-        """Install movable anchors for the map matching the visible text."""
-        self._clear_location_map_marks()
-        location_map = self._location_map_for()
-        if location_map is None:
-            self._margins.redraw_soon()
-            self._jumps.retry()
-            return
-        # Justification inserts display-only characters. Remove them while
-        # translating source offsets, then let the normal reflow put them back;
-        # the named marks installed below move with their text.
-        self._justifier.clear()
-        for anchor in getattr(location_map, "anchors", ()) or ():
-            index = self._location_index_for_address(
-                self._location_address(anchor)
-            )
-            if index is None:
-                continue
-            mark = self._new_location_mark("anchor", index)
-            if mark is not None:
-                self._live_location_anchors.append((mark, anchor))
-
-        # The inferred reporter pages need not come from the same map as the
-        # anchors above.  An alignment can be good enough to scroll between the
-        # text and the scan and still too coarse to pin-cite from, and when it
-        # is, pages already measured and saved with the opinion remain the
-        # better answer for the page track.
-        page_map = location_map
-        if not self._mapped_pages_are_us(page_map):
-            stored = self._stored_location_maps.get(
-                self.copies.shown.mode)
-            page_map = stored if stored is not None else location_map
-
-        if self._mapped_pages_are_us(page_map):
-            self._mapped_copy_cite = str(page_map.copy_cite)
-            # A selected writing can begin halfway through a reporter page whose
-            # actual boundary lives in a hidden preceding part.  Seed the page
-            # in effect at the selected part's first visible source address.
-            current_part = getattr(self, "_current_part", None)
-            if current_part is not None:
-                for run in getattr(page_map.source, "runs", ()) or ():
-                    address = getattr(run, "address", None)
-                    if (
-                        address is None
-                        or address.part_index != current_part
-                        or address.footnote
-                        or address.block_id not in self._location_block_marks
-                    ):
-                        continue
-                    page = page_map.reporter_page(address)
-                    index = self._location_index_for_address(address)
-                    if page is not None and index is not None:
-                        mark = self._new_location_mark(
-                            f"uspage_{page}_part", index
-                        )
-                        if mark is not None:
-                            self._mapped_us_page_pos.setdefault(int(page), mark)
-                    break
-            for boundary in getattr(page_map, "boundaries", ()) or ():
-                page = getattr(boundary, "reporter_page", None)
-                if page is None:
-                    page = getattr(boundary, "page", None)
-                try:
-                    page = int(page)
-                except (TypeError, ValueError):
-                    continue
-                index = self._location_index_for_address(
-                    self._location_address(boundary)
-                )
-                if index is None:
-                    continue
-                mark = self._new_location_mark(f"uspage_{page}", index)
-                if mark is not None:
-                    self._mapped_us_page_pos.setdefault(page, mark)
-
-            # A selected footnote is cited on the page where its in-text
-            # reference appears, not the page where the note is rendered.
-            for fid in {note.fid for note in self._notes.notes if note.fid}:
-                pos = self._notes.marker("fnref", fid)
-                page = (pin_cites.page_at(self._text, self._mapped_us_page_pos,
-                                          pos) if pos else None)
-                if page is not None:
-                    self._mapped_us_note_pages[fid] = page
-
-        # Copy reads its reporter and pin cites from the map that supplied the
-        # pages on screen, so a quotation is cited in the pagination the reader
-        # can see beside it.
-        self._active_text_location_map = page_map
-        self._justifier.schedule()
-        self._margins.redraw_soon()
-        # A pin cite followed into this window may have been waiting for these
-        # inferred reporter pages to exist.
-        self._jumps.retry()
-        # …and so may a switch from a scan to this text, which cannot know
-        # where in the opinion the pages were until the two are aligned.
-        self._retry_pdf_viewport_request()
-
-    def _restore_pending_text_location(self) -> None:
-        address = self._pending_text_target
-        self._pending_text_target = None
-        if address is None:
-            return
-        index = self._location_index_for_address(address)
-        if index is None:
-            return
-        # Keep this one-shot mark outside ``_location_map_mark_names``.  A
-        # second cached PDF analysis can legitimately reinstall the map before
-        # this idle callback runs; clearing ordinary anchors must not erase the
-        # reader's return destination.
-        mark = (
-            f"__oploc_{self._location_render_seq}_return_"
-            f"{id(address)}"
-        )
-        try:
-            self._text.mark_set(mark, index)
-            self._text.mark_gravity(mark, "left")
-        except tk.TclError:
-            return
-
-        def restore(attempt: int = 0) -> None:
-            try:
-                self._text.see(mark)
-                self._text.yview(mark)
-                self._margins.text_scrolled()
-            except tk.TclError:
-                if attempt < 1:
-                    self._win.after(100, lambda: restore(attempt + 1))
-                    return
-            try:
-                self._text.mark_unset(mark)
-            except tk.TclError:
-                pass
-
-        self._win.after_idle(restore)
 
     def _insert_span(self, span, block_tags: tuple, neutral: bool = False,
                      link: str = "") -> None:
@@ -11744,11 +11318,7 @@ class _ScholarTextWindow:
             m = re.search(r"\d+", span.text)
             if m:
                 self._cur_page = int(m.group(0))
-                # where each star page begins, for pin-cited link arrivals
-                # and the reporter page numbers in the left margin
-                if self._cur_page not in self._page_pos:
-                    self._page_pos[self._cur_page] = self._new_page_mark(
-                        txt.index("end-1c"))
+                self._places.begin_page(self._cur_page)
             tags.append("pagenum")
             txt.insert("end", span.text, tuple(tags))
             return
@@ -11812,7 +11382,7 @@ class _ScholarTextWindow:
         notes.finish()
 
     def _insert_block(self, block, part_tag: Optional[str]) -> None:
-        self._record_location_block_start(block)
+        self._places.begin_block(block)
         if block.kind == "center":
             block_tags: tuple = ("center",)
         elif block.kind == "blockquote":
@@ -11841,54 +11411,12 @@ class _ScholarTextWindow:
         return is_state_case(self._item, self.copies.best.blocks,
                              self.citation.header_cites)
 
-    def _clear_part_region_marks(self) -> None:
-        txt = getattr(self, "_text", None)
-        names = list(getattr(self, "_part_region_marks", []))
-        self._part_region_marks = []
-        if txt is None:
-            return
-        for name in names:
-            try:
-                txt.mark_unset(name)
-            except tk.TclError:
-                pass
-
-    def _record_part_region(self, start: str, end: str, part_index: int) -> None:
-        txt = self._text
-        serial = len(self._part_region_marks) // 2
-        start_mark = f"part_region_{serial}_start"
-        end_mark = f"part_region_{serial}_end"
-        txt.mark_set(start_mark, start)
-        txt.mark_gravity(start_mark, "left")
-        txt.mark_set(end_mark, end)
-        # Text.insert("end", ...) inserts at the same boundary later parts use.
-        # Left gravity keeps a finished part from absorbing the next separate
-        # opinion, which would duplicate dissents/concurrences during export.
-        txt.mark_gravity(end_mark, "left")
-        self._part_region_marks.extend([start_mark, end_mark])
-        self._part_regions.append((start_mark, end_mark, part_index))
-
-    def _part_region_indices(self) -> list[tuple[str, str, int]]:
-        txt = getattr(self, "_text", None)
-        if txt is None:
-            return []
-        regions: list[tuple[str, str, int]] = []
-        for start_mark, end_mark, part_index in getattr(self, "_part_regions", []):
-            try:
-                start = txt.index(start_mark)
-                end = txt.index(end_mark)
-                if txt.compare(start, "<", end):
-                    regions.append((start, end, part_index))
-            except tk.TclError:
-                continue
-        return regions
-
     def _rendered_regions(self) -> list:
         """``(where it begins, its kind, its label)`` for each part of the
         opinion on screen."""
         parts = self.copies.shown.parts
         return [(start, parts[p].kind, parts[p].label)
-                for start, _end, p in self._part_region_indices()
+                for start, _end, p in self._places.parts()
                 if p < len(parts)]
 
     def _parts_on_screen(self) -> list:
@@ -11901,14 +11429,13 @@ class _ScholarTextWindow:
         self.copies.shown = copy
         txt = self._text
         txt.config(state="normal")
-        self._reset_location_render_marks()
-        self._clear_part_region_marks()
+        self._justifier.text_replaced()
+        self._places.clear()
+        self.scan_places.clear()
         txt.delete("1.0", "end")
         self._fn_tip.hide()
         self.copier.hide_preview()
         self._notes.clear()
-        self._part_regions: list[tuple[str, str, int]] = []
-        self._reset_page_marks()   # star page → a mark on its marker
         self._cur_page: Optional[int] = None
         self.links.start(copy.parts, copy.words, self._is_state_case())
         if (self._current_part is not None
@@ -11945,9 +11472,11 @@ class _ScholarTextWindow:
         self._refresh_outline()
         self._justifier.schedule()
         self._margins.redraw_soon()
-        self._start_stored_pagination_load()
-        self._install_current_location_map()
-        self._restore_pending_text_location()
+        if copy.is_scholar:
+            self._saved_pages.look(copy.parts, self._scholar_id(),
+                                   self.citation.native_cite(copy.blocks))
+        self.scan_places.install()
+        self.scan_places.arrive()
 
     def _insert_part(self, copy: OpinionCopy, which: int) -> None:
         """Add one of the opinion's writings, with its footnotes."""
@@ -11959,7 +11488,7 @@ class _ScholarTextWindow:
         if part.footnotes:
             txt.insert("end", "Footnotes\n\n", ("fnhead",))
             self._render_footnotes(part.footnotes, None)
-        self._record_part_region(start, txt.index("end-1c"), which)
+        self._places.add_part(start, which)
 
     def _offer_other_views(self, copy: OpinionCopy) -> None:
         """Say which copy is on screen, and offer what else there is to see:
@@ -12124,7 +11653,7 @@ class _ScholarTextWindow:
         if which is None and passage:
             within = self._text.compare
             which = next((part for start, end, part
-                          in self._part_region_indices()
+                          in self._places.parts()
                           if within(passage[0], ">=", start)
                           and within(passage[0], "<", end)), None)
         writer = ""
@@ -12139,12 +11668,9 @@ class _ScholarTextWindow:
         """The pages to cite the text on screen to, if it has any: the U.S.
         Reports' found from its scan, or else its own star pages — whichever
         source the text came from, so long as it prints them."""
-        found = self._active_text_location_map
-        if (self._mapped_copy_cite and found is not None
-                and self._mapped_copy_is_us(found)):
-            return pin_cites.ScanPages(
-                self._text, self._mapped_copy_cite, self._mapped_us_page_pos,
-                self._mapped_us_note_pages)
+        found = self.scan_places.cited_pages()
+        if found is not None:
+            return found
         copy = self.copies.shown
         if not copy.is_scholar and not self._text.tag_ranges("pagenum"):
             return None
@@ -12180,11 +11706,7 @@ class _ScholarTextWindow:
         it, which the analysis reads off its running heads.  For everything
         else the URL still decides.
         """
-        key = getattr(self, "_active_pdf_analysis_key", None)
-        cache = getattr(self, "_pdf_analysis_cache", None) or {}
-        printed = normalized_us_cite(
-            str((cache.get(key) or {}).get("pdf_cite") or "") if key else ""
-        )
+        printed = normalized_us_cite(self._readings.printed_cite)
         if printed:
             return printed
         us_cite = getattr(self, "_us_reports_cite", "")
@@ -12204,7 +11726,7 @@ class _ScholarTextWindow:
             name=case_citation.citation_name(self.citation.facts,
                                              self.citation.edited),
             cite=self.citation.cite, parts=self.copies.shown.parts,
-            regions=self._part_region_indices(), byline=byline)
+            regions=self._places.parts(), byline=byline)
 
     def _opinion_rtf(self) -> str:
         """The opinion in Rich Text: all of it, for Google Scholar's copy,
@@ -12383,14 +11905,6 @@ class _ScholarTextWindow:
         else:
             self._follower.follow(self.links, tag)
 
-    def _page_tracks(self) -> PageTracks:
-        """The reporter pages marked in the text, for a pin cite to go to."""
-        return PageTracks(
-            printed=self._page_pos, printed_cite=self.citation.cite,
-            mapped=self._mapped_us_page_pos,
-            mapped_cite=self._mapped_copy_cite,
-            mapped_notes=self._mapped_us_note_pages)
-
     def jump_to_cite_page(self, cite: str, pin: str) -> None:
         """Go to what a pin cite names (see PinJumps.to_pin)."""
         self._jumps.to_pin(cite, pin)
@@ -12414,7 +11928,7 @@ class _ScholarTextWindow:
 
     def _other_copy_came(self, copy: OpinionCopy) -> None:
         self.copies.add(copy)
-        self._ensure_cached_location_maps()
+        self._readings.align_new_copies()
         self._render(copy)
 
     def _other_copy_failed(self, message: str) -> None:
@@ -12448,12 +11962,8 @@ class _ScholarTextWindow:
             return
         self.copies.add(copy)
         self._writers.label_lead(copy.parts)
-        # Pagination restored against an earlier copy's blocks addresses
-        # blocks that no longer exist; look it up again.
-        self._stored_location_maps.pop("scholar", None)
-        self._stored_pagination_started = False
-        self._saved_pagination_json = None
-        self._ensure_cached_location_maps()
+        self._saved_pages.forget()
+        self._readings.align_new_copies()
         shown = self.copies.shown
         if not shown.is_scholar:
             self._toggle_btn.configure(state="normal")
@@ -12475,13 +11985,13 @@ class _ScholarTextWindow:
         if not self.copies.scholar_waits:
             return False
         txt = self._text
-        runs, fraction = _reading_anchor(txt)
+        runs, fraction = reading_place(txt)
         # Nothing queued for the old text may move the view off that passage
         # once the new one is up.
-        self._forget_pdf_viewport_request()
+        self.scan_places.forget()
         self._jumps.forget()
         self._render(self.copies.scholar)
-        index = _find_reading_anchor(txt, runs, fraction)
+        index = find_reading_place(txt, runs, fraction)
         mark = "__scholar_reload_place"
         if index:
             try:
@@ -12508,20 +12018,6 @@ class _ScholarTextWindow:
     # PDF view (official opinion PDF, shown in-app)
     # ------------------------------------------------------------------
 
-    @staticmethod
-    def _pdf_analysis_key(data: bytes, url: str) -> tuple:
-        # URL alone is normally stable; the size/prefix distinguish a revised
-        # file served at the same endpoint without hashing a multi-megabyte PDF.
-        return (url or "", len(data), bytes(data[:32]))
-
-    @staticmethod
-    def _comparable_pdf_url(url: str) -> str:
-        try:
-            parsed = urllib.parse.urlsplit(url or "")
-            return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}{parsed.path}"
-        except Exception:
-            return url or ""
-
     def _pdf_reporter_cite(self, url: str) -> str:
         """Reporter whose physical pages the selected PDF represents."""
         if is_us_reports_pdf(url):
@@ -12538,10 +12034,9 @@ class _ScholarTextWindow:
                 us_cite = normalized_us_cite(candidate)
                 if us_cite:
                     return us_cite
-        wanted = self._comparable_pdf_url(url)
         choices = list(getattr(self, "_case_law_pdf_choices", []) or [])
         for choice in choices:
-            if self._comparable_pdf_url(choice.url) == wanted:
+            if same_file(choice.url, url):
                 return choice.cite
         if len(choices) == 1 and "case.law" in (url or "").lower():
             return choices[0].cite
@@ -12550,9 +12045,9 @@ class _ScholarTextWindow:
         # reporter, volume, and first page.
         return case_law_reporter_cite(url)
 
-    def _location_sources(self) -> dict[str, object]:
-        """Immutable source snapshots safe to align on a worker thread, each
-        against the reporter its own pages follow."""
+    def _texts_to_align(self) -> dict[str, object]:
+        """The copies of the opinion as a worker can match them to a scan,
+        each against the reporter its own pages follow."""
         sources: dict[str, object] = {}
         for copy in self.copies:
             cite = self.citation.native_cite(copy.blocks)
@@ -12564,489 +12059,28 @@ class _ScholarTextWindow:
                     copy.words, native_cite=cite)
         return sources
 
-    def _align_location_sources(
-        self, sources: dict[str, object], pages: list, pdf_cite: str,
-    ) -> dict[str, object]:
-        maps: dict[str, object] = {}
-        parsed_pdf = opinion_location.parse_reporter_cite(pdf_cite)
-        us_cite = (
-            pdf_cite
-            if parsed_pdf is not None and parsed_pdf.reporter_key == "us"
-            else ""
-        )
-        for mode, source in sources.items():
-            try:
-                maps[mode] = opinion_location.align_opinion_locations(
-                    source,
-                    pages,
-                    pdf_cite=pdf_cite,
-                    # The reporter this copy's own pages follow, read when
-                    # the source was built (see _location_sources).
-                    native_cite=getattr(source, "native_cite", ""),
-                    us_cite=us_cite,
-                    between_pages=yield_to_ui,
-                )
-            except Exception as exc:
-                print(f"[pdf-location] {mode} alignment failed: {exc}")
-        return maps
+    def _scan_aligned(self, maps: dict, on_show: bool) -> None:
+        """Copies of the opinion have been matched to a scan of it."""
+        scholar = self.copies.scholar
+        if scholar is not None:
+            self._saved_pages.keep(scholar.parts, self._scholar_id(),
+                                   maps.get(scholar.mode))
+        if on_show:
+            self.scan_places.install()
 
-    def _request_pdf_analysis(
-        self, data: bytes, url: str, callback=None,
-    ) -> tuple:
-        """Analyse *data* once, optionally notifying a live PDF pane."""
-        key = self._pdf_analysis_key(data, url)
-        self._pdf_url_keys[url] = key
-        if key in self._pdf_analysis_cache:
-            self._ensure_cached_location_maps(key)
-            if callback is not None:
-                cached = self._pdf_analysis_cache[key]
-                self._win.after_idle(lambda: callback(cached))
-            return key
-        if callback is not None:
-            self._pdf_analysis_waiters.setdefault(key, []).append(callback)
-        if key in self._pdf_analysis_running:
-            return key
-        self._pdf_analysis_running.add(key)
-        sources = self._location_sources()
-        pdf_cite = self._pdf_reporter_cite(url)
-        state_court = self._is_state_case()
-
-        def run() -> None:
-            pages: list = []
-            italics: list = []
-            links: dict = {}
-            quiet: set = set()
-            sections: list = []
-            # A window going up comes first (see ui_first).
-            yield_to_ui()
-            try:
-                pages, italics = extract_pdf_text_and_style(
-                    data, between_pages=yield_to_ui)
-            except Exception as exc:
-                print(f"[pdf-text] extraction failed: {exc}")
-            cite = pdf_cite
-            if any(pages or []):
-                yield_to_ui()
-                try:
-                    links, quiet = citation_links_from_visible_pdf_text(
-                        data, pages, italics, between_pages=yield_to_ui
-                    )
-                    if state_court:
-                        # A state court's "Article I, § 7": its own.
-                        links = federal_constitution_only_pages(links)
-                except Exception as exc:
-                    print(f"[pdf-links] citation scan failed: {exc}")
-                try:
-                    sections = slip_opinion.detect_sections(
-                        pages, between_pages=yield_to_ui)
-                except Exception as exc:
-                    print(f"[pdf-parts] section detection failed: {exc}")
-                if not cite:
-                    # Nothing the app already knew named a reporter for these
-                    # pages.  A preliminary print names one itself — that is
-                    # what it is for — and an opinion published only as one
-                    # has its U.S. Reports citation nowhere else yet.
-                    try:
-                        cite = opinion_location.us_reports_cite_from_pdf(pages)
-                    except Exception as exc:
-                        print(f"[pdf-location] printed cite scan failed: {exc}")
-                    if cite:
-                        print(f"[pdf-location] the PDF cites itself as {cite}")
-            yield_to_ui()
-            maps = self._align_location_sources(sources, pages, cite)
-            result = {
-                "pages": pages,
-                "italics": italics,
-                "links": links,
-                "quiet": quiet,
-                "sections": sections,
-                "maps": maps,
-                "pdf_cite": cite,
-                "url": url,
-            }
-            # Taking the result in is Tk work too — a mark in the text for
-            # every anchor found, some tens of milliseconds of a long
-            # opinion's — so it waits for a scroll to finish, as a page does.
-            yield_to_ui()
-            self._post(self._finish_pdf_analysis, key, result)
-
-        threading.Thread(target=run, daemon=True).start()
-        return key
-
-    def _finish_pdf_analysis(self, key: tuple, result: dict) -> None:
-        self._pdf_analysis_running.discard(key)
-        self._pdf_analysis_cache[key] = result
-        url = result.get("url", "")
-        if url:
-            self._pdf_url_keys[url] = key
-        if (self._active_pdf_analysis_key == key
-                or self._comparable_pdf_url(self._pdf_url or "")
-                == self._comparable_pdf_url(url)):
-            self._active_pdf_analysis_key = key
-        # A CourtListener/Scholar source may have arrived while extraction was
-        # running, after the worker took its immutable source snapshot.
-        self._ensure_cached_location_maps(key)
-        callbacks = self._pdf_analysis_waiters.pop(key, [])
-        for callback in callbacks:
-            try:
-                callback(result)
-            except Exception as exc:
-                print(f"[pdf-analysis] apply failed: {exc}")
-        self._store_scholar_pagination(result.get("maps", {}).get("scholar"))
-        self._install_current_location_map()
-
-    def _ensure_cached_location_maps(self, key: Optional[tuple] = None) -> None:
-        """Align a text source that arrived after the PDF analysis finished."""
-        keys = [key] if key is not None else list(self._pdf_analysis_cache)
-        sources = self._location_sources()
-        for cache_key in keys:
-            result = self._pdf_analysis_cache.get(cache_key)
-            if not result:
-                continue
-            for mode, source in sources.items():
-                if mode in result.get("maps", {}):
-                    continue
-                job = (cache_key, mode)
-                if job in self._pdf_map_jobs:
-                    continue
-                self._pdf_map_jobs.add(job)
-                pages = result.get("pages", [])
-                pdf_cite = result.get("pdf_cite", "")
-
-                def run(
-                    ck=cache_key, md=mode, src=source, pgs=pages, pc=pdf_cite,
-                    jb=job,
-                ) -> None:
-                    found = self._align_location_sources({md: src}, pgs, pc)
-                    self._post(self._finish_cached_location_map, ck, md,
-                               found.get(md), jb)
-
-                threading.Thread(target=run, daemon=True).start()
-
-    def _finish_cached_location_map(
-        self, key: tuple, mode: str, location_map, job: tuple,
-    ) -> None:
-        self._pdf_map_jobs.discard(job)
-        result = self._pdf_analysis_cache.get(key)
-        if result is None or location_map is None:
-            return
-        result.setdefault("maps", {})[mode] = location_map
-        if mode == "scholar":
-            self._store_scholar_pagination(location_map)
-        if key == self._active_pdf_analysis_key and (
-                self.copies.shown.mode == mode):
-            self._install_current_location_map()
-
-    # ------------------------------------------------------------------
-    # Reporter pagination saved with the opinion
-    # ------------------------------------------------------------------
-    # Aligning the Court's own scan is how a recent SCOTUS opinion acquires
-    # U.S. Reports pages at all — Google Scholar carries it with the Supreme
-    # Court Reporter's star pagination, or with none.  That alignment needs the
-    # PDF downloaded and matched, which is far too slow to keep a reader
-    # waiting when they have just followed a pin cite into the case.  So the
-    # pages are kept in the opinion database and reloaded with the opinion;
-    # the scan still loads in the background and rewrites them if it disagrees.
-
-    def _opinion_scholar_id(self) -> str:
-        try:
-            import opinion_db
-        except Exception:
-            return ""
-        sid = str(getattr(self, "_item", {}).get("scholar_id") or "").strip()
-        if sid:
-            return sid
-        for url in (
-            self.copies.scholar_url,
-            getattr(self, "_item", {}).get("scholar_url", ""),
-            getattr(self, "_item", {}).get("url", ""),
-        ):
-            sid = opinion_db.scholar_id_from_url(str(url or "")) or ""
-            if sid:
-                return sid
-        return ""
-
-    def _start_stored_pagination_load(self) -> None:
-        """Fetch this opinion's saved reporter pagination and install it."""
-        copy = self.copies.scholar
-        if self._stored_pagination_started or self._app is None or (
-                copy is None or not copy.parts or self.copies.shown is not copy):
-            return
-        sid = self._opinion_scholar_id()
-        if not sid:
-            return
-        # The native star pagination already being U.S. Reports means the
-        # opinion carries the pages itself; nothing to restore.  The pages
-        # saved are Google Scholar's copy's, so its own reporter is the one.
-        native_cite = self.citation.native_cite(copy.blocks)
-        native = opinion_location.parse_reporter_cite(native_cite)
-        if native is not None and native.reporter_key == "us":
-            return
-        self._stored_pagination_started = True
-        parts = copy.parts
-        app = self._app
-
-        def run() -> None:
-            try:
-                db = app._get_opinion_db()
-                if db is None:
-                    return
-                stored = db.stored_pagination(sid)
-                if not stored:
-                    return
-                pagination = opinion_location.pagination_from_json(stored)
-                location_map = opinion_location.location_map_from_pagination(
-                    parts, pagination, native_cite=native_cite,
-                )
-            except Exception as exc:
-                print(f"[pagination] loading saved pages failed: {exc}")
-                return
-            if location_map is not None:
-                self._post(self._apply_stored_pagination, location_map, stored)
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _apply_stored_pagination(self, location_map, stored: dict) -> None:
-        """Install saved pagination as the text view's reporter-page map."""
-        # An alignment measured in this session always wins: it has the scan
-        # in front of it, and may be why the stored copy is about to change.
-        if self._saved_pagination_json is not None:
-            return
-        key = self._active_pdf_analysis_key
-        cached = self._pdf_analysis_cache.get(key) if key is not None else None
-        if (cached or {}).get("maps", {}).get("scholar") is not None:
-            return
-        self._saved_pagination_json = stored
-        self._stored_location_maps["scholar"] = location_map
-        cite = str(getattr(location_map, "copy_cite", "") or "")
-        print(f"[pagination] restored saved {cite} pages for this opinion")
+    def _saved_pages_came(self) -> None:
         if self.copies.shown.is_scholar:
-            self._install_current_location_map()
-        else:
-            self._jumps.retry()
+            self.scan_places.install()
 
-    def _store_scholar_pagination(self, location_map) -> None:
-        """Save a fresh alignment's reporter pages with the opinion.
-
-        Called whenever a scan finishes aligning against the Scholar text; only
-        a map good enough to pin-cite from is kept, and an unchanged pagination
-        is not rewritten (the JSONL store is Git-synced)."""
-        copy = self.copies.scholar
-        if location_map is None or copy is None or not copy.parts:
-            return
-        if self._app is None:
-            return
-        sid = self._opinion_scholar_id()
-        if not sid:
-            return
-        try:
-            pagination = opinion_location.pagination_from_map(
-                copy.parts, location_map,
-            )
-            payload = opinion_location.pagination_to_json(pagination)
-        except Exception as exc:
-            print(f"[pagination] preparing pages to save failed: {exc}")
-            return
-        if payload is None or payload == self._saved_pagination_json:
-            return
-        self._saved_pagination_json = payload
-        # The freshly measured pages supersede whatever was restored.
-        self._stored_location_maps.pop("scholar", None)
-        app = self._app
-
-        def run() -> None:
-            try:
-                db = app._get_opinion_db()
-                if db is None:
-                    return
-                if db.save_pagination(sid, payload):
-                    print(
-                        f"[pagination] saved {payload.get('cite')} pages "
-                        f"({len(payload.get('pages') or ())} boundaries) "
-                        f"for Scholar opinion {sid}"
-                    )
-            except Exception as exc:
-                print(f"[pagination] saving pages failed: {exc}")
-
-        threading.Thread(target=run, daemon=True).start()
-
-    @staticmethod
-    def _location_map_navigation_ready(location_map) -> bool:
-        """Reject coincidental low-coverage fuzzy matches for view switching."""
-        if location_map is None:
-            return False
-        declared = getattr(location_map, "navigation_ready", None)
-        if declared is not None:
-            return bool(declared)
-        boundaries = getattr(location_map, "boundaries", ()) or ()
-        exact_count = sum(
-            bool(getattr(row, "exact", False)) for row in boundaries
-        )
-        page_count = len({row.pdf_page for row in boundaries})
-        if exact_count >= 2 or (exact_count == 1 and page_count == 1):
-            return True
-        anchors = [
-            anchor for anchor in (getattr(location_map, "anchors", ()) or ())
-            if getattr(anchor, "pdf_char", -1) >= 0
-        ]
-        if not anchors:
-            return False
-        confidence = float(getattr(location_map, "confidence", 0.0) or 0.0)
-        matched_pages = {anchor.pdf_page for anchor in anchors}
-        if len(matched_pages) >= 2:
-            return confidence >= 0.20
-        return page_count <= 1 and confidence >= 0.35
-
-    def _begin_pdf_switch(self, url: str = "") -> None:
-        """Freeze whether a ready map existed at the instant PDF was chosen."""
-        self._pending_pdf_switch = True
-        self._pending_pdf_target = None
-        location_map = self._location_map_for("", url)
-        if (
-            not self._location_map_navigation_ready(location_map)
-            or not self._live_location_anchors
-        ):
-            return
-        try:
-            top = self._text.index("@0,0")
-        except tk.TclError:
-            return
-        preceding = []
-        following = []
-        for mark, anchor in self._live_location_anchors:
-            try:
-                bucket = (
-                    preceding
-                    if self._text.compare(mark, "<=", top)
-                    else following
-                )
-                bucket.append((self._text.index(mark), anchor))
-            except tk.TclError:
-                continue
-        if preceding:
-            anchor = max(
-                preceding, key=lambda item: tk_ix(item[0])
-            )[1]
-        elif following:
-            anchor = min(
-                following, key=lambda item: tk_ix(item[0])
-            )[1]
-        else:
-            return
-        address = self._location_address(anchor)
-        source_location = (
-            address
-            if address is not None
-            else getattr(anchor, "source_offset", None)
-        )
-        try:
-            target = location_map.pdf_location(source_location)
-            page = int(target.pdf_page)
-            y_pt = target.y_pt
-            self._pending_pdf_target = (
-                page, float(y_pt) if y_pt is not None else None
-            )
-        except (AttributeError, TypeError, ValueError):
-            self._pending_pdf_target = None
-
-    def _consume_pdf_switch_target(self, url: str) -> Optional[tuple]:
-        if not self._pending_pdf_switch:
-            self._begin_pdf_switch(url)
-        target = self._pending_pdf_target
-        self._pending_pdf_switch = False
-        self._pending_pdf_target = None
-        return target
-
-    def _text_target_for_viewport(
-        self, viewport, mode: str = "", url: str = "",
-    ):
-        """The place in the opinion matching where a PDF of it is scrolled.
-
-        The other half of :meth:`_begin_pdf_switch`: that one turns a reading
-        position in the text into a page and a height on it, this one turns a
-        page and a height back into a place in the text.  ``None`` when no
-        alignment good enough to navigate by is ready — the caller then leaves
-        the reader where it was, which is what it has always done."""
-        if viewport is None:
-            return None
-        location_map = self._location_map_for(mode, url)
-        if not self._location_map_navigation_ready(location_map):
-            return None
-        try:
-            matched = location_map.text_location(*viewport)
-        except Exception:
-            return None
-        return self._location_address(matched) if matched else None
-
-    def _show_text_at_pdf_viewport(self, url: str, viewport) -> bool:
-        """Scroll this already-rendered opinion to where *viewport* is in the
-        scan — what the floating viewer's T button asks for, so flipping to the
-        text lands on the passage the pages were open at.
-
-        Aligning an opinion to a scan takes a moment on a worker thread, and
-        the first press of T can easily come first.  The request is then kept
-        and honoured as soon as the alignment lands — but only if the reader
-        has not scrolled in the meantime, since moving the page under someone
-        who has started reading is worse than not moving it at all."""
-        self._pdf_viewport_request = None
-        if viewport is None:
-            return False
-        if self._apply_pdf_viewport(url, viewport):
-            return True
-        try:
-            resting = self._text.yview()[0]
-        except tk.TclError:
-            return False
-        self._pdf_viewport_request = (url, viewport, resting)
-        return False
-
-    def _apply_pdf_viewport(self, url: str, viewport) -> bool:
-        address = self._text_target_for_viewport(viewport, url=url)
-        if address is None:
-            return False
-        self._pending_text_target = address
-        self._restore_pending_text_location()
-        return True
-
-    def _retry_pdf_viewport_request(self) -> None:
-        """An alignment has just been installed: honour a switch to the text
-        that arrived before it was ready."""
-        request = getattr(self, "_pdf_viewport_request", None)
-        if not request:
-            return
-        url, viewport, resting = request
-        try:
-            if abs(self._text.yview()[0] - resting) > 0.001:
-                self._pdf_viewport_request = None   # they have moved on
-                return
-        except tk.TclError:
-            return
-        if self._apply_pdf_viewport(url, viewport):
-            self._pdf_viewport_request = None
-
-    def _forget_pdf_viewport_request(self) -> None:
-        """Drop a pending switch — the text is no longer what is on screen."""
-        self._pdf_viewport_request = None
-
-    def _pdf_analysis_for(self, url: str) -> Optional[dict]:
-        """What this window has read off the scan at *url*, in the form another
-        reader of the same case can be handed.
-
-        The pages, the citation links and the detected parts travel: extracting
-        them is the slow part, and they say nothing about any one rendering.
-        The alignment maps do not — an address in one names its block by object
-        identity, and a second reader has parsed its own — so the copy leaves
-        them out and aligns the same pages against its own text instead."""
-        key = self._pdf_url_keys.get(url)
-        result = self._pdf_analysis_cache.get(key) if key is not None else None
-        return dict(result, maps={}) if result else None
+    def _scholar_id(self) -> str:
+        return scholar_id_of(self._item, self.copies.scholar_url)
 
     def _pdf_item(self) -> dict:
         """The search-result-shaped dict used to resolve a PDF URL.  Falls back
         to the Bluebook citation when this window wasn't opened from a result."""
         self._adopt_stored_us_reports_cite()
         item = dict(self._item) if self._item else {}
-        scholar_id = self._opinion_scholar_id()
+        scholar_id = self._scholar_id()
         if scholar_id:
             # The resolver uses this identity to make any citation it discovers
             # durable.  Carry citations already learned by an earlier session
@@ -13134,7 +12168,7 @@ class _ScholarTextWindow:
         official reporter before anything goes looking for it."""
         if self._us_reports_cite:
             return
-        scholar_id = self._opinion_scholar_id()
+        scholar_id = self._scholar_id()
         if not scholar_id or self._app is None:
             return
         try:
@@ -13215,7 +12249,7 @@ class _ScholarTextWindow:
             ):
                 webbrowser.open(choice.url)
             return
-        self._begin_pdf_switch(choice.url)
+        self.scan_places.leave(choice.url)
         if self._pdf_prefetch is not None and self._pdf_prefetch[1] == choice.url:
             data, url = self._pdf_prefetch
             self._show_pdf(data, url)
@@ -13455,8 +12489,7 @@ class _ScholarTextWindow:
         self._pdf_located = found
         if found and self._pdf_prefetch is not None:
             data, url = self._pdf_prefetch
-            key = self._request_pdf_analysis(data, url)
-            self._active_pdf_analysis_key = key
+            self._readings.show(data, url)
         self._refresh_pdf_button()
         self._offer_scan_to_host(found)
 
@@ -13500,9 +12533,9 @@ class _ScholarTextWindow:
         # …and this reader now holds the scan those handlers act on.
         self._pdf_bytes = data
         # The pages' own citations, search and parts rail, once read.
-        self._request_pdf_analysis(
+        self._readings.read(
             data, url,
-            callback=lambda result, w=window: self._apply_host_analysis(
+            lambda result, w=window: self._apply_host_analysis(
                 w, result))
 
     def _apply_host_analysis(self, window, result: dict) -> None:
@@ -13567,7 +12600,7 @@ class _ScholarTextWindow:
             if self._pdf_prefetch is not None
             else (self._pdf_url or "")
         )
-        self._begin_pdf_switch(switch_url)
+        self.scan_places.leave(switch_url)
         if self._pdf_prefetch is not None:  # warmed in the background already
             data, url = self._pdf_prefetch
             self._pdf_url = url
@@ -13615,7 +12648,7 @@ class _ScholarTextWindow:
         """Open the scan in the minimal floating viewer, leaving this window on
         the opinion text.  The reader keeps both: the text where it was and the
         page beside it, opened at the place the text was scrolled to."""
-        switch_target = self._consume_pdf_switch_target(url)
+        switch_target = self.scan_places.left_at(url)
         self._pdf_url = url
         self._pdf_bytes = data
         self._pdf_located = True
@@ -13668,7 +12701,7 @@ class _ScholarTextWindow:
             "Showing the official PDF in its own window "
             f"({ACCEL}+W closes it)."
         )
-        self._active_pdf_analysis_key = self._request_pdf_analysis(
+        self._readings.show(
             data, url,
             lambda result, w=win, u=url: (
                 w.apply_analysis(result), w.set_title(self._scan_window_title(u))
@@ -13717,7 +12750,7 @@ class _ScholarTextWindow:
                       chromeless=True)
         if self._pdf_bytes is not None and self._pdf_url:
             kwargs["initial_pdf"] = (self._pdf_bytes, self._pdf_url)
-            kwargs["initial_pdf_analysis"] = self._pdf_analysis_for(
+            kwargs["initial_pdf_analysis"] = self._readings.hand_over(
                 self._pdf_url)
         return _ScholarTextWindow(host, self._app, url, html, **kwargs)
 
@@ -14553,27 +13586,10 @@ class _SlipOpinionWindow:
                          daemon=True).start()
 
     def _analyze(self, data: bytes) -> None:
-        """Worker: extract the text layer once; build citation links and the
-        section list from it."""
-        try:
-            pages, italics = extract_pdf_text_and_style(data)
-        except Exception as exc:
-            print(f"[slip] text extraction failed: {exc}")
-            pages, italics = [], []
-        links: dict = {}
-        quiet: set = set()
-        sections: list = []
-        if pages:
-            try:
-                links, quiet = citation_links_from_visible_pdf_text(
-                    data, pages, italics)
-            except Exception as exc:
-                print(f"[slip] citation scan failed: {exc}")
-            try:
-                sections = slip_opinion.detect_sections(pages)
-            except Exception as exc:
-                print(f"[slip] section detection failed: {exc}")
-        self._post(self._analyzed, pages, links, sections, quiet)
+        """Worker: read the opinion's text, citations and parts."""
+        read = read_scan(data)
+        self._post(self._analyzed, read["pages"], read["links"],
+                   read["sections"], read["quiet"])
 
     def _analyzed(self, pages: list, links: dict, sections: list,
                   quiet: "set[int] | None" = None) -> None:

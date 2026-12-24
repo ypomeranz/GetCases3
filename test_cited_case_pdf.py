@@ -411,12 +411,11 @@ APP_NS = _load(
      "cl_text_record": CL_TEXT_RECORD,
      "_ScholarTextWindow": _FakeReader,
      "bluebook_display_name": bluebook_display_name,
-     "extract_pdf_text_and_style": lambda data, **_kw: (
-         [[("c", (0, 0, 1, 1))]], []),
+     "read_scan": lambda data, url="", **_kw: {
+         "url": url, "pages": [[("c", (0, 0, 1, 1))]], "italics": [],
+         "links": {0: ["x"]}, "quiet": set(), "sections": []},
+     "cite_printed_on": lambda pages: "",
      "yield_to_ui": lambda: None,
-     "citation_links_from_visible_pdf_text": lambda d, p, i, **_kw: (
-         {0: ["x"]}, set()),
-     "slip_opinion": mock.Mock(detect_sections=lambda pages, **_kw: []),
      "normalized_us_cite": cite_forms.normalized_us_cite,
      "scan_citation_item": scan_citation_item,
      "scan_page_for_pin": scan_page_for_pin,
@@ -1833,7 +1832,7 @@ class _DbReader:
         for name in ("_pdf_item", "_adopt_stored_us_reports_cite"):
             setattr(self, name, ITEM_NS[name].__get__(self))
 
-    def _opinion_scholar_id(self):
+    def _scholar_id(self):
         return self._sid
 
 
