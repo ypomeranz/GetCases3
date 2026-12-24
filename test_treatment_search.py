@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 import case_treatment as ct
 import citing_warnings as cw
 import treatment_search as ts
+from court_catalog import court_id_named
 from google_scholar import CitingPage, CitingResult
 from panel_fakes import Now
 
@@ -205,6 +206,32 @@ class CourtsTests(unittest.TestCase):
                 self.assertEqual(ts.courts_over(court), over)
         self.assertEqual(ts.courts_over("calctapp")[0], "cal")
 
+    def test_a_state_court_s_district_is_the_court(self):
+        for district, court in (("calctapp4d1", "calctapp"),
+                                ("txctapp14", "texapp"),
+                                ("ohctapp7", "ohioctapp")):
+            with self.subTest(district=district):
+                self.assertEqual(ts.courts_over(district),
+                                 ts.courts_over(court))
+                self.assertGreater(len(ts.courts_over(district)), 2)
+
+    def test_a_court_by_its_abbreviation(self):
+        for said, court in (("Cal.", "cal"), ("Tex. Crim. App.", "texcrimapp"),
+                            ("9th Cir.", "ca9"), ("cal-ct-app", "calctapp"),
+                            ("ca9", "ca9"), ("txctapp14", "txctapp14"),
+                            ("N.Y. App. Div.", "nyappdiv"), ("", "")):
+            with self.subTest(said=said):
+                self.assertEqual(court_id_named(said), court)
+
+    def test_all_of_a_state_s_courts_are_asked(self):
+        self.assertEqual(ts.courts_over("cal"), ["cal", "scotus"])
+        self.assertEqual(ts.courts_to_ask("cal"),
+                         ["cal", "calctapp", "scotus"])
+        self.assertEqual(ts.courts_to_ask("nysupct"),
+                         ["ny", "nyappdiv", "scotus"])
+        self.assertEqual(ts.courts_to_ask("ca9"), ["ca9", "scotus"])
+        self.assertEqual(ts.courts_to_ask(""), [])
+
 
 class TogetherTests(unittest.TestCase):
     def warned(self, answer, sign, says="overruled"):
@@ -319,7 +346,7 @@ class WarningsTests(unittest.TestCase):
                 ([(ct.OVERRULED, ct.OTHER_GROUNDS)] * 2,
                  "2 citing cases say that it was overruled on other grounds"),
                 ([(ct.QUESTIONED, "")],
-                 "One citing case disapproved, questioned or did not follow "
+                 "One citing case questioned or did not follow "
                  "it"),
                 ([], "")):
             with self.subTest(signs=signs):

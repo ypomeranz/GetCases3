@@ -237,7 +237,10 @@ def normalize_scholar_cite(cite: str) -> str:
     if not m:
         return cite
     vol, rep, page = m.group(1), m.group(2), m.group(3)
-    rep = re.sub(r"\b([A-Z]{2,})\b",
+    if re.match(r"(?:19|20)\d{2}$", vol) and re.match(r"[A-Z]{2}\b", rep):
+        # A state's own citation has none: "2016 IL 118599", "2001 WI 112".
+        return cite
+    rep = re.sub(r"\b([A-Z]{2,})(?=\d|\b)",
                  lambda mm: ".".join(mm.group(1)) + ".", rep)
     rep = respace_reporter(rep)
     return f"{vol} {rep} {page}"

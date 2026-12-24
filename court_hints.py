@@ -189,10 +189,17 @@ SCHOLAR_STATE_PREFIX: dict[str, list[tuple[str, str, str]]] = {
 
 def classify_state_court(text: str, courts: list[tuple[str, str, str]]) -> str:
     """Pick a state's CourtListener court id from a court description,
-    matching against the catalog's court labels (rule of last resort first)."""
+    matching against the catalog's court labels (rule of last resort first).
+    "" for a trial court CourtListener has no id for: it is not the state's
+    highest court."""
     t = re.sub(r"\s+", " ", text or "").strip().lower()
     high = courts[0][0]
-    inter = courts[1][0] if len(courts) > 1 else ""
+    # Not Texas's Court of Criminal Appeals, which hears no others.
+    inter = next((cid for cid, _abbr, label in courts[1:]
+                  if "criminal" not in label.lower()), "")
+
+    def known(cid: str) -> str:
+        return cid if cid in COURT_BLUEBOOK else ""
 
     def by_label(*keywords: str) -> str:
         for cid, _abbr, label in courts:
@@ -210,24 +217,43 @@ def classify_state_court(text: str, courts: list[tuple[str, str, str]]) -> str:
         hit = by_label("civil")
         if hit:
             return hit
-    if "appellate division" in t:
+    if "appellate div" in t:        # Scholar's bylines cut it so
         return "nyappdiv" if high == "ny" else (by_label("appellate division")
                                                 or inter or high)
     if "special appeals" in t:
         return by_label("special") or inter or high
     if "commonwealth" in t:
         return by_label("commonwealth") or inter or high
+    if high == "nj" and re.search(r"\b(?:law|chancery) div", t):
+        return known("njsuperctlawdiv" if "law" in t else "njsuperctchdiv")
     if "superior" in t:
-        return by_label("superior") or inter or high
+        return by_label("superior") or known(f"{high}superct")
+    if "chancery" in t:
+        return by_label("chancery") or known(f"{high}ch")
     # Generic intermediate appellate court (its name varies by state:
     # "Court of Appeal(s)", "Appeals Court", "Appellate Court", "District
     # Court of Appeal").  Maryland, New York, and D.C. name their highest
     # court this way instead.
     if (re.search(r"courts? of appeal", t) or "appeals court" in t
             or "appellate court" in t):
-        return high if high in ("md", "ny", "dc") else (inter or high)
+        # Maryland's are its Supreme Court and Appellate Court since 2022.
+        if high in ("ny", "dc") or high == "md" and "appellate" not in t:
+            return high
+        return inter or high
+    if high == "ny" and "appellate term" in t:
+        return "nyappterm"
     if "supreme" in t:
-        return high
+        # New York's is its trial court.
+        return "nysupct" if high == "ny" else high
+    if high == "ny":
+        for word, cid in (("surrogate", "nysurct"), ("family", "nyfamct"),
+                          ("civil", "nycivct"), ("criminal", "nycrimct")):
+            if word in t:
+                return cid
+    if re.search(r"common pleas|(?:county|city|municipal|circuit|district|"
+                 r"justice|probate|family|magistrate|juvenile|claims)\s+court|"
+                 r"court of claims|dist\. court", t):
+        return ""
     return high
 
 

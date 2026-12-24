@@ -32,7 +32,12 @@ from case_treatment import NamedCase, Sign
 from case_matching import name_tokens
 from cite_forms import pick_citation
 from citing_cases import clean_text, opinion_kind
-from court_catalog import CIRCUIT_OF_DISTRICT, SPECIAL_UP, STATE_COURTS
+from court_catalog import (
+    CIRCUIT_OF_DISTRICT,
+    SPECIAL_UP,
+    courts_of_same_state,
+    undivided_court,
+)
 from court_hints import scholar_source_to_court_id, scholar_source_year
 from scholar_cases import normalize_scholar_cite, scholar_source_cites
 
@@ -74,9 +79,10 @@ class Warned:
 
     @property
     def court(self) -> str:
-        """The CourtListener id of its court, "" where that is not known."""
+        """The CourtListener id of its court, whichever district of it sat,
+        or "" where that is not known."""
         if isinstance(self.result, dict):
-            return str(self.result.get("court_id") or "")
+            return undivided_court(str(self.result.get("court_id") or ""))
         return scholar_source_to_court_id(self.result.source or "")
 
     @property
@@ -128,6 +134,7 @@ def courts_over(court_id: str) -> "list[str]":
     """The courts that could overrule a case of *court_id*: that court (but
     not a trial court), those above it, and the Supreme Court; [] where the
     court is not known."""
+    court_id = undivided_court(court_id)
     if not court_id:
         return []
     if court_id == "scotus":
@@ -135,11 +142,18 @@ def courts_over(court_id: str) -> "list[str]":
     circuit = CIRCUIT_OF_DISTRICT.get(court_id) or SPECIAL_UP.get(court_id)
     if circuit:
         return [circuit, "scotus"]
-    for _state, courts in STATE_COURTS:
-        ids = [court[0] for court in courts]
-        if court_id in ids:
-            return ids[:ids.index(court_id) + 1] + ["scotus"]
-    return [court_id, "scotus"]
+    ids = courts_of_same_state(court_id) or [court_id]
+    if court_id in ids:
+        ids = ids[:ids.index(court_id) + 1]
+    return ids + ["scotus"]
+
+
+def courts_to_ask(court_id: str) -> "list[str]":
+    """The courts most likely to say what became of a case of *court_id*:
+    those that could overrule it, and all of a state's appellate courts,
+    since the lower ones tell of it as often."""
+    state = courts_of_same_state(court_id)
+    return state + ["scotus"] if state else courts_over(court_id)
 
 
 # ---------------------------------------------------------------------------
@@ -151,7 +165,7 @@ def scholar_queries(case: NamedCase) -> "tuple[str, str]":
     the courts that could overrule *case*, and among all."""
     short = case.shorts[0]
     over = (f'"{short}" overruled OR overrule OR abrogated OR superseded OR '
-            'disapproved OR "good law"')
+            'disapproved OR receded OR "good law"')
     phrases = [f'"overruled {short}"', f'"overruling {short}"',
                f'"{short} was overruled"', f'"{short} has been overruled"',
                f'"abrogated {short}"']
@@ -185,7 +199,7 @@ def find_on_scholar(fetcher, cites_id: str, case: NamedCase, *,
 
     over, anywhere = scholar_queries(case)
     try:
-        courts = courts_over(court_id)
+        courts = courts_to_ask(court_id)
         if courts:
             search(over, courts, case.year or None)
         if _settled(said) < ENOUGH:
@@ -223,7 +237,8 @@ def over_query(case: NamedCase) -> str:
     short = case.shorts[0]
     return " OR ".join(
         [f'"{short} {word}"~20' for word in ("overrule", "overruled",
-                                             "overruling", "abrogated")]
+                                             "overruling", "abrogated",
+                                             "disapproved", "receded")]
         + [f'"{words.format(short)}"~3' for words in _DOUBTS])
 
 
@@ -270,7 +285,7 @@ def find(client, opinion_ids, case: NamedCase, *, court_id: str = ""
         search(grave_query(case, court_id != "scotus"))
         if _settled(said) < ENOUGH or not cause_is_cited(
                 cause(said.values(), court_id)[0]):
-            search(over_query(case), over)
+            search(over_query(case), courts_to_ask(court_id))
         unread = []
         if not cause_is_cited(cause(said.values(), court_id)[0]):
             # They say that it was done and not, in so few words, by what:
@@ -278,7 +293,8 @@ def find(client, opinion_ids, case: NamedCase, *, court_id: str = ""
             grave = [w.result for w in _in_order(said.values(), court_id)
                      if w.sign.grave]
             unread = [result for result in unquoted if grave
-                      and result.get("court_id") in over][:2] + grave[:1]
+                      and undivided_court(result.get("court_id"))
+                      in over][:2] + grave[:1]
         if _settled(said) < ENOUGH:
             quoted = {id(w.result) for w in said.values()}
             unread += [result for result in _worth_reading(unquoted, over)
@@ -471,7 +487,7 @@ def _worth_reading(results: list, over) -> list:
     """*results* that quoted no passage, first those of the courts that could
     overrule the case."""
     return sorted(results, key=lambda r: _court_rank(
-        str(r.get("court_id") or ""), over))
+        undivided_court(str(r.get("court_id") or "")), over))
 
 
 def _read_whole(client, result: dict, case: NamedCase, own: set

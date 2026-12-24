@@ -44,7 +44,7 @@ KINDS = (OVERRULED, ABROGATED, SUPERSEDED, NO_LONGER_LAW, REVERSED, VACATED,
          DISAPPROVED, NOT_FOLLOWED, QUESTIONED)
 #: Those that say the case, or some of it, is no longer the law.
 GRAVE = frozenset((OVERRULED, ABROGATED, SUPERSEDED, NO_LONGER_LAW,
-                   REVERSED, VACATED))
+                   REVERSED, VACATED, DISAPPROVED))
 
 IN_PART = "in part"
 OTHER_GROUNDS = "on other grounds"
@@ -90,9 +90,12 @@ _VAGUE = frozenset("""
     standard union real estate all one some certain the
 """.split())
 _LEAD_RE = re.compile(
-    r"^(?:in\s+re|ex\s+parte|in\s+the\s+matter\s+of|matter\s+of|the|"
-    r"(?:city|town|village|county|borough|township|estate|state)\s+of)\s+",
-    re.I)
+    r"^(?:(?:in\s+re|ex\s+parte|in\s+the\s+matter\s+of|matter\s+of|the|"
+    r"(?:city|town|village|county|borough|township|estate|marriage|state)"
+    r"\s+of|"
+    # "State ex rel. Oklahoma Bar Ass'n" is known by its relator.
+    r"(?:state|people|commonwealth|com\.|united\s+states|u\.\s?s\.)"
+    r"(?:\s+of\s+\w+)?\s+ex\s+rel\.?)\s+)+", re.I)
 _WORD_RE = re.compile(r"[^\W\d_][\w.&'’-]*")
 
 
@@ -140,7 +143,7 @@ class NamedCase:
         self.year = int(str(year)[:4]) if str(year)[:4].isdigit() else 0
         self.cites = [c for c in dict.fromkeys(
             re.sub(r"\s+", " ", c or "").strip() for c in cites)
-            if re.match(r"\d+\s+\D", c)]
+            if re.match(r"\d+\s+\D|\d{4}-[A-Z]", c)]
         firsts: list[str] = []
         seconds: list[str] = []
         #: Every word of the parties' names, which a short name may go on
@@ -210,7 +213,8 @@ class NamedCase:
                         rf"{party}(?:{second})\b{tail}")
         for cite in self.cites:
             ways.append(r"(?<!\d)" + r"\s?".join(
-                re.escape(p) for p in re.findall(r"\d+|[^\W\d]+|[^\w\s]", cite)
+                # Scholar and New York leave the periods out.
+                r"\.?" if p == "." else re.escape(p) for p in re.findall(r"\d+|[^\W\d]+|[^\w\s]", cite)
             ) + r"(?!\d)")
         full = "|".join(ways)
         either = self.firsts + self.seconds
@@ -240,8 +244,10 @@ class NamedCase:
             # Supreme Court's own reversed.
             found = [m for m in found if not _BELOW_RE.search(
                 text, max(0, m.start() - 60), m.start())]
+        others = [m for m in found if self._is_another(m, text)]
+        found = [m for m in found if m not in others]
         full = [m for m in found if m.lastgroup == "full"]
-        rivals = [m for m in self._rival_re.finditer(text)
+        rivals = others + [m for m in self._rival_re.finditer(text)
                   if not any(m.start() < f.end() and f.start() < m.end()
                              for f in full)] if self._rival_re else []
         if rivals:
@@ -253,6 +259,31 @@ class NamedCase:
                      or away(m, full) <= away(m, rivals)]
         return found
 
+    def _is_another(self, mention: "re.Match", text: str) -> bool:
+        """Whether the *mention* is of another case of the same name:
+        "Diamond v. Bland, 3 Cal.3d 653 (1970)" is not the one at 11 Cal.3d
+        331, nor "State v. Adams, 171 Md. App. 668 (2006)" the decision of
+        2008 that reversed it."""
+        if mention.lastgroup != "full" or " v" not in mention[0]:
+            return False
+        if re.search(r"\s(?:[Ii]n|and|as|by|from|under|with)\s[A-Z][^,]*\sv|"
+                     r"^[^\s.]{3,}\.\s[A-Z][^,]*\sv", mention[0]):
+            # "The reasoning of Hoyt in Taylor v. Louisiana", "overruled
+            # Swain. In Batson v. Kentucky": no name at all.
+            return False
+        cited = _CITED_AT_RE.match(text, mention.end())
+        own = [key.split(" ") for key in map(cause_key, self.cites) if key]
+        if cited is None or not own:
+            return False
+        keys = [cause_key(cite).split(" ") for cite in
+                re.split(r",\s", cited["cites"]) if cause_key(cite)]
+        if not keys or any(key in own for key in keys):
+            return False
+        year = int(cited["year"] or 0)
+        # A year out is a slip, or the term's year for the decision's.
+        return (keys[0][1] in {key[1] for key in own}
+                or bool(year and self.year and abs(year - self.year) > 1))
+
 
 # ---------------------------------------------------------------------------
 # The words that say it
@@ -263,7 +294,9 @@ _VERBS = {
     "supercede": SUPERSEDED, "superced": SUPERSEDED,
     "revers": REVERSED, "rev'd": REVERSED, "rev’d": REVERSED,
     "vacat": VACATED, "disapprov": DISAPPROVED, "repudiat": DISAPPROVED,
-    "reced": DISAPPROVED,
+    "disavow": DISAPPROVED,
+    # Florida's word for it.
+    "reced": OVERRULED,
 }
 
 
@@ -310,12 +343,13 @@ def _after(pattern: "re.Pattern", text: str, at: int
 
 
 _HISTORY_RE = re.compile(
-    r"\s*[,;]\s*(?:and\s+|but\s+)?" + _ADVERBS +
+    # California once put it in brackets: "[disapproved on other grounds in".
+    r"\s*[,;(\[]\s*(?:and\s+|but\s+)?" + _ADVERBS +
     r"(?P<verb>overruled|abrogated|superseded|superceded|disapproved|"
-    r"repudiated|rev['’]d|reversed|vacated)\b"
+    r"disavowed|receded\s+from|repudiated|rev['’]d|reversed|vacated)\b"
     # The court "overruled the objection"; a citation's history is by, on
     # some grounds, in part, or stands alone.
-    r"(?=\s+(?:by|on|in\s+(?:part|relevant)|as\s|per\s|sub\s|and\s|of\s+by|"
+    r"(?=\s+(?:by|on|in\s+(?:part|relevant|(?-i:[A-Z]))|as\s|per\s|sub\s|and\s|of\s+by|"
     r"for|\d|(?:only\s+)?to\s+the\s+extent|\()|\s*[,;.)\]…]|\s*$)", re.I)
 
 _PASSIVE_RE = re.compile(
@@ -325,12 +359,12 @@ _PASSIVE_RE = re.compile(
     r"(?:(?:has|have|had)\s+" + _ADVERBS + r"been|was|is|were|are)\s+"
     + _ADVERBS +
     r"(?P<verb>overruled|abrogated|superseded|superceded|disapproved|"
-    r"repudiated|reversed|vacated)\b(?!\s+the\b)", re.I)
+    r"disavowed|receded\s+from|repudiated|reversed|vacated)\b(?!\s+the\b)", re.I)
 
 # "Not only has Conley been abrogated".
 _INVERTED_RE = re.compile(
     r"\bbeen\s+" + _ADVERBS + r"(?P<verb>overruled|abrogated|superseded|"
-    r"superceded|disapproved|repudiated)\b", re.I)
+    r"superceded|disapproved|disavowed|receded\s+from|repudiated)\b", re.I)
 
 _DEAD_RE = re.compile(
     r"\s*,?\s*(?:(?:which|that)\s+)?(?:is|was|are|remains?)\s+"
@@ -347,7 +381,7 @@ _DOUBTED_RE = re.compile(
 _ACTIVE_RE = re.compile(
     r"\b(?P<verb>overrul(?:ed|ing|es|e)|abrogat(?:ed|ing|es)|"
     r"supersed(?:ed|ing|es)|"
-    r"disapprov(?:ed|ing|es|e)(?:\s+of)?|repudiat(?:ed|ing|es)|"
+    r"disapprov(?:ed|ing|es|e)(?:\s+of)?|disavow(?:ed|ing|s)?|repudiat(?:ed|ing|es)|"
     r"reced(?:ed|ing|es|e)\s+from)\s+", re.I)
 
 _SPURNED_RE = re.compile(
@@ -437,17 +471,18 @@ _BY_NAME = (
     r"(?P<by>(?:In\s+re\s+|Ex\s+parte\s+)?" + _CAPITAL +
     r"(?:\s(?:" + _CAPITAL + r"|&|v\.?|of|the|for|and|ex|rel\.|re|on|to|in|"
     r"d/b/a|de|la|von|\d{1,4}(?=,\s\d))){0,18}?,?\s"
-    r"(?:\d+|—|-+|_+)\s+[A-Z][\w.'’ ]{0,24}?\s?(?:\d[a-z]{1,2}\s)?"
-    r"(?:\d+|_+|—+|-+)(?:[^;()]{0,120}\((?P<year>[^()]*\d{4})\))?)")
+    r"(?:(?:\d+|—|-+|_+)\s+[A-Z][\w.'’ ]{0,24}?\s?(?:\d[a-z]{1,2}\s)?"
+    r"(?:\d+|_+|—+|-+)|\d{4}-[A-Z]\w+-\d+)(?:[^;()]{0,120}\((?P<year>[^()]*\d{4})\))?)")
 _BY_RE = re.compile(
     r"\s*(?:(?:,\s*)?(?:in\s+(?:relevant\s+)?part|on\s+(?:an)?other\s+grounds?|"
     r"on\s+[^.;()]{1,60}?grounds?|in\s+(?:its\s+)?entirety|en\s+banc|"
     r"(?:only\s+)?to\s+the\s+extent[^.;()]{0,80}?|of|sub\s+silentio)"
-    r"\s*,?\s*)*by\s+(?:the\s+)?(?:(?P<statute>statute|constitutional|"
+    r"\s*,?\s*)*(?:by|in)\s+(?:the\s+)?(?:(?P<statute>statute|constitutional|"
     r"[^.;()]{0,40}?\b(?:Act|Amendment|regulation|rule|legislation|"
     r"Pub\.|§|U\.\s?S\.\s?C|Stat\.))\b|"
-    r"(?:(?:this|the)\s+Court['’]s\s+decision\s+in\s+|(?:the\s+)?"
-    r"Supreme\s+Court\s+in\s+)?" + _BY_NAME + ")")
+    r"(?:(?:this|the)\s+Court['’]s\s+decision\s+in\s+|"
+    r"(?:(?:our|this)\s+)?(?:[A-Z][a-z]+\s+){0,2}[Cc]ourt(?:\s+of\s+(?:Criminal\s+)?"
+    r"Appeals)?\s+in\s+)?" + _BY_NAME + ")")
 _NAMED_ALONE_RE = re.compile(
     r"\s*(?:by|in)\s+(?P<by>[A-Z][^;()\[\],]{1,60}?\sv\.?\s[^;()\[\],]{2,60})")
 # A case cited whole, its two parties and all.
@@ -457,6 +492,9 @@ _WHOLE_RE = re.compile(
     + _CAPITAL + r"|&|of|the|for|and|ex|rel\.|on)){0,8}?,?\s\d+\s[A-Z]"
     r"[\w.'’ ]{0,14}?\s?(?:\d[a-z]{1,2}\s)?\d+)"
     r"(?:[^;()]{0,120}\((?P<year>[^()]*\d{4})\))?")
+# "overruled on other grounds, Unger v. State, 427 Md. 383 (2012)".
+_ON_GROUNDS_RE = re.compile(
+    r"\s*(?:in\s+part\s+)?on\s+(?:an)?other\s+grounds?,?\s+" + _BY_NAME)
 # "overruled by Dobbs, 142 S. Ct. at 2242", "overruled in Ring,".
 _NOT_A_CASE = (r"(?!(?:Court|Congress|Supreme|Circuit|State|Legislature|Judge|"
                r"Justice|Chief|Nos?|Act|Section|Rule|Title|Part|Appeals|"
@@ -477,13 +515,18 @@ _SHORT_BY_RE = re.compile(
     r"\s*(?:(?:on\s+other\s+grounds|in\s+part)\s+)?(?:by|in)\s+"
     r"(?:(?:the|this)\s+(?:Supreme\s+)?Court['’]s\s+(?:\w+\s+)?"
     r"(?:decision|opinion|holding)\s+in\s+|"
-    r"(?:the|this)\s+(?:Supreme\s+)?Court\s+in\s+)?"
+    r"(?:the|this|our)\s+(?:[A-Z][a-z]+\s+){0,2}?[Cc]ourt\s+in\s+)?"
     r"(?P<by>" + _SHORT + r")(?=\s*(?:…|$)|,\s|\s*[.;)]|\s(?!v\b)[a-z]|"
     r"\s+v\.?\s*(?:…|$))")
 # "Ring overruled Walton", "In Ring, the Court explicitly overruled Walton".
 _SHORT_DID_RE = re.compile(
     r"(?<!v\.\s)(?<![A-Z]\.\s)(?<!and\s)(?<!or\s)(?<!of\s)(?<!under\s)\b"
-    r"(?P<by>" + _SHORT + r")(?:,?\s(?:the|this)\s(?:Supreme\s)?Court|,\s(?:we|it))?"
+    r"(?P<by>" + _SHORT + r")"
+    # "In Pruneyard, supra, 23 Cal.3d 899, we overruled Diamond".
+    r"(?:(?:,\ssupra)?,\s(?P<cite>\d+\s[A-Z][\w.'’ ]{0,20}?\s?"
+    r"(?:\d[a-z]{1,2}\s)?\d+)(?![\w.]))?"
+    r"(?:,?\s(?:the|this|our)\s"
+    r"(?:[A-Z][a-z]+\s){0,3}?(?:high\s)?[Cc]ourt|,\s(?:we|it))?"
     r"(?:,?\s(?:then|later|subsequently|expressly|explicitly|specifically|"
     r"effectively|implicitly|recently|itself|also|has|had|"
     r"reconsidered\sand|squarely|finally)){0,3},?\s$")
@@ -511,7 +554,8 @@ _SCOPE_RE = re.compile(
     r"with\s+respect\s+to\s+its|as\s+to\b)", re.I)
 _WE_RE = re.compile(
     r"\b(?:we|today|hereby|this\s+court\s+now)\b[^.;:()]{0,50}$", re.I)
-_BARE_VERB_RE = re.compile(r"(?:overrule|disapprove|recede)\b", re.I)
+_BARE_VERB_RE = re.compile(r"(?:overrule|disapprove|disavow|recede)\b",
+                           re.I)
 _ACTS_RE = re.compile(
     r"(?:\b(?:we|today|hereby|now|therefore|thus|accordingly)\b[^.;:()]{0,40}"
     r"|(?<!\ba\s)\bdecision\s+to\s+)$", re.I)
@@ -524,6 +568,31 @@ def tidy(text: str) -> str:
     text = re.sub(r"(?<=[a-z])-\s+(?=[a-z])", "", text)
     text = re.sub(r"(?<=\bU\.)\s(?=S\.)", "", text)
     return re.sub(r"\s+", " ", text)
+
+
+# The citations after a case's name, with their pin cites, and the year.
+_CITED_AT_RE = re.compile(
+    r",?\s(?P<cites>\d+\s[A-Z][^()\[\];]{2,120}?)"
+    r"(?=\s?[;(\[]|[.,]?\s[a-z]|$)"
+    r"(?:\s\((?:[^()]{0,40}?\b)?(?P<year>\d{4})\))?")
+_CITE = r"\d+ [A-Z][\w.'’]*(?: [A-Z][\w.'’]*){0,2}(?: ?\d[a-z]{1,2})? \d+"
+# California's "People v. Diaz (2015) 60 Cal.4th 1176".
+_YEAR_FIRST_RE = re.compile(rf"(?<=[A-Za-z.)] )(\(\d{{4}}\)) ({_CITE})(?![\w.])")
+# New York's "People v Bing (76 NY2d 331 [1990])".
+_CITE_WITHIN_RE = re.compile(
+    rf"(?<=[A-Za-z.]) \(({_CITE}(?:, \d+)*)( \[[^\[\]()]*\d{{4}}\])?\)")
+_YEAR_BRACKETED_RE = re.compile(r"(?<=\d) \[(\d{4})\]")
+
+
+def _in_order(text: str) -> str:
+    """*text* with California's citations and New York's put in the order of
+    the others', to be read; not a letter longer or shorter, so that what is
+    found is in the same place."""
+    text = _YEAR_FIRST_RE.sub(r"\2 \1", text)
+    text = _CITE_WITHIN_RE.sub(
+        lambda m: f", {m[1]}" + (m[2] or "").replace("[", "(")
+        .replace("]", ")") + " ", text)
+    return _YEAR_BRACKETED_RE.sub(r" (\1)", text)
 
 
 def _scope(text: str, at: int) -> str:
@@ -548,17 +617,23 @@ def _cited(m: "re.Match") -> str:
     if _v and rest[:1] in ". ":
         said = _NAME_LEAD_RE.sub("", head) + _v + rest
     cite = re.match(r"(.*?,?\s(?:\d+|—|-+|_+)\s+[A-Z][\w.'’ ]*?\s?(?:\d[a-z]{1,2}\s)?"
-                    r"(?:\d+|_+|—+|-+)(?![\w.]))", said)
+                    r"(?:\d+|_+|—+|-+)(?![\w.])|.*?,?\s\d{4}-[A-Z]\w+-\d+)",
+                    said)
     if cite is None or re.search(r"\bat\s+\d+$", cite[1]):
         # A short form: "Bruen, 597 U.S. at 70".
         return re.split(r",\s*\d", said, maxsplit=1)[0].strip(" ,")
     year = (m.groupdict().get("year") or "")[-4:]
-    return cite[1].strip(" ,") + (f" ({year})" if year.isdigit() else "")
+    if not year and re.match(r"\s\(\d{4}\)", m.string[m.end():]):
+        year = m.string[m.end() + 2:m.end() + 6]
+    # The comma that California leaves out.
+    name = re.sub(r"(?<=[a-z.)])\s(?=\d+\s\S+(?:\s\S+){0,3}$)", ", ",
+                  cite[1].strip(" ,"))
+    return name + (f" ({year})" if year.isdigit() else "")
 
 
 def _by_after(text: str, at: int, kind: str) -> str:
     """What did it, from the words after the one that says it was done."""
-    for pattern in (_BY_RE, _NAMED_ALONE_RE, _SHORT_BY_RE):
+    for pattern in (_BY_RE, _ON_GROUNDS_RE, _NAMED_ALONE_RE, _SHORT_BY_RE):
         m = pattern.match(text, at)
         if m is not None:
             if m.groupdict().get("statute"):
@@ -611,6 +686,7 @@ def read_all(text: str, case: NamedCase, *, tidied: bool = False
     signs give are in :func:`tidy`'s text, which *tidied* says this is."""
     if not tidied:
         text = tidy(text)
+    text = _in_order(text)
     signs: list[Sign] = []
     mentions = case.mentions(text)
     for mention in mentions:
@@ -747,7 +823,8 @@ def _said_before(text: str, mentions: "list[re.Match]") -> list[Sign]:
                 by = ""     # "Brown v. Board of … Education, 347 US 483"
         if not by:
             did = _SHORT_DID_RE.search(text, max(0, m.start() - 90), m.start())
-            by = did["by"] if did else ""
+            by = ", ".join(filter(None, did.group("by", "cite"))
+                           ) if did else ""
         signs.append(Sign(
             kind, _scope(text, mention.end())
             or (IN_PART if re.match(
@@ -791,8 +868,9 @@ def _said_before(text: str, mentions: "list[re.Match]") -> list[Sign]:
 # What several opinions say between them
 # ---------------------------------------------------------------------------
 
-_CITE_KEY_RE = re.compile(r"(\d+)\s+([A-Z][\w.'’ ]*?(?:\d[a-z]{1,2})?)\s+"
-                          r"(\d+)(?!\w)")
+_CITE_KEY_RE = re.compile(
+    r"(\d+)\s+([A-Z][\w.'’ ]*?(?:\d[a-z]{1,2})?)\s+(\d+)(?!\w)|"
+    r"\b(\d{4})-([A-Z]\w+)-(\d+)\b")
 
 
 def cause_key(by: str) -> str:
@@ -800,4 +878,6 @@ def cause_key(by: str) -> str:
     m = _CITE_KEY_RE.search(by)
     if m is None:
         return ""
+    if m[4]:
+        return f"{m[4]} {m[5].lower()} {m[6]}"
     return f"{m[1]} {re.sub(r'[^A-Za-z0-9]', '', m[2]).lower()} {m[3]}"

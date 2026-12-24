@@ -243,14 +243,16 @@ maximized window takes the room from the page instead.
     controls. The panel says which you are looking at, and offers to try
     Scholar again.
   - **⚠ Warnings** come first: citing cases that say this one was overruled,
-    abrogated, superseded, reversed or vacated, each with the passage that says
-    so, and what did it when they name it (click it to open it). If there are
-    none of those, cases that disapproved, questioned or would not follow it
-    are listed instead. A case further down the list whose own passage says so
+    abrogated, superseded, disapproved, reversed or vacated, each with the
+    passage that says so, and what did it when they name it (click it to open
+    it). If there are none of those, cases that questioned or would not follow
+    it are listed instead. A case further down the list whose own passage says so
     is marked ⚠ too. Google Scholar and CourtListener are both searched, at
     the same time, because each finds warnings that the other misses, and the
     courts that could overrule the case (its own, and those above it) are
-    searched first. What each finds is shown as it comes. If one is not
+    searched first. For a state case, those are its state's appellate courts
+    and the U.S. Supreme Court, and states' own words count too, such as
+    Florida's "receded from". What each finds is shown as it comes. If one is not
     answering, or you have no CourtListener API token, the other's are shown
     alone. Scholar shows you no CAPTCHA for this unless you click **Look for
     warnings again**. **This is not a citator:** see

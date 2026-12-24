@@ -249,8 +249,12 @@ of its own as the app warms up, 70 MB of memory, 5–50 ms a keystroke).
   searches within its list) and CourtListener (at most five requests) at the
   same time, first for what the courts that could overrule the case say;
   `case_treatment.py` reads what they say; `citing_warnings.py` writes them in
-  the panel. On 28 overruled cases and 13 good ones, the two together flagged
-  all 28, CourtListener alone 26 and Scholar alone 24, with no false alarm.
+  the panel. On 27 overruled cases and 13 good ones, the two together flagged
+  all 27, CourtListener alone 25 and Scholar alone 24, with no false alarm.
+  On 26 state cases overruled or disapproved and 12 good ones, CourtListener
+  alone flagged 24 of the 26 and one good one (Tarasoff, "superseded by
+  statute"); of the 13 that Scholar was asked about before it wanted a
+  CAPTCHA, it flagged 12 and the two together all 13.
   Scholar is asked without showing a CAPTCHA (`quiet`). It never calls a case
   good law. Weakest: cases only criticized or not followed.
 

@@ -65,10 +65,9 @@ def summary(found: "treatment_search.Found") -> str:
         if not found.cases:
             return ""
         many = len(found.cases)
-        return ("One citing case disapproved, questioned or did not follow it"
+        return ("One citing case questioned or did not follow it"
                 if many == 1 else
-                f"{many} citing cases disapproved, questioned or did not "
-                "follow it")
+                f"{many} citing cases questioned or did not follow it")
     kinds = [kind for kind, _n in Counter(
         case.sign.kind for case in grave).most_common(2)]
     kinds.sort(key=case_treatment.KINDS.index)
@@ -106,9 +105,9 @@ class Warnings:
     first page of the list is in.
 
     *sources* are those to ask, all at once, by name: each a call, made on a
-    worker and told whether the reader asked for this, that answers a treatment_search.Found, or None where the source
-    has no list of the case's citing cases.  What each finds is shown as it
-    comes.  *changed* is told on the Tk thread when there is something new to
+    worker and told whether the reader asked for this, that answers a
+    treatment_search.Found, or None where the source has no list of the
+    case's citing cases.  What each finds is shown as it comes.  *changed* is told on the Tk thread when there is something new to
     write; *post* takes a call to that thread."""
 
     def __init__(self, case: NamedCase, court_id: str,

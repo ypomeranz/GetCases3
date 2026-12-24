@@ -206,6 +206,141 @@ class CauseTests(unittest.TestCase):
             "Plessy v. Ferguson, 163 …", ""),))
 
 
+class StateTests(unittest.TestCase):
+    """How the states' courts cite, and what they call it."""
+
+    def check(self, rows):
+        for cited, text, kind, by in rows:
+            with self.subTest(text=text):
+                sign = ct.read(text, cited)
+                self.assertIsNotNone(sign)
+                self.assertEqual((sign.kind, sign.by), (kind, by))
+
+    def test_california_puts_the_year_first(self):
+        royal = case("Royal Globe Ins. Co. v. Superior Court",
+                     "23 Cal.3d 880")
+        self.check((
+            (case("People v. Bunyard", "45 Cal.3d 1189"),
+             "(People v. Bunyard (1988) 45 Cal.3d 1189, 1204 [249 Cal.Rptr. "
+             "71, 756 P.2d 795], disapproved on another ground in People v. "
+             "Diaz (2015) 60 Cal.4th 1176, 1190.)", ct.DISAPPROVED,
+             "People v. Diaz, 60 Cal.4th 1176 (2015)"),
+            (royal, "Moradi-Shalal v. Fireman's Fund Ins. Companies (1988) "
+                    "46 Cal.3d 287, overruling Royal Globe Ins. Co. v. "
+                    "Superior Court (1979) 23 Cal.3d 880", ct.OVERRULED,
+             "Moradi-Shalal v. Fireman's Fund Ins. Companies, 46 Cal.3d 287 "
+             "(1988)"),
+            (royal, "In Moradi-Shalal, our Supreme Court overruled Royal "
+                    "Globe and held", ct.OVERRULED, "Moradi-Shalal"),
+        ))
+
+    def test_a_history_in_brackets(self):
+        self.check(((
+            case("Sarac v. State Bd. of Education", "249 Cal.App.2d 58"),
+            "Sarac v. State Bd. of Education, 249 Cal.App.2d 58, 63-64 [57 "
+            "Cal.Rptr. 69] [disapproved on other grounds in Morrison v. "
+            "State Board of Education, 1 Cal.3d 214, 238]", ct.DISAPPROVED,
+            "Morrison v. State Board of Education, 1 Cal.3d 214"),))
+
+    def test_another_case_of_the_same_name(self):
+        diamond = ct.NamedCase(["Diamond v. Bland"], ["11 Cal.3d 331"], 1974)
+        adams = ct.NamedCase(["State v. Adams"],
+                             ["406 Md. 240", "958 A.2d 295"], 2008)
+        for a_case, text, kind in (
+                (diamond, "Diamond v. Bland (1970) 3 Cal.3d 653 [91 Cal.Rptr."
+                 " 501, 477 P.2d 733] (Diamond I) was reversed because of "
+                 "Lloyd Corp. v. Tanner, supra, 407 U.S. 551.", None),
+                (diamond, "Diamond v. Bland, 11 Cal.3d 331, 335 (1974), "
+                 "overruled, Robins v. Pruneyard, 23 Cal.3d 899 (1979)",
+                 ct.OVERRULED),
+                (adams, "State v. Adams, 171 Md.App. 668, 912 A.2d 16 (2006),"
+                 " rev'd on other grounds, 406 Md. 240 (2008)", None),
+                (adams, "State v. Adams, 406 Md. 240, 272 n.28, 958 A.2d 295 "
+                 "(2008), overruled on other grounds, Unger v. State, 427 "
+                 "Md. 383 (2012)", ct.OVERRULED),
+                # Only a citation it is not known by, of the same year.
+                (adams, "State v. Adams, 12 L. Rep. 5 (2008), overruled by "
+                 "Unger v. State, 427 Md. 383 (2012)", ct.OVERRULED)):
+            with self.subTest(text=text):
+                sign = ct.read(text, a_case)
+                self.assertEqual(sign and sign.kind, kind)
+
+    def test_what_did_it(self):
+        self.check((
+            (case("Smith v. Lewis", "13 Cal.3d 349"),
+             "Smith v. Lewis, 13 Cal.3d 349, 360, 530 P.2d 589, 596 (1975), "
+             "overruled on other grounds, In re Marriage of Brown, 15 Cal.3d "
+             "838, 126 Cal.Rptr. 633 (1976)", ct.OVERRULED,
+             "In re Marriage of Brown, 15 Cal.3d 838 (1976)"),
+            (case("Poletown Neighborhood Council v. Detroit",
+                  "410 Mich. 616"),
+             "Poletown was overruled by this Court in Wayne Co. v. Hathcock, "
+             "471 Mich. 445, 684 NW2d 765 (2004)", ct.OVERRULED,
+             "Wayne Co. v. Hathcock, 471 Mich. 445 (2004)"),
+            (case("Diamond v. Bland", "11 Cal.3d 331"),
+             "In Pruneyard, supra, 23 Cal.3d 899, we overruled Diamond II, "
+             "supra, 11 Cal.3d 331", ct.OVERRULED,
+             "Pruneyard, 23 Cal.3d 899"),
+        ))
+
+    def test_a_relator_s_case_is_known_by_the_relator(self):
+        for name, short in (
+                ("State ex rel. Citizens Against Mandatory Bussing v. Brooks",
+                 "Citizens"),
+                ("U.S. ex rel. Skinner & Eddy Corp. v. McCarl", "Skinner"),
+                ("Vergara ex rel. Vergara v. Doan", "Vergara"),
+                ("In re Marriage of Brown", "Brown"),
+                ("State v. Adams", "Adams")):
+            with self.subTest(name=name):
+                self.assertEqual(case(name, "1 P.2d 1").shorts[0], short)
+
+    def test_new_york_s_brackets(self):
+        bartolomeo = case("People v. Bartolomeo", "53 N.Y.2d 225")
+        self.check((
+            (bartolomeo, "People v Bartolomeo (53 NY2d 225 [1981]), overruled "
+                         "by People v Bing (76 NY2d 331 [1990])",
+             ct.OVERRULED, "People v Bing, 76 NY2d 331 (1990)"),
+            (bartolomeo, "the rule of 53 NY2d 225, overruled by People v "
+                         "Bing, 76 NY2d 331 [1990]",
+             ct.OVERRULED, "People v Bing, 76 NY2d 331 (1990)"),
+        ))
+
+    def test_florida_recedes_from_a_case(self):
+        hurst = case("Hurst v. State", "202 So. 3d 40")
+        poole = "State v. Poole, 297 So. 3d 487 (2020)"
+        self.check((
+            (hurst, "Hurst v. State, 202 So. 3d 40 (Fla. 2016), receded from "
+                    "in part by State v. Poole, 297 So. 3d 487 (Fla. 2020)",
+             ct.OVERRULED, poole),
+            (hurst, "State v. Poole, 297 So. 3d 487 (Fla. 2020), receded "
+                    "from Hurst v. State, 202 So. 3d 40", ct.OVERRULED,
+             poole),
+        ))
+
+    def test_a_citation_that_is_the_state_s_own(self):
+        self.check((
+            (case("Smith v. Doe", "2010-Ohio-55"),
+             "2010-Ohio-55, overruled by Roe v. Poe, 2015-Ohio-77",
+             ct.OVERRULED, "Roe v. Poe, 2015-Ohio-77"),
+            (case("People v. Rizzo", "2016 IL 118599"),
+             "People v. Rizzo, 2016 IL 118599, overruled on other grounds by "
+             "People v. Coty, 2020 IL 123972", ct.OVERRULED,
+             "People v. Coty, 2020 IL 123972"),
+        ))
+        self.assertEqual(ct.cause_key("Roe v. Poe, 2015-Ohio-77"),
+                         "2015 ohio 77")
+
+    def test_a_case_disavowed(self):
+        self.check(((case("State v. Jones", "300 N.C. 1"),
+                     "we disavow State v. Jones, 300 N.C. 1 (1980), to the "
+                     "extent", ct.DISAPPROVED, ""),))
+
+    def test_what_is_found_is_where_it_was(self):
+        text = ("(People v. Bing (1990) 76 N.Y.2d 331; People v Doe (30 NY2d "
+                "3 [1972]); 5 NY2d 7 [1960])")
+        self.assertEqual(len(ct._in_order(text)), len(text))
+
+
 class YearAndRivalTests(unittest.TestCase):
     def test_nothing_earlier_overruled_it(self):
         text = ("Hill v. Smith, 100 F.3d 1, overruled by Doe v. Roe, 90 F.3d "
@@ -236,6 +371,13 @@ class YearAndRivalTests(unittest.TestCase):
             "In 1975, the Court finally repudiated the reasoning of Hoyt in "
             "Taylor v. Louisiana, 419 U.S. 522",
             case("Hoyt v. Florida", "368 U.S. 57")))
+        for text in ("we revisited the issue, and overruled Swain. In Batson "
+                     "v. Kentucky, 476 U.S. 79 (1986), we held that",
+                     "we overruled Swain. Batson v. Kentucky, 476 U.S. 79 "
+                     "(1986), held that"):
+            with self.subTest(text=text):
+                self.assertIsNotNone(ct.read(text, ct.NamedCase(
+                    ["Swain v. Alabama"], ["380 U.S. 202"], 1965)))
 
 
 class SpeedTests(unittest.TestCase):

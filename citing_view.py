@@ -21,7 +21,7 @@ from bluebook_names import normal_case_caption
 from case_matching import NAME_MATCH_MIN, name_match_score
 from case_treatment import NamedCase
 from cite_forms import decision_date_paren, pick_citation
-from court_catalog import COURT_BLUEBOOK, all_court_ids
+from court_catalog import COURT_BLUEBOOK, all_court_ids, court_id_named
 from court_hints import (
     scholar_byline_trial_court,
     scholar_source_segments,
@@ -173,8 +173,8 @@ class CitingView:
         case, on Google Scholar and CourtListener both, whichever the list is
         from: each finds some that the other does not."""
         around, case = self._around, self._around.case()
-        court = ("scotus" if case.is_scotus else str(
-            case.court_id or case.item.get("court_id") or "").lower())
+        court = "scotus" if case.is_scotus else court_id_named(str(
+            case.court_id or case.item.get("court_id") or ""))
         named = NamedCase([case.name, case.record_name()], case.every_cite(),
                           str(case.year or "").strip()
                           or case.record_date()[:4])
