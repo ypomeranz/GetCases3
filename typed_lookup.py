@@ -125,15 +125,30 @@ class TypedLookup:
             typed = name.strip().rstrip(",;–—- ").strip(), cite, pin
         if not typed:
             return None
+        # "(2025)" after the cite: with the name, what picks the case when
+        # more than one begins on the cited page.
+        return self._opens_case(query, *typed, citation_line_year(query))
+
+    def _opens_case(self, query: str, name: str, cite: str, pin: str,
+                    year: str) -> Optional[Callable]:
+        """What opens the case, or None with no one to ask for it."""
         app = self._app
         fetcher = app.scholar_fetcher()
         client = app.get_client() if app._token_var.get().strip() else None
         if fetcher is None and client is None:
             return None
-        # "(2025)" after the cite: with the name, what picks the case when
-        # more than one begins on the cited page.
-        year = citation_line_year(query)
-        return lambda: self.open_case(query, *typed, year, fetcher, client)
+        return lambda: self.open_case(query, name, cite, pin, year,
+                                      fetcher, client)
+
+    def open_known(self, name: str, cite: str, year: str) -> bool:
+        """Open the American case *cite* is known to be, which as typed might
+        be another book's: "1 Doug. 390" is Michigan's here, and England's to
+        :meth:`open`.  Says whether there was anyone to ask for it."""
+        opens = self._opens_case(f"{name}, {cite}", name, cite, "", year)
+        if opens is None:
+            return False
+        opens()
+        return True
 
     def open_case(self, query: str, name: str, cite: str, pin: str,
                   year: str, fetcher, client, *,

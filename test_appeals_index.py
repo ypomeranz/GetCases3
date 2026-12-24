@@ -46,7 +46,7 @@ class IndexTests(unittest.TestCase):
         self.assertEqual(self.cites("united states v. c"),
                          ["159 F.2d 169", "160 F.2d 482"])
         self.assertEqual(self.cites("carroll towing"),
-                         ["159 F.2d 169", "88 F.2d 144", "160 F.2d 482"])
+                         ["159 F.2d 169", "160 F.2d 482", "88 F.2d 144"])
         self.assertEqual(self.cites("smith", limit=1), ["440 F.3d 704"])
 
     def test_us_v_is_united_states_v(self):
@@ -94,16 +94,16 @@ class IndexTests(unittest.TestCase):
 
 class ReadingTests(unittest.TestCase):
     def test_nothing_waits_for_it(self):
-        with mock.patch.object(appeals_index, "_index", None), \
-                mock.patch.object(appeals_index, "_read") as read:
+        with mock.patch.object(appeals_index.FILE, "loaded", None), \
+                mock.patch.object(appeals_index.FILE, "text") as read:
             self.assertEqual(appeals_index.suggest("smith"), [])
             self.assertEqual(appeals_index.named("smith"), [])
         read.assert_not_called()
 
     def test_a_file_that_cannot_be_read(self):
-        with mock.patch.object(appeals_index, "INDEX_FILENAME", "none.gz"), \
+        with mock.patch.object(appeals_index.FILE, "filename", "none.gz"), \
                 mock.patch("builtins.print"):
-            self.assertEqual(appeals_index._read(), "")
+            self.assertEqual(appeals_index.FILE.text(), "")
 
 
 class ShippedIndexTests(unittest.TestCase):
@@ -145,7 +145,7 @@ class SearchRowsTests(unittest.TestCase):
 
     def rows(self, query):
         search = make_search(query)
-        with mock.patch.object(appeals_index, "_index", Index(LINES + "".join(
+        with mock.patch.object(appeals_index.FILE, "loaded", Index(LINES + "".join(
                 f"Doe v. Roe\t{n}\tf3d\t1\tca9\t2001\n" for n in range(4)))), \
                 mock.patch.object(scotus_index, "_index",
                                   scotus_index.Index([])):
@@ -156,7 +156,7 @@ class SearchRowsTests(unittest.TestCase):
         self.assertEqual(self.rows("Smith v. Jones"), ["256 F.3d 1135"])
 
     def test_a_name_many_cases_have_is_left_to_the_sources(self):
-        self.assertEqual(spotlight_search.INDEXED_APPEALS, 3)
+        self.assertEqual(spotlight_search.INDEXED_CASES, 3)
         self.assertEqual(self.rows("Doe v. Roe"), [])
 
 

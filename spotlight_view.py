@@ -29,14 +29,16 @@ def badge_color(court_id: str) -> str:
 
 
 def badge_text(court_id: str) -> str:
-    """Badge text for a court id, or the placeholder when none is known."""
+    """Badge text for a court id, or the placeholder when none is known.  A
+    court no id is known for may be given as the Bluebook has it, "N.Y. Ch."."""
     if court_id == SCOTUS_COURT_ID:
         return "SCOTUS"
     if court_id == "engrep":
         return "Eng. Rep."
     if not court_id:
         return "?"
-    return COURT_BLUEBOOK.get(court_id, court_id.upper())
+    return COURT_BLUEBOOK.get(
+        court_id, court_id if "." in court_id else court_id.upper())
 
 
 def detail_text(cite: str, source: str) -> str:

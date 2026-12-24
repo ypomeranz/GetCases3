@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import appeals_index
+import states_index
 import case_suggestions
 import scotus_index
 import spotlight_window
@@ -264,7 +265,8 @@ class SuggestionsTests(_Patched):
 
     def setUp(self):
         self.patch(scotus_index, "_index", Index([self.ROE, self.CLARK]))
-        self.patch(appeals_index, "_index", None)
+        self.patch(appeals_index.FILE, "loaded", None)
+        self.patch(states_index.FILE, "loaded", None)
         self.patch(case_suggestions.threading, "Thread", _NowThread)
         self.app = mock.Mock()
         self.app.recent_cases.by_court.return_value = ([], [])
@@ -293,7 +295,7 @@ class SuggestionsTests(_Patched):
                           "Opened before"])
 
     def test_the_courts_of_appeals_come_last_and_once(self):
-        self.patch(appeals_index, "_index", appeals_index.Index(
+        self.patch(appeals_index.FILE, "loaded", appeals_index.Index(
             "Roe v. Smith\t159\tf2d\t169\tca2\t1947\n"
             + "".join(f"Roe v. Doe\t{n}\tf3d\t1\tca9\t2001\n"
                       for n in range(1, 9))))
@@ -314,10 +316,26 @@ class SuggestionsTests(_Patched):
         self.patch(scotus_index, "_index", Index([
             self.ROE._replace(page=page) for page in range(1, 9)]))
         self.assertEqual(len(self.names("roe")), 6)
-        self.patch(appeals_index, "_index", appeals_index.Index(
+        self.patch(appeals_index.FILE, "loaded", appeals_index.Index(
             "Roe v. Doe\t1\tf3d\t1\tca9\t2001\n"))
         self.assertEqual(self.names("roe"),
                          5 * ["Roe v. Wade"] + ["Roe v. Doe"])
+
+    def test_the_states_and_the_courts_of_appeals_take_turns(self):
+        self.patch(appeals_index.FILE, "loaded", appeals_index.Index("".join(
+            f"Roe v. Doe\t{n}\tf3d\t1\tca9\t2001\n" for n in range(1, 9))))
+        self.patch(states_index.FILE, "loaded", states_index.Index(
+            "Cal.\tP.\nRoe v. Hoe\t7 Cal. 9;8 P. 1\tcal\t1883\n"
+            "Monroe v. Roehm\t9 Cal. 9\tcal\t1884\n"))
+        found = self.cases.for_text("roe")
+        # Roehm is not the name typed, only one that starts as it does.
+        self.assertEqual([c.cite for c in found], [
+            "410 U.S. 113", "410 U.S. 500", "1 F.3d 1", "7 Cal. 9",
+            "2 F.3d 1", "3 F.3d 1"])
+        self.assertEqual(self.cases.row(found[3])["court"], "Cal.")
+        self.cases.open(found[3])
+        self.app.typed_lookup.open_known.assert_called_once_with(
+            "Roe v. Hoe", "7 Cal. 9", "1883")
 
     def test_a_database_that_cannot_be_read_loses_only_its_own(self):
         self.app.recent_cases.by_court.return_value = (

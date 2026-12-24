@@ -2,8 +2,8 @@
 
 The Supreme Court's cases come from the index that ships with the app
 (:mod:`scotus_index`), those opened lately first (:mod:`recent_cases`); after
-them come the cases of other courts read before (:mod:`saved_cases`) and those
-of the courts of appeals (:mod:`appeals_index`).
+them come the cases of other courts read before (:mod:`saved_cases`), those of
+the courts of appeals (:mod:`appeals_index`) and the states' (:mod:`states_index`).
 Everything is in memory: nothing is asked of any site.
 """
 
@@ -15,6 +15,7 @@ from typing import Optional, Sequence
 import appeals_index
 import saved_cases
 import scotus_index
+import states_index
 from bluebook_names import normal_case_caption
 from cite_forms import respace_reporter_in_cite
 from court_hints import SCOTUS_COURT_ID
@@ -62,11 +63,19 @@ class CaseSuggestions:
         read = self._saved.suggest(text) if self._saved else []
         known = {saved_cases.cite_key(cite) for case in read
                  for cite in case.cites}
-        appeals = [case for case in appeals_index.suggest(text, MOST)
-                   if saved_cases.cite_key(case.cite) not in known]
-        # The Supreme Court's come first, but leave the others a line.
-        room = MOST - len(read) - bool(appeals)
-        return [*court[:room], *read, *appeals][:MOST]
+        appeals = [
+            (tier, i, 0, case) for i, (tier, case) in enumerate(
+                appeals_index.FILE.ranked(text, MOST))
+            if saved_cases.cite_key(case.cite) not in known]
+        states = [
+            (tier, i, 1, case) for i, (tier, case) in enumerate(
+                states_index.FILE.ranked(text, MOST))
+            if known.isdisjoint(map(saved_cases.cite_key, case.cites))]
+        # The closest names first, and of those as close one of each in turn.
+        others = [found[-1] for found in sorted(appeals + states)]
+        # The Supreme Court's come first, but leave the others a line each.
+        room = MOST - len(read) - bool(appeals) - bool(states)
+        return [*court[:room], *read, *others][:MOST]
 
     def row(self, case) -> dict:
         """What the list shows for a case, as SpotlightList.add takes it."""
@@ -78,7 +87,7 @@ class CaseSuggestions:
                 "detail": respace_reporter_in_cite(case.cite),
                 "snippet": "Opened before", "year": case.year,
             }
-        if isinstance(case, appeals_index.Case):
+        if isinstance(case, (appeals_index.Case, states_index.Case)):
             return {
                 "court": badge_text(case.court),
                 "color": badge_color(case.court),
@@ -106,4 +115,7 @@ class CaseSuggestions:
                  "dateFiled": f"{case.year}-01-01" if case.year else "",
                  "court_id": case.court})
             return True
+        if isinstance(case, states_index.Case):
+            return self._app.typed_lookup.open_known(
+                case.name, case.cite, case.year)
         return self._app.typed_lookup.open(f"{case.name}, {case.cite}")

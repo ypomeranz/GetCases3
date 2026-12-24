@@ -14,6 +14,7 @@ import threading
 import appeals_index
 import eng_rep
 import scotus_index
+import states_index
 from case_law_files import static_case_law_url
 from case_matching import scholar_result_identity
 from case_search import (
@@ -59,7 +60,7 @@ from spotlight_view import ResultsView
 #: CourtListener id, for as long as the app runs.
 _PREVIEWS: dict = {}
 #: The most cases of one name taken from the courts of appeals' index.
-INDEXED_APPEALS = 3
+INDEXED_CASES = 3
 
 
 class SpotlightSearch:
@@ -179,14 +180,16 @@ class SpotlightSearch:
                 "Supreme Court",
                 lambda c=case: self._app.spotlight.open_case(c),
                 also_cites=", ".join((case.cite, *case.cites)))
-        # A court of appeals' case, when its name settles which it is: of
-        # Smith v. Jones there are many, for the sources to put in order.
-        found = appeals_index.named(self._query, limit=INDEXED_APPEALS + 1)
-        for case in found if len(found) <= INDEXED_APPEALS else ():
-            self._rows.add(
-                "index", case.court, case.name, case.cite, case.year,
-                "Federal Reporter",
-                lambda c=case: self._app.spotlight.open_case(c))
+        # Another court's case, when its name settles which it is: of Smith
+        # v. Jones there are many, for the sources to put in order.
+        for index, source in ((appeals_index, "Federal Reporter"),
+                              (states_index, "State courts")):
+            found = index.named(self._query, limit=INDEXED_CASES + 1)
+            for case in found if len(found) <= INDEXED_CASES else ():
+                self._rows.add(
+                    "index", case.court, case.name, case.cite, case.year,
+                    source, lambda c=case: self._app.spotlight.open_case(c),
+                    also_cites=", ".join(getattr(case, "cites", ())))
 
     def _ask_english_reports(self) -> None:
         """English Reports name search: offline, against our own index, so a

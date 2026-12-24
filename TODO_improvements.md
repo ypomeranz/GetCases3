@@ -283,6 +283,24 @@ of its own as the app warms up, 70 MB of memory, 5–50 ms a keystroke).
   copy shows, quotations with no citation close by, and law reviews, books and
   the record, which it does not look at.
 
+## State cases as you type (asked for on 2026-12-24) — done
+
+`states_index.py` / `states_index.tsv.gz`: 510,000 of the states' 3.9 million
+opinions (11.2 MB; read in 1.2 s off the window's thread, 75 MB of memory, and
+10–30 ms a keystroke, 60 for a citation). `name_index.py` is the search it
+shares with the appeals index.
+
+- 430,000 are the highest courts', 80,000 other courts'. Chosen by citations,
+  place in their own decade, and length: by citations alone Katko v. Briney
+  and Varnum v. Brien were left out.
+- Suggested after the Supreme Court's cases and those opened before, in turn
+  with the courts of appeals', the closest names first.
+- Only a quarter have a second citation in Harvard's data, so "162 N.E. 99"
+  does not suggest Palsgraf; Return still finds it online. CourtListener's
+  list of parallel citations would fill the gap.
+- "N.J." was read as New Jersey's old Court of Errors and Appeals, not its
+  Supreme Court, also when looking for warnings. Fixed.
+
 ## Upkeep
 
 - To publish an update: build it, then add `dist\GetCases.exe` to a new release
@@ -294,6 +312,9 @@ of its own as the app warms up, 70 MB of memory, 5–50 ms a keystroke).
 - Now and then, delete the last few `_appeals_build/raw/cl-*-F.4th.json`, then
   run `python tools/build_appeals_index.py recent` and `… build`: the app does
   not add newer appeals cases to that index by itself.
+- The states' cases come from the Caselaw Access Project, which stopped about
+  2018–2020 and adds nothing, so `states_index.tsv.gz` needs no upkeep. Newer
+  cases would have to come from CourtListener.
 - `.git` is about 6 GB, nearly all of it old copies of `data/opinions.jsonl`
   (68 MB, 132 versions). `git gc` should shrink it. Keeping that file out of
   git would stop the growth, but it is also how the database is shared.

@@ -9,6 +9,7 @@ import time
 import appeals_index
 import eng_rep
 import scotus_index
+import states_index
 import web_session
 from load_watch import in_parallel
 
@@ -98,6 +99,7 @@ def _read_name_indexes() -> None:
         scotus_index.index()
         eng_rep.search_by_name("warm")
         appeals_index.index()
+        states_index.index()
         term = scotus_recent.current_term()
         for t in (term - 1, term):
             scotus_index.add_recent(scotus_recent.fetch_term_opinions(t))

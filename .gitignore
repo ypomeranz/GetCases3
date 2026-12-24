@@ -45,3 +45,7 @@ data/opinions.65956.tmp
 # What tools/build_appeals_index.py fetches.  The builder and its product,
 # appeals_index.tsv.gz, are tracked.
 _appeals_build/
+
+# What tools/build_states_index.py fetches.  The builder and its product,
+# states_index.tsv.gz, are tracked.
+_states_build/

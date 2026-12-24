@@ -230,11 +230,13 @@ CORRECTIONS = {
 }
 
 
-def bluebook_name(short: str, caption: str, *cites: str) -> str:
+def bluebook_name(short: str, caption: str, *cites: str,
+                  court_state: str = "") -> str:
     """The case's name as the Bluebook cites it: its *caption*, by the rules
     the app cites every case by.  static.case.law's *short* name, which leaves
     out too much ("Coppage v. State", "Weedin v. Bow"), stands in for a party
-    the caption gives at length."""
+    the caption gives at length.  *court_state* is the state whose court
+    decided it: "State v. Smith" there is "New Jersey v. Smith" elsewhere."""
     group = bluebook_names.group_case_name(*cites)
     if group:
         return group
@@ -251,7 +253,8 @@ def bluebook_name(short: str, caption: str, *cites: str) -> str:
                           flags=re.IGNORECASE)
         if printed or text.isupper():
             text = bluebook_names.normal_case_caption(text)
-        return bluebook_names.abbreviate_case_name(text)
+        return bluebook_names.abbreviate_case_name(
+            text, court_state=court_state)
 
     name, full = abbreviated(short), abbreviated(caption or short, True)
     ours, theirs = name.split(" v. "), full.split(" v. ")

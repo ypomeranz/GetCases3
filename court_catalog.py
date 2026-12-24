@@ -1111,8 +1111,12 @@ def courts_of_same_state(court_id: str) -> "list[str]":
                 [])
 
 
-#: Court ids by their Bluebook abbreviations, the first of any that share one.
-_ID_BY_BLUEBOOK: dict[str, str] = {}
+#: Court ids by their Bluebook abbreviations: of any that share one, a court
+#: that sits today ("N.J." is the Supreme Court before it is the Court of
+#: Errors and Appeals), or else the first.
+_ID_BY_BLUEBOOK: dict[str, str] = {
+    abbr.replace(" ", "").lower(): cid
+    for _state, courts in STATE_COURTS for cid, abbr, _name in courts}
 for _cid, _abbr in COURT_BLUEBOOK.items():
     _ID_BY_BLUEBOOK.setdefault(_abbr.replace(" ", "").lower(), _cid)
 
