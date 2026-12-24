@@ -268,7 +268,7 @@ class WhereALinkIsClickedTests(unittest.TestCase):
                       src)
         for window, method in ((None, "follow_citation"),
                                ("StatuteWindow", "_follow_link"),
-                               ("_ScholarTextWindow", "_build_ui")):
+                               ("ReaderWindow", "_build_ui")):
             with self.subTest(method=method):
                 self.assertIn("open_authority(",
                               self._source(window, method))

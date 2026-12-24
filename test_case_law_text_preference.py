@@ -105,7 +105,7 @@ CLUSTER = {
 
 
 class _Reader:
-    """A ``_ScholarTextWindow`` the app opened."""
+    """A ``ReaderWindow`` the app opened."""
 
     built: list = []
 
@@ -154,7 +154,7 @@ APP_NS = _load(
     "CourtListenerGUI",
     ["_open_case_law_window", "_open_cl_window", "_assemble_and_open_cl",
      "_scholar_first_worker"],
-    {"_ScholarTextWindow": _Reader,
+    {"reader_window": SimpleNamespace(ReaderWindow=_Reader),
      "source_texts": SimpleNamespace(
          case_law_text_source=case_law_text_source),
      "item_case_law_key": item_case_law_key,

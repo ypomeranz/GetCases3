@@ -672,7 +672,7 @@ class WiringTests(unittest.TestCase):
         for line in ("PartNameFlash(", "self._part_flash.watch(vsb)",
                      "self._part_flash.watch(parts_strip)"):
             self.assertTrue(
-                self._wires("_ScholarTextWindow", "_build_ui", line), line)
+                self._wires("ReaderWindow", "_build_ui", line), line)
 
 
 if __name__ == "__main__":

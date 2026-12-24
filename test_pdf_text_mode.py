@@ -1,7 +1,7 @@
 """The floating PDF viewer's text mode — its "T" button.
 
 The minimal viewer shows a scan.  Pressing **T** puts the opinion's text in the
-window instead, rendered by an ordinary ``_ScholarTextWindow`` built
+window instead, rendered by an ordinary ``ReaderWindow`` built
 *chromeless* into the viewer's body: no button bar of its own, no labelled
 parts strip, the page-number gutter narrowed and its numbers shrunk to fit, and
 the separate writings marked on the slim rail beside the scrollbar the scan
@@ -274,7 +274,7 @@ class _FakePane:
 
 
 class _FakeReader:
-    """The chromeless _ScholarTextWindow the viewer builds in text mode."""
+    """The chromeless ReaderWindow the viewer builds in text mode."""
 
     def __init__(self, host=None):
         self.host = host
@@ -747,7 +747,7 @@ class CopyMenuTests(unittest.TestCase):
     def test_the_editor_hangs_on_a_window_even_when_the_reader_is_a_frame(self):
         # Embedded in the viewer, self._win is a frame; wm transient needs the
         # window around it.
-        src = _source_of("_ScholarTextWindow", "_edit_base_citation")
+        src = _source_of("ReaderWindow", "_edit_base_citation")
         self.assertIn("host = self._win.winfo_toplevel()", src)
         self.assertIn("edit_citation(host,", src)
 
@@ -943,20 +943,20 @@ class ChromelessReaderTests(unittest.TestCase):
     """The opinion built into the viewer, versus the same one in a window."""
 
     def test_the_flag_is_a_constructor_argument(self):
-        src = _source_of("_ScholarTextWindow", "__init__")
+        src = _source_of("ReaderWindow", "__init__")
         self.assertIn("chromeless: bool = False", src)
         self.assertIn("self._chromeless = bool(chromeless)", src)
 
     def test_it_fills_the_frame_it_was_given(self):
         # No new Toplevel, and no page in the shared tab window: the caller has
         # already made the frame.
-        src = _source_of("_ScholarTextWindow", "__init__")
+        src = _source_of("ReaderWindow", "__init__")
         self.assertIn(
             "self._win = parent if self._chromeless else "
             "case_view_host(parent, app)", src)
 
     def test_its_own_button_bar_is_never_packed(self):
-        src = _source_of("_ScholarTextWindow", "_build_ui")
+        src = _source_of("ReaderWindow", "_build_ui")
         self.assertIn("if self._chromeless:", src)
         self.assertIn("btn_frame = ttk.Frame(win)\n        else:", src)
         self.assertIn("btn_frame = ui_frame(win)\n"
@@ -966,7 +966,7 @@ class ChromelessReaderTests(unittest.TestCase):
     def test_nor_drawn_in_customtkinter(self):
         # Never shown, so built of plain ttk widgets: CustomTkinter's rounded
         # buttons were a good part of the time a reader took to open.
-        src = _source_of("_ScholarTextWindow", "_build_ui")
+        src = _source_of("ReaderWindow", "_build_ui")
         bar = src[src.index("if self._chromeless:\n            def button"):]
         self.assertIn("return ttk.Button(", bar)
         self.assertIn("return ttk.Checkbutton(", bar)
@@ -974,12 +974,12 @@ class ChromelessReaderTests(unittest.TestCase):
         self.assertNotIn("ui_checkbox(", bar)
 
     def test_the_opinion_runs_to_the_edge_of_the_window(self):
-        src = _source_of("_ScholarTextWindow", "_build_ui")
+        src = _source_of("ReaderWindow", "_build_ui")
         self.assertIn("padx=0 if self._chromeless else 8", src)
         self.assertIn("pady=0 if self._chromeless else 4", src)
 
     def test_it_takes_no_menu_bar(self):
-        src = _source_of("_ScholarTextWindow", "__init__")
+        src = _source_of("ReaderWindow", "__init__")
         self.assertIn("None if self._chromeless else", src)
 
     def test_it_is_not_a_case_window_of_its_own(self):
@@ -987,14 +987,14 @@ class ChromelessReaderTests(unittest.TestCase):
         # not this second rendering of the same case — unless the window holds
         # nothing else, in which case it *is* the case's own view.
         self.assertIn("if self._chromeless and not self._standalone_embed:",
-                      _source_of("_ScholarTextWindow", "_record_history"))
+                      _source_of("ReaderWindow", "_record_history"))
 
     def test_it_does_not_open_the_side_panel_on_its_own(self):
-        src = _source_of("_ScholarTextWindow", "_build_ui")
+        src = _source_of("ReaderWindow", "_build_ui")
         self.assertIn("if self.citation.is_scotus and not self._chromeless:", src)
 
     def test_the_window_keys_belong_to_the_viewer(self):
-        src = _source_of("_ScholarTextWindow", "_build_ui")
+        src = _source_of("ReaderWindow", "_build_ui")
         self.assertIn("window_keys=not self._chromeless", src)
         self.assertIn("if not self._chromeless:   # the viewer's −/+ buttons",
                       src)
@@ -1003,7 +1003,7 @@ class ChromelessReaderTests(unittest.TestCase):
         # The window it is inside is *showing* the scan, and there is no PDF
         # button here to enable or grey out — the lookup would be a network
         # round trip for nothing.
-        src = _source_of("_ScholarTextWindow", "_look_for_scan")
+        src = _source_of("ReaderWindow", "_look_for_scan")
         self.assertIn("if self._chromeless and not self._standalone_embed:",
                       src)
         self.assertLess(src.index("if self._chromeless"),
@@ -1012,7 +1012,7 @@ class ChromelessReaderTests(unittest.TestCase):
     def test_but_a_reporter_window_with_no_scan_yet_does(self):
         # There the lookup is the point: the window opened on the text and its
         # P button is waiting on the answer.
-        src = _source_of("_ScholarTextWindow", "_look_for_scan")
+        src = _source_of("ReaderWindow", "_look_for_scan")
         self.assertIn("self._prefetch_ok or self._standalone_embed", src)
 
 
@@ -1730,8 +1730,8 @@ class _FakeEmbedded:
         _FakeEmbedded.made.append(self)
 
 
-EMBED_NS = _load("_ScholarTextWindow", ["_embed_text_reader"],
-                 {"_ScholarTextWindow": _FakeEmbedded})
+EMBED_NS = _load("ReaderWindow", ["_embed_text_reader"],
+                 {"ReaderWindow": _FakeEmbedded})
 
 
 class _SourceReader:
@@ -1803,7 +1803,7 @@ class TextSourceTests(unittest.TestCase):
 
     def test_the_viewer_is_told_how_to_build_it(self):
         self.assertIn("build_text=self._embed_text_reader",
-                      _source_of("_ScholarTextWindow", "_build_ui"))
+                      _source_of("ReaderWindow", "_build_ui"))
 
 
 # ---------------------------------------------------------------------------
@@ -2010,7 +2010,7 @@ class ReloadWithScholarTests(unittest.TestCase):
         self.assertEqual(reader.reloaded, 0)
 
     def test_the_reader_tells_the_window_when_scholar_s_text_comes(self):
-        attach = _source_of("_ScholarTextWindow", "attach_scholar")
+        attach = _source_of("ReaderWindow", "attach_scholar")
         self.assertIn('getattr(self._win, "scholar_text_arrived", None)',
                       attach)
         self.assertIn('getattr(self._window, "scholar_text_arrived", None)',

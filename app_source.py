@@ -94,6 +94,7 @@ FILES = (
     "opinion_copy.py",
     "opinion_export.py",
     "export_dialogs.py",
+    "reader_window.py",
 )
 
 SRC = "\n\n".join(

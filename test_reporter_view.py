@@ -683,7 +683,7 @@ class ScanStillComingTests(unittest.TestCase):
         self.assertEqual(viewer._mode_btn.state, "disabled")
 
     def test_the_reader_behind_it_is_the_one_that_looks(self):
-        src = _source_of("_ScholarTextWindow", "_scan_looked_for")
+        src = _source_of("ReaderWindow", "_scan_looked_for")
         self.assertIn("if self._standalone_embed and", src)
         self.assertIn("self.scan_view.show_in(window)", src)
 

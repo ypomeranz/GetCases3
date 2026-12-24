@@ -26,6 +26,7 @@ from unittest import mock
 from link_fakes import links
 import gc_timer
 import courtlistener_gui as gui
+import reader_window
 import pdf_pane
 import case_race
 import case_records
@@ -87,7 +88,7 @@ class _Watch:
 
 
 class _Reader:
-    """Stands in for _ScholarTextWindow: what it was opened with, and what
+    """Stands in for ReaderWindow: what it was opened with, and what
     was handed to it afterwards."""
 
     opened: list = []
@@ -1081,7 +1082,7 @@ class UiFirstTests(unittest.TestCase):
     def test_the_reader_holds_them_only_when_the_opinion_moves(self):
         # Tk also reports the fractions while it is still measuring a long
         # opinion's lines; that moves nothing on screen.
-        win = object.__new__(gui._ScholarTextWindow)
+        win = object.__new__(reader_window.ReaderWindow)
         win._vsb = None
         win._margins = mock.Mock()
         win._text = mock.Mock()

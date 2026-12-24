@@ -7,6 +7,7 @@ from unittest import mock
 try:
     import citation_opener
     import courtlistener_gui as gui
+    import reader_window
     import pdf_window
 except ImportError:     # no tkinter
     gui = None
@@ -41,7 +42,7 @@ class CitationTests(unittest.TestCase):
 class TextTests(unittest.TestCase):
     def test_the_app_opens_the_reader_on_the_text_found(self):
         app = object.__new__(gui.CourtListenerGUI)
-        with mock.patch.object(gui, "_ScholarTextWindow") as reader:
+        with mock.patch.object(reader_window, "ReaderWindow") as reader:
             self.assertIs(app.open_text_reader("host", cl_text="text"),
                           reader.return_value)
         reader.assert_called_once_with("host", app, "", "", cl_text="text")

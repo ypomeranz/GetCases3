@@ -180,7 +180,7 @@ CL_TEXT_RECORD = _with(
 
 
 class _FakeReader:
-    """A ``_ScholarTextWindow`` built inside the viewer by its T button."""
+    """A ``ReaderWindow`` built inside the viewer by its T button."""
 
     built: list = []
 

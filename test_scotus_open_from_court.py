@@ -26,8 +26,8 @@ from source_texts import slip_text_source
 from citation_opener import open_scotus_citation
 from courtlistener_gui import (
     CourtListenerGUI,
-    _ScholarTextWindow,
 )
+from reader_window import ReaderWindow
 from google_scholar import ScholarResult
 
 
@@ -75,7 +75,7 @@ ORDER = scotus_recent.OrderOpinion(
 
 class PanelLinkTests(unittest.TestCase):
     def lines(self, app, decisions, merits, orders):
-        reader = object.__new__(_ScholarTextWindow)
+        reader = object.__new__(ReaderWindow)
         reader._app, reader._win = app, "panel-window"
         reader._status_var = SimpleNamespace(set=lambda _text: None)
         return recent_lines(decisions, merits, orders,

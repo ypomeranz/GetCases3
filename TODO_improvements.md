@@ -43,7 +43,7 @@ Supreme Court cases saved in `data/opinions.jsonl` that it lists singly:
 - A keystroke takes 16 ms in the median and under 40 ms nine times in ten.
   Drawing the rows is a small part of it, so they are not reused.
 
-## Stage 3: break up `courtlistener_gui.py` (begun: 48,700 lines, now 5,800)
+## Stage 3: break up `courtlistener_gui.py` (begun: 48,700 lines, now 3,900)
 
 About 30 of the 116 test files read this file's source, so each move changes
 tests as well: they read it through `app_source.py`, whose list of files a new
@@ -90,7 +90,7 @@ window module must be added to. Move code without changing it, one commit each, 
    31 nested functions; their tests run them against `spotlight_fakes.py`
    instead of reading their source. The search field itself, about 500 lines,
    is still in the window's class;
-4. the reader, `_ScholarTextWindow` (11,000 lines, now 2,100), by feature —
+4. the reader (11,000 lines, now 2,000 in `reader_window.py`), by feature —
    done: `text_justify.py` (justified text), `reader_margins.py` (the page
    numbers and the parts beside the text), `reader_popups.py` (a footnote or
    a copy shown for a moment) and the side panel: `side_panel.py` (the panel
@@ -119,10 +119,9 @@ window module must be added to. Move code without changing it, one commit each, 
    scan may be, in order), `cited_scan.py` (the window it opens in) and
    `text_ahead.py` (the text fetched behind it).
 
-The GUI file went from 48,700 lines on `main` to 5,800. Two classes are left
-in it: the app itself, `CourtListenerGUI` (3,500 lines), and the reader's
-window, `_ScholarTextWindow` (1,800). Out of the app so far, each a class it
-owns or a module it calls:
+The GUI file went from 48,700 lines on `main` to 3,900. One class is left in
+it: the app itself, `CourtListenerGUI` (3,500 lines). Out of the app so far,
+each a class it owns or a module it calls:
 
 - Spotlight's window (`spotlight_window.py`, `case_suggestions.py`,
   `window_front.py`) and its shortcut (`spotlight_hotkey.py`);
@@ -135,9 +134,9 @@ owns or a module it calls:
   `case_chooser.py`) and the windows it opens (`statute_window.py`,
   `slip_opinion_window.py`, `brief_windows.py`, `cited_cases_download.py`).
 
-Next: the reader's window, then from the app the main window's searches,
-Google Scholar's results, what Spotlight and the browser ask to be opened, and
-the tray, the browser extension and the warming up.
+Next, from the app: the main window's searches, Google Scholar's results, what
+Spotlight and the browser ask to be opened, and the tray, the browser
+extension and the warming up.
 
 What the first moves taught:
 
@@ -159,7 +158,7 @@ What the first moves taught:
 - A stub of a name the GUI file still imports can stop reaching code that has
   moved, and the test passes all the same: point it at the new module.
 - A script that opens the app's windows without `main()` must do as it does
-  (`gc.disable()`, `_start_gc_timer(root)`), or a worker thread collecting a
+  (`gc.disable()`, `gc_timer.start_gc_timer(root, …)`), or a worker thread collecting a
   Tk font while it holds the PDFium lock now and then hangs the window.
 - A script that hides CustomTkinter to see the plain look must set
   `GETCASES_SKIP_DEPENDENCY_PROMPT=1`, or the app asks to install it.

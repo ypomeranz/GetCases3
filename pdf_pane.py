@@ -1286,7 +1286,7 @@ class PdfPane(ttk.Frame):
         ``bind_keys=False`` skips binding the find accelerators on the
         containing window — for panes embedded in a window that routes those
         keys itself, because it also has a text view to search (the opinion
-        reader; see ``_ScholarTextWindow._find_open``) — while selection, which binds
+        reader; see ``ReaderWindow._find_open``) — while selection, which binds
         only on the pane's own canvas, stays on."""
         if not pages:
             return

@@ -177,7 +177,7 @@ class TextWindowTests(unittest.TestCase):
             url=MILLIGAN)
         win._app = SimpleNamespace(
             _token_var=SimpleNamespace(get=lambda: ""),
-            _get_scholar=lambda: fetcher)
+            scholar_fetcher=lambda: fetcher)
         win._post = Mock()
         with patch("courtlistener_gui.threading.Thread", Now):
             win._look_up_citation()

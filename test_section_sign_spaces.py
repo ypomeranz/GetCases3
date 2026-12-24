@@ -9,6 +9,7 @@ it when the space is typed as an ordinary one.
 """
 
 import unittest
+import reader_window
 
 import case_law_parse
 import cl_parse
@@ -148,7 +149,7 @@ class MacReaderTextTests(unittest.TestCase):
         self.addCleanup(self.root.destroy)
 
     def text(self, mac: bool = True):
-        txt = gui._ReaderText(self.root)
+        txt = reader_window.ReaderText(self.root)
         txt._PLAIN_SPACES = mac
         return txt
 
@@ -217,7 +218,7 @@ class MacReaderTextTests(unittest.TestCase):
 
     def test_only_on_a_mac(self):
         import sys
-        self.assertEqual(gui._ReaderText._PLAIN_SPACES,
+        self.assertEqual(reader_window.ReaderText._PLAIN_SPACES,
                          sys.platform == "darwin")
 
 

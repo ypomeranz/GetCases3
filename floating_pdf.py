@@ -1061,7 +1061,7 @@ class FloatingPdfWindow:
         right-hand side behind a hairline, built by the opinion that owns
         them: it opens on the case's own details and, for a Supreme Court
         case, offers the docket behind them (see
-        ``_ScholarTextWindow._make_side_panel``).  Built once, and not packed
+        ``ReaderWindow._make_side_panel``).  Built once, and not packed
         here — _open_details says when it stands in the window."""
         side = ttk.Frame(self._win)
         rule = tk.Frame(side, width=self._DETAILS_RULE_W, bg=UI["border"])

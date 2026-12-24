@@ -11,7 +11,7 @@ import app_source
 
 #: Classes that inherit nothing the source does not show, so that all they
 #: have can be read off it.
-CLASSES = ("CourtListenerGUI", "_ScholarTextWindow", "CitationReader",
+CLASSES = ("CourtListenerGUI", "ReaderWindow", "CitationReader",
            "CopyFinder", "LinkFollower", "OpinionCitation", "OpinionCopier",
            "OpinionExports", "OpinionLinks", "OpinionWriters", "PinJumps",
            "CaseLookup", "CaseOpenRace", "CaseScan", "CaseSuggestions",

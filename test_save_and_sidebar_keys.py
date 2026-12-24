@@ -124,13 +124,13 @@ class SaveKeyTests(unittest.TestCase):
         self.assertIn("self._on_save(self._pane)", src)
 
     def test_an_opinion_in_a_window_of_its_own_saves_as_rich_text(self):
-        src = _method_source("_ScholarTextWindow", "_build_ui")
+        src = _method_source("ReaderWindow", "_build_ui")
         self.assertIn("<Control-s>", _bound_sequences(src))
         self.assertIn("self.exports.save_rtf()", src)
 
     def test_but_a_chromeless_one_leaves_the_key_to_its_viewer(self):
         # One owner per key: the viewer's own save already comes back here.
-        src = _method_source("_ScholarTextWindow", "_build_ui")
+        src = _method_source("ReaderWindow", "_build_ui")
         guarded = src[src.index("if not self._chromeless:"):]
         self.assertIn('accel_sequences("s")', guarded)
 
@@ -227,7 +227,7 @@ class SidePanelKeyTests(unittest.TestCase):
         self.assertIn("self._details_shortcut", src)
 
     def test_an_opinion_in_a_window_of_its_own_opens_it_too(self):
-        src = _method_source("_ScholarTextWindow", "_build_ui")
+        src = _method_source("ReaderWindow", "_build_ui")
         self.assertIn("<KeyPress-s>", _bound_sequences(src))
         self.assertIn("self._side_panel_key", src)
 
@@ -235,7 +235,7 @@ class SidePanelKeyTests(unittest.TestCase):
         # The bug this pins: <Command-s> next to <KeyPress-s> on the same
         # window took every bare "s" on a Num Lock keyboard.
         for cls, name in (("FloatingPdfWindow", "__init__"),
-                          ("_ScholarTextWindow", "_build_ui"),
+                          ("ReaderWindow", "_build_ui"),
                           ("PdfWindow", "__init__")):
             src = _method_source(cls, name)
             self.assertNotIn("<Command-s>", src, f"{cls}.{name}")
@@ -245,7 +245,7 @@ class SidePanelKeyTests(unittest.TestCase):
         self.assertIn("widget_accepts_typing(focused)",
                       _method_source("FloatingPdfWindow", "_details_shortcut"))
         self.assertIn("if typing_in(self._win)",
-                      _method_source("_ScholarTextWindow", "_side_panel_key"))
+                      _method_source("ReaderWindow", "_side_panel_key"))
 
 
 if __name__ == "__main__":

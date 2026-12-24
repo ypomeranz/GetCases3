@@ -45,8 +45,8 @@ def writers(*parts, is_scotus: bool = False) -> OpinionWriters:
 def cited_reader(facts: dict, *parts, **known):
     """A reader with nothing but the citation these *facts* make (see
     :func:`citation`) and the *parts* on show."""
-    from courtlistener_gui import _ScholarTextWindow
-    reader = object.__new__(_ScholarTextWindow)
+    from reader_window import ReaderWindow
+    reader = object.__new__(ReaderWindow)
     reader._item = dict(known.get("item") or {})
     reader.citation = citation(facts, **known)
     reader.copies = copies(url=known.get("url", ""))

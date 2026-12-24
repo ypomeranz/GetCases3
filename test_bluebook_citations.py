@@ -103,8 +103,8 @@ from scan_process import detect_links as detect_brief_links
 from typed_citations import only_case_cited
 from courtlistener_gui import (
     CourtListenerGUI,
-    _ScholarTextWindow,
 )
+from reader_window import ReaderWindow
 from google_scholar import (
     Block, OpinionPart, ScholarResult, Span, bears_citation, educate_quotes,
 )
@@ -4632,7 +4632,7 @@ class CaseWindowTests(unittest.TestCase):
         fetcher.fetch_by_citation.return_value = ("url", "html")
         parent = object()
 
-        with patch("courtlistener_gui._ScholarTextWindow") as text_window:
+        with patch("reader_window.ReaderWindow") as text_window:
             opened = app._try_open_citation(
                 "", "410 U.S. 113", "", fetcher, None,
                 view_parent=parent,
@@ -5380,7 +5380,7 @@ class PdfLocationAnalysisPipelineTests(unittest.TestCase):
 
     @staticmethod
     def _window(text):
-        win = object.__new__(_ScholarTextWindow)
+        win = object.__new__(ReaderWindow)
         win.citation = citation({"cite": "754 F.2d 898"})
         win._item = {}
         win.copies = copies(scholar=False, plain=text)

@@ -471,7 +471,7 @@ class ReaderRoutingTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        ns = _load("_find_open", "_find_step", cls="_ScholarTextWindow")
+        ns = _load("_find_open", "_find_step", cls="ReaderWindow")
         cls.Reader = type("Reader", (), {k: ns[k] for k in
                                          ("_find_open", "_find_step")})
 
@@ -540,7 +540,7 @@ class FindKeyTogglesTests(unittest.TestCase):
         self.assertIn("pane._toggle_find()", src)
 
     def test_and_so_does_the_reader(self):
-        src = _source_of("_ScholarTextWindow", "_find_open")
+        src = _source_of("ReaderWindow", "_find_open")
         self.assertIn("self._finder.toggle()", src)
 
 

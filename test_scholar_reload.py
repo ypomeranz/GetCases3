@@ -16,7 +16,7 @@ from unittest import mock
 from citation_fakes import copies
 from opinion_copies import OpinionCopy
 from text_places import find_reading_place, reading_place
-import courtlistener_gui as gui
+import reader_window
 from cited_scan import CitedScan
 
 
@@ -120,7 +120,7 @@ class ShowScholarInPlaceTests(_TkCase):
         self.fill(FILLER[:40] + [PASSAGE] + FILLER[40:])
         self.scroll_to(41)
         reader = self.reader()
-        self.assertTrue(gui._ScholarTextWindow.show_scholar_in_place(reader))
+        self.assertTrue(reader_window.ReaderWindow.show_scholar_in_place(reader))
         self.root.update()
         self.assertTrue(reader.copies.shown.is_scholar)
         self.assertEqual(self.txt.index("@0,0"), "43.0")
@@ -134,18 +134,18 @@ class ShowScholarInPlaceTests(_TkCase):
         self.scroll_to(61)
         fraction = self.txt.yview()[0]
         reader = self.reader()
-        gui._ScholarTextWindow.show_scholar_in_place(reader)
+        reader_window.ReaderWindow.show_scholar_in_place(reader)
         self.root.update()
         self.assertAlmostEqual(self.txt.yview()[0], fraction, delta=0.05)
 
     def test_nothing_to_reload_without_scholar_s_text(self):
         reader = self.reader(scholar=False)
-        self.assertFalse(gui._ScholarTextWindow.show_scholar_in_place(reader))
+        self.assertFalse(reader_window.ReaderWindow.show_scholar_in_place(reader))
         self.assertFalse(reader.copies.shown.is_scholar)
 
     def test_nor_once_it_is_showing(self):
         reader = self.reader(mode="scholar")
-        self.assertFalse(gui._ScholarTextWindow.show_scholar_in_place(reader))
+        self.assertFalse(reader_window.ReaderWindow.show_scholar_in_place(reader))
 
 
 class CitedScanTests(unittest.TestCase):

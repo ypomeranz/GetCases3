@@ -501,8 +501,7 @@ class ScholarOpenerTests(unittest.TestCase):
         self.assertIn("self._scholar_case_fallback", self.src)
 
     def test_a_loaded_page_opens_the_reader(self):
-        self.assertIn("_ScholarTextWindow(self.root, self, u, h, item=None)",
-                      self.src)
+        self.assertIn("self.root, self, u, h, item=None)", self.src)
 
 
 if __name__ == "__main__":

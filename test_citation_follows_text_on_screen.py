@@ -37,6 +37,7 @@ from citation_lookup import Learned
 from opinion_copies import OpinionCopy
 from opinion_citation import OpinionCitation
 import courtlistener_gui as g
+import reader_window
 import pin_cites
 import scan_reading
 from opinion_notes import Note, OpinionNotes
@@ -71,9 +72,9 @@ SCHOLAR = copy("105 N.J. 95 (1987)", "519 A.2d 820", CAPTION,
 
 
 def reader(opened_on=COURTLISTENER, item=ITEM):
-    """A window opened on CourtListener's copy, as _ScholarTextWindow's
+    """A window opened on CourtListener's copy, as ReaderWindow's
     constructor leaves one."""
-    win = object.__new__(g._ScholarTextWindow)
+    win = object.__new__(reader_window.ReaderWindow)
     win._item = dict(item)
     win.copies = copies(opened_on, scholar=False)
     with patch("opinion_citation.load_config", return_value={}):
@@ -277,7 +278,7 @@ class AlignedAgainstEachCopysReporterTests(unittest.TestCase):
 
     def test_the_alignment_takes_the_source_s_own(self):
         source = SimpleNamespace(native_cite="519 A.2d 820")
-        with patch.object(g.opinion_location, "align_opinion_locations",
+        with patch.object(reader_window.opinion_location, "align_opinion_locations",
                           return_value="map") as align:
             maps = scan_reading.align({"scholar": source}, [], "105 N.J. 95")
         self.assertEqual(maps, {"scholar": "map"})
@@ -357,7 +358,7 @@ class EveryCopyGoesThroughItTests(unittest.TestCase):
     through one method, which reads the citation from the copy it shows."""
 
     def test_the_render_cites_to_the_copy_it_puts_up(self):
-        source = inspect.getsource(g._ScholarTextWindow._render)
+        source = inspect.getsource(reader_window.ReaderWindow._render)
         self.assertLess(source.index("self.copies.shown = copy"),
                         source.index("self._cite_to_text_on_screen()"))
 

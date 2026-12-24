@@ -129,7 +129,7 @@ class PartPickerRemovedTests(unittest.TestCase):
 
     def test_the_source_bar_still_has_somewhere_to_anchor(self):
         # It used to pack itself above the row that has just been deleted.
-        body = _source_of("_ScholarTextWindow", "_apply_source_bar_visibility")
+        body = _source_of("ReaderWindow", "_apply_source_bar_visibility")
         self.assertIn("before=self._text_frame", body)
 
     def test_the_parts_are_still_marked_in_the_text_and_on_the_map(self):
@@ -349,7 +349,7 @@ class SidePanelWidthTests(unittest.TestCase):
 
 
 TEXT_CONFIGURE = _load(
-    "_ScholarTextWindow", ["_on_text_configure"])["_on_text_configure"]
+    "ReaderWindow", ["_on_text_configure"])["_on_text_configure"]
 
 
 class _JustifyReader:

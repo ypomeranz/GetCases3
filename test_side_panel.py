@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 
 from citation_fakes import citation, copies
-import courtlistener_gui
+import reader_window
 import outline_view
 import side_panel
 from court_hints import SCOTUS_COURT_ID
@@ -285,7 +285,7 @@ class OfferedTests(TkTest):
     """What the reader puts on offer."""
 
     def panel(self, court, beside_scan=False, found=None):
-        reader = object.__new__(courtlistener_gui._ScholarTextWindow)
+        reader = object.__new__(reader_window.ReaderWindow)
         reader._app = app_with_token("secret" if found else "")
         reader._win = self.root
         reader._panel = None

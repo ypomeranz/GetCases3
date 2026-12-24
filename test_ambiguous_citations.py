@@ -22,6 +22,7 @@ try:
 
     import case_chooser
     import courtlistener_gui as gui
+    import reader_window
     import scholar_cases
     import source_texts
     import case_text
@@ -166,7 +167,7 @@ class SameNameAnotherCaseTests(unittest.TestCase):
         fetcher.fetch_by_url.assert_not_called()
         lookup.assert_called_once()          # asked once, used twice
         (open_cl,), _kw = app._post_root.call_args
-        with mock.patch.object(gui, "_ScholarTextWindow") as window:
+        with mock.patch.object(reader_window, "ReaderWindow") as window:
             open_cl()
         self.assertIs(window.call_args.kwargs["item"], target)
 
@@ -203,7 +204,7 @@ class LastResortTests(unittest.TestCase):
         fetcher.fetch_by_url.assert_not_called()
         lookup.assert_called_once()
         (open_cl,), _kw = app._post_root.call_args
-        with mock.patch.object(gui, "_ScholarTextWindow") as window:
+        with mock.patch.object(reader_window, "ReaderWindow") as window:
             open_cl()
         self.assertIs(window.call_args.kwargs["item"], target)
 
