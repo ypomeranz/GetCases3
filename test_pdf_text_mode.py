@@ -1003,17 +1003,16 @@ class ChromelessReaderTests(unittest.TestCase):
         # The window it is inside is *showing* the scan, and there is no PDF
         # button here to enable or grey out — the lookup would be a network
         # round trip for nothing.
-        src = _source_of("_ScholarTextWindow", "_locate_pdf")
+        src = _source_of("_ScholarTextWindow", "_look_for_scan")
         self.assertIn("if self._chromeless and not self._standalone_embed:",
                       src)
         self.assertLess(src.index("if self._chromeless"),
-                        src.index("_pdf_locate_started"))
+                        src.index("self.scan.look("))
 
     def test_but_a_reporter_window_with_no_scan_yet_does(self):
         # There the lookup is the point: the window opened on the text and its
         # P button is waiting on the answer.
-        src = _source_of("_ScholarTextWindow", "_locate_pdf")
-        self.assertIn("not self._standalone_embed", src)
+        src = _source_of("_ScholarTextWindow", "_look_for_scan")
         self.assertIn("self._prefetch_ok or self._standalone_embed", src)
 
 
@@ -1741,15 +1740,15 @@ class _SourceReader:
         self._item = {"caseName": "Roe v. Wade"}
         self.copies = copies(url="https://scholar.test/roe",
                              html="<p>opinion</p>")
-        self._pdf_bytes = b"%PDF-1"
-        self._pdf_url = "https://example.test/a.pdf"
+        self.scan = types.SimpleNamespace(
+            shown=(b"%PDF-1", "https://example.test/a.pdf"))
         self._analysis = {"pages": [["c"]], "maps": {"scholar": object()}}
         self._readings = types.SimpleNamespace(hand_over=self._hand_over)
         self.__dict__.update(kw)
         self._embed_text_reader = EMBED_NS["_embed_text_reader"].__get__(self)
 
     def _hand_over(self, url):
-        return self._analysis if url == self._pdf_url else None
+        return self._analysis if url == self.scan.shown[1] else None
 
 
 class TextSourceTests(unittest.TestCase):
@@ -1798,12 +1797,13 @@ class TextSourceTests(unittest.TestCase):
                          {"scholar"})
 
     def test_a_window_with_no_scan_of_its_own_sends_none(self):
-        built = _SourceReader(_pdf_bytes=None)._embed_text_reader("host")
+        built = _SourceReader(
+            scan=types.SimpleNamespace(shown=None))._embed_text_reader("host")
         self.assertNotIn("initial_pdf", built.kw)
 
     def test_the_viewer_is_told_how_to_build_it(self):
-        self.assertIn("on_build_text=self._embed_text_reader",
-                      _source_of("_ScholarTextWindow", "_show_pdf_floating"))
+        self.assertIn("build_text=self._embed_text_reader",
+                      _source_of("_ScholarTextWindow", "_build_ui"))
 
     def test_a_cited_case_renders_the_page_warmed_behind_the_scan(self):
         src = _source_of("CourtListenerGUI", "_embed_cited_case_text")

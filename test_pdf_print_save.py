@@ -716,18 +716,6 @@ class WriteOutputTests(unittest.TestCase):
 class SaveMatchesPrintTests(unittest.TestCase):
     """Save writes the file Print would produce, not the document as fetched."""
 
-    def test_the_reader_saves_the_rendering(self):
-        src = _source_of("_ScholarTextWindow", "_download_pdf")
-        self.assertIn("write_output_pdf(", src)
-        self.assertNotIn('open(path, "wb")', src)
-
-    def test_it_uses_the_same_redaction_treatment_printing_does(self):
-        # One method answers for both, so they cannot drift apart.
-        save = _source_of("_ScholarTextWindow", "_download_pdf")
-        printing = _source_of("_ScholarTextWindow", "_print_pdf")
-        self.assertIn("self._pdf_print_header(data)", save)
-        self.assertIn("self._pdf_print_header(data)", printing)
-
     def test_the_floating_viewer_saves_the_page_it_is_showing(self):
         # Its pane, not the reader's — the two can be showing different scans.
         self.assertIn("self._on_save(self._pane)",

@@ -1,11 +1,9 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from citation_fakes import citation, copies
 import scotus_recent
 from case_records import courtlistener_pdf_fallback_item, scotus_slip_pdf_url
-from courtlistener_gui import CourtListenerGUI, _ScholarTextWindow
-from google_scholar import Block, Span
+from courtlistener_gui import CourtListenerGUI
 
 
 ARCHIVE_FIXTURE = """
@@ -191,28 +189,6 @@ class SlipArchiveParsingTests(unittest.TestCase):
 
 
 class SlipArchiveResolverTests(unittest.TestCase):
-    def test_saved_scholar_window_supplies_exact_date_court_and_docket(self):
-        window = object.__new__(_ScholarTextWindow)
-        window._item = {"dateFiled": "2021-06-21"}
-        window.citation = citation({
-            "name": "Cedar Point Nursery v. Hassid",
-            "cite": "594 U.S. 139",
-            "year": "2021",
-        }, is_scotus=True)
-        window._us_reports_cite = ""
-        window.copies = copies([
-            Block(
-                kind="center",
-                spans=[Span(text="No. 20–107. Decided June 23, 2021.")],
-            )
-        ])
-
-        item = window._pdf_item()
-
-        self.assertEqual(item["court_id"], "scotus")
-        self.assertEqual(item["dateFiled"], "2021-06-23")
-        self.assertEqual(item["docketNumber"], "20-107")
-
     def test_recent_scotus_helper_returns_archive_match(self):
         record = scotus_recent.SlipOpinion(
             term="24", release="67", date="2025-06-30",

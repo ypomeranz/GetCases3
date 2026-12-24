@@ -297,7 +297,7 @@ class OfferedTests(TkTest):
              "court_id": court}, is_scotus=court == SCOTUS_COURT_ID)
         reader._item = {}
         reader.copies = copies()
-        reader._pdf_item = lambda: {}
+        reader.scan = Mock()
         reader._post = lambda fn, *args: fn(*args)
         panel = reader._make_side_panel(self.root, beside_scan)
         self.addCleanup(panel.frame.destroy)

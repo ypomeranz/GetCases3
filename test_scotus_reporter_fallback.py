@@ -10,6 +10,7 @@ from unittest import mock
 
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 
+from case_scan import CaseScan
 from citation_fakes import citation, copies
 import courtlistener_gui as gui
 import case_records
@@ -352,18 +353,16 @@ class RecoveredCitationPersistenceTests(unittest.TestCase):
                 db.add(self._record())
                 db.save_parallel_citation("123456", "590 U.S. 83")
 
-                window = object.__new__(gui._ScholarTextWindow)
-                window._app = SimpleNamespace(
-                    _get_opinion_db=lambda wait=False: db,
-                )
-                window._item = {}
-                window.copies = copies(url=self._record()["url"])
-                window._us_reports_cite = ""
-                window.citation = citation(
-                    {"name": "Ramos v. Louisiana", "cite": "140 S. Ct. 1390"},
-                    header_cites=["140 S. Ct. 1390"], is_scotus=True)
+                scan = CaseScan(
+                    SimpleNamespace(_get_opinion_db=lambda wait=False: db),
+                    {}, citation(
+                        {"name": "Ramos v. Louisiana",
+                         "cite": "140 S. Ct. 1390"},
+                        header_cites=["140 S. Ct. 1390"], is_scotus=True),
+                    copies(url=self._record()["url"]), None,
+                    printed_cite=None, changed=None, looked=None)
 
-                item = window._pdf_item()
+                item = scan.record()
 
                 self.assertEqual(item["scholar_id"], "123456")
                 # The saved U.S. Reports cite leads: it is the first thing

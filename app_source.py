@@ -51,6 +51,8 @@ FILES = (
     "scan_places.py",
     "scan_reading.py",
     "saved_pages.py",
+    "case_scan.py",
+    "scan_view.py",
     "opinion_copies.py",
     "citation_reader.py",
     "link_follower.py",

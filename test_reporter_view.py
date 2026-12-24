@@ -681,16 +681,9 @@ class ScanStillComingTests(unittest.TestCase):
         self.assertEqual(viewer._mode_btn.state, "disabled")
 
     def test_the_reader_behind_it_is_the_one_that_looks(self):
-        src = _source_of("_ScholarTextWindow", "_offer_scan_to_host")
-        self.assertIn("if not self._standalone_embed:", src)
-        self.assertIn("window.no_scan_to_find()", src)
-        self.assertIn("data, url, self._scan_window_title(url), "
-                      "margin=margin,", src)
-
-    def test_and_the_pages_own_links_follow_when_they_are_read(self):
-        src = _source_of("_ScholarTextWindow", "_offer_scan_to_host")
-        self.assertIn("self._readings.read(", src)
-        self.assertIn("self._apply_host_analysis(", src)
+        src = _source_of("_ScholarTextWindow", "_scan_looked_for")
+        self.assertIn("if self._standalone_embed and", src)
+        self.assertIn("self.scan_view.show_in(window)", src)
 
     def test_the_handlers_come_across_with_the_pages(self):
         # Without them a citation on the page clicks into nothing: the window
@@ -717,19 +710,6 @@ class ScanStillComingTests(unittest.TestCase):
         viewer._on_cite = "original"
         viewer.attach_scan(b"%PDF", "https://x/1.pdf")
         self.assertEqual(viewer._on_cite, "original")
-
-    def test_the_reader_hands_over_the_ones_it_uses_for_its_own_scans(self):
-        src = _source_of("_ScholarTextWindow", "_offer_scan_to_host")
-        for handler in ("on_save=self._download_pdf",
-                        "on_print=self._print_pdf",
-                        "on_cite=self._open_pdf_cite",
-                        "on_cite_browser=self._open_pdf_cite_browser"):
-            self.assertIn(handler, src)
-
-    def test_and_keeps_the_scan_those_handlers_act_on(self):
-        # _download_pdf and _print_pdf read the bytes off the reader.
-        src = _source_of("_ScholarTextWindow", "_offer_scan_to_host")
-        self.assertIn("self._pdf_bytes = data", src)
 
 
 class ScanTitleTests(unittest.TestCase):

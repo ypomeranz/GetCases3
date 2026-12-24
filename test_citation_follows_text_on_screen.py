@@ -82,7 +82,7 @@ def reader(opened_on=COURTLISTENER, item=ITEM):
     win._win = Mock()
     win._app = None
     win._history_key = Mock(return_value="history-key")
-    win._pdf_float_win = None
+    win.scan_view = Mock()
     return win
 
 
@@ -134,13 +134,13 @@ class ReloadedWithScholarTests(unittest.TestCase):
     def test_the_history_entry_and_the_scan_windows_are_told(self):
         win = reader()
         win._app = Mock()
-        win._retitle_pdf_float = Mock()
+        win.scan_view = Mock()
         scholar_arrives(win)
         show(win, "scholar")
         win._app.retitle_case_view.assert_called_once_with(
             "history-key",
             "State v. Novembrino, 519 A.2d 820, 105 N.J. 95 (N.J. 1987)")
-        win._retitle_pdf_float.assert_called_once()
+        win.scan_view.retitle.assert_called_once()
 
     def test_the_same_copy_shown_again_is_not_read_again(self):
         win = reader()

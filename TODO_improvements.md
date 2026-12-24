@@ -90,8 +90,8 @@ window module must be added to. Move code without changing it, one commit each, 
    31 nested functions; their tests run them against `spotlight_fakes.py`
    instead of reading their source. The search field itself, about 500 lines,
    is still in the window's class;
-4. the reader, `_ScholarTextWindow` (11,000 lines, now 3,900), by feature.
-   Done: `text_justify.py` (justified text), `reader_margins.py` (the page
+4. the reader, `_ScholarTextWindow` (11,000 lines, now 2,100), by feature —
+   done: `text_justify.py` (justified text), `reader_margins.py` (the page
    numbers and the parts beside the text), `reader_popups.py` (a footnote or
    a copy shown for a moment) and the side panel: `side_panel.py` (the panel
    itself), `panel_views.py`, `citing_view.py` and `outline_view.py` (what it
@@ -108,8 +108,12 @@ window module must be added to. Move code without changing it, one commit each, 
    `citation_dialog.py`. And the links in the text: `citation_reader.py`
    (what each citation opens), `opinion_links.py` (where the links lie),
    `link_follower.py` (what a click on a case does) and `pin_jumps.py` (going
-   to the page or note a pin names). Still to go: the text's source, its
-   PDF;
+   to the page or note a pin names). The text's source: `opinion_copies.py`
+   (each site's copy of the opinion) and `copy_finder.py` (asking for them).
+   And the scan: `case_scan.py` (finding the case's scan), `scan_view.py`
+   (showing, saving and printing it), `scan_reading.py` (what its pages say),
+   `saved_pages.py` (their numbers, kept between sessions), `text_places.py`
+   and `scan_places.py` (the same place in the text and on the pages);
 5. the source fetching in `_CaseOpenRace` and `_resolve_pdf_url`.
 
 What the first moves taught:

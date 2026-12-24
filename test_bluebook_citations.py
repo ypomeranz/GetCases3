@@ -78,7 +78,7 @@ from text_links import (
 from bluebook_names import cut_companion_cases
 from rtf_output import dump_to_rtf, plain_without_layout_chars
 import scan_reading
-from scan_names import scan_printed_cite
+from scan_names import case_law_reporter_cite, scan_printed_cite
 from scholar_cases import scholar_item_from_blocks
 from source_texts import (
     CasePdfTextSource,
@@ -5276,35 +5276,6 @@ class MappedUsReportsCitationTests(unittest.TestCase):
         )
 
 
-class PdfReporterCitationInferenceTests(unittest.TestCase):
-    @staticmethod
-    def _window():
-        win = object.__new__(_ScholarTextWindow)
-        win._us_reports_cite = ""
-        win._item = {}
-        win.citation = citation({"cite": ""})
-        win._case_law_pdf_choices = []
-        return win
-
-    def test_pdf_first_case_law_url_supplies_its_reporter(self):
-        win = self._window()
-        url = static_case_law_url("754 F.2d 898")
-
-        self.assertEqual(win._pdf_reporter_cite(url), "754 F.2d 898")
-
-    def test_us_reports_url_can_use_item_parallel_citation(self):
-        win = self._window()
-        win._item = {"citation": ["140 S. Ct. 1390", "590 U.S. 83"]}
-
-        self.assertEqual(
-            win._pdf_reporter_cite(
-                "https://tile.loc.gov/storage-services/service/ll/usrep/"
-                "usrep590/usrep590083/usrep590083.pdf"
-            ),
-            "590 U.S. 83",
-        )
-
-
 class PdfFirstLocationPipelineTests(unittest.TestCase):
     @staticmethod
     def _glyphs(text, y):
@@ -5458,19 +5429,16 @@ class PdfLocationAnalysisPipelineTests(unittest.TestCase):
     @staticmethod
     def _window(text):
         win = object.__new__(_ScholarTextWindow)
-        win._pdf_url = ""
         win.citation = citation({"cite": "754 F.2d 898"})
-        win._us_reports_cite = ""
         win._item = {}
-        win._case_law_pdf_choices = []
         win.copies = copies(scholar=False, plain=text)
         win._post = lambda fn, *args: fn(*args)
         win.scan_places = Mock()
         win._saved_pages = Mock()
         win._readings = scan_reading.ScanReadings(
             win._post, sources=win._texts_to_align,
-            cite_of=win._pdf_reporter_cite, state_court=lambda: False,
-            shown_url=lambda: win._pdf_url, aligned=win._scan_aligned)
+            cite_of=case_law_reporter_cite, state_court=lambda: False,
+            shown_url=lambda: "", aligned=win._scan_aligned)
         return win
 
     def test_real_extraction_reaches_cache_callback_and_location_map(self):

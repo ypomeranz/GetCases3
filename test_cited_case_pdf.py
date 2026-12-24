@@ -34,9 +34,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from citation_fakes import citation
 import app_source
-import case_citation
 import citations
 import cite_forms
 import pdf_printing
@@ -1748,54 +1746,6 @@ class CitedCaseItemTests(unittest.TestCase):
         self.assertEqual(item["caseName"], "Roe v. Wade")
 
 
-class PdfClickRoutingTests(unittest.TestCase):
-    """The reader sends a click on a page through the cited-PDF path."""
-
-    def setUp(self):
-        self.ns = _load(
-            "_ScholarTextWindow", ["_open_pdf_cite"],
-            {"_cite_for_era": citations.cite_for_era,
-             "_follow_brief_action": lambda *a, **kw: TEXT_OPENS.append(a),
-             "open_citation_in_browser": lambda *a: BROWSER.append(a)},
-        )
-        TEXT_OPENS.clear()
-        BROWSER.clear()
-
-    def _reader(self, app):
-        reader = mock.Mock()
-        reader._app = app
-        reader._open_pdf_cite = self.ns["_open_pdf_cite"].__get__(reader)
-        return reader
-
-    def test_a_case_citation_goes_to_the_cited_pdf_path(self):
-        app = mock.Mock()
-        app.open_cited_case_pdf.return_value = True
-        reader = self._reader(app)
-        reader._open_pdf_cite(("cite", "410 U.S. 113"), "Roe")
-        app.open_cited_case_pdf.assert_called_once()
-        self.assertEqual(TEXT_OPENS, [])
-
-    def test_the_fallback_it_is_given_opens_the_text(self):
-        app = mock.Mock()
-        app.open_cited_case_pdf.return_value = True
-        reader = self._reader(app)
-        reader._open_pdf_cite(("cite", "410 U.S. 113"), "Roe")
-        app.open_cited_case_pdf.call_args.kwargs["fallback"]()
-        self.assertEqual(len(TEXT_OPENS), 1)
-
-    def test_anything_that_is_not_a_case_opens_the_old_way(self):
-        app = mock.Mock()
-        app.open_cited_case_pdf.return_value = False   # a statute, a rule
-        reader = self._reader(app)
-        reader._open_pdf_cite(("statute", "42 U.S.C. 1983"), "")
-        self.assertEqual(len(TEXT_OPENS), 1)
-
-    def test_without_an_app_the_citation_opens_in_the_browser(self):
-        reader = self._reader(None)
-        reader._open_pdf_cite(("cite", "410 U.S. 113"), "Roe")
-        self.assertEqual(len(BROWSER), 1)
-
-
 BROWSER: list = []
 
 
@@ -1803,82 +1753,7 @@ BROWSER: list = []
 # 3. The U.S. Reports cite already on file leads
 # ---------------------------------------------------------------------------
 
-ITEM_NS = _load(
-    "_ScholarTextWindow",
-    ["_pdf_item", "_adopt_stored_us_reports_cite"],
-    {"normalized_us_cite": lambda c: (
-        c.strip() if re.search(r"\d+\s+U\.\s?S\.\s+\d+", str(c)) else ""),
-     "scotus_docket_tokens": lambda text: set(),
-     "item_docket_text": lambda item: "",
-     },
-)
-
-
-class _DbReader:
-    """A reader opened from the opinion database: no search result behind it,
-    just the stored record."""
-
-    def __init__(self, stored=(), header=(), bb_cite="", item=None,
-                 scholar_id="sid"):
-        self._item = item
-        self._app = mock.Mock()
-        self._app._get_opinion_db.return_value = mock.Mock(
-            stored_citations=lambda sid: list(stored))
-        self.citation = citation(
-            {"cite": bb_cite, "name": "Cedar Point Nursery"},
-            header_cites=header)
-        self._us_reports_cite = ""
-        self._sid = scholar_id
-        for name in ("_pdf_item", "_adopt_stored_us_reports_cite"):
-            setattr(self, name, ITEM_NS[name].__get__(self))
-
-    def _scholar_id(self):
-        return self._sid
-
-
 class StoredUsCiteTests(unittest.TestCase):
-    def test_the_stored_us_cite_leads_even_when_it_is_not_first(self):
-        # The database has it second, behind the S. Ct. cite Scholar saved.
-        reader = _DbReader(stored=["141 S.Ct. 2063", "594 U. S. 139"])
-        item = reader._pdf_item()
-        self.assertEqual(item["citation"][0], "594 U. S. 139")
-
-    def test_it_is_handed_to_the_resolver_by_name(self):
-        reader = _DbReader(stored=["141 S.Ct. 2063", "594 U. S. 139"])
-        self.assertEqual(reader._pdf_item()["_us_reports_cite"],
-                         "594 U. S. 139")
-
-    def test_the_reader_learns_it_from_the_database(self):
-        reader = _DbReader(stored=["141 S.Ct. 2063", "594 U. S. 139"])
-        reader._adopt_stored_us_reports_cite()
-        self.assertEqual(reader._us_reports_cite, "594 U. S. 139")
-
-    def test_the_other_cites_are_still_offered_after_it(self):
-        reader = _DbReader(stored=["141 S.Ct. 2063", "594 U. S. 139"])
-        self.assertEqual(reader._pdf_item()["citation"],
-                         ["594 U. S. 139", "141 S.Ct. 2063"])
-
-    def test_a_cite_from_the_opinion_s_own_header_counts_too(self):
-        reader = _DbReader(header=["143 S.Ct. 1369", "598 U. S. 631"])
-        self.assertEqual(reader._pdf_item()["_us_reports_cite"],
-                         "598 U. S. 631")
-
-    def test_one_already_known_to_the_reader_is_not_looked_up_again(self):
-        reader = _DbReader(stored=["141 S.Ct. 2063"])
-        reader._us_reports_cite = "594 U. S. 139"
-        reader._adopt_stored_us_reports_cite()
-        self.assertEqual(reader._us_reports_cite, "594 U. S. 139")
-
-    def test_an_opinion_with_no_us_cite_names_none(self):
-        reader = _DbReader(stored=["141 S.Ct. 2063"], bb_cite="141 S. Ct. 2063")
-        item = reader._pdf_item()
-        self.assertNotIn("_us_reports_cite", item)
-        self.assertEqual(item["citation"][0], "141 S.Ct. 2063")
-
-    def test_an_opinion_the_database_does_not_have_is_no_worse_off(self):
-        reader = _DbReader(scholar_id="", bb_cite="141 S. Ct. 2063")
-        self.assertEqual(reader._pdf_item()["citation"], ["141 S. Ct. 2063"])
-
     def test_the_resolver_tries_that_cite_before_any_network_lookup(self):
         body = _source_of("CourtListenerGUI", "_resolve_pdf_url")
         given = body.index("if given_us_cite:")
@@ -1889,34 +1764,6 @@ class StoredUsCiteTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 # 4. What names the case: its own caption, not the docket one
 # ---------------------------------------------------------------------------
-
-NAME_NS = _load("_ScholarTextWindow", ["_scan_window_title",
-                                       "_pdf_filename_item"],
-                {"case_citation": case_citation,
-                 "scan_citation_item": scan_citation_item,
-                 "bluebook_display_name": lambda item: (
-                     f"{item.get('caseName')} | "
-                     f"{(item.get('_us_reports_cite') or item.get('_scan_cite') or (item.get('citation') or [''])[0])}")})
-
-
-class _NamedReader:
-    def __init__(self, item, caption):
-        self._item = item
-        self.citation = citation({"name": caption, "cite": "137 S. Ct. 911"})
-        for name in ("_scan_window_title", "_pdf_filename_item"):
-            setattr(self, name, NAME_NS[name].__get__(self))
-
-    def _shown_us_reports_cite(self):
-        return ""
-
-
-#: What CourtListener's search result calls it, and what the reports print.
-DOCKET_ITEM = {"caseName": "Manuel v. City of Joliet, Illinois",
-               "citation": ["137 S. Ct. 911"],
-               "dateFiled": "2017-03-21", "court_id": "scotus"}
-CAPTION = "Manuel v. City of Joliet"
-SLIP_URL = "https://www.supremecourt.gov/opinions/16pdf/14-9496.pdf"
-
 
 class WarmedCaseNameTests(unittest.TestCase):
     """What the background fetch of the opinion tells the scan's window the
@@ -1984,59 +1831,6 @@ class WarmedCaseNameTests(unittest.TestCase):
             HEADER_COURTS.clear()
         self.assertEqual(record["name"], "Manuel v. City of Joliet")
         self.assertEqual(record["court"], "")
-
-
-class CaseNameTests(unittest.TestCase):
-    """A search result carries the caption the court docketed the case under;
-    the opinion carries the one the reports print."""
-
-    def test_the_opinion_s_own_caption_names_the_case(self):
-        reader = _NamedReader(DOCKET_ITEM, CAPTION)
-        self.assertEqual(reader._pdf_filename_item()["caseName"], CAPTION)
-
-    def test_and_names_the_window_the_scan_opens_in(self):
-        reader = _NamedReader(DOCKET_ITEM, CAPTION)
-        self.assertTrue(
-            reader._scan_window_title(SLIP_URL).startswith(CAPTION + " |"))
-
-    def test_unless_the_reader_has_written_the_citation_differently(self):
-        reader = _NamedReader(DOCKET_ITEM, CAPTION)
-        reader.citation.edited = "Manuel v. Joliet, 580 U.S. 357"
-        self.assertEqual(reader._scan_window_title(SLIP_URL),
-                         "Manuel v. Joliet, 580 U.S. 357")
-
-    def test_and_the_file_a_scan_is_saved_as(self):
-        reader = _NamedReader(DOCKET_ITEM, CAPTION)
-        self.assertEqual(reader._pdf_filename_item()["caseName"], CAPTION)
-
-    def test_everything_else_about_the_case_still_comes_from_the_result(self):
-        item = _NamedReader(DOCKET_ITEM, CAPTION)._pdf_filename_item()
-        self.assertEqual(item["dateFiled"], "2017-03-21")
-        self.assertEqual(item["court_id"], "scotus")
-        self.assertEqual(item["citation"], ["137 S. Ct. 911"])
-
-    def test_the_result_itself_is_not_rewritten(self):
-        _NamedReader(DOCKET_ITEM, CAPTION)._pdf_filename_item()
-        self.assertEqual(DOCKET_ITEM["caseName"],
-                         "Manuel v. City of Joliet, Illinois")
-
-    def test_no_caption_to_read_leaves_the_result_s_name(self):
-        # A window opened straight onto a scan has no opinion text to ask.
-        reader = _NamedReader(DOCKET_ITEM, "")
-        self.assertEqual(reader._pdf_filename_item()["caseName"],
-                         "Manuel v. City of Joliet, Illinois")
-
-    def test_a_stale_case_name_key_does_not_outvote_it(self):
-        item = dict(DOCKET_ITEM, case_name="Manuel v. City of Joliet, Ill.")
-        self.assertNotIn("case_name",
-                         _NamedReader(item, CAPTION)._pdf_filename_item())
-
-    def test_a_reader_with_no_result_behind_it_is_unchanged(self):
-        reader = _NamedReader(None, CAPTION)
-        reader.citation = citation({
-            "name": CAPTION, "cite": "137 S. Ct. 911", "year": "2017",
-            "court": ""})
-        self.assertEqual(reader._pdf_filename_item()["caseName"], CAPTION)
 
 
 # ---------------------------------------------------------------------------

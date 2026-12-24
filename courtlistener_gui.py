@@ -236,13 +236,10 @@ from opinion_copies import (
     scholar_copy,
 )
 from saved_pages import SavedPages, scholar_id_of
+from case_scan import CaseScan
 from scan_places import ScanPlaces
-from scan_reading import (
-    ScanReadings,
-    cite_printed_on,
-    read_scan,
-    same_file,
-)
+from scan_reading import ScanReadings, cite_printed_on, read_scan
+from scan_view import ScanView
 from text_places import TextPlaces, find_reading_place, reading_place
 from opinion_citation import OpinionCitation
 from opinion_copy import OpinionCopier
@@ -252,7 +249,6 @@ from opinion_notes import OpinionNotes
 from opinion_writers import OpinionWriters
 from pdf_window import (
     choose_case_law_page_opinion,
-    client_for_window,
     open_case_law_pdf,
     stat_cite_from_url,
 )
@@ -327,7 +323,6 @@ import case_records
 import pin_cites
 import print_citation
 import source_texts
-from case_records import item_docket_text, scotus_docket_tokens
 from scan_names import (
     build_default_filename,
     case_law_reporter_cite,
@@ -502,11 +497,9 @@ from pdf_text import (
     extract_pdf_text_and_style,
 )
 from citations import (
-    cite_for_era as _cite_for_era,
     pin_display as _pin_display,
     reporter_key as _canonical_reporter_key,
     scan_text as _scan_text,
-    docket_numbers_in as _docket_numbers_in,
 )
 from court_catalog import (
     COURT_BLUEBOOK as _COURT_BLUEBOOK,
@@ -10455,14 +10448,13 @@ class _ScholarTextWindow:
         self._standalone_embed = False
         self._app = app
         self._item = item or {}
-        self._history_pdf_url = history_pdf_url.strip()
         if cl_parts is not None and not opinion_html:
             # Opened on another source's text: Scholar failed, or was slow.
             first = OpinionCopy(
                 OTHER, label=primary_source_label.strip() or "CourtListener",
                 url=primary_source_url.strip(), kind=primary_source_kind,
                 parts=cl_parts, blocks=cl_blocks or [], plain=cl_text or "",
-                scan_url=self._history_pdf_url, note=note)
+                scan_url=history_pdf_url.strip(), note=note)
         else:
             first = scholar_copy(url, opinion_html, note)
         self.copies = OpinionCopies(first)
@@ -10471,39 +10463,7 @@ class _ScholarTextWindow:
                                         kind="courtlistener", plain=cl_text))
         self._finding = CopyFinder(app, self._item, self._post)
         self._current_part: Optional[int] = None  # None = full opinion
-        # The minimal floating viewer this window's PDFs go to; reused for
-        # every scan.
-        self._pdf_float_win: "Optional[FloatingPdfWindow]" = None
-        self._pdf_url: Optional[str] = None
-        self._pdf_bytes: Optional[bytes] = None
-        # Background-prefetched PDF (data, url) so "PDF" is instant; set by
-        # _prefetch_pdf, consumed by _view_pdf.
-        self._pdf_prefetch: Optional[tuple[bytes, str]] = None
-        self._case_law_pdf_choices: list[CaseLawPdfChoice] = []
-        # "583 U.S. 48" — the U.S. Reports cite whose scan the PDF view is
-        # showing, learned while resolving the URL.  Names saved/printed files
-        # even when this case reached us with only its S. Ct. cite.
-        self._us_reports_cite: str = normalized_us_cite(
-            str(self._item.get("_us_reports_cite") or "")
-        )
-        self._pdf_prefetch_started = False
-        # CourtListener text view: whether a PDF was located anywhere (None =
-        # still looking, True/False = found/not), gating its "PDF" button.
-        self._pdf_located: Optional[bool] = None
-        self._pdf_locate_started = False
-        if initial_pdf is not None:
-            self._pdf_prefetch = initial_pdf
-            self._pdf_bytes, self._pdf_url = initial_pdf
-            self._pdf_located = True
-        elif self._history_pdf_url:
-            # A PDF-first view already knows the exact numbered CAP file even
-            # if its bytes are still arriving in the other window.
-            self._pdf_url = self._history_pdf_url
-            self._pdf_located = True
         self._prefetch_ok = prefetch_pdf
-        if scan_pending and initial_pdf is None:
-            self._pdf_locate_started = True
-            self._pdf_prefetch_started = True
         self._fonts: dict[str, tkfont.Font] = {}
         self.citation = OpinionCitation(first.blocks, self._item,
                                         url)
@@ -10514,13 +10474,21 @@ class _ScholarTextWindow:
         # labels name the lead opinion's author as they print it ("Opinion
         # (KAREN NELSON MOORE, Circuit Judge)"), or not at all.
         self._writers.label_lead(first.parts)
+        self.scan = CaseScan(
+            app, self._item, self.citation, self.copies, self._post,
+            printed_cite=lambda: self._readings.printed_cite,
+            changed=self._refresh_pdf_button, looked=self._scan_looked_for)
+        if initial_pdf is not None:
+            self.scan.start_from(*initial_pdf)
+        elif scan_pending or history_pdf_url.strip():
+            self.scan.expect(history_pdf_url.strip())
         # A scan is read once, in the background.  What it says serves the
         # pages' own links and search, going between the text and the scan at
         # one place, and the U.S. Reports pages of a text that prints none.
         self._readings = ScanReadings(
             self._post, sources=self._texts_to_align,
-            cite_of=self._pdf_reporter_cite, state_court=self._is_state_case,
-            shown_url=lambda: self._pdf_url or "",
+            cite_of=self.scan.reporter_cite, state_court=self._is_state_case,
+            shown_url=lambda: self.scan.url,
             aligned=self._scan_aligned)
         if initial_pdf is not None and initial_pdf_analysis is not None:
             self._readings.take(*initial_pdf, initial_pdf_analysis)
@@ -10572,19 +10540,14 @@ class _ScholarTextWindow:
         self.scan_places.arrive_at = initial_text_target
         self._render(first)
         if first.is_scholar:
-            # Warm the official PDF in the background so "PDF" is instant.
-            # Suppressed when opened from the PDF brief viewer: a second PDF
-            # being resolved/downloaded while that big pdfium view is live could
-            # hang the app, so those cases open straight to the Scholar text and
-            # leave the PDF to the on-demand "PDF" button.
-            if prefetch_pdf:
-                self._prefetch_pdf()
-                # Federal Appendix cases are scans, not text — open straight on
-                # the PDF (Scholar rarely has the opinion text for them).
-                if self._is_fed_appx():
-                    self._win.after(0, self._view_pdf)
-        if self._pdf_prefetch is not None:
-            self._readings.show(*self._pdf_prefetch)
+            # Federal Appendix cases are scans, not text (Scholar rarely has
+            # the text for them), so they open on the scan — unless that is
+            # left for the reader to ask for: a second PDF opening beside a
+            # big brief in its viewer could hang the app.
+            if prefetch_pdf and item_is_fed_appx(self.scan.record()):
+                self._win.after(0, self.scan_view.view)
+        if self.scan.ready:
+            self._readings.show(*self.scan.ready)
         # Up: a moment more for its first screen to be drawn.
         ui_first(0.5)
         # Fill in whatever the opinion text can't give us for a proper Bluebook
@@ -10639,7 +10602,7 @@ class _ScholarTextWindow:
         url, html, given = self.copies.best.opened_on()
         given.update(item=dict(self._item), prefetch_pdf=self._prefetch_ok)
         if self.copies.best.is_case_law_scan:
-            given["initial_pdf"] = self._pdf_prefetch
+            given["initial_pdf"] = self.scan.ready
 
         def reopen(parent=None) -> None:
             _ScholarTextWindow(app.root if parent is None else parent, app,
@@ -10648,9 +10611,6 @@ class _ScholarTextWindow:
         payload = self._saved_case()
         key = self._history_key()
         label = self._history_label()
-        # Kept so a floating PDF viewer that outlived this window can bring the
-        # text back — the same replay History uses, with no refetch.
-        self._history_reopen = reopen
         app.record_case_view(key, label, reopen, payload=payload)
         if hasattr(app, "register_secondary_window"):
             app.register_secondary_window(self, self._win, key, label, reopen)
@@ -10706,11 +10666,9 @@ class _ScholarTextWindow:
             if payload.get("type") == "pdf":
                 bookmark_pdf_delete(payload.get("url", ""))
         else:
-            if payload.get("type") == "pdf" and isinstance(
-                self._pdf_prefetch, tuple
-            ) and self._pdf_prefetch:
-                # Save the prefetched official PDF for an offline reopen.
-                bookmark_pdf_save(payload.get("url", ""), self._pdf_prefetch[0])
+            if payload.get("type") == "pdf" and self.scan.ready:
+                # The scan too, to reopen offline.
+                bookmark_pdf_save(payload.get("url", ""), self.scan.ready[0])
             app.add_bookmark(desc)
 
     # ------------------------------------------------------------------
@@ -10792,6 +10750,15 @@ class _ScholarTextWindow:
                            if self.copies.shown.is_scholar else None),
             part=lambda: self._current_part, justifier=self._justifier,
             margins=self._margins, jumps=self._jumps)
+        self.scan_view = ScanView(
+            self._app, self._win, self._status_var, self.scan, self._item,
+            self.citation, self._readings, self.scan_places,
+            parent=self._live_parent, say=self._safe_status,
+            busy=self._pdf_button_busy, refresh=self._refresh_pdf_button,
+            build_text=self._embed_text_reader,
+            # The pages are this case's: bookmarked from them, it is this
+            # case that is bookmarked.
+            bookmarks=self)
         self._follower = LinkFollower(
             self._app, self._win, self._status_var, post=self._post,
             parent=self._live_parent, say=self._safe_status,
@@ -10926,7 +10893,7 @@ class _ScholarTextWindow:
         # Scholar view reuses the toggle for that).  Packed in _render_cl_blocks
         # / _show_courtlistener, hidden elsewhere; enabled once a PDF is located.
         self._pdf_btn = button(
-            btn_frame, "PDF", command=self._view_pdf, width=64
+            btn_frame, "PDF", command=self.scan_view.view, width=64
         )
         try:
             self._pdf_btn.configure(state="disabled")
@@ -11468,7 +11435,7 @@ class _ScholarTextWindow:
         self._zoom_in_btn.configure(text="A+")
         self._finder.refresh()
         self._refresh_pdf_button()
-        self._locate_pdf()
+        self._look_for_scan()
         self._refresh_outline()
         self._justifier.schedule()
         self._margins.redraw_soon()
@@ -11504,7 +11471,7 @@ class _ScholarTextWindow:
         if copy.is_scholar:
             # The first button is the scan's, and the other copy has its own.
             self._toggle_btn.configure(text="Finding PDF...",
-                                       command=self._view_pdf,
+                                       command=self.scan_view.view,
                                        state="disabled")
             self._hide_pdf_button()
             self._show_cl_button()
@@ -11594,7 +11561,7 @@ class _ScholarTextWindow:
                     app.retitle_case_view(old_history_key, title)
         except tk.TclError:
             pass
-        self._retitle_pdf_float()
+        self.scan_view.retitle()
         host = self._win
         if isinstance(host, EmbeddedCaseHost):
             # A reader beside a scan does not name the viewer (the scan's
@@ -11683,37 +11650,6 @@ class _ScholarTextWindow:
     # Actions
     # ------------------------------------------------------------------
 
-    def _pdf_filename_item(self) -> dict:
-        """What names the PDF on screen, which is filed under the reporter
-        it actually shows.  Google Scholar hands a SCOTUS case only its
-        S. Ct. cite often enough, and naming a U.S. Reports scan after the
-        Supreme Court Reporter misdescribes every page in it.  The text
-        exports go without — they carry the Scholar text, and its star
-        pagination, not these pages."""
-        item = case_citation.named_record(self._item, self.citation.facts)
-        us_cite = self._shown_us_reports_cite()
-        if us_cite:
-            item = dict(item)
-            item["_us_reports_cite"] = us_cite
-        return item
-
-    def _shown_us_reports_cite(self) -> str:
-        """The U.S. Reports citation the PDF on screen actually prints.
-
-        A draft reporter reaches us from the Court's opinions page like any
-        slip, so its URL says nothing about the reporter — what makes it a
-        U.S. Reports scan is the pagination the Reporter of Decisions put in
-        it, which the analysis reads off its running heads.  For everything
-        else the URL still decides.
-        """
-        printed = normalized_us_cite(self._readings.printed_cite)
-        if printed:
-            return printed
-        us_cite = getattr(self, "_us_reports_cite", "")
-        if us_cite and is_us_reports_pdf(getattr(self, "_pdf_url", "") or ""):
-            return us_cite
-        return ""
-
     def _export_document(self) -> OpinionDocument:
         """The text on screen, to be laid out as a document."""
         def byline(part) -> str:
@@ -11784,7 +11720,7 @@ class _ScholarTextWindow:
             on_refresh=lambda: recap.look())
         around = CaseWindow(
             app=self._app, window=self._win, case=self._open_case,
-            filing=self._pdf_item, post=self._post,
+            filing=self.scan.record, post=self._post,
             status=self._status_var.set)
         details = CaseDetailsView(panel, around)
         citing = CitingView(panel, around, scholar=self._scholar_fetcher)
@@ -12015,35 +11951,8 @@ class _ScholarTextWindow:
         return True
 
     # ------------------------------------------------------------------
-    # PDF view (official opinion PDF, shown in-app)
+    # The scan
     # ------------------------------------------------------------------
-
-    def _pdf_reporter_cite(self, url: str) -> str:
-        """Reporter whose physical pages the selected PDF represents."""
-        if is_us_reports_pdf(url):
-            candidates = [
-                getattr(self, "_us_reports_cite", ""),
-                str(getattr(self, "_item", {}).get("_us_reports_cite") or ""),
-                self.citation.cite,
-                *self.citation.header_cites,
-                *cluster_citations_to_strings(
-                    getattr(self, "_item", {}).get("citation", [])
-                ),
-            ]
-            for candidate in candidates:
-                us_cite = normalized_us_cite(candidate)
-                if us_cite:
-                    return us_cite
-        choices = list(getattr(self, "_case_law_pdf_choices", []) or [])
-        for choice in choices:
-            if same_file(choice.url, url):
-                return choice.cite
-        if len(choices) == 1 and "case.law" in (url or "").lower():
-            return choices[0].cite
-        # PDF-first case.law views have not passed through the resolver that
-        # populates ``_case_law_pdf_choices``.  The stable URL itself encodes
-        # reporter, volume, and first page.
-        return case_law_reporter_cite(url)
 
     def _texts_to_align(self) -> dict[str, object]:
         """The copies of the opinion as a worker can match them to a scan,
@@ -12075,212 +11984,20 @@ class _ScholarTextWindow:
     def _scholar_id(self) -> str:
         return scholar_id_of(self._item, self.copies.scholar_url)
 
-    def _pdf_item(self) -> dict:
-        """The search-result-shaped dict used to resolve a PDF URL.  Falls back
-        to the Bluebook citation when this window wasn't opened from a result."""
-        self._adopt_stored_us_reports_cite()
-        item = dict(self._item) if self._item else {}
-        scholar_id = self._scholar_id()
-        if scholar_id:
-            # The resolver uses this identity to make any citation it discovers
-            # durable.  Carry citations already learned by an earlier session
-            # into the ordinary official-PDF lookup before a network fallback.
-            item["scholar_id"] = scholar_id
-            try:
-                getter = getattr(self._app, "_get_opinion_db", None)
-                try:
-                    db = getter(wait=False) if getter is not None else None
-                except TypeError:
-                    db = getter() if getter is not None else None
-                stored_cites = (
-                    db.stored_citations(scholar_id) if db is not None else []
-                )
-            except Exception as exc:
-                print(f"[db] loading saved parallel citations failed: {exc}")
-                stored_cites = []
-        else:
-            stored_cites = []
-        if not (item.get("caseName") or item.get("case_name")):
-            # A Scholar-only window may have no CourtListener item, but its
-            # parsed/Bluebooked caption is still authoritative enough to pick
-            # the right ``-01``/``-02`` CAP opinion on a shared reporter page.
-            item["caseName"] = self.citation.facts.get("name", "")
-        if self.citation.is_scotus:
-            # Saved Scholar opinions often have no CourtListener result object.
-            # Preserve the metadata the archive fallback needs from the parsed
-            # opinion itself: court, exact decision date, and "No. 24-123".
-            item["court_id"] = "scotus"
-            try:
-                from opinion_db import decision_date_from_blocks
-                decision_date = decision_date_from_blocks(
-                    self.copies.best.blocks)
-            except Exception:
-                decision_date = ""
-            if decision_date:
-                # The text in this window is the authority for which writing
-                # is loaded; overwrite search-result metadata that may describe
-                # another opinion or order on the same docket.
-                item["dateFiled"] = decision_date
-            if not scotus_docket_tokens(item_docket_text(item)):
-                # Only the docket line counts: "Argued October 18-19, 1961"
-                # would otherwise read as docket No. 18-19.
-                front_matter = " ".join(
-                    b.text() for b in self.copies.best.blocks[:16]
-                )
-                dockets = _docket_numbers_in(front_matter)
-                if dockets:
-                    item["docketNumber"] = ", ".join(sorted(dockets))
-        cites: list[str] = []
-        raw = item.get("citation")
-        if raw:
-            cites = list(raw) if isinstance(raw, list) else [raw]
-        # Add every parallel reporter cite from the header and the chosen
-        # Bluebook cite, so the resolver tries them all (point: Scholar cases
-        # list several reporters above the case name).
-        for c in (
-            list(stored_cites)
-            + list(self.citation.header_cites)
-            + [self.citation.cite]
-        ):
-            if c and c not in cites:
-                cites.append(c)
-        # A U.S. Reports cite already known — saved beside this opinion in the
-        # database, or printed in its header — is what every official-report
-        # path keys on, so it leads.  Otherwise a case stored under its S. Ct.
-        # cite would send the resolver looking for a U.S. cite on Google
-        # Scholar and CourtListener that was sitting in the record all along.
-        known_us = self._us_reports_cite or next(
-            (normalized_us_cite(c) for c in cites if normalized_us_cite(c)),
-            "",
-        )
-        if known_us:
-            item["_us_reports_cite"] = known_us
-            cites = [known_us] + [c for c in cites
-                                  if normalized_us_cite(c) != known_us]
-        if cites:
-            item["citation"] = cites
-        return item
-
-    def _adopt_stored_us_reports_cite(self) -> None:
-        """Take the U.S. Reports cite the opinion database already holds for
-        this case.  An opinion saved under its Supreme Court Reporter cite
-        gains its U.S. cite later; reading it here means the reader knows the
-        official reporter before anything goes looking for it."""
-        if self._us_reports_cite:
-            return
-        scholar_id = self._scholar_id()
-        if not scholar_id or self._app is None:
-            return
-        try:
-            getter = getattr(self._app, "_get_opinion_db", None)
-            try:
-                db = getter(wait=False) if getter is not None else None
-            except TypeError:
-                db = getter() if getter is not None else None
-            stored = db.stored_citations(scholar_id) if db is not None else []
-        except Exception as exc:
-            print(f"[db] loading saved parallel citations failed: {exc}")
-            return
-        for cite in stored:
-            normalized = normalized_us_cite(cite)
-            if normalized:
-                self._us_reports_cite = normalized
-                return
-
-    def _is_fed_appx(self) -> bool:
-        """True if any known citation places this case in the Federal Appendix
-        (a scan-only reporter that Google Scholar seldom has text for)."""
-        cites = list(self.citation.header_cites)
-        if self.citation.cite:
-            cites.append(self.citation.cite)
-        raw = self._item.get("citation") if self._item else None
-        if raw:
-            cites += raw if isinstance(raw, list) else [raw]
-        return any(FED_APPX_RE.search(str(c)) for c in cites)
-
-    # ------------------------------------------------------------------
-    # CourtListener-view "PDF" button
-    # ------------------------------------------------------------------
-
-    def _remember_resolved_pdf_info(self, item: dict) -> None:
-        """Carry back what resolving the PDF URL discovered.  ``_pdf_item``
-        hands the resolver a *copy*, so anything it learned — the reporter
-        scans on offer, and the U.S. Reports cite of the pages it settled on —
-        has to be read off that copy here."""
-        choices = item.get("_case_law_pdf_choices") or []
-        self._case_law_pdf_choices = list(choices)
-        us_cite = item.get("_us_reports_cite") or ""
-        if us_cite:
-            self._us_reports_cite = us_cite
-        self._post(self._refresh_pdf_button)
-
     def _post_pdf_menu(self) -> None:
-        choices = list(getattr(self, "_case_law_pdf_choices", []) or [])
-        if len(choices) <= 1:
-            self._view_pdf()
-            return
         btn = self._active_pdf_button()
         if btn is None:
             return
         menu = tk.Menu(self._win, tearoff=0)
-        for choice in choices:
+        for choice in self.scan.choices:
             menu.add_command(
                 label=choice.label or choice.cite,
-                command=lambda c=choice: self._view_pdf_choice(c),
+                command=lambda c=choice: self.scan_view.choose(c),
             )
         try:
             menu.tk_popup(btn.winfo_rootx(), btn.winfo_rooty() + btn.winfo_height())
         finally:
             menu.grab_release()
-
-    def _view_pdf_choice(self, choice: CaseLawPdfChoice) -> None:
-        """Open a specific reporter scan chosen from the View PDF menu."""
-        try:
-            import pypdfium2  # noqa: F401
-            from PIL import ImageTk  # noqa: F401
-        except ImportError:
-            self._pdf_url = choice.url
-            if messagebox.askyesno(
-                "PDF viewer not installed",
-                "Viewing PDFs inside the app needs two Python packages:\n\n"
-                "    pip install pypdfium2 Pillow\n\n"
-                "Open the PDF in your web browser instead?",
-                parent=self._win,
-            ):
-                webbrowser.open(choice.url)
-            return
-        self.scan_places.leave(choice.url)
-        if self._pdf_prefetch is not None and self._pdf_prefetch[1] == choice.url:
-            data, url = self._pdf_prefetch
-            self._show_pdf(data, url)
-            return
-        busy = self._active_pdf_button()
-        try:
-            if busy is not None:
-                busy.configure(state="disabled")
-        except tk.TclError:
-            pass
-        self._pdf_url = choice.url
-        self._status_var.set(f"Opening PDF for {choice.cite}...")
-        client = self._app._get_client()
-
-        def run() -> None:
-            try:
-                fetched = shared_pdf_bytes(choice.url, client=client,
-                                            timeout=30)
-                if fetched is None:
-                    self._post(
-                        self._on_pdf_error,
-                        "The source returned something that isn't a PDF.",
-                    )
-                    return
-                data, final_url = fetched
-                self._pdf_url = final_url
-                self._post(self._show_pdf, data, final_url)
-            except Exception as exc:
-                self._post(self._on_pdf_error, str(exc))
-
-        threading.Thread(target=run, daemon=True).start()
 
     def _pack_courtlistener_action_buttons(self) -> None:
         """Pack right-side actions so View PDF stays second from the right."""
@@ -12339,13 +12056,14 @@ class _ScholarTextWindow:
         if btn is None:
             return
         try:
-            if self._pdf_located is True or self._pdf_prefetch is not None:
-                choices = getattr(self, "_case_law_pdf_choices", []) or []
-                label = "PDF ▾" if len(choices) > 1 else "PDF"
-                command = self._post_pdf_menu if len(choices) > 1 else self._view_pdf
+            if self.scan.found:
+                several = len(self.scan.choices) > 1
                 style_ui_button(btn, primary=True)
-                btn.configure(state="normal", text=label, command=command)
-            elif self._pdf_located is False:
+                btn.configure(state="normal",
+                              text="PDF ▾" if several else "PDF",
+                              command=(self._post_pdf_menu if several
+                                       else self.scan_view.view))
+            elif self.scan.found is False:
                 style_ui_button(btn, primary=False)
                 btn.configure(state="disabled", text="No PDF")
             else:
@@ -12355,384 +12073,40 @@ class _ScholarTextWindow:
         except tk.TclError:
             pass
 
-    def _locate_pdf(self) -> None:
-        """Find the opinion's PDF in the background — every PDF path the app
-        knows (LOC/GovInfo US Reports, static.case.law, the original court
-        source), then CourtListener's stored copy — recording whether one
-        exists so the View PDF button is enabled or left greyed out.  Warms the
-        bytes for an instant view when that's allowed and the libs are present.
-        """
+    def _pdf_button_busy(self) -> None:
+        """The scan has been asked for, and is on its way."""
+        try:
+            self._active_pdf_button().configure(state="disabled")
+        except tk.TclError:
+            pass
+
+    def _look_for_scan(self) -> None:
+        """Find the opinion's scan in the background, so that the PDF button
+        is live, or greyed out, by the time it is wanted."""
         if self._chromeless and not self._standalone_embed:
-            # Rendered inside the floating viewer, which is *showing* the scan:
-            # there is no PDF button here to enable, and nothing to look up.
-            return
-        # A standalone embed is the other case: a reporter window that opened
-        # on the text because the citation alone turned up no scan.  The
-        # search runs anyway — against the opinion now loaded, which knows the
-        # case's parallel citations, its court and its date — and its answer
-        # is what the window's P button waits on.
-        if (self._pdf_locate_started or self._pdf_prefetch is not None
-                or (self._pdf_located is True and self._pdf_url)):
-            if self._pdf_prefetch is not None or self._pdf_url:
-                self._pdf_located = True
-                self._refresh_pdf_button()
-            return
-        self._pdf_locate_started = True
-        client = (self._app._get_client()
-                  if self._app._token_var.get().strip() else None)
-        item = self._pdf_item()
+            return      # built into the viewer that is showing the scan
+        # The window of a text that no scan was found for shows the pages as
+        # soon as they come, so they are wanted whatever *prefetch_pdf* says.
+        self.scan.look(download=self._prefetch_ok or self._standalone_embed,
+                       measure=self._standalone_embed)
 
-        def run() -> None:
-            url = None
-            try:
-                url = self._app._resolve_pdf_url(client, item)
-                self._remember_resolved_pdf_info(item)
-            except Exception as exc:
-                print(f"[pdf] resolve failed: {exc}")
-            if not url:
-                self._post(self._on_pdf_located, False)
-                return
-            self._pdf_url = url
-            # Warm the bytes for an instant view (skipped when a big PDF is
-            # already live — prefetch_pdf=False — or the render libs are
-            # absent).  A reporter window always warms them: the pages *are*
-            # what its P button shows, so there is nothing to defer them for.
-            if self._prefetch_ok or self._standalone_embed:
-                try:
-                    import pypdfium2  # noqa: F401
-                    from PIL import ImageTk  # noqa: F401
-                    fetched = shared_pdf_bytes(url, client=client,
-                                                timeout=30)
-                    if fetched is not None:
-                        data, final_url = fetched
-                        if self._standalone_embed:
-                            # The pages go into the window the reader is
-                            # reading: measured here, not on the Tk thread
-                            # (see pdf_pane.measure_pdf_pages), and kept with the
-                            # very bytes they measure.
-                            self._pdf_prefetch_meta = (
-                                data, pdf_pane.measure_pdf_pages(data))
-                        self._pdf_prefetch = (data, final_url)
-                        self._pdf_url = final_url
-                except ImportError:
-                    pass  # no render libs; View PDF will offer the browser
-                except Exception as exc:
-                    print(f"[pdf] prefetch failed: {exc}")
-            self._post(self._on_pdf_located, True)
-
-        threading.Thread(target=run, daemon=True).start()
+    def _scan_looked_for(self, found: bool) -> None:
+        self.scan_view.looked(found)
+        window = getattr(self._win, "_window", None)
+        if self._standalone_embed and hasattr(window, "attach_scan"):
+            self.scan_view.show_in(window)
 
     def receive_race_scan(self, data: bytes, url: str, page_meta=None,
                           item: "Optional[dict]" = None) -> None:
         """The scan the case's opening was also looking for (see
-        _CaseOpenRace) has come, after this text opened: kept for P — in a
-        reporter window, put straight into it — as one found by
-        :meth:`_locate_pdf` would be.  *item* is what the lookup learned on
-        the way (the reporters' scans on offer, the U.S. Reports cite)."""
-        try:
-            if not self._win.winfo_exists():
-                return
-        except tk.TclError:
-            return
-        if item:
-            self._remember_resolved_pdf_info(item)
-        self._pdf_url = url
-        self._pdf_prefetch = (data, url)
-        if self._standalone_embed:
-            self._pdf_prefetch_meta = (data, page_meta)
-        self._on_pdf_located(True)
-        if item and item.get("_other_reporters_unasked"):
-            self._fill_pdf_choices()
-
-    def _fill_pdf_choices(self) -> None:
-        """The scan came from the cited reporter alone (see _CaseOpenRace.
-        case_law_scan): find the case's other reporters' scans in the
-        background, for the PDF menu.  The scan on offer stays."""
-        try:
-            client = (self._app._get_client()
-                      if self._app._token_var.get().strip() else None)
-        except Exception:
-            client = None
-        item = self._pdf_item()
-
-        def run() -> None:
-            try:
-                self._app._resolve_pdf_url(client, item)
-            except Exception as exc:
-                print(f"[pdf] finding the other reporters' scans "
-                      f"failed: {exc}")
-                return
-            choices = list(item.get("_case_law_pdf_choices") or [])
-            if len(choices) > len(self._case_law_pdf_choices or []):
-                self._post(self._take_pdf_choices, choices)
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _take_pdf_choices(self, choices: list) -> None:
-        self._case_law_pdf_choices = choices
-        self._refresh_pdf_button()
+        _CaseOpenRace) has come, after this text opened."""
+        if self._text_view_alive():
+            self.scan.receive(data, url, page_meta, item)
 
     def race_scan_missing(self) -> None:
-        """The case's opening found no scan from the citation: look as a text
-        window always has, by what the opinion now open says of itself — its
-        parallel citations, its court, its date."""
-        try:
-            if not self._win.winfo_exists():
-                return
-        except tk.TclError:
-            return
-        self._pdf_locate_started = False
-        self._pdf_prefetch_started = False
-        self._locate_pdf()
-
-    def _on_pdf_located(self, found: bool) -> None:
-        self._pdf_located = found
-        if found and self._pdf_prefetch is not None:
-            data, url = self._pdf_prefetch
-            self._readings.show(data, url)
-        self._refresh_pdf_button()
-        self._offer_scan_to_host(found)
-
-    def _offer_scan_to_host(self, found: bool) -> None:
-        """Give a reporter window the scan that has just been found for it.
-
-        The window opened on the text because the citation alone turned up no
-        PDF; the fuller search behind it has now answered.  Pages go straight
-        into the window — its title becomes the case as *these* pages cite it,
-        its P button comes alive, and the links and text layer follow when the
-        analysis finishes.  An empty answer leaves P where it is, greyed."""
-        if not self._standalone_embed:
-            return
-        window = getattr(self._win, "_window", None)
-        if window is None or not hasattr(window, "attach_scan"):
-            return
-        if not found or self._pdf_prefetch is None:
-            try:
-                window.no_scan_to_find()
-            except tk.TclError:
-                pass
-            return
-        data, url = self._pdf_prefetch
-        margin = PdfPane._MARGIN * 3 if is_us_reports_pdf(url) else None
-        measured = getattr(self, "_pdf_prefetch_meta", None)
-        page_meta = measured[1] if measured and measured[0] is data else None
-        try:
-            # The handlers go across with the pages: this window was built
-            # around a case with no scan, so it has none of its own.
-            taken = window.attach_scan(
-                data, url, self._scan_window_title(url), margin=margin,
-                on_save=self._download_pdf, on_print=self._print_pdf,
-                on_cite=self._open_pdf_cite,
-                on_cite_browser=self._open_pdf_cite_browser,
-                page_meta=page_meta)
-        except Exception as exc:
-            print(f"[reporter] handing the scan to the window failed: {exc}")
-            return
-        if not taken:
-            return
-        # …and this reader now holds the scan those handlers act on.
-        self._pdf_bytes = data
-        # The pages' own citations, search and parts rail, once read.
-        self._readings.read(
-            data, url,
-            lambda result, w=window: self._apply_host_analysis(
-                w, result))
-
-    def _apply_host_analysis(self, window, result: dict) -> None:
-        try:
-            window.apply_analysis(result)
-        except Exception as exc:
-            print(f"[reporter] attaching the text layer failed: {exc}")
-
-    def _prefetch_pdf(self) -> None:
-        """Resolve and fetch the official PDF in the background right after the
-        Scholar view opens, caching the bytes so a later 'View PDF' is instant.
-        Best-effort: any failure is swallowed and the on-demand path still runs.
-        Skipped when the PDF libraries aren't installed."""
-        if self._pdf_prefetch_started or self._pdf_locate_started:
-            return
-        self._pdf_prefetch_started = True
-        try:
-            import pypdfium2  # noqa: F401
-            from PIL import ImageTk  # noqa: F401
-        except ImportError:
-            return
-        client = self._app._get_client()
-        if client is None:
-            return
-        item = self._pdf_item()
-
-        def run() -> None:
-            try:
-                url = self._app._resolve_pdf_url(client, item)
-                self._remember_resolved_pdf_info(item)
-                if not url:
-                    return
-                fetched = shared_pdf_bytes(url, client=client, timeout=30)
-                if fetched is not None:
-                    data, final_url = fetched
-                    self._pdf_prefetch = (data, final_url)
-                    self._pdf_url = final_url
-                    self._post(self._on_pdf_located, True)
-            except Exception as exc:
-                print(f"[prefetch] PDF prefetch failed: {exc}")
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _view_pdf(self) -> None:
-        """Show the official PDF of the opinion inside the window — using the
-        background-prefetched copy when it's ready, else resolving on demand."""
-        try:
-            import pypdfium2  # noqa: F401
-            from PIL import ImageTk  # noqa: F401
-        except ImportError:
-            if messagebox.askyesno(
-                "PDF viewer not installed",
-                "Viewing PDFs inside the app needs two Python packages:\n\n"
-                "    pip install pypdfium2 Pillow\n\n"
-                "Open the PDF in your web browser instead?",
-                parent=self._win,
-            ):
-                self._open_pdf_in_browser()
-            return
-        switch_url = (
-            self._pdf_prefetch[1]
-            if self._pdf_prefetch is not None
-            else (self._pdf_url or "")
-        )
-        self.scan_places.leave(switch_url)
-        if self._pdf_prefetch is not None:  # warmed in the background already
-            data, url = self._pdf_prefetch
-            self._pdf_url = url
-            self._show_pdf(data, url)
-            return
-        known_url = self._pdf_url if self._pdf_located is True else None
-        client = None if known_url else self._app._get_client()
-        self._pdf_url = known_url
-        # Disable the control that was clicked while we look (the CL view uses
-        # its own View PDF button; the Scholar view reuses the toggle).
-        busy = self._active_pdf_button()
-        try:
-            busy.configure(state="disabled")
-        except tk.TclError:
-            pass
-        self._status_var.set("Locating a PDF of the opinion…")
-        item = self._pdf_item()
-
-        def run() -> None:
-            try:
-                url = known_url or (
-                    self._app._resolve_pdf_url(client, item)
-                    if client is not None else None
-                )
-                self._remember_resolved_pdf_info(item)
-                if not url:
-                    self._post(self._on_pdf_error,
-                               "No PDF is available for this opinion.")
-                    return
-                self._pdf_url = url  # so a fetch failure can offer the browser
-                fetched = shared_pdf_bytes(url, client=client, timeout=30)
-                if fetched is None:
-                    self._post(self._on_pdf_error,
-                               "The source returned something that isn't a PDF.")
-                    return
-                data, final_url = fetched
-                self._pdf_url = final_url
-                self._post(self._show_pdf, data, final_url)
-            except Exception as exc:
-                self._post(self._on_pdf_error, str(exc))
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _show_pdf_floating(self, data: bytes, url: str) -> None:
-        """Open the scan in the minimal floating viewer, leaving this window on
-        the opinion text.  The reader keeps both: the text where it was and the
-        page beside it, opened at the place the text was scrolled to."""
-        switch_target = self.scan_places.left_at(url)
-        self._pdf_url = url
-        self._pdf_bytes = data
-        self._pdf_located = True
-        margin = PdfPane._MARGIN * 3 if is_us_reports_pdf(url) else None
-        title = self._scan_window_title(url)
-        win = self._pdf_float_win
-        if win is not None and not win.alive():
-            win = self._pdf_float_win = None
-        try:
-            if win is None:
-                # Owned by the application, not by this reader: closing the
-                # text must leave the scan on screen (the case name on its
-                # strip opens the text again).  The reader is only where to
-                # put the window.
-                win = FloatingPdfWindow(
-                    self._float_pdf_master(), data, url, title,
-                    anchor=self._float_pdf_anchor(),
-                    margin=margin, app=self._app,
-                    on_save=self._download_pdf,
-                    on_print=self._print_pdf,
-                    on_close=self._floating_pdf_closed,
-                    on_cite=self._open_pdf_cite,
-                    on_cite_browser=self._open_pdf_cite_browser,
-                    on_build_text=self._embed_text_reader,
-                    on_citation_edited=self._retitle_pdf_float,
-                    # The pages are this case's: bookmarked from them, it is
-                    # this case that is bookmarked.
-                    bookmarks=self,
-                )
-                self._pdf_float_win = win
-                holder = getattr(self._app, "_cited_pdf_windows", None)
-                if holder is not None:
-                    holder.add(win)     # nothing else holds it once we are gone
-            elif not win.showing(url):
-                # Another reporter's scan chosen from the PDF ▾ menu replaces
-                # what the viewer holds; the same one is only re-surfaced.
-                win.set_pdf(data, url, title, margin=margin)
-        except Exception as exc:  # pragma: no cover - render/lib failure
-            self._pdf_float_win = None
-            self._on_pdf_error(str(exc))
-            return
-        win.surface()
-        if switch_target is not None:
-            page, y_pt = switch_target
-            win.scroll_to_page(page, y_pt)
-        # The text view never went away, so put back whichever control was
-        # greyed out while the PDF was being fetched.
-        self._refresh_pdf_button()
-        self._status_var.set(
-            "Showing the official PDF in its own window "
-            f"({ACCEL}+W closes it)."
-        )
-        self._readings.show(
-            data, url,
-            lambda result, w=win, u=url: (
-                w.apply_analysis(result), w.set_title(self._scan_window_title(u))
-            ),
-        )
-
-    def _retitle_pdf_float(self) -> None:
-        """Rename the viewer holding this window's scan — after the citation
-        was edited, here or in the text beside the scan."""
-        win = getattr(self, "_pdf_float_win", None)
-        url = getattr(self, "_pdf_url", "") or ""
-        if win is None or not url:
-            return
-        try:
-            if win.alive():
-                win.set_title(self._scan_window_title(url))
-        except tk.TclError:
-            pass
-
-    def _scan_window_title(self, url: str) -> str:
-        """What to call a floating viewer showing this scan: the case in
-        Bluebook form, cited to the reporter these pages actually print rather
-        than to every parallel reporter the case carries."""
-        edited = self.citation.edited
-        if edited:
-            return edited       # the reader's own citation, as written
-        item = scan_citation_item(
-            case_citation.named_record(self._item, self.citation.facts), url,
-            self._shown_us_reports_cite())
-        return (bluebook_display_name(item)
-                or self.citation.title() or self._win.title())
+        """The case's opening found no scan by the citation."""
+        if self._text_view_alive():
+            self.scan.look_after_all(measure=self._standalone_embed)
 
     def _embed_text_reader(self, host):
         """Render this opinion inside the floating viewer — what its T button
@@ -12748,46 +12122,17 @@ class _ScholarTextWindow:
         url, html, kwargs = self.copies.best.opened_on()
         kwargs.update(item=dict(self._item), prefetch_pdf=False,
                       chromeless=True)
-        if self._pdf_bytes is not None and self._pdf_url:
-            kwargs["initial_pdf"] = (self._pdf_bytes, self._pdf_url)
+        if self.scan.shown:
+            kwargs["initial_pdf"] = self.scan.shown
             kwargs["initial_pdf_analysis"] = self._readings.hand_over(
-                self._pdf_url)
+                self.scan.shown[1])
         return _ScholarTextWindow(host, self._app, url, html, **kwargs)
-
-    def _float_pdf_master(self):
-        """The window that owns a floating viewer's lifetime: the application
-        root, so the viewer survives this reader being closed."""
-        app = self._app
-        root = getattr(app, "root", None) if app is not None else None
-        if root is not None:
-            return root
-        try:
-            return self._win.winfo_toplevel()
-        except (AttributeError, tk.TclError):
-            return self._win
-
-    def _float_pdf_anchor(self):
-        """The window a floating viewer opens beside — this reader."""
-        try:
-            return self._win.winfo_toplevel()
-        except (AttributeError, tk.TclError):
-            return None
 
     def _text_view_alive(self) -> bool:
         try:
             return bool(self._win.winfo_exists())
         except (AttributeError, tk.TclError):
             return False
-
-    def _floating_pdf_closed(self, win) -> None:
-        if self._pdf_float_win is win:
-            self._pdf_float_win = None
-        holder = getattr(self._app, "_cited_pdf_windows", None)
-        if holder is not None:
-            holder.discard(win)
-
-    def _show_pdf(self, data: bytes, url: str) -> None:
-        self._show_pdf_floating(data, url)
 
     def _live_parent(self):
         """A window to hang a dialog on.  This reader's own while it is open —
@@ -12804,158 +12149,6 @@ class _ScholarTextWindow:
             self._status_var.set(text)
         except tk.TclError:
             pass
-
-    def _pdf_print_header(self, data: bytes) -> tuple[bool, str]:
-        """(whiten the redaction boxes?, the running head to re-letter).
-
-        A redacted case.law scan has its black bars erased for paper — they
-        waste ink — and the reporter citation the redaction took off the
-        running head put back.  Saving and printing want the same answer."""
-        whiten = is_redacted_case_pdf(self._pdf_url)
-        if not whiten:
-            return False, ""
-        cite_hint = next(
-            (c.cite for c in getattr(self, "_case_law_pdf_choices", []) or []
-             if getattr(c, "url", None) == self._pdf_url), "")
-        try:
-            return True, print_citation.case_law_print_citation(
-                data, self._pdf_url, item=getattr(self, "_item", None),
-                cite_hint=cite_hint, client=client_for_window(self._app))
-        except Exception as exc:
-            print(f"[pdf] header citation failed: {exc}")
-        return True, ""
-
-    def _download_pdf(self, pane: "Optional[PdfPane]" = None) -> None:
-        """Save the PDF being viewed — the pages as the viewer shows them,
-        cropped and re-centred, redactions whitened, which is the same file
-        Print produces.  ``pane`` names the rendering when it is not this
-        window's own (the floating viewer saves the page it is showing)."""
-        data = getattr(self, "_pdf_bytes", None)
-        if not data:
-            return
-        parent = self._live_parent()
-        default = build_default_filename(self._pdf_filename_item())
-        path = filedialog.asksaveasfilename(
-            defaultextension=".pdf",
-            filetypes=[("PDF files", "*.pdf"), ("All files", "*.*")],
-            initialfile=f"{default}.pdf",
-            title="Download Opinion PDF",
-            parent=parent,
-        )
-        if not path:
-            return
-        whiten, header = self._pdf_print_header(data)
-        try:
-            pdf_printing.write_output_pdf(
-                path, data, pane, whiten=whiten, header=header,
-                clean_borders=not is_us_reports_pdf(self._pdf_url))
-        except Exception as exc:
-            messagebox.showerror("Download PDF", str(exc), parent=parent)
-            return
-        self._safe_status(f"Saved PDF to {path}")
-
-    def _print_pdf(self, pane: "Optional[PdfPane]" = None) -> None:
-        """Print the PDF currently being viewed — the re-spaced/centered
-        rendering shown on screen, falling back to the original scan.  A
-        redacted case.law scan gets its black redaction boxes whitened so
-        they don't waste ink on paper, and its running-head line re-lettered
-        with the Bluebook citation the redaction took away.
-
-        ``pane`` names the rendering to print when it is not this window's own
-        — the floating viewer prints the page it is showing."""
-        data = getattr(self, "_pdf_bytes", None)
-        if not data:
-            return
-        whiten, header = self._pdf_print_header(data)
-        # Name the print file the same as "Download PDF" would, so a Save-As
-        # from the viewer already carries the Bluebook citation.
-        path = named_temp_pdf_path(
-            build_default_filename(self._pdf_filename_item()))
-        pdf_printing.write_output_pdf(
-            path, data, pane, whiten=whiten, header=header,
-            clean_borders=not is_us_reports_pdf(self._pdf_url))
-        print_pdf_file(self._live_parent(), path, self._safe_status)
-
-    def _open_pdf_cite(self, action: tuple, snippet: str) -> None:
-        """Follow a citation clicked on a page of the PDF.  A reader working
-        through a scan wants the cited opinion as it was printed, so its own
-        PDF is looked for first and opened in a viewer of its own; a citation
-        with no scan anywhere falls back to the text, as before."""
-        if self._app is None:
-            open_citation_in_browser(action, snippet)
-            return
-        parent = self._live_parent()
-        # A reporter's name the opinion's own year says which series it is:
-        # "4 Washington, 380" in 1873 is Washington's Circuit Court Reports.
-        kind, value = action if isinstance(action, tuple) else ("", "")
-        if kind == "cite":
-            cite, at, pin = str(value).partition("@")
-            action = ("cite", _cite_for_era(
-                cite, self.citation.facts.get("year", ""))
-                + at + pin)
-        opened = self._app.open_cited_case_pdf(
-            parent, action, snippet, self._safe_status,
-            fallback=lambda: _follow_brief_action(
-                self._app, parent, action, self._safe_status, snippet=snippet),
-            context_name=self.citation.facts.get("name", ""),
-            race=True, prefer_scan=True,
-            context_year=self.citation.facts.get("year", ""),
-        )
-        if not opened:      # not a case citation — a statute, a rule, a docket
-            _follow_brief_action(self._app, parent, action,
-                                 self._safe_status, snippet=snippet)
-
-    def _open_pdf_cite_browser(self, action: tuple, snippet: str) -> None:
-        open_citation_in_browser(action, snippet)
-
-    def _on_pdf_error(self, msg: str) -> None:
-        if not self.copies.shown.is_scholar:
-            # Failure came from the CL view's View PDF button — restore it
-            # rather than turning the Scholar toggle into a "PDF".
-            self._refresh_pdf_button()
-        else:
-            if not self._pdf_url:
-                self._pdf_located = False
-            self._refresh_pdf_button()
-        self._status_var.set(f"PDF: {msg}")
-        if self._pdf_url and messagebox.askyesno(
-            "PDF", f"{msg}\n\nOpen the PDF in your web browser instead?",
-            parent=self._win,
-        ):
-            webbrowser.open(self._pdf_url)
-        elif not self._pdf_url:
-            messagebox.showinfo("PDF", msg, parent=self._win)
-
-    def _open_pdf_in_browser(self) -> None:
-        """Resolve the PDF URL in the background and open it in the browser."""
-        if self._pdf_url and self._pdf_located is True:
-            webbrowser.open(self._pdf_url)
-            self._status_var.set("Opened the PDF in your browser.")
-            return
-        client = self._app._get_client()
-        if client is None:
-            return
-        self._status_var.set("Locating a PDF of the opinion…")
-        item = self._pdf_item()
-
-        def run() -> None:
-            try:
-                url = self._app._resolve_pdf_url(client, item)
-                self._remember_resolved_pdf_info(item)
-            except Exception:
-                url = None
-            self._post(self._after_resolve_for_browser, url)
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _after_resolve_for_browser(self, url: Optional[str]) -> None:
-        if url:
-            webbrowser.open(url)
-            self._status_var.set("Opened the PDF in your browser.")
-        else:
-            self._status_var.set("No PDF is available for this opinion.")
-            messagebox.showinfo(
-                "PDF", "No PDF is available for this opinion.", parent=self._win)
 
 
 # Cross-references in the U.S. Code's own style: "section 3142(f) of

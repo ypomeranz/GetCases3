@@ -194,7 +194,7 @@ class TellingTheWindowTests(unittest.TestCase):
         win._win = host
         win._app = None
         win._history_key = Mock(return_value="key")
-        win._retitle_pdf_float = Mock()
+        win.scan_view = Mock()
         win._citation_learned(Learned("Ct. Cl.", "1975", "", "cc"))
         return win
 
@@ -205,7 +205,7 @@ class TellingTheWindowTests(unittest.TestCase):
         self.assertEqual((facts["court"], facts["court_id"]),
                          ("Ct. Cl.", "cc"))
         host.citation_changed.assert_called_once()
-        win._retitle_pdf_float.assert_called_once()   # and its own scan
+        win.scan_view.retitle.assert_called_once()   # and its own scan
 
     def test_a_host_beside_a_scan_renames_its_window(self):
         host = object.__new__(view_hosts.EmbeddedCaseHost)
