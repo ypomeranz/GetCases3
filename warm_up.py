@@ -6,6 +6,7 @@ from __future__ import annotations
 import threading
 import time
 
+import appeals_index
 import eng_rep
 import scotus_index
 import web_session
@@ -64,7 +65,7 @@ class WarmUp:
     def read_names(self) -> None:
         """Have the indexes of cases on this machine read by the time a case
         is typed: the Supreme Court's, with those the Court's own table of
-        the Term has added, and the English Reports', whose names took over a
+        the Term has added, the courts of appeals', and the English Reports', whose names took over a
         second of the first search."""
         if not self._names_read:
             self._names_read = True
@@ -96,6 +97,7 @@ def _read_name_indexes() -> None:
     try:
         scotus_index.index()
         eng_rep.search_by_name("warm")
+        appeals_index.index()
         term = scotus_recent.current_term()
         for t in (term - 1, term):
             scotus_index.add_recent(scotus_recent.fetch_term_opinions(t))

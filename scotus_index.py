@@ -131,6 +131,16 @@ _VERSUS = {"v", "vs", "versus", "against"}
 #: case it is.
 _SMALL = {"the", "of", "and", "et", "al", "a"}
 
+
+def name_words(text: str) -> "list[str]":
+    """The words of a case's name as typed, folded: "US v. Nixon" is as good
+    as "United States v. Nixon"."""
+    words = fold(text).split()
+    if words[:1] == ["us"] and words[1:2] and words[1] in _VERSUS:
+        words[:1] = ["united", "states"]
+    return words
+
+
 class NameQuery:
     """The words of a case's name, whole or still being typed, to hold cases
     against.  A word may be only the start of the case's, unless they are
@@ -327,7 +337,7 @@ class Index:
             found = self._by_partial_cite(m, limit, order)
             # "Roe v. Wade, 411 U.S. 113": the case of that name too, when
             # it is not the one at the citation.
-            words = fold(text[:m.start()]).split()
+            words = name_words(text[:m.start()])
             if m.group(3) and _VERSUS & set(words[1:]):
                 named = [self.cases[i]
                          for _tier, _rank, i in sorted(self._matches(words))]
@@ -338,7 +348,7 @@ class Index:
         year = re.search(r"\W\(?(1[789]\d\d|20\d\d)\)?\s*$", text)
         if year:
             text = text[:year.start()]
-        words = fold(text).split()
+        words = name_words(text)
         if len("".join(words)) < 2:
             return []
         hits = self._matches(words)
@@ -362,7 +372,7 @@ class Index:
         """The opinions of the Court called *text*, a whole name rather than
         one being typed: every word of it in the case's name or, party for
         party, its caption.  [] for the name of some other court's case."""
-        words = fold(text or "").split()
+        words = name_words(text or "")
         hits = [h for h in self._matches(words, whole=True) if h[0] < 4]
         return [self.cases[i] for _tier, _rank, i in sorted(hits)[:limit]]
 
@@ -396,13 +406,6 @@ def index() -> Index:
         if _index is None:
             _index = Index(_read(_path()))
         return _index
-
-
-def warm() -> None:
-    """Read the index in the background, for the first keystroke."""
-    if _index is None:
-        threading.Thread(target=index, daemon=True,
-                         name="scotus-index").start()
 
 
 def ready() -> bool:

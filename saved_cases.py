@@ -14,7 +14,7 @@ import re
 from typing import Iterable, NamedTuple
 
 import bluebook_names
-from scotus_index import NameQuery, fold
+from scotus_index import NameQuery, fold, name_words
 
 
 class SavedCase(NamedTuple):
@@ -88,7 +88,7 @@ class SavedCases:
             typed = cite_key(text)
             return [case for case, cites in zip(self.cases, self._cites)
                     if any(c.startswith(typed) for c in cites)][:limit]
-        words = fold(text).split()
+        words = name_words(text)
         if len("".join(words)) < 2:
             return []
         query = NameQuery(words)

@@ -6,6 +6,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+import appeals_index
 import case_suggestions
 import scotus_index
 import spotlight_window
@@ -263,6 +264,7 @@ class SuggestionsTests(_Patched):
 
     def setUp(self):
         self.patch(scotus_index, "_index", Index([self.ROE, self.CLARK]))
+        self.patch(appeals_index, "_index", None)
         self.patch(case_suggestions.threading, "Thread", _NowThread)
         self.app = mock.Mock()
         self.app.recent_cases.by_court.return_value = ([], [])
@@ -289,6 +291,33 @@ class SuggestionsTests(_Patched):
         self.assertEqual([self.cases.row(c)["snippet"] for c in found],
                          ["Opened before", "", "Opened before",
                           "Opened before"])
+
+    def test_the_courts_of_appeals_come_last_and_once(self):
+        self.patch(appeals_index, "_index", appeals_index.Index(
+            "Roe v. Smith\t159\tf2d\t169\tca2\t1947\n"
+            + "".join(f"Roe v. Doe\t{n}\tf3d\t1\tca9\t2001\n"
+                      for n in range(1, 9))))
+        self.cases.read()
+        found = self.cases.for_text("roe")
+        self.assertEqual([c.cite for c in found], [
+            "410 U.S. 113", "410 U.S. 500", "159 F.2d 169", "1 F.3d 1",
+            "2 F.3d 1", "3 F.3d 1"])
+        self.assertEqual(self.cases.row(found[3]) | {"color": ""}, {
+            "court": case_suggestions.badge_text("ca9"), "color": "",
+            "name": "Roe v. Doe", "detail": "1 F.3d 1", "snippet": "",
+            "year": "2001"})
+        self.cases.open(found[3])
+        self.app.typed_lookup.open.assert_called_once_with(
+            "Roe v. Doe, 1 F.3d 1")
+
+    def test_the_court_s_leave_the_others_a_line(self):
+        self.patch(scotus_index, "_index", Index([
+            self.ROE._replace(page=page) for page in range(1, 9)]))
+        self.assertEqual(len(self.names("roe")), 6)
+        self.patch(appeals_index, "_index", appeals_index.Index(
+            "Roe v. Doe\t1\tf3d\t1\tca9\t2001\n"))
+        self.assertEqual(self.names("roe"),
+                         5 * ["Roe v. Wade"] + ["Roe v. Doe"])
 
     def test_a_database_that_cannot_be_read_loses_only_its_own(self):
         self.app.recent_cases.by_court.return_value = (

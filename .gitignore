@@ -41,3 +41,7 @@ dist/
 data/opinions.47924.tmp
 data/opinions.29416.tmp
 data/opinions.65956.tmp
+
+# What tools/build_appeals_index.py fetches.  The builder and its product,
+# appeals_index.tsv.gz, are tracked.
+_appeals_build/

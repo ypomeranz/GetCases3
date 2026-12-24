@@ -2,7 +2,8 @@
 
 The Supreme Court's cases come from the index that ships with the app
 (:mod:`scotus_index`), those opened lately first (:mod:`recent_cases`); after
-them come the cases of other courts read before (:mod:`saved_cases`).
+them come the cases of other courts read before (:mod:`saved_cases`) and those
+of the courts of appeals (:mod:`appeals_index`).
 Everything is in memory: nothing is asked of any site.
 """
 
@@ -11,6 +12,7 @@ from __future__ import annotations
 import threading
 from typing import Optional, Sequence
 
+import appeals_index
 import saved_cases
 import scotus_index
 from bluebook_names import normal_case_caption
@@ -58,7 +60,13 @@ class CaseSuggestions:
         court = (scotus_index.suggest(text, MOST, self._opened)
                  if scotus_index.ready() else [])
         read = self._saved.suggest(text) if self._saved else []
-        return court[:MOST - len(read)] + read
+        known = {saved_cases.cite_key(cite) for case in read
+                 for cite in case.cites}
+        appeals = [case for case in appeals_index.suggest(text, MOST)
+                   if saved_cases.cite_key(case.cite) not in known]
+        # The Supreme Court's come first, but leave the others a line.
+        room = MOST - len(read) - bool(appeals)
+        return [*court[:room], *read, *appeals][:MOST]
 
     def row(self, case) -> dict:
         """What the list shows for a case, as SpotlightList.add takes it."""
@@ -69,6 +77,13 @@ class CaseSuggestions:
                 "name": case.name,
                 "detail": respace_reporter_in_cite(case.cite),
                 "snippet": "Opened before", "year": case.year,
+            }
+        if isinstance(case, appeals_index.Case):
+            return {
+                "court": badge_text(case.court),
+                "color": badge_color(case.court),
+                "name": case.name, "detail": case.cite, "snippet": "",
+                "year": case.year,
             }
         caption = case.caption if case.caption != case.name else ""
         return {

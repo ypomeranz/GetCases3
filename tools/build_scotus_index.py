@@ -196,11 +196,16 @@ def _party(short: str, full: str) -> str:
         return short    # and not its officers and agencies too
     if short.endswith(" " + full):
         return short if _NAME_STARTS_RE.match(short[:-len(full)]) else full
-    if (full.endswith(" " + short) and " " not in short
+    if (full.lower().endswith(" " + short.lower()) and " " not in short
             and not short.isupper()):
         # "Gwenden Shaffer" by the surname, but "Le Breton" whole.
         return (_cased(full, short)
                 if _NAME_STARTS_RE.match(full[:-len(short)]) else short)
+    first, _and, second = full.partition(" & ")
+    if (second and " " not in short and first.endswith(" " + short)
+            and not re.match(r"(?:Sons?|Bros|Co)\b", second)):
+        return short    # "Mike Wallace & James Abner Endress", not "Eli
+                        # Lilly & Co."
     companion = (full.startswith(short + " & ") and "." not in short
                  and len(short.split()) < 3 and not _FIRM_ENDS_RE.search(full))
     at_length = (companion or _AT_LENGTH_RE.search(full)

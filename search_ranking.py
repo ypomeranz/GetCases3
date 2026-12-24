@@ -36,7 +36,7 @@ from courtlistener import CourtListenerClient
 # one of its results duplicates a case already shown by another source, the
 # next-best result takes the slot and the source still shows its full quota.
 BUCKET_CAPS: dict[str, int] = {
-    "index": 3,       # the Supreme Court index on this machine
+    "index": 3,       # the indexes of cases on this machine
     "scholar": 6,     # Google Scholar (best of the first results page)
     # Cases on the same page Scholar has only the citation of, opened from
     # static.case.law (see _scholar_citation_case_law_cite).

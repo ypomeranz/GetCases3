@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 import threading
 
+import appeals_index
 import eng_rep
 import scotus_index
 from case_law_files import static_case_law_url
@@ -57,6 +58,8 @@ from spotlight_view import ResultsView
 #: The opening paragraphs already fetched for previews, by the opinion's
 #: CourtListener id, for as long as the app runs.
 _PREVIEWS: dict = {}
+#: The most cases of one name taken from the courts of appeals' index.
+INDEXED_APPEALS = 3
 
 
 class SpotlightSearch:
@@ -168,14 +171,22 @@ class SpotlightSearch:
         return True
 
     def _add_indexed_cases(self) -> None:
-        """The Supreme Court's cases of this name, from the index on this
-        machine: up at once, ahead of any source that must be asked."""
+        """The cases of this name in the indexes on this machine: up at once,
+        ahead of any source that must be asked."""
         for case in scotus_index.named(self._query, limit=3):
             self._rows.add(
                 "index", SCOTUS_COURT_ID, case.name, case.full_cite, case.year,
                 "Supreme Court",
                 lambda c=case: self._app.spotlight.open_case(c),
                 also_cites=", ".join((case.cite, *case.cites)))
+        # A court of appeals' case, when its name settles which it is: of
+        # Smith v. Jones there are many, for the sources to put in order.
+        found = appeals_index.named(self._query, limit=INDEXED_APPEALS + 1)
+        for case in found if len(found) <= INDEXED_APPEALS else ():
+            self._rows.add(
+                "index", case.court, case.name, case.cite, case.year,
+                "Federal Reporter",
+                lambda c=case: self._app.spotlight.open_case(c))
 
     def _ask_english_reports(self) -> None:
         """English Reports name search: offline, against our own index, so a

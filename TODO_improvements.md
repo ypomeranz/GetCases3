@@ -204,16 +204,29 @@ below the Court's. Each is marked "Opened before".
 - A 502, 503 or 504 is asked once more, and its web page is no longer shown as
   the error's message.
 
-## Stage 5: a wider index
+## Stage 5: a wider index — done
 
-- The federal courts of appeals from the same Harvard lists, if Stage 2 shows
-  the suggestions are useful. Much larger, so measure size and load time first.
+`appeals_index.py` / `appeals_index.tsv.gz`: 443,000 published opinions of the
+federal courts of appeals, F. to 184 F.4th (8.4 MB; read in 2.5 s on a thread
+of its own as the app warms up, 70 MB of memory, 5–50 ms a keystroke).
+
+- Suggested as you type, after the Supreme Court's cases and those opened
+  before, always with one line at least when any fits. "International Shoe"
+  finds "Int'l Shoe Co.".
+- A search shows a case at once when three or fewer have the name typed
+  (United States v. Carroll Towing Co. in 0.4 s; CourtListener took 1.5).
+- "US v. Nixon" now suggests United States v. Nixon, in both indexes.
+- Checked against the 130 appeals cases among the saved opinions: all are in
+  it, with the right court, and 129 with the same year.
 
 ## Upkeep
 
 - Each summer, delete `_scotus_build/raw/court-*.json`, then run
   `python tools/build_scotus_index.py crawl` and `… build`. The app adds
   opinions newer than the index by itself.
+- Now and then, delete the last few `_appeals_build/raw/cl-*-F.4th.json`, then
+  run `python tools/build_appeals_index.py recent` and `… build`: the app does
+  not add newer appeals cases to that index by itself.
 - `.git` is about 6 GB, nearly all of it old copies of `data/opinions.jsonl`
   (68 MB, 132 versions). `git gc` should shrink it. Keeping that file out of
   git would stop the growth, but it is also how the database is shared.

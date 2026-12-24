@@ -111,7 +111,8 @@ Press **Ctrl+Space** and type one of these, then press Enter:
 
 **Supreme Court cases appear as you type**, from a list of the Court's opinions
 that comes with GetCases, so they need no connection to be found. Cases of other
-courts that you have opened before are suggested after them. A Supreme Court
+courts that you have opened before are suggested after them, and then the
+published opinions of the federal courts of appeals. A Supreme Court
 case you opened recently comes before others that match equally well. ↓ and Enter (or
 a click) opens one; **Tab** puts its name in the box; Enter with nothing chosen
 searches for what you typed, everywhere, as usual.
@@ -498,7 +499,7 @@ command, run in the GetCases folder, builds `dist\GetCases.exe`: one file, no
 console window, carrying the saved opinions and every index GetCases reads.
 
 ```bash
-python -m PyInstaller --noconfirm --onefile --noconsole --name GetCases --add-data "firefox_handoff.js;." --add-data "data/opinions.jsonl;data" --add-data "person_names.tsv.gz;." --add-data "federal_judges.tsv.gz;." --add-data "eng_rep_index.tsv.gz;." --add-data "eng_rep_nominate.tsv.gz;." --add-data "sec_index.tsv.gz;." --add-data "scotus_index.tsv.gz;." --add-data "case_law_reprints.tsv.gz;." --add-data "crecb_index.tsv.gz;." --add-data "debates_index.tsv.gz;." courtlistener_gui.py
+python -m PyInstaller --noconfirm --onefile --noconsole --name GetCases --add-data "firefox_handoff.js;." --add-data "data/opinions.jsonl;data" --add-data "person_names.tsv.gz;." --add-data "federal_judges.tsv.gz;." --add-data "eng_rep_index.tsv.gz;." --add-data "eng_rep_nominate.tsv.gz;." --add-data "sec_index.tsv.gz;." --add-data "scotus_index.tsv.gz;." --add-data "appeals_index.tsv.gz;." --add-data "case_law_reprints.tsv.gz;." --add-data "crecb_index.tsv.gz;." --add-data "debates_index.tsv.gz;." courtlistener_gui.py
 ```
 
 The .exe runs in the background, with the scales in the taskbar. The first
@@ -519,6 +520,7 @@ finds rather than its own copy. To update a packaged GetCases, build it again.
 | [Library of Congress](https://www.loc.gov/) and [GovInfo](https://www.govinfo.gov/) | Official U.S. Reports scans; the Statutes at Large, Federal Register, Congressional Record and congressional reports and documents |
 | [Supreme Court of the United States](https://www.supremecourt.gov/) | Recent opinions, slip opinions, bound volumes and preliminary prints, dockets |
 | The list of Supreme Court opinions (`scotus_index.tsv.gz`) | Names, citations and dates of about 29,000 opinions, built by `tools/build_scotus_index.py` from the Caselaw Access Project, GovInfo and the Court's own tables |
+| The list of federal appeals opinions (`appeals_index.tsv.gz`) | Names, citations, courts and years of about 443,000 published opinions, 1880 to 2026, built by `tools/build_appeals_index.py` from the Caselaw Access Project (F., F.2d, and F.3d to volume 935) and CourtListener (since) |
 | [Oyez](https://www.oyez.org/) | Supreme Court case summaries and line-ups |
 | [SCOTUSblog](https://www.scotusblog.com/) | Supreme Court docket briefs |
 | [Office of the Law Revision Counsel](https://uscode.house.gov/) | The U.S. Code |
