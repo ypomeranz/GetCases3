@@ -32,7 +32,7 @@ import hashlib
 import re
 import unicodedata
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Iterable, Optional
 
 import citations
@@ -1174,10 +1174,233 @@ def _dominant_boundary_anchor(
     return min(cluster, key=lambda anchor: anchor.source_offset) if cluster else None
 
 
+# How a page's first words are looked for (see _PageTops): this many of them,
+# past a running head of up to the difference; an opening found by a run of
+# _SEED words; and _ENOUGH of the _OPENING words from there in agreement.
+_TOP_WORDS = 64
+_OPENING = 14
+_SEED = 3
+_ENOUGH = 7
+# What a word that only one of the two has takes from their agreement.
+_GAP = 1.1
+# How many words further off a place may be for one more word in agreement.
+_FAR = 100
+
+
+def _reads_as(printed: str, word: str) -> bool:
+    """Whether *printed*, in a scan's OCR, may be *word*, or the end of it,
+    broken from its beginning on the page before."""
+    if printed == word:
+        return True
+    if len(printed) < 4 or len(word) < 4:
+        return False
+    return (word.endswith(printed) or abs(len(printed) - len(word)) < 3
+            and difflib.SequenceMatcher(
+                None, printed, word, autojunk=False).ratio() >= 0.75)
+
+
+def _run_on(page: tuple[str, ...], source: tuple[str, ...],
+            backwards: bool = False) -> tuple[int, int, int]:
+    """How far *page* and *source*, which go on from one place, agree: how
+    many words of each, and how many agreed.  One may have a word that the
+    other has not, or have as two what the other has as one ("U. S.", "ap
+    plication").  *backwards*, they go back from it, last word first."""
+    best = (0, 0, 0)
+    best_score = 0.0
+    # rows[i][j] is the best agreement of the page's first i words with the
+    # source's first j, as (score, words agreed).
+    rows: list[list[tuple[float, int]]] = [
+        [(-_GAP * j, 0) for j in range(len(source) + 1)]]
+
+    def pair(words: tuple[str, ...], end: int) -> str:
+        first, second = words[end - 2:end]
+        return second + first if backwards else first + second
+
+    for i, printed in enumerate(page, start=1):
+        above = rows[-1]
+        row = [(-_GAP * i, 0)]
+        for j, word in enumerate(source, start=1):
+            score, agreed = above[j - 1]
+            step = ((score + 1.0, agreed + 1) if _reads_as(printed, word)
+                    else (score - 1.0, agreed))
+            ways = [(above[j][0] - _GAP, above[j][1]),
+                    (row[j - 1][0] - _GAP, row[j - 1][1])]
+            if i > 1 and pair(page, i) == word:
+                score, agreed = rows[-2][j - 1]
+                ways.append((score + 1.0, agreed + 1))
+            if j > 1 and pair(source, j) == printed:
+                score, agreed = above[j - 2]
+                ways.append((score + 1.0, agreed + 1))
+            step = max(step, *ways)
+            row.append(step)
+            if step[0] > best_score:
+                best_score, best = step[0], (i, j, step[1])
+        rows.append(row)
+    return best
+
+
+def _head_length(top: tuple[str, ...], others: Iterable[tuple[str, ...]],
+                 ) -> int:
+    """How many of the words of *top* are the page's running head: those that
+    the pages about it, *others*, begin with too, whatever the numbers."""
+    def begins(words: tuple[str, ...]) -> int:
+        # The page's number, which only every other page may begin with.
+        return int(bool(words) and words[0].isdigit())
+
+    start = begins(top)
+    longest = 0
+    for other in others:
+        same = 0
+        for word, theirs in zip(top[start:], other[begins(other):]):
+            if word != theirs and not (word.isdigit() and theirs.isdigit()):
+                break
+            same += 1
+        longest = max(longest, same)
+    # Two pages may begin with "of the" and have no head in common.
+    return start + longest if longest > 2 else start
+
+
+class _PageTops:
+    """Where in the opinion the first words of each page are.
+
+    A page is matched as a whole, by its long runs of agreeing words, which
+    says what it holds and not where it begins: the first lines of it may
+    agree only in part, and its running head, a note or a quotation may agree
+    with some other place.  *tops* are the first words of each page, in each
+    reading of it (see _page_variants)."""
+
+    def __init__(self, source: TextSource, index: _SourceIndex,
+                 tops: dict[int, tuple], lengths: dict[int, int]) -> None:
+        self._index = index
+        self._tops = tops
+        self._lengths = lengths
+        # Of each word of the opinion, how many of its body come before: the
+        # notes, which stand together after a writing, are on no page's way
+        # to the next.
+        notes = iter(sorted((run.start, run.end) for run in source.runs
+                            if run.address is not None
+                            and run.address.footnote))
+        note = next(notes, None)
+        self._before: list[int] = []
+        self._in_note: list[bool] = []
+        body = 0
+        for word in index.words:
+            while note is not None and note[1] <= word.start:
+                note = next(notes, None)
+            in_note = note is not None and note[0] <= word.start
+            self._before.append(body)
+            self._in_note.append(in_note)
+            body += not in_note
+
+    def find(self, page: int, near: int, after: Optional[int],
+             ) -> Optional[int]:
+        """The word of the opinion that *page* begins with, if it can be
+        told: about *near*, or within a page of *after*, the word that the
+        page before it begins with."""
+        reach = self._lengths.get(page - 1, 0) + 40
+        before = self._before
+
+        def in_reach(word: int) -> bool:
+            return (abs(before[word] - before[near]) <= reach
+                    or after is not None
+                    and 0 < before[word] - before[after] <= reach)
+
+        found: list[int] = []
+        for reading, top in enumerate(self._tops.get(page, ())):
+            head = _head_length(top, [
+                tops[reading] for near_by in (-2, -1, 1, 2)
+                for tops in [self._tops.get(page + near_by, ())]
+                if len(tops) > reading])
+            best = self._opening(top[head:], near, in_reach)
+            if best is not None:
+                found.append(best)
+        # One that takes two columns for one, or one for two, can miss the
+        # first lines and find itself in a later one.
+        return min(found, default=None)
+
+    def _opening(self, top: tuple[str, ...], near: int, in_reach,
+                 ) -> Optional[int]:
+        """The word of the opinion where *top* first agrees with it.  Of
+        places that read alike, the one nearer *near*."""
+        values = self._index.values
+        grams = self._index.grams(_SEED)
+        for at in range(len(top) - _SEED + 1):
+            best = None
+            for word in grams.get(top[at:at + _SEED], ()):
+                if not in_reach(word) or self._in_note[word]:
+                    continue
+                _i, _j, agreed = _run_on(
+                    top[at:at + _OPENING], values[word:word + _OPENING + 3])
+                if agreed < min(_ENOUGH, len(top) - at):
+                    continue
+                back, first, more = _run_on(
+                    top[:at][::-1], values[max(0, word - at - 6):word][::-1],
+                    backwards=True)
+                begins = word - first
+                printed = top[at - back]
+                if printed != values[begins] and values[begins].endswith(
+                        printed):
+                    # The end of a word that the page before begins.
+                    begins += 1
+                away = abs(self._before[word] - self._before[near])
+                candidate = (away / _FAR - agreed - more, begins)
+                if best is None or candidate < best:
+                    best = candidate
+            if best is not None:
+                return best[1]
+        return None
+
+
+def _exact_tops(rows: list[PageBoundary], tops: _PageTops,
+                source: TextSource, index: _SourceIndex,
+                between_pages=None) -> tuple[list[PageBoundary], set[int]]:
+    """*rows* with each page beginning at its own first word, where that can
+    be found and comes after the page before; and the pages it was found
+    for."""
+    placed: list[PageBoundary] = []
+    found: set[int] = set()
+    after: Optional[int] = None
+    for row in rows:
+        if between_pages is not None:
+            between_pages()
+        word = None
+        if not row.exact and row.pdf_page > 0:
+            near = index.token_index(row.source_offset)
+            word = tops.find(row.pdf_page, near, after)
+        if word is not None and (after is None or word > after):
+            row = _moved(row, index.words[word].start, source)
+            found.add(row.pdf_page)
+        placed.append(row)
+        after = index.token_index(row.source_offset)
+    return placed, found
+
+
+def _moved(row: PageBoundary, offset: int,
+           source: TextSource) -> PageBoundary:
+    return replace(row, source_offset=offset,
+                   address=source.address_at(offset))
+
+
+def _in_order(rows: list[PageBoundary],
+              source: TextSource) -> list[PageBoundary]:
+    """*rows*, any that begins before the page ahead of it put halfway from
+    there to the next that does not."""
+    placed: list[PageBoundary] = []
+    for at, row in enumerate(rows):
+        if placed and row.source_offset < placed[-1].source_offset:
+            start = placed[-1].source_offset
+            later = next((other.source_offset for other in rows[at + 1:]
+                          if other.source_offset >= start), start)
+            row = _moved(row, (start + later) // 2, source)
+        placed.append(row)
+    return placed
+
+
 def _monotonic_boundaries(
-    rows: list[PageBoundary], source: TextSource,
+    rows: list[PageBoundary], source: TextSource, sure: set[int],
 ) -> tuple[list[PageBoundary], set[int]]:
-    """Repair fuzzy page-boundary outliers with a weighted monotonic chain."""
+    """Repair fuzzy page-boundary outliers with a weighted monotonic chain,
+    in which the *sure* pages count for more."""
     if len(rows) < 2:
         return rows, set()
     ordered = sorted(rows, key=lambda row: row.pdf_page)
@@ -1192,7 +1415,7 @@ def _monotonic_boundaries(
         # while still allowing fuzzy rows between them to be rejected.
         weight = 1_000_000.0 if row.exact else max(
             0.1, float(row.confidence)
-        )
+        ) * (2 if row.pdf_page in sure else 1)
         best_score = weight
         best_previous = -1
         for j in range(i):
@@ -1342,6 +1565,8 @@ def align_opinion_locations(
     matched_source_tokens: set[int] = set()
     matched_tokens_by_page: dict[int, set[int]] = {}
     source_frontier: Optional[int] = None
+    tops: dict[int, tuple] = {}
+    lengths: dict[int, int] = {}
     for page_index, chars in enumerate(pdf_pages or ()):
         if between_pages is not None:
             between_pages()
@@ -1352,7 +1577,12 @@ def align_opinion_locations(
         best_score = 0.0
         best_words: tuple[_Word, ...] = ()
         best_blocks: tuple[tuple[int, int, int], ...] = ()
-        for variant in _page_variants(chars):
+        variants = _page_variants(chars)
+        tops[page_index] = tuple(
+            tuple(word.value for word in variant[:_TOP_WORDS])
+            for variant in variants)
+        lengths[page_index] = max(map(len, variants), default=0)
+        for variant in variants:
             if between_pages is not None:
                 between_pages()
             score, blocks = _align_variant(
@@ -1453,10 +1683,18 @@ def align_opinion_locations(
                 )
             )
 
-    boundaries, repaired_pages = _monotonic_boundaries(boundaries, source)
+    page_tops = _PageTops(source, source_index, tops, lengths)
+    boundaries, sure = _exact_tops(boundaries, page_tops, source,
+                                   source_index, between_pages)
+    boundaries, repaired_pages = _monotonic_boundaries(
+        boundaries, source, sure)
     boundaries, inserted_pages = _complete_page_boundaries(
         boundaries, source, len(pdf_pages or ()), pdf
     )
+    # Once more for those now put about where they should be.
+    boundaries, _sure = _exact_tops(boundaries, page_tops, source,
+                                    source_index, between_pages)
+    boundaries = _in_order(boundaries, source)
     repaired_pages.update(inserted_pages)
     if repaired_pages:
         # The page's match was demonstrably out of document order.  Its dense

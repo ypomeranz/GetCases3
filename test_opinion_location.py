@@ -893,5 +893,89 @@ class StoredPaginationTests(unittest.TestCase):
         )
 
 
+class PageTopTests(unittest.TestCase):
+    """Each page begins at its own first word, though its first lines agree
+    with the opinion only in part."""
+
+    BODY = [
+        "alpha opening explains the question presented and the governing law "
+        "that the parties dispute in this proceeding before",
+        "the Court of Appeals, which reversed. See 364 U. S., at 221. Such a "
+        "conflict bravo analysis applies the governing law to the record that "
+        "the trial judge compiled over several weeks in California",
+        "fornication statutes charlie discussion considers the remaining "
+        "constitutional claim and finds it wanting for reasons that delta "
+        "conclusion affirms with the judgment entered below",
+        "echo mandate closes the opinion and allocates the costs among those "
+        "parties who appeared and argued in this tribunal",
+    ]
+
+    def _starts(self, body, pages, cite="590 U.S. 10"):
+        source = build_plain_text_source(" ".join(body), "140 S. Ct. 100")
+        location_map = align_opinion_locations(
+            source, [_page(lines) for lines in pages],
+            pdf_cite=cite, us_cite=cite)
+        rows = sorted(location_map.boundaries, key=lambda row: row.pdf_page)
+        return source.text, location_map, [
+            source.text[row.source_offset:][:12] for row in rows]
+
+    def test_first_line_that_agrees_only_in_part(self):
+        pages = [[text] for text in self.BODY]
+        pages[1] = ["the C0urt of Appeals, wbich rev ersed. See 364 U.S., at "
+                    "22l. Such a con flict", self.BODY[1].split("conflict ")[1]]
+        text, location_map, starts = self._starts(self.BODY, pages)
+        self.assertEqual(starts[1], "the Court of")
+        self.assertEqual(
+            location_map.reporter_page(text.index("Court of Appeals")), 11)
+        self.assertEqual(
+            location_map.reporter_page(text.index("proceeding before")), 10)
+
+    def test_running_head_is_not_the_page_s_first_line(self):
+        heads = ["10 OCTOBER TERM, 2019 Opinion of the Court",
+                 "ALPHA v. BRAVO Opinion of the Court 11",
+                 "12 OCTOBER TERM, 2019 Opinion of the Court",
+                 "ALPHA v. BRAVO Opinion of the Court 13"]
+        body = list(self.BODY)
+        body[0] += " and in the Opinion of the Court below"
+        _text, _map, starts = self._starts(
+            body, [[head, text] for head, text in zip(heads, body)])
+        self.assertEqual([start.split()[0] for start in starts[1:]],
+                         ["the", "fornication", "echo"])
+
+    def test_word_broken_over_the_turn_is_the_page_before_s(self):
+        first, second = self.BODY[1], self.BODY[2]
+        body = [self.BODY[0], first, second, self.BODY[3]]
+        pages = [[text] for text in body]
+        pages[1] = [first[:-len("fornia")] + "-"]
+        pages[2] = ["fornia " + second]
+        text, location_map, starts = self._starts(body, pages)
+        self.assertEqual(starts[2], "fornication ")
+        self.assertEqual(
+            location_map.reporter_page(text.index("California")), 11)
+
+    def test_passage_the_opinion_repeats_is_placed_on_its_own_page(self):
+        repeated = ("no person shall be deprived of property without the due "
+                    "process of law that the Constitution secures to all")
+        body = [self.BODY[0] + " " + repeated, self.BODY[1],
+                repeated + " " + self.BODY[2], self.BODY[3]]
+        # The scan has the first line of the passage's own page badly.
+        pages = [[text] for text in body]
+        pages[2] = [pages[2][0].replace("shall be deprived", "sball he dcpr")]
+        text, location_map, starts = self._starts(body, pages)
+        self.assertEqual(location_map.reporter_page(text.index(repeated)), 10)
+        self.assertEqual(
+            location_map.reporter_page(text.rindex(repeated)), 12)
+        self.assertEqual(starts[2], "no person sh")
+
+    def test_pages_stay_in_order(self):
+        # A page whose first words are those of a page before it.
+        pages = [[self.BODY[0]], [self.BODY[1]],
+                 [self.BODY[0]], [self.BODY[3]]]
+        text, location_map, _starts = self._starts(self.BODY, pages)
+        offsets = [row.source_offset for row in sorted(
+            location_map.boundaries, key=lambda row: row.pdf_page)]
+        self.assertEqual(offsets, sorted(offsets))
+
+
 if __name__ == "__main__":
     unittest.main()

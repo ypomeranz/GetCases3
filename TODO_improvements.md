@@ -235,6 +235,13 @@ of its own as the app warms up, 70 MB of memory, 5–50 ms a keystroke).
   (`slip_opinion.slip_pages`), as each opinion in it starts again at 1. Once
   the U.S. Reports have the case, their pages are used as before.
 - Text read off the Court's own PDF has its broken words whole ("defend ant").
+- **Pages begin at their own first word.** Where a text's pages come from
+  matching it to a scan, a page began at its first long run of matching words,
+  so a passage in its first lines could be cited to the page before. Now the
+  page's own first words are looked for, past its running head
+  (`opinion_location._PageTops`). Against 755 pages whose starts are known from
+  the text's own star pages, 95% are exact to the word (81% before). Most of
+  those still off are the front matter of F.3d cases (captions, counsel).
 
 ## Upkeep
 
