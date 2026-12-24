@@ -13,6 +13,8 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+from citation_fakes import copies
+from opinion_copies import OpinionCopy
 import courtlistener_gui as gui
 
 
@@ -91,8 +93,8 @@ class ShowScholarInPlaceTests(_TkCase):
     def reader(self, mode="courtlistener", scholar=True):
         txt = self.txt
 
-        def render_scholar():
-            reader._mode = "scholar"
+        def render(copy):
+            reader.copies.shown = copy
             txt.configure(state="normal")
             txt.delete("1.0", "end")
             txt.insert("1.0", "\n".join(
@@ -101,13 +103,13 @@ class ShowScholarInPlaceTests(_TkCase):
             txt.configure(state="disabled")
 
         reader = SimpleNamespace(
-            _mode=mode, _text=txt, _win=self.root,
-            _scholar_url="https://scholar.google.com/scholar_case?case=1"
-            if scholar else "",
-            _scholar_text="text" if scholar else "",
+            copies=copies(scholar=mode == "scholar", plain="text"),
+            _text=txt, _win=self.root,
             _jumps=mock.Mock(), forgot=[],
-            _render_scholar=render_scholar,
+            _render=render,
             _margins=SimpleNamespace(text_scrolled=lambda: None))
+        if scholar and mode != "scholar":
+            reader.copies.add(OpinionCopy("scholar", plain="text"))
         reader._forget_pdf_viewport_request = lambda: reader.forgot.append(1)
         return reader
 
@@ -117,7 +119,7 @@ class ShowScholarInPlaceTests(_TkCase):
         reader = self.reader()
         self.assertTrue(gui._ScholarTextWindow.show_scholar_in_place(reader))
         self.root.update()
-        self.assertEqual(reader._mode, "scholar")
+        self.assertTrue(reader.copies.shown.is_scholar)
         self.assertEqual(self.txt.index("@0,0"), "43.0")
         # Nothing left queued for the old text to move the view with.
         reader._jumps.forget.assert_called_once_with()
@@ -136,7 +138,7 @@ class ShowScholarInPlaceTests(_TkCase):
     def test_nothing_to_reload_without_scholar_s_text(self):
         reader = self.reader(scholar=False)
         self.assertFalse(gui._ScholarTextWindow.show_scholar_in_place(reader))
-        self.assertEqual(reader._mode, "courtlistener")
+        self.assertFalse(reader.copies.shown.is_scholar)
 
     def test_nor_once_it_is_showing(self):
         reader = self.reader(mode="scholar")
@@ -147,11 +149,13 @@ class CitedScanTests(unittest.TestCase):
     """A cited scan's T side, built from another source while Scholar was
     slow, is handed Scholar's page when it comes."""
 
-    def window(self, mode="courtlistener", scholar_url=""):
+    def window(self, showing_scholar=False, scholar_waits=False):
         attached = []
         reader = SimpleNamespace(
-            _mode=mode, _scholar_url=scholar_url,
-            _attach_scholar_version=lambda *a: attached.append(a))
+            copies=copies(scholar=showing_scholar),
+            attach_scholar=lambda *a: attached.append(a))
+        if scholar_waits:
+            reader.copies.add(OpinionCopy("scholar", plain="text"))
         window = SimpleNamespace(_reader=reader, alive=lambda: True)
         return window, attached
 
@@ -163,7 +167,7 @@ class CitedScanTests(unittest.TestCase):
                                      "Google Scholar's text has arrived")])
 
     def test_not_to_text_that_is_scholar_s_already(self):
-        for kw in ({"mode": "scholar"}, {"scholar_url": "https://s/0"}):
+        for kw in ({"showing_scholar": True}, {"scholar_waits": True}):
             with self.subTest(**kw):
                 window, attached = self.window(**kw)
                 named = {"window": window, "page": ("https://s/1", "<html/>")}

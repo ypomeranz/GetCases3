@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from citation_fakes import citation
+from citation_fakes import citation, copies
 import scotus_recent
 from case_records import courtlistener_pdf_fallback_item, scotus_slip_pdf_url
 from courtlistener_gui import CourtListenerGUI, _ScholarTextWindow
@@ -200,12 +200,12 @@ class SlipArchiveResolverTests(unittest.TestCase):
             "year": "2021",
         }, is_scotus=True)
         window._us_reports_cite = ""
-        window._blocks = [
+        window.copies = copies([
             Block(
                 kind="center",
                 spans=[Span(text="No. 20–107. Decided June 23, 2021.")],
             )
-        ]
+        ])
 
         item = window._pdf_item()
 

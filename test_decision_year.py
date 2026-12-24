@@ -300,9 +300,7 @@ class TextViewTests(IsolatedCache):
     def _window(cite_line="94 U.S. 391 (1876)",
                 caption="McCREADY v. VIRGINIA."):
         """A window's citation, read off a page with *cite_line*."""
-        win = cited_reader(read_facts(scotus_blocks(cite_line, caption), {}))
-        win._scholar_url = ""
-        return win
+        return cited_reader(read_facts(scotus_blocks(cite_line, caption), {}))
 
     def _enrich(self, win, courtlistener="", cap="", citing=("", {}),
                 cap_metadata=None):

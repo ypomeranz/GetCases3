@@ -1255,9 +1255,7 @@ class FloatingPdfWindow:
         Scholar's copy of it has come since — what the reload button is for."""
         reader = self._reader
         return bool(self.showing_text() and reader is not None
-                    and getattr(reader, "_mode", "") == "courtlistener"
-                    and getattr(reader, "_scholar_url", "")
-                    and getattr(reader, "_scholar_text", ""))
+                    and reader.copies.scholar_waits)
 
     def _sync_reload_btn(self) -> None:
         ready = self._scholar_text_waiting()
@@ -1271,7 +1269,8 @@ class FloatingPdfWindow:
     def _reload_button_tip(self) -> str:
         if self._scholar_text_waiting():
             return "Reload with Google Scholar's text, at the same place"
-        if getattr(self._reader, "_mode", "") == "scholar":
+        if (self._reader is not None
+                and self._reader.copies.shown.is_scholar):
             return "Showing Google Scholar's text"
         return "Google Scholar's text has not arrived"
 

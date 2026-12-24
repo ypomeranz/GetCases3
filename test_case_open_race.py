@@ -94,10 +94,10 @@ class _Reader:
     def race_scan_missing(self):
         self.handed.append(("no scan",))
 
-    def _attach_scholar_version(self, url, html, note=""):
+    def attach_scholar(self, url, html, note=""):
         self.handed.append(("scholar", url))
 
-    def _retry_scholar_link(self, cite, pin, url):
+    def retry_scholar(self, cite, url):
         self.handed.append(("retry", url))
 
     def jump_to_cite_page(self, cite, pin):
@@ -1265,7 +1265,7 @@ class LinkScanCacheTests(unittest.TestCase):
         with mock.patch.object(text_links, "detect_links",
                                wraps=text_links.detect_links) as detect:
             text_links.scan_opinion_links_ahead(html)
-            parts = gui.segment_blocks(gui.parse_opinion_blocks(html))
+            parts = text_links.parsed_opinion(html)[1]
             text_links.text_opinion_link_ranges(parts)   # the window, later
         detect.assert_called_once()
 

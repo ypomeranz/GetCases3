@@ -246,7 +246,6 @@ class TextViewTests(unittest.TestCase):
             def start(self):
                 self.target()
 
-        win._scholar_url = ""
         win._app = Mock()
         win._app._token_var.get.return_value = "token"
         win._app._get_client.return_value = client

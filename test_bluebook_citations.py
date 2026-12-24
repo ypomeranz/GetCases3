@@ -33,7 +33,7 @@ from bluebook_parentheticals import (
     split_trailing_parentheticals,
 )
 from case_facts import read_facts
-from citation_fakes import citation, cited_reader, writers
+from citation_fakes import citation, cited_reader, copies, writers
 from citation_lookup import Learned
 from citation_overrides import (
     add_pin_to_base,
@@ -4720,7 +4720,6 @@ class CitationEnrichmentTriggerTests(unittest.TestCase):
             "court": court,
             "year": year,
         }, item={"citation": ["10 F.4th 20"]}, is_scotus=is_scotus)
-        win._scholar_url = ""
         win._app = None
         win._post = Mock()
         return win
@@ -5466,16 +5465,11 @@ class PdfLocationAnalysisPipelineTests(unittest.TestCase):
         win._active_pdf_analysis_key = None
         win._active_text_location_map = None
         win._pdf_url = ""
-        win._mode = "courtlistener"
         win.citation = citation({"cite": "754 F.2d 898"})
         win._us_reports_cite = ""
         win._item = {}
         win._case_law_pdf_choices = []
-        win._cl_primary = True
-        win._parts = []
-        win._scholar_text = ""
-        win._blocks = win._cl_blocks = win._cl_parts = []
-        win._cl_text = text
+        win.copies = copies(scholar=False, plain=text)
         win._post = lambda fn, *args: fn(*args)
         win._install_current_location_map = Mock()
         win._ensure_cached_location_maps = (

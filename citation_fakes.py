@@ -4,7 +4,20 @@ opinion read for them.  Used by the tests only."""
 from __future__ import annotations
 
 from opinion_citation import OpinionCitation
+from opinion_copies import OTHER, SCHOLAR, OpinionCopies, OpinionCopy
 from opinion_writers import OpinionWriters
+
+
+def copies(blocks=None, *, scholar: bool = True, url: str = "",
+           **known) -> OpinionCopies:
+    """A reader's copies of an opinion: the one of these *blocks*, from
+    Google Scholar's *url* or, not *scholar*, from another source."""
+    if scholar:
+        return OpinionCopies(OpinionCopy(SCHOLAR, url=url,
+                                         blocks=blocks or [], **known))
+    return OpinionCopies(OpinionCopy(
+        OTHER, "CourtListener", url=url,
+        **{"kind": "courtlistener", "blocks": blocks or [], **known}))
 
 
 def citation(facts: dict, *, header_cites=(), edited: str = "",
@@ -36,6 +49,7 @@ def cited_reader(facts: dict, *parts, **known):
     reader = object.__new__(_ScholarTextWindow)
     reader._item = dict(known.get("item") or {})
     reader.citation = citation(facts, **known)
+    reader.copies = copies(url=known.get("url", ""))
     reader._writers = OpinionWriters(
         lambda: list(parts), reader.citation.is_scotus,
         lambda: reader.citation.facts.get("court_id", ""))

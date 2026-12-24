@@ -32,8 +32,9 @@ from unittest.mock import Mock, patch
 
 os.environ["GETCASES_SKIP_DEPENDENCY_PROMPT"] = "1"
 
-from citation_fakes import writers
+from citation_fakes import copies, writers
 from citation_lookup import Learned
+from opinion_copies import OpinionCopy
 from opinion_citation import OpinionCitation
 import courtlistener_gui as g
 import pin_cites
@@ -73,13 +74,9 @@ def reader(opened_on=COURTLISTENER, item=ITEM):
     constructor leaves one."""
     win = object.__new__(g._ScholarTextWindow)
     win._item = dict(item)
-    win._blocks = opened_on
-    win._cl_blocks = opened_on
-    win._mode = "courtlistener"
-    win._scholar_url = ""
+    win.copies = copies(opened_on, scholar=False)
     with patch("opinion_citation.load_config", return_value={}):
         win.citation = OpinionCitation(opened_on, win._item)
-    win._parts = win._rendered_parts = []
     win._writers = writers()
     win._win = Mock()
     win._app = None
@@ -90,16 +87,18 @@ def reader(opened_on=COURTLISTENER, item=ITEM):
 
 def show(win, mode, saved=None):
     """Put *mode*'s copy on screen, as its render does."""
-    win._mode = mode
+    win.copies.shown = (win.copies.scholar if mode == "scholar"
+                        else win.copies.other)
     with patch("opinion_citation.load_config",
                return_value={"citation_overrides": saved or {}}):
         win._cite_to_text_on_screen()
 
 
 def scholar_arrives(win, blocks=SCHOLAR):
-    """Scholar's copy handed to the window (see _attach_scholar_version)."""
-    win._blocks = blocks
-    win._scholar_url = "https://scholar.google.com/scholar_case?case=99"
+    """Scholar's copy handed to the window (see attach_scholar)."""
+    win.copies.add(OpinionCopy(
+        "scholar", url="https://scholar.google.com/scholar_case?case=99",
+        blocks=blocks))
 
 
 class ReloadedWithScholarTests(unittest.TestCase):
@@ -184,8 +183,9 @@ class WhatStaysTests(unittest.TestCase):
         # pages, is cited to them; back on Scholar's, the citation it had.
         win = reader(opened_on=copy("105 N.J. 95 (1987)", "519 A.2d 820",
                                     CAPTION))
-        win._mode = "scholar"
-        win._cl_blocks = COURTLISTENER
+        opened_on = win.copies.other.blocks
+        win.copies = copies(opened_on)
+        win.copies.add(OpinionCopy("courtlistener", blocks=COURTLISTENER))
         opened = (win.citation.cite, win.citation.facts["display_cite"], win.citation.facts["court"])
         show(win, "courtlistener")
         self.assertEqual(win.citation.cite, "105 N.J. 95")
@@ -255,10 +255,8 @@ class AlignedAgainstEachCopysReporterTests(unittest.TestCase):
     """A scan is matched to each copy by that copy's own star pages."""
 
     def windows_sources(self, win):
-        win._cl_primary = False
-        win._parts = [SimpleNamespace(blocks=win._blocks, footnotes=[])]
-        win._cl_parts = [SimpleNamespace(blocks=win._cl_blocks, footnotes=[])]
-        win._scholar_text = win._cl_text = ""
+        for held in win.copies:
+            held.parts = [SimpleNamespace(blocks=held.blocks, footnotes=[])]
         return win._location_sources()
 
     def test_each_copy_s_own_reporter_while_courtlistener_s_is_shown(self):
@@ -316,7 +314,6 @@ class PinBeforeAnyStarPageTests(unittest.TestCase):
         end = f"{start}+{len(self.PASSAGE)}c"
         win._text = txt
         win._current_part = None
-        win._part_start_pages = []
         win._active_text_location_map = None    # no scan matched to it
         win._mapped_copy_cite = ""
         win._notes = OpinionNotes(txt, {})
@@ -328,7 +325,7 @@ class PinBeforeAnyStarPageTests(unittest.TestCase):
     def starless(self):
         win = reader(opened_on=copy("105 N.J. 95 (1987)", "519 A.2d 820",
                                     CAPTION))
-        win._mode = "scholar"
+        win.copies = copies(win.copies.other.blocks)
         self.assertEqual((win.citation.cite, win.citation.facts["display_cite"]),
                          ("519 A.2d 820", "105 N.J. 95"))
         return win
@@ -358,18 +355,12 @@ class PinBeforeAnyStarPageTests(unittest.TestCase):
 
 class EveryCopyGoesThroughItTests(unittest.TestCase):
     """The reload button, the Scholar switch and the switch back all render
-    through these two; each reads the citation from its copy."""
+    through one method, which reads the citation from the copy it shows."""
 
-    def test_both_renders_cite_to_the_copy_they_put_up(self):
-        for render, mode in ((g._ScholarTextWindow._render_scholar,
-                              'self._mode = "scholar"'),
-                             (g._ScholarTextWindow._render_cl_blocks,
-                              'self._mode = "courtlistener"')):
-            with self.subTest(render=render.__name__):
-                source = inspect.getsource(render)
-                self.assertIn("self._cite_to_text_on_screen()", source)
-                self.assertLess(source.index(mode),
-                                source.index("self._cite_to_text_on_screen()"))
+    def test_the_render_cites_to_the_copy_it_puts_up(self):
+        source = inspect.getsource(g._ScholarTextWindow._render)
+        self.assertLess(source.index("self.copies.shown = copy"),
+                        source.index("self._cite_to_text_on_screen()"))
 
 
 if __name__ == "__main__":

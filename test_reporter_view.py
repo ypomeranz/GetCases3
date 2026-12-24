@@ -17,11 +17,13 @@ headless run) and driven against stubs.
 import ast
 import re
 import sys
+import types
 import typing
 import unittest
 from unittest import mock
 
 from link_fakes import follower, one_link
+from citation_fakes import copies
 import app_source
 import case_citation
 import panel_room
@@ -29,6 +31,11 @@ from cite_forms import bluebook_display_name
 
 
 TREE = app_source.TREE
+
+
+def _reader():
+    """The opinion's text, built into the viewer."""
+    return types.SimpleNamespace(copies=copies())
 
 
 class _Tk:
@@ -533,13 +540,13 @@ class _Viewer:
 
 class NoTextSideTests(unittest.TestCase):
     def test_a_scan_with_an_opinion_behind_it_offers_the_switch(self):
-        viewer = _Viewer(build_text=lambda host: object())
+        viewer = _Viewer(build_text=lambda host: _reader())
         self.assertTrue(viewer.has_text_side())
         viewer._sync_bar()
         self.assertTrue(viewer._mode_btn.packed)
 
     def test_so_does_one_already_showing_the_opinion(self):
-        self.assertTrue(_Viewer(reader=object()).has_text_side())
+        self.assertTrue(_Viewer(reader=_reader()).has_text_side())
 
     def test_but_statutes_at_large_has_none(self):
         viewer = _Viewer()
@@ -559,7 +566,7 @@ class NoTextSideTests(unittest.TestCase):
         self.assertFalse(viewer._copy_btn.packed)
 
     def test_a_lookup_that_came_back_empty_takes_the_switch_off(self):
-        viewer = _Viewer(build_text=lambda host: object())
+        viewer = _Viewer(build_text=lambda host: _reader())
         viewer._sync_bar()
         self.assertTrue(viewer._mode_btn.packed)
         viewer.set_text_side(False)
@@ -567,13 +574,13 @@ class NoTextSideTests(unittest.TestCase):
         self.assertIsNone(viewer._on_build_text)
 
     def test_a_lookup_that_found_something_leaves_it_alone(self):
-        viewer = _Viewer(build_text=lambda host: object())
+        viewer = _Viewer(build_text=lambda host: _reader())
         viewer.set_text_side(True)
         self.assertIsNotNone(viewer._on_build_text)
 
     def test_a_window_that_is_only_text_is_not_touched_by_that(self):
         # No scan at all: the switch is greyed, for the other reason.
-        viewer = _Viewer(scan=False, reader=object())
+        viewer = _Viewer(scan=False, reader=_reader())
         viewer.set_text_side(False)
         self.assertTrue(viewer.has_text_side())
 
@@ -585,13 +592,13 @@ class NoTextSideTests(unittest.TestCase):
         self.assertFalse(viewer._details_btn.packed)
 
     def test_a_case_keeps_the_icon_where_it_is(self):
-        viewer = _Viewer(build_text=lambda host: object())
+        viewer = _Viewer(build_text=lambda host: _reader())
         viewer._sync_bar()
         self.assertTrue(viewer._details_btn.packed)
         self.assertEqual(viewer._details_btn.packings, 0)   # never re-packed
 
     def test_a_lookup_that_came_back_empty_takes_the_icon_off_too(self):
-        viewer = _Viewer(build_text=lambda host: object())
+        viewer = _Viewer(build_text=lambda host: _reader())
         viewer._sync_bar()
         viewer.set_text_side(False)
         self.assertFalse(viewer._details_btn.packed)
@@ -601,7 +608,7 @@ class NoTextSideTests(unittest.TestCase):
         # first packed from the right is the one at the far end.
         viewer = _Viewer()
         viewer._sync_bar()
-        viewer._on_build_text = lambda host: object()
+        viewer._on_build_text = lambda host: _reader()
         viewer._sync_bar()
         self.assertTrue(viewer._details_btn.packed)
         self.assertEqual(viewer._details_btn.side, "right")
@@ -617,7 +624,7 @@ class ScanStillComingTests(unittest.TestCase):
 
     def _text_only(self):
         # As adopt_reader leaves it: the opinion is the surface on screen.
-        viewer = _Viewer(scan=False, reader=object())
+        viewer = _Viewer(scan=False, reader=_reader())
         viewer._mode = "text"
         return viewer
 

@@ -7,7 +7,7 @@ import types
 import typing
 import unittest
 
-from citation_fakes import citation
+from citation_fakes import citation, copies
 import app_source
 import opinion_location
 import pin_cites
@@ -134,7 +134,7 @@ class SwitchReadinessTests(unittest.TestCase):
 
     def test_unready_map_preserves_the_old_top_of_pdf_behavior(self):
         reader = self.Reader()
-        reader._mode = "scholar"
+        reader.copies = copies()
         reader._location_map_for = lambda *_args: None
         reader._live_location_anchors = []
 
@@ -145,7 +145,7 @@ class SwitchReadinessTests(unittest.TestCase):
 
     def test_ready_map_captures_the_nearest_preceding_anchor(self):
         reader = self.Reader()
-        reader._mode = "scholar"
+        reader.copies = copies()
         reader._location_map_for = lambda *_args: self._ready_map()
         reader._text = _FakeText(
             {"first": "2.0", "current": "8.0", "later": "12.0"},
@@ -170,7 +170,7 @@ class SwitchReadinessTests(unittest.TestCase):
 
     def test_map_finishing_after_click_does_not_retroactively_move_switch(self):
         reader = self.Reader()
-        reader._mode = "scholar"
+        reader.copies = copies()
         reader._live_location_anchors = []
         reader._location_map_for = lambda *_args: None
 
@@ -189,7 +189,7 @@ class SwitchReadinessTests(unittest.TestCase):
 
     def test_selected_pdf_map_translates_the_live_text_anchor(self):
         reader = self.Reader()
-        reader._mode = "scholar"
+        reader.copies = copies()
         selected = self._ready_map(page=7, y=333.0)
         reader._location_map_for = lambda *_args: selected
         reader._text = _FakeText({"live": "8.0"}, top="9.0")

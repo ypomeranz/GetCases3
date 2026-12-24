@@ -449,8 +449,7 @@ class LinkFollower:
     @staticmethod
     def _go_on_asking(reader, case: Cited, retry: Optional[int]) -> None:
         if retry is not None:
-            reader._retry_scholar_link(case.cite, case.pin, case.url,
-                                       case.name, retry)
+            reader.retry_scholar(case.cite, case.url, case.name, retry)
 
     def _cl_failed(self, message: str, cite: str = "") -> None:
         self._status.set(f"CourtListener: {message}")

@@ -26,6 +26,8 @@ import typing
 import unittest
 from unittest import mock
 
+from citation_fakes import copies
+from opinion_copies import OpinionCopy
 import app_source
 import bylines
 import part_rail
@@ -289,6 +291,7 @@ class _FakeReader:
         # A chromeless reader can be switched to a scan of its own; in the
         # text it has no pages to turn.
         self.pdf_showing = False
+        self.copies = copies()
 
     def _zoom(self, delta):
         self.zoomed.append(delta)
@@ -1733,16 +1736,8 @@ class _SourceReader:
     def __init__(self, **kw):
         self._app = object()
         self._item = {"caseName": "Roe v. Wade"}
-        self._cl_primary = False
-        self._cl_text = None
-        self._cl_parts = None
-        self._cl_blocks = None
-        self._primary_source_kind = "courtlistener"
-        self._primary_source_label = "CourtListener"
-        self._primary_source_url = ""
-        self._history_pdf_url = ""
-        self._scholar_url = "https://scholar.test/roe"
-        self._history_html = "<p>opinion</p>"
+        self.copies = copies(url="https://scholar.test/roe",
+                             html="<p>opinion</p>")
         self._pdf_bytes = b"%PDF-1"
         self._pdf_url = "https://example.test/a.pdf"
         self._analysis = {"pages": [["c"]], "maps": {"scholar": object()}}
@@ -1773,17 +1768,17 @@ class TextSourceTests(unittest.TestCase):
         self.assertFalse(built.kw["prefetch_pdf"])
 
     def test_a_courtlistener_opinion_carries_its_parts_over(self):
-        reader = _SourceReader(_cl_primary=True, _cl_text="text",
-                               _cl_parts=["p"], _cl_blocks=["b"])
+        reader = _SourceReader(copies=copies(
+            ["b"], scholar=False, plain="text", parts=["p"]))
         built = reader._embed_text_reader("host")
         self.assertEqual(built.kw["cl_parts"], ["p"])
         self.assertEqual(built.kw["cl_blocks"], ["b"])
         self.assertEqual(built.url, "")
 
     def test_a_case_law_scan_keeps_being_one(self):
-        reader = _SourceReader(_cl_primary=True, _primary_source_kind="case_law",
-                               _primary_source_label="Caselaw Access Project",
-                               _history_pdf_url="https://static.case.law/x.pdf")
+        reader = _SourceReader(copies=copies(
+            scholar=False, kind="case_law",
+            scan_url="https://static.case.law/x.pdf"))
         built = reader._embed_text_reader("host")
         self.assertEqual(built.kw["primary_source_kind"], "case_law")
         self.assertEqual(built.kw["history_pdf_url"],
@@ -2065,23 +2060,26 @@ class EmbeddedHostTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 
+_SCHOLAR_S = OpinionCopy(
+    "scholar", url="https://scholar.google.com/scholar_case?case=1",
+    plain="The opinion of the Court.")
+
+
 def _with_courtlistener_text(scholar_come=False):
     """A viewer showing another source's text, Scholar's copy come or not."""
     viewer = _in_text_mode()
     reader = viewer._reader
-    reader._mode = "courtlistener"
-    reader._scholar_url = reader._scholar_text = ""
+    reader.copies = copies(scholar=False, plain="The opinion of the Court.")
     reader.reloaded = 0
 
     def show_scholar_in_place():
         reader.reloaded += 1
-        reader._mode = "scholar"
+        reader.copies.shown = reader.copies.scholar
         return True
 
     reader.show_scholar_in_place = show_scholar_in_place
     if scholar_come:
-        reader._scholar_url = "https://scholar.google.com/scholar_case?case=1"
-        reader._scholar_text = "The opinion of the Court."
+        reader.copies.add(_SCHOLAR_S)
     viewer._sync_bar()
     return viewer, reader
 
@@ -2117,8 +2115,7 @@ class ReloadWithScholarTests(unittest.TestCase):
 
     def test_lit_once_it_has(self):
         viewer, reader = _with_courtlistener_text()
-        reader._scholar_url = "https://scholar.google.com/scholar_case?case=1"
-        reader._scholar_text = "The opinion of the Court."
+        reader.copies.add(_SCHOLAR_S)
         viewer.scholar_text_arrived()
         self.assertEqual(viewer._reload_btn.state, "normal")
         self.assertEqual(viewer._reload_btn.image, "reload")
@@ -2127,7 +2124,7 @@ class ReloadWithScholarTests(unittest.TestCase):
 
     def test_greyed_when_scholar_s_text_is_what_is_showing(self):
         viewer, reader = _with_courtlistener_text(scholar_come=True)
-        reader._mode = "scholar"
+        reader.copies.shown = reader.copies.scholar
         viewer._sync_bar()
         self.assertEqual(viewer._reload_btn.state, "disabled")
         self.assertEqual(viewer._reload_button_tip(),
@@ -2146,7 +2143,7 @@ class ReloadWithScholarTests(unittest.TestCase):
         self.assertEqual(reader.reloaded, 0)
 
     def test_the_reader_tells_the_window_when_scholar_s_text_comes(self):
-        attach = _source_of("_ScholarTextWindow", "_attach_scholar_version")
+        attach = _source_of("_ScholarTextWindow", "attach_scholar")
         self.assertIn('getattr(self._win, "scholar_text_arrived", None)',
                       attach)
         self.assertIn('getattr(self._window, "scholar_text_arrived", None)',

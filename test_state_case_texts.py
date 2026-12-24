@@ -138,7 +138,6 @@ class StateConstitutionTests(unittest.TestCase):
 
     def test_the_text_window_reads_it_from_the_court(self):
         win = cited_reader({})
-        win._blocks = []
         win._item = {"court_id": "cal"}
         self.assertTrue(win._is_state_case())
         win._item = {"court_id": "scotus"}

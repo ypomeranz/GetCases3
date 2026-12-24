@@ -111,14 +111,14 @@ class _Reader:
 
     def __init__(self, parent, app, url, html, **kw):
         self.parent, self.url, self.html, self.kw = parent, url, html, kw
-        self.searched = None
+        self.searched = False
         self.retried = None
         _Reader.built.append(self)
 
-    def _search_for_scholar_version(self, text=None):
-        self.searched = text
+    def search_scholar(self):
+        self.searched = True
 
-    def _retry_scholar_link(self, *args):
+    def retry_scholar(self, *args):
         self.retried = args
 
     def jump_to_cite_page(self, cite, pin):
@@ -317,12 +317,12 @@ class SourcePreferenceTests(unittest.TestCase):
     def test_the_hunt_for_a_scholar_copy_carries_on_behind_it(self):
         CAP_ANSWER[0] = CAP
         reader = self._open()
-        self.assertEqual(reader.searched, "The static.case.law report")
+        self.assertTrue(reader.searched)
 
     def test_with_no_scholar_at_all_there_is_no_hunt(self):
         CAP_ANSWER[0] = CAP
         self.app._scholar_first_worker(dict(CLUSTER), None, "client")
-        self.assertIsNone(_Reader.built[-1].searched)
+        self.assertFalse(_Reader.built[-1].searched)
 
     def test_the_status_line_names_the_source(self):
         CAP_ANSWER[0] = CAP
@@ -438,8 +438,8 @@ class FollowedCitationTests(unittest.TestCase):
         # … opened at its page, and Google Scholar asked again behind it.
         reader.return_value.jump_to_cite_page.assert_called_once_with(
             "5 Johns. 37", "40")
-        reader.return_value._retry_scholar_link.assert_called_once_with(
-            "5 Johns. 37", "40", "", "Kilburn v. Woodworth", 3)
+        reader.return_value.retry_scholar.assert_called_once_with(
+            "5 Johns. 37", "", "Kilburn v. Woodworth", 3)
 
 
 class _AtOnce:

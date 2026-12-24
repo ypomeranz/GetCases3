@@ -178,8 +178,8 @@ class TextWindowTests(unittest.TestCase):
         fetcher.decision_year.return_value = "1866"
         win = cited_reader(
             {"name": "Ex parte Milligan", "cite": "71 U.S. 2", "court": "",
-             "year": ""}, header_cites=["4 Wall. 2"], is_scotus=True)
-        win._scholar_url = MILLIGAN
+             "year": ""}, header_cites=["4 Wall. 2"], is_scotus=True,
+            url=MILLIGAN)
         win._app = SimpleNamespace(
             _token_var=SimpleNamespace(get=lambda: ""),
             _get_scholar=lambda: fetcher)

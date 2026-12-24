@@ -46,6 +46,8 @@ FILES = (
     "pin_cites.py",
     "pin_jumps.py",
     "opinion_links.py",
+    "copy_finder.py",
+    "opinion_copies.py",
     "citation_reader.py",
     "link_follower.py",
     "case_citation.py",

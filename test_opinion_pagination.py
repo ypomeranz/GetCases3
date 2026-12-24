@@ -24,7 +24,7 @@ from pathlib import Path
 from unittest import mock
 
 from pin_jumps import PageTracks, PinJumps
-from citation_fakes import citation
+from citation_fakes import citation, copies
 import app_source
 import citations
 import opinion_location
@@ -203,16 +203,13 @@ class StoredPaginationReaderTests(unittest.TestCase):
 
     def _reader(self):
         reader = self.Reader()
-        reader._mode = "scholar"
-        reader._cl_primary = False
         reader._pdf_analysis_cache = {}
         reader._pdf_url_keys = {}
         reader._active_pdf_analysis_key = None
         reader._stored_location_maps = {}
         reader._saved_pagination_json = None
         reader._app = None
-        reader._parts = []
-        reader._scholar_url = _URL
+        reader.copies = copies(url=_URL)
         reader._install_current_location_map = lambda: None
         reader._jumps = mock.Mock()
         reader._comparable_pdf_url = lambda url: url
@@ -267,7 +264,7 @@ class StoredPaginationReaderTests(unittest.TestCase):
     def test_a_fresh_alignment_replaces_the_stored_stand_in(self):
         parts = [_part([_block(_span("Opening passage of the opinion. "))])]
         reader = self._reader()
-        reader._parts = parts
+        reader.copies.scholar.parts = parts
         reader._stored_location_maps["scholar"] = object()
         saved = []
         reader._app = types.SimpleNamespace(
@@ -298,8 +295,9 @@ class StoredPaginationReaderTests(unittest.TestCase):
 
     def test_nothing_is_saved_for_an_opinion_with_no_scholar_id(self):
         reader = self._reader()
-        reader._scholar_url = "https://example.test/not-scholar"
-        reader._parts = [_part([_block(_span("Text. "))])]
+        reader.copies = copies(
+            url="https://example.test/not-scholar",
+            parts=[_part([_block(_span("Text. "))])])
         reader._app = types.SimpleNamespace(_get_opinion_db=lambda: None)
 
         reader._store_scholar_pagination(types.SimpleNamespace(
@@ -329,7 +327,7 @@ class InstalledPageTrackTests(unittest.TestCase):
             "_location_map_for": lambda _self, *_a, **_k: live,
             "_location_address": staticmethod(ns["_location_address"]),
         })()
-        reader._mode = "scholar"
+        reader.copies = copies()
         reader.citation = citation({"cite": "146 S. Ct. 1131"})
         reader._page_pos = {}
         reader._stored_location_maps = {"scholar": stored} if stored else {}

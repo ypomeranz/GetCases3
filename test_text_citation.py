@@ -12,7 +12,7 @@ os.environ["GETCASES_SKIP_DEPENDENCY_PROMPT"] = "1"
 
 from bluebook_names import abbreviate_case_name
 from case_facts import read_facts
-from citation_fakes import cited_reader
+from citation_fakes import cited_reader, copies
 from google_scholar import Block, Span
 from opinion_copy import OpinionCopier
 
@@ -79,7 +79,7 @@ class TextViewTests(unittest.TestCase):
                                 "opinion of the Court.")]),
         ]
         win = cited_reader(read_facts(blocks, {}), header_cites=cites)
-        win._blocks = blocks
+        win.copies = copies(blocks)
         return win
 
     @staticmethod

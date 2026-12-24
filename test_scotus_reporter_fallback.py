@@ -10,7 +10,7 @@ from unittest import mock
 
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 
-from citation_fakes import citation
+from citation_fakes import citation, copies
 import courtlistener_gui as gui
 import case_records
 import us_reports_cites
@@ -357,8 +357,7 @@ class RecoveredCitationPersistenceTests(unittest.TestCase):
                     _get_opinion_db=lambda wait=False: db,
                 )
                 window._item = {}
-                window._scholar_url = self._record()["url"]
-                window._blocks = []
+                window.copies = copies(url=self._record()["url"])
                 window._us_reports_cite = ""
                 window.citation = citation(
                     {"name": "Ramos v. Louisiana", "cite": "140 S. Ct. 1390"},

@@ -21,7 +21,7 @@ import typing
 import unittest
 from unittest import mock
 
-from citation_fakes import citation
+from citation_fakes import citation, copies
 import app_source
 import case_citation
 TREE = app_source.TREE
@@ -536,16 +536,8 @@ class _Reader:
         self._item = {"caseName": "Roe v. Wade"}
         self.citation = citation({
             "name": "Roe v. Wade", "cite": "410 U.S. 113", "year": "1973"})
-        self._cl_primary = False
-        self._cl_text = None
-        self._cl_parts = None
-        self._cl_blocks = None
-        self._primary_source_kind = "courtlistener"
-        self._primary_source_label = "CourtListener"
-        self._primary_source_url = ""
-        self._history_pdf_url = ""
-        self._scholar_url = "https://scholar.test/roe"
-        self._history_html = "<p>opinion</p>"
+        self.copies = copies(url="https://scholar.test/roe",
+                             html="<p>opinion</p>")
         for name in READER_NAMES:
             setattr(self, name, READER_NS[name].__get__(self))
 

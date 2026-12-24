@@ -35,8 +35,8 @@ import link_follower
 from link_fakes import follower, links, one_link
 from link_follower import Cited
 from citation_reader import CitationReader, url_action
+import copy_finder
 import case_law_files
-from citation_fakes import citation
 import citations
 from google_scholar import (
     GoogleScholarFetcher,
@@ -551,19 +551,15 @@ class FollowingHowCitedLinksTests(unittest.TestCase):
 
     def _retry_behind(self, fetcher, *attempts):
         """A reader open on another copy goes on asking for Scholar's."""
-        win = object.__new__(gui._ScholarTextWindow)
-        win._app = mock.Mock()
-        win._app._get_scholar.return_value = fetcher
-        win._status_var = mock.Mock()
-        win._post = lambda fn, *args: fn(*args)
-        win._item = {}
-        win.citation = citation({})
-        with mock.patch.object(gui.threading, "Thread", _Inline), \
-                mock.patch.object(gui.time, "sleep") as sleep, \
-                mock.patch.object(gui, "scholar_parallel_cites",
+        app = mock.Mock()
+        app._get_scholar.return_value = fetcher
+        finder = copy_finder.CopyFinder(app, {}, lambda fn, *args: fn(*args))
+        with mock.patch.object(copy_finder.threading, "Thread", _Inline), \
+                mock.patch.object(copy_finder.time, "sleep") as sleep, \
+                mock.patch.object(copy_finder, "scholar_parallel_cites",
                                   return_value=["16 Mass. 1"]):
-            win._retry_scholar_link("138 Mass. 165", "", "", "Pierce",
-                                    *attempts)
+            finder.scholar_again("138 Mass. 165", "", "Pierce", mock.Mock(),
+                                 *attempts)
         return sleep.call_count
 
     def test_retries_are_follow_ups(self):

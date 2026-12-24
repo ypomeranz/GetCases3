@@ -48,7 +48,6 @@ import tkinter as tk
 import urllib.parse
 import uuid
 import webbrowser
-from dataclasses import replace as _dc_replace
 
 from pathlib import Path
 from tkinter import filedialog, font as tkfont, messagebox, ttk
@@ -230,6 +229,13 @@ from open_links import (
     open_citation_in_browser,
 )
 from case_facts import is_state_case
+from copy_finder import CopyFinder
+from opinion_copies import (
+    OTHER,
+    OpinionCopies,
+    OpinionCopy,
+    scholar_copy,
+)
 from opinion_citation import OpinionCitation
 from opinion_copy import OpinionCopier
 from opinion_export import OpinionDocument
@@ -330,8 +336,6 @@ from scholar_cases import (
     new_scholar_request,
     readings_to_ask,
     scholar_citation_case_law_cite,
-    scholar_follow_up,
-    scholar_gave_up,
     scholar_item_from_blocks,
     SCHOLAR_MATCH_THRESHOLD,
     scholar_named_hit,
@@ -360,13 +364,9 @@ from rtf_output import dump_statute_rtf, opinion_rtf_from_blocks, rtf_escape
 import case_citation
 import case_text
 import us_reports_cites
-from case_text import (
-    assemble_case_text,
-    strip_html,
-)
+from case_text import assemble_case_text
 from text_links import (
     federal_constitution_only_pages,
-    parsed_opinion,
     scan_opinion_links_ahead,
 )
 from us_reports_cites import us_reports_cite_via_courtlistener
@@ -465,7 +465,6 @@ from cite_forms import (
     pick_citation,
     respace_reporter_in_cite,
     scholar_lacks,
-    scholar_parallel_cites,
     SCOTUS_REPORTERS,
     SCT_CITE_RE,
     US_CITE_RE,
@@ -617,7 +616,6 @@ try:
         fix_title_comma,
         is_how_cited_url as _is_how_cited_url,
         parse_opinion_blocks,
-        segment_blocks,
         signed_by as _writing_signed_by,
         text_similarity,
     )
@@ -1303,11 +1301,10 @@ class _CaseOpenRace:
                 self._scholar_handed = True
                 if state["scholar"] == "ok":
                     url, html = self._value["scholar"]
-                    win._attach_scholar_version(
+                    win.attach_scholar(
                         url, html, "Google Scholar's text has arrived")
                 elif self.scholar_retry_url:
-                    win._retry_scholar_link(self.cite, self.pin,
-                                            self.scholar_retry_url)
+                    win.retry_scholar(self.cite, self.scholar_retry_url)
         except tk.TclError:
             pass
 
@@ -5711,11 +5708,10 @@ class CourtListenerGUI:
         page = named.get("page")
         reader = getattr(window, "_reader", None)
         if (reader is None or not page or not window.alive()
-                or getattr(reader, "_mode", "") != "courtlistener"
-                or getattr(reader, "_scholar_url", "")):
+                or reader.copies.scholar is not None):
             return
         try:
-            reader._attach_scholar_version(
+            reader.attach_scholar(
                 *page, "Google Scholar's text has arrived")
         except tk.TclError:
             pass
@@ -6230,7 +6226,7 @@ class CourtListenerGUI:
             if pin:
                 w.jump_to_cite_page(cite, pin)
             if retry_url:
-                w._retry_scholar_link(cite, pin, retry_url)
+                w.retry_scholar(cite, retry_url)
         except tk.TclError:
             pass
 
@@ -6385,7 +6381,7 @@ class CourtListenerGUI:
                                     prefetch_pdf=prefetch_pdf,
                                 )
                                 if retry_url:
-                                    w._retry_scholar_link(cite, pin, retry_url)
+                                    w.retry_scholar(cite, retry_url)
                             except tk.TclError:
                                 pass
 
@@ -9048,8 +9044,7 @@ class CourtListenerGUI:
                             try:
                                 w = self._open_case_law_window(
                                     dict(source.item), source, prefetch_pdf)
-                                w._retry_scholar_link(cite, pin, url,
-                                                      attempts=attempts)
+                                w.retry_scholar(cite, url, attempts=attempts)
                             except tk.TclError:
                                 pass
 
@@ -9079,8 +9074,7 @@ class CourtListenerGUI:
                                 cl_text=plain, cl_parts=parts, cl_blocks=blocks,
                                 prefetch_pdf=prefetch_pdf,
                             )
-                            w._retry_scholar_link(cite, pin, url,
-                                                  attempts=attempts)
+                            w.retry_scholar(cite, url, attempts=attempts)
                         except tk.TclError:
                             pass
 
@@ -9458,7 +9452,7 @@ class CourtListenerGUI:
             primary_source_kind=source.kind,
         )
         if search:
-            win._search_for_scholar_version(source.text)
+            win.search_scholar()
         return win
 
     def _open_cl_window(
@@ -9475,7 +9469,7 @@ class CourtListenerGUI:
             prefetch_pdf=prefetch_pdf,
         )
         if search:
-            win._search_for_scholar_version(plain)
+            win.search_scholar()
         return win
 
     def _scholar_open_failed(self, item: Optional[dict], note: str) -> None:
@@ -10547,55 +10541,22 @@ class _ScholarTextWindow:
         self._standalone_embed = False
         self._app = app
         self._item = item or {}
-        self._scholar_url = url
-        self._note = note
-        self._primary_source_label = (
-            primary_source_label.strip() or "CourtListener"
-        )
-        self._primary_source_url = primary_source_url.strip()
-        self._primary_source_kind = primary_source_kind
         self._history_pdf_url = history_pdf_url.strip()
-        self._rendered_parts: list = []     # those of the copy on screen
-        self._cl_primary = cl_parts is not None and not opinion_html
-        if self._cl_primary:
-            # Opened as a CourtListener-primary window (Scholar failed).
-            self._blocks = cl_blocks or []
-            try:
-                self._scholar_text = blocks_to_text(self._blocks)
-            except Exception:
-                self._scholar_text = cl_text or ""
-            self._parts = cl_parts or []
-            self._cl_parts = cl_parts or []
-            self._cl_blocks = cl_blocks or []
+        if cl_parts is not None and not opinion_html:
+            # Opened on another source's text: Scholar failed, or was slow.
+            first = OpinionCopy(
+                OTHER, label=primary_source_label.strip() or "CourtListener",
+                url=primary_source_url.strip(), kind=primary_source_kind,
+                parts=cl_parts, blocks=cl_blocks or [], plain=cl_text or "",
+                scan_url=self._history_pdf_url, note=note)
         else:
-            blocks, parts = parsed_opinion(opinion_html)
-            self._blocks = blocks
-            self._scholar_text = (
-                blocks_to_text(self._blocks) or strip_html(opinion_html)
-            )
-            # Copies: the parse is shared (see parsed_opinion), and the lead
-            # opinion's label is refined in place (_refine_part_labels).
-            self._parts = [_dc_replace(part) for part in parts]
-            self._cl_parts = None
-            self._cl_blocks = None
-        # Kept for the History dropdown: reopening replays this constructor
-        # with the original ingredients (no refetch).
-        self._history_html = "" if self._cl_primary else opinion_html
+            first = scholar_copy(url, opinion_html, note)
+        self.copies = OpinionCopies(first)
+        if first.is_scholar and cl_text is not None:
+            self.copies.add(OpinionCopy(OTHER, "CourtListener",
+                                        kind="courtlistener", plain=cl_text))
+        self._finding = CopyFinder(app, self._item, self._post)
         self._current_part: Optional[int] = None  # None = full opinion
-        # Page in effect at the start of each part, for pin cites when a
-        # single part is displayed (no preceding star marker on screen).
-        self._part_start_pages: list[Optional[int]] = []
-        page: Optional[int] = None
-        for part in self._parts:
-            self._part_start_pages.append(page)
-            for b in part.blocks:
-                for s in b.spans:
-                    if s.pagenum:
-                        m = re.search(r"\d+", s.text)
-                        if m:
-                            page = int(m.group(0))
-        self._cl_text: Optional[str] = cl_text
-        self._mode = "courtlistener" if self._cl_primary else "scholar"
         # The minimal floating viewer this window's PDFs go to; reused for
         # every scan.
         self._pdf_float_win: "Optional[FloatingPdfWindow]" = None
@@ -10679,24 +10640,15 @@ class _ScholarTextWindow:
         self._pending_text_target = initial_text_target
         self._part_region_marks: list[str] = []
         self._fonts: dict[str, tkfont.Font] = {}
-        self.citation = OpinionCitation(self._blocks, self._item,
-                                        self._scholar_url)
+        self.citation = OpinionCitation(first.blocks, self._item,
+                                        url)
         self._writers = OpinionWriters(
-            lambda: self._rendered_parts or self._parts,
-            self.citation.is_scotus,
+            lambda: self.copies.shown.parts, self.citation.is_scotus,
             lambda: self.citation.facts.get("court_id", ""))
         # Whatever the text's source: CourtListener's and static.case.law's
         # labels name the lead opinion's author as they print it ("Opinion
         # (KAREN NELSON MOORE, Circuit Judge)"), or not at all.
-        self._writers.label_lead(self._parts)
-        # Whether Google Scholar actually carries the opinion text (it usually
-        # doesn't for Federal Appendix cases — they're scans only).  Gates the
-        # "Scholar"/"Text" toggle while the PDF is showing.
-        self._scholar_has_text = (
-            not self._cl_primary
-            and len(re.sub(r"\s+", "", self._scholar_text or "")) >= 500
-        )
-        self._fed_appx = (not self._cl_primary) and self._is_fed_appx()
+        self._writers.label_lead(first.parts)
 
         # Chromeless, the caller has already made the frame this reader is to
         # fill; anywhere else the app decides between a window, a tab, and —
@@ -10712,9 +10664,7 @@ class _ScholarTextWindow:
         ensure_modern_ttk_styles(self._win)
         self._win.title(
             self.citation.title() or (
-                f"{self._primary_source_label} Opinion Text" if self._cl_primary
-                else "Google Scholar Opinion Text"
-            )
+                f"{first.label} Opinion Text")
         )
         self._status_var = tk.StringVar(master=self._win)
         # Before the menu bar, whose Copy menu is the copier's.
@@ -10740,10 +10690,8 @@ class _ScholarTextWindow:
         )
         self._win.minsize(430, 300)
         self._build_ui()
-        if self._cl_primary:
-            self._render_cl_blocks()
-        else:
-            self._render_scholar()
+        self._render(first)
+        if first.is_scholar:
             # Warm the official PDF in the background so "PDF" is instant.
             # Suppressed when opened from the PDF brief viewer: a second PDF
             # being resolved/downloaded while that big pdfium view is live could
@@ -10753,7 +10701,7 @@ class _ScholarTextWindow:
                 self._prefetch_pdf()
                 # Federal Appendix cases are scans, not text — open straight on
                 # the PDF (Scholar rarely has the opinion text for them).
-                if self._fed_appx:
+                if self._is_fed_appx():
                     self._win.after(0, self._view_pdf)
         if self._pdf_prefetch is not None:
             self._active_pdf_analysis_key = self._request_pdf_analysis(
@@ -10780,10 +10728,11 @@ class _ScholarTextWindow:
     def _history_key(self) -> str:
         """Identity of this case for the History dropdown (a re-view of the
         same case replaces its entry instead of duplicating it)."""
-        if self._primary_source_kind == "case_law" and self._history_pdf_url:
-            return f"pdf:{self._history_pdf_url}"
-        if self._scholar_url:
-            return f"scholar:{self._scholar_url}"
+        other = self.copies.other
+        if other is not None and other.is_case_law_scan:
+            return f"pdf:{other.scan_url}"
+        if self.copies.scholar_url:
+            return f"scholar:{self.copies.scholar_url}"
         cluster = self._item.get("cluster_id") or self._item.get("id")
         if cluster:
             return f"cl:{cluster}"
@@ -10809,88 +10758,16 @@ class _ScholarTextWindow:
             # reporter window holding only the text is the opposite: it is the
             # case's own view, so it belongs in both.
             return
-        item = dict(self._item)
-        if (self._cl_primary and self._primary_source_kind == "case_law"
-                and self._history_pdf_url):
-            parts, blocks = self._cl_parts, self._cl_blocks
-            text = self._cl_text
-            prefetch = self._prefetch_ok
-            source_label = self._primary_source_label
-            source_url = self._primary_source_url
-            pdf_url = self._history_pdf_url
-            initial_pdf = self._pdf_prefetch
-            payload = {
-                "type": "pdf",
-                "url": pdf_url,
-                "title": self._history_label(),
-            }
+        url, html, given = self.copies.best.opened_on()
+        given.update(item=dict(self._item), prefetch_pdf=self._prefetch_ok)
+        if self.copies.best.is_case_law_scan:
+            given["initial_pdf"] = self._pdf_prefetch
 
-            def reopen(
-                parent=None, app=app, item=item, parts=parts, blocks=blocks,
-                text=text,
-                prefetch=prefetch, source_label=source_label,
-                source_url=source_url, pdf_url=pdf_url,
-                initial_pdf=initial_pdf,
-            ) -> None:
-                _ScholarTextWindow(
-                    app.root if parent is None else parent,
-                    app, "", "", item=item, cl_text=text,
-                    cl_parts=parts, cl_blocks=blocks, prefetch_pdf=prefetch,
-                    primary_source_label=source_label,
-                    primary_source_url=source_url,
-                    primary_source_kind="case_law",
-                    history_pdf_url=pdf_url, initial_pdf=initial_pdf,
-                )
-        elif self._cl_primary:
-            parts, blocks = self._cl_parts, self._cl_blocks
-            text = self._cl_text
-            prefetch = self._prefetch_ok
-            # Which text this is stays with the entry: a case opened on
-            # static.case.law's report must not come back from History
-            # labelled as CourtListener's.
-            label_, url_, kind_ = (
-                self._primary_source_label, self._primary_source_url,
-                self._primary_source_kind,
-            )
-            payload = {
-                "type": "cl",
-                "item": item,
-                "prefetch_pdf": bool(prefetch),
-                "source_label": label_,
-                "source_url": url_,
-                "source_kind": kind_,
-            }
+        def reopen(parent=None) -> None:
+            _ScholarTextWindow(app.root if parent is None else parent, app,
+                               url, html, **given)
 
-            def reopen(
-                parent=None, app=app, item=item, parts=parts, blocks=blocks,
-                text=text, prefetch=prefetch, label_=label_, url_=url_,
-                kind_=kind_,
-            ) -> None:
-                _ScholarTextWindow(
-                    app.root if parent is None else parent,
-                    app, "", "", item=item, cl_text=text, cl_parts=parts,
-                    cl_blocks=blocks, prefetch_pdf=prefetch,
-                    primary_source_label=label_, primary_source_url=url_,
-                    primary_source_kind=kind_,
-                )
-        else:
-            url, html = self._scholar_url, self._history_html
-            prefetch = self._prefetch_ok
-            payload = {
-                "type": "scholar",
-                "url": url,
-                "item": item,
-                "cite": self.citation.cite,
-                "prefetch_pdf": bool(prefetch),
-            }
-
-            def reopen(parent=None, app=app, url=url, html=html, item=item,
-                       prefetch=prefetch) -> None:
-                _ScholarTextWindow(
-                    app.root if parent is None else parent,
-                    app, url, html, item=item, prefetch_pdf=prefetch,
-                )
-
+        payload = self._saved_case()
         key = self._history_key()
         label = self._history_label()
         # Kept so a floating PDF viewer that outlived this window can bring the
@@ -10900,41 +10777,37 @@ class _ScholarTextWindow:
         if hasattr(app, "register_secondary_window"):
             app.register_secondary_window(self, self._win, key, label, reopen)
 
+    def _saved_case(self) -> dict:
+        """What History and a bookmark keep to open this case again."""
+        copy = self.copies.best
+        if copy.is_case_law_scan:
+            return {"type": "pdf", "url": copy.scan_url,
+                    "title": self._history_label()}
+        saved = {"item": dict(self._item),
+                 "prefetch_pdf": bool(self._prefetch_ok)}
+        if copy.is_scholar:
+            return {"type": "scholar", "url": copy.url,
+                    "cite": self.citation.cite, **saved}
+        # Which text this is stays with the entry: a case opened on
+        # static.case.law's report must not come back labelled as
+        # CourtListener's.
+        return {"type": "cl", "source_label": copy.label,
+                "source_url": copy.url, "source_kind": copy.kind, **saved}
+
     def _bookmark_descriptor(self) -> Optional[dict]:
         """This case's bookmark record, with a local copy that reopens offline:
         the opinion HTML for a Scholar case, the serialized opinion blocks for a
         CourtListener-primary one, or the official PDF for a case-law scan."""
         if self._app is None:
             return None
-        item = dict(self._item)
-        if (self._cl_primary and self._primary_source_kind == "case_law"
-                and self._history_pdf_url):
-            payload = {
-                "type": "pdf",
-                "url": self._history_pdf_url,
-                "title": self._history_label(),
-            }
-        elif self._cl_primary:
-            payload = {
-                "type": "cl",
-                "item": item,
-                "cl_text": self._cl_text or self._scholar_text or "",
-                "parts": parts_to_json(self._cl_parts),
-                "blocks": blocks_to_json(self._cl_blocks),
-                "prefetch_pdf": bool(self._prefetch_ok),
-                "source_label": self._primary_source_label,
-                "source_url": self._primary_source_url,
-                "source_kind": self._primary_source_kind,
-            }
-        else:
-            payload = {
-                "type": "scholar",
-                "url": self._scholar_url,
-                "html": self._history_html,
-                "item": item,
-                "cite": self.citation.cite,
-                "prefetch_pdf": bool(self._prefetch_ok),
-            }
+        payload = self._saved_case()
+        copy = self.copies.best
+        if payload["type"] == "scholar":
+            payload["html"] = copy.html
+        elif payload["type"] == "cl":
+            payload.update(cl_text=copy.plain or copy.words,
+                           parts=parts_to_json(copy.parts),
+                           blocks=blocks_to_json(copy.blocks))
         return {
             "key": self._history_key(),
             "label": self._history_label(),
@@ -10979,11 +10852,7 @@ class _ScholarTextWindow:
         self._source_bar_var = tk.BooleanVar(value=False)
         self._win._source_bar_control = self
         ttk.Label(url_frame, text="Source", style=muted_style).pack(side="left")
-        initial_source = (
-            self._primary_source_url or self._primary_source_label
-            if self._cl_primary else self._scholar_url
-        )
-        self._source_var = tk.StringVar(value=initial_source)
+        self._source_var = tk.StringVar()    # said when the text goes up
         ttk.Entry(url_frame, textvariable=self._source_var, state="readonly",
                   style=entry_style).pack(
             side="left", fill="x", expand=True, padx=(8, 0)
@@ -11664,8 +11533,8 @@ class _ScholarTextWindow:
         except tk.TclError:
             return None
 
-    def _location_map_for(self, mode: Optional[str] = None, url: str = ""):
-        mode = mode or self._mode
+    def _location_map_for(self, mode: str = "", url: str = ""):
+        mode = mode or self.copies.shown.mode
         key = None
         if url:
             key = self._pdf_url_keys.get(url)
@@ -11733,10 +11602,8 @@ class _ScholarTextWindow:
 
     def _install_current_location_map(self) -> None:
         """Install movable anchors for the map matching the visible text."""
-        if self._mode not in ("scholar", "courtlistener"):
-            return
         self._clear_location_map_marks()
-        location_map = self._location_map_for(self._mode)
+        location_map = self._location_map_for()
         if location_map is None:
             self._margins.redraw_soon()
             self._jumps.retry()
@@ -11762,7 +11629,8 @@ class _ScholarTextWindow:
         # better answer for the page track.
         page_map = location_map
         if not self._mapped_pages_are_us(page_map):
-            stored = self._stored_location_maps.get(self._mode)
+            stored = self._stored_location_maps.get(
+                self.copies.shown.mode)
             page_map = stored if stored is not None else location_map
 
         if self._mapped_pages_are_us(page_map):
@@ -11970,7 +11838,7 @@ class _ScholarTextWindow:
         self._text.insert("end", "\n\n", block_tags)
 
     def _is_state_case(self) -> bool:
-        return is_state_case(self._item, self._blocks,
+        return is_state_case(self._item, self.copies.best.blocks,
                              self.citation.header_cites)
 
     def _clear_part_region_marks(self) -> None:
@@ -12018,7 +11886,7 @@ class _ScholarTextWindow:
     def _rendered_regions(self) -> list:
         """``(where it begins, its kind, its label)`` for each part of the
         opinion on screen."""
-        parts = getattr(self, "_rendered_parts", None) or []
+        parts = self.copies.shown.parts
         return [(start, parts[p].kind, parts[p].label)
                 for start, _end, p in self._part_region_indices()
                 if p < len(parts)]
@@ -12028,7 +11896,9 @@ class _ScholarTextWindow:
         return [] if self._current_part is not None else (
             self._rendered_regions())
 
-    def _render_scholar(self) -> None:
+    def _render(self, copy: OpinionCopy) -> None:
+        """Put *copy* of the opinion on screen, or the part of it chosen."""
+        self.copies.shown = copy
         txt = self._text
         txt.config(state="normal")
         self._reset_location_render_marks()
@@ -12038,67 +11908,37 @@ class _ScholarTextWindow:
         self.copier.hide_preview()
         self._notes.clear()
         self._part_regions: list[tuple[str, str, int]] = []
-        self._rendered_parts = self._parts  # parts list _part_regions indexes
         self._reset_page_marks()   # star page → a mark on its marker
         self._cur_page: Optional[int] = None
-        self.links.start(self._parts, self._scholar_text,
-                         self._is_state_case())
+        self.links.start(copy.parts, copy.words, self._is_state_case())
         if (self._current_part is not None
-                and self._current_part >= len(self._parts)):
-            # The Scholar parts can differ from the CourtListener ones when this
-            # window opened on CL and later switched to a found Scholar match.
-            self._current_part = None  # CL part index out of range for Scholar
-        if not self._parts:
-            txt.insert("1.0", self._scholar_text)
+                and self._current_part >= len(copy.parts)):
+            # Two sources can divide one opinion differently.
+            self._current_part = None
+        if not copy.parts:
+            self._insert_plain_text(copy.words or "(no text)")
+        elif self._current_part is not None:
+            self._insert_part(copy, self._current_part)
         else:
-            if self._current_part is None:
-                shown = list(enumerate(self._parts))
-            else:
-                shown = [(self._current_part, self._parts[self._current_part])]
-            prev_kind: Optional[str] = None
-            for pi, part in shown:
-                # A white separator line between two adjacent same-kind tinted
-                # parts (two dissents, or two concurrences) so they read as
-                # separate opinions rather than one big coloured block.
-                if (self._current_part is None
-                        and part.kind in self._PART_BOX_TAGS
-                        and part.kind == prev_kind):
+            before = None
+            for which, part in enumerate(copy.parts):
+                box = self._PART_BOX_TAGS.get(part.kind)
+                if box and part.kind == before:
+                    # White between two dissents, or two concurrences, so
+                    # they read as separate opinions and not one tinted block.
                     txt.insert("end", "\n")
-                part_start = txt.index("end-1c")
-                if self._part_start_pages:
-                    self._cur_page = self._part_start_pages[pi] or self._cur_page
-                for block in part.blocks:
-                    self._insert_block(block, None)  # body text stays black
-                if part.footnotes:
-                    txt.insert("end", "Footnotes\n\n", ("fnhead",))
-                    self._render_footnotes(part.footnotes, None)
-                part_end = txt.index("end-1c")
-                self._record_part_region(part_start, part_end, pi)
-                if self._current_part is None:
-                    box = self._PART_BOX_TAGS.get(part.kind)
-                    if box:  # light tint behind concurrences/dissents
-                        txt.tag_add(box, part_start, part_end)
-                prev_kind = part.kind
+                start = txt.index("end-1c")
+                self._insert_part(copy, which)
+                if box:
+                    txt.tag_add(box, start, txt.index("end-1c"))
+                before = part.kind
         txt.config(state="disabled")
-        self._mode = "scholar"
-        # Scholar's pages may follow another reporter than the copy shown
-        # before them did: cite the one these follow.
+        # Its pages may follow another reporter than those of the copy shown
+        # before it did: cite the one these follow.
         self._cite_to_text_on_screen()
-        self._source_var.set(self._scholar_url)
-        # From the Scholar view, offer the official PDF (the CourtListener text
-        # is invariably worse, so it's no longer offered here).
-        style_ui_button(self._toggle_btn, primary=True)
-        self._toggle_btn.configure(
-            text="Finding PDF...", command=self._view_pdf, state="disabled",
-        )
-        self._hide_pdf_button()  # Scholar view uses the toggle for the PDF
-        self._show_cl_button()   # …and offers a switch to the CourtListener text
+        self._offer_other_views(copy)
         self._zoom_out_btn.configure(text="A−")
         self._zoom_in_btn.configure(text="A+")
-        extra = f" | {self._note}" if self._note else ""
-        self._status_var.set(
-            f"{len(self._scholar_text):,} characters | Google Scholar version{extra}"
-        )
         self._finder.refresh()
         self._refresh_pdf_button()
         self._locate_pdf()
@@ -12108,6 +11948,43 @@ class _ScholarTextWindow:
         self._start_stored_pagination_load()
         self._install_current_location_map()
         self._restore_pending_text_location()
+
+    def _insert_part(self, copy: OpinionCopy, which: int) -> None:
+        """Add one of the opinion's writings, with its footnotes."""
+        txt, part = self._text, copy.parts[which]
+        start = txt.index("end-1c")
+        self._cur_page = copy.page_at(which) or self._cur_page
+        for block in part.blocks:
+            self._insert_block(block, None)  # body text stays black
+        if part.footnotes:
+            txt.insert("end", "Footnotes\n\n", ("fnhead",))
+            self._render_footnotes(part.footnotes, None)
+        self._record_part_region(start, txt.index("end-1c"), which)
+
+    def _offer_other_views(self, copy: OpinionCopy) -> None:
+        """Say which copy is on screen, and offer what else there is to see:
+        the scan, and the copy that is not showing."""
+        version = f"{copy.label} version"
+        self._status_var.set(
+            f"{len(copy.plain or copy.words):,} characters | {version}"
+            + (f" | {copy.note}" if copy.is_scholar and copy.note else ""))
+        self._source_var.set(copy.url or (
+            "CourtListener (REST API)" if copy.kind == "courtlistener"
+            else "" if copy.is_scholar else copy.label))
+        style_ui_button(self._toggle_btn, primary=copy.is_scholar)
+        if copy.is_scholar:
+            # The first button is the scan's, and the other copy has its own.
+            self._toggle_btn.configure(text="Finding PDF...",
+                                       command=self._view_pdf,
+                                       state="disabled")
+            self._hide_pdf_button()
+            self._show_cl_button()
+        else:
+            self._toggle_btn.configure(
+                text="Scholar", command=self._toggle_source,
+                state="normal" if self.copies.scholar_url else "disabled")
+            self._hide_cl_button()
+            self._pack_courtlistener_action_buttons()
 
     def _on_text_configure(self, _event=None) -> None:
         """Reflow what depends on the text's size.  The justification depends
@@ -12134,120 +12011,6 @@ class _ScholarTextWindow:
             load_watch.ui_busy()
         self._margins.text_scrolled()
 
-    def _render_cl_blocks(self) -> None:
-        """Render CourtListener opinion parts with full block formatting."""
-        parts = self._cl_parts or self._parts
-        txt = self._text
-        txt.config(state="normal")
-        self._reset_location_render_marks()
-        self._clear_part_region_marks()
-        txt.delete("1.0", "end")
-        self._fn_tip.hide()
-        self.copier.hide_preview()
-        self._notes.clear()
-        self._part_regions: list[tuple[str, str, int]] = []
-        self._rendered_parts = parts  # parts list _part_regions indexes
-        self._reset_page_marks()
-        self._cur_page: Optional[int] = None
-        self.links.start(parts, self._scholar_text or self._cl_text or "",
-                         self._is_state_case())
-        if not parts:
-            self._insert_plain_text(self._cl_text or "(no text)")
-        else:
-            if self._current_part is None:
-                shown = list(enumerate(parts))
-            else:
-                shown = [(self._current_part, parts[self._current_part])]
-            prev_kind: Optional[str] = None
-            for pi, part in shown:
-                # White separator between two adjacent same-kind tinted parts.
-                if (self._current_part is None
-                        and part.kind in self._PART_BOX_TAGS
-                        and part.kind == prev_kind):
-                    txt.insert("end", "\n")
-                part_start = txt.index("end-1c")
-                for block in part.blocks:
-                    self._insert_block(block, None)  # body text stays black
-                if part.footnotes:
-                    txt.insert("end", "Footnotes\n\n", ("fnhead",))
-                    self._render_footnotes(part.footnotes, None)
-                part_end = txt.index("end-1c")
-                self._record_part_region(part_start, part_end, pi)
-                if self._current_part is None:
-                    box = self._PART_BOX_TAGS.get(part.kind)
-                    if box:  # light tint behind concurrences/dissents
-                        txt.tag_add(box, part_start, part_end)
-                prev_kind = part.kind
-        txt.config(state="disabled")
-        self._mode = "courtlistener"
-        self._cite_to_text_on_screen()   # these pages' reporter, as above
-        source = self._primary_source_url or (
-            "CourtListener (REST API)"
-            if self._primary_source_kind == "courtlistener"
-            else self._primary_source_label
-        )
-        self._source_var.set(source)
-        style_ui_button(self._toggle_btn, primary=False)
-        self._toggle_btn.configure(
-            text="Scholar", command=self._toggle_source,
-            state="normal" if self._scholar_url else "disabled",
-        )
-        self._zoom_out_btn.configure(text="A−")
-        self._zoom_in_btn.configure(text="A+")
-        char_count = len(self._cl_text or self._scholar_text or "")
-        self._status_var.set(
-            f"{char_count:,} characters | {self._primary_source_label} version"
-        )
-        self._hide_cl_button()  # CL view uses the toggle for "Scholar"
-        self._show_pdf_button()
-        self._finder.refresh()
-        self._refresh_outline()
-        self._justifier.schedule()
-        self._margins.redraw_soon()
-        self._install_current_location_map()
-        self._restore_pending_text_location()
-
-    def _show_courtlistener(self) -> None:
-        if self._cl_parts or self._cl_blocks:
-            self._render_cl_blocks()
-            return
-        txt = self._text
-        txt.config(state="normal")
-        self._reset_location_render_marks()
-        txt.delete("1.0", "end")
-        self._reset_page_marks()
-        self._cur_page = None
-        self._notes.clear()
-        self.links.start((), self._cl_text or "")
-        self._insert_plain_text(self._cl_text or "(no text)")
-        txt.config(state="disabled")
-        self._mode = "courtlistener"
-        source = self._primary_source_url or (
-            "CourtListener (assembled from the REST API)"
-            if self._primary_source_kind == "courtlistener"
-            else self._primary_source_label
-        )
-        self._source_var.set(source)
-        style_ui_button(self._toggle_btn, primary=False)
-        self._toggle_btn.configure(
-            text="Scholar", command=self._toggle_source,
-            state="normal" if self._scholar_url else "disabled",
-        )
-        self._zoom_out_btn.configure(text="A−")
-        self._zoom_in_btn.configure(text="A+")
-        self._hide_cl_button()
-        self._status_var.set(
-            f"{len(self._cl_text or ''):,} characters | "
-            f"{self._primary_source_label} version"
-        )
-        self._show_pdf_button()
-        self._finder.refresh()
-        self._refresh_outline()
-        self._justifier.schedule()
-        self._margins.redraw_soon()
-        self._install_current_location_map()
-        self._restore_pending_text_location()
-
     # ------------------------------------------------------------------
     # Bluebook citation
     # ------------------------------------------------------------------
@@ -12273,7 +12036,7 @@ class _ScholarTextWindow:
                 fetcher = None
 
         def run() -> None:
-            learned = lookup.run(client, fetcher, self._scholar_url or "")
+            learned = lookup.run(client, fetcher, self.copies.scholar_url)
             if learned is not None:
                 self._post(self._citation_learned, learned)
 
@@ -12313,23 +12076,12 @@ class _ScholarTextWindow:
             else:
                 host.citation_changed()
 
-    def _blocks_for(self, mode: str) -> Optional[list]:
-        """The blocks *mode*'s copy of the opinion is rendered from: Google
-        Scholar's, or the other source's (CourtListener's, static.case.law's)
-        — None for a copy held only as plain text."""
-        return self._blocks if mode == "scholar" else self._cl_blocks
-
-    def _native_cite_for(self, mode: str) -> str:
-        """The reporter cite whose pages *mode*'s copy of the opinion gives
-        (see OpinionCitation.native_cite)."""
-        return self.citation.native_cite(self._blocks_for(mode))
-
     def _cite_to_text_on_screen(self) -> None:
         """Cite the case to the reporter whose pages the text on screen gives
         (see OpinionCitation.follow)."""
         old_history_key = self._history_key()
-        if self.citation.follow(self._blocks_for(self._mode),
-                                self._scholar_url):
+        if self.citation.follow(self.copies.shown.blocks,
+                                self.copies.scholar_url):
             self._retitle_for_citation(old_history_key)
 
     def _case_citation(self, pin: Optional[str] = None, writer: str = "",
@@ -12353,7 +12105,8 @@ class _ScholarTextWindow:
                 case_citation.name_in_text(
                     self.citation.facts,
                     (self.citation.cite, *self.citation.header_cites,
-                     *(self._item.get("citation") or [])), self._blocks))
+                     *(self._item.get("citation") or [])),
+                    self.copies.best.blocks))
         return self._case_citation(inline=True, text_name=name)
 
     def _cite_passage(self, passage: Optional[tuple[str, str]],
@@ -12366,7 +12119,7 @@ class _ScholarTextWindow:
         pin = None
         if passage and pages is not None:
             pin = pin_cites.pin_cite(self._text, self._notes, pages, *passage)
-        parts = self._rendered_parts or self._parts
+        parts = self.copies.shown.parts
         which = self._current_part
         if which is None and passage:
             within = self._text.compare
@@ -12392,11 +12145,12 @@ class _ScholarTextWindow:
             return pin_cites.ScanPages(
                 self._text, self._mapped_copy_cite, self._mapped_us_page_pos,
                 self._mapped_us_note_pages)
-        if self._mode != "scholar" and not self._text.tag_ranges("pagenum"):
+        copy = self.copies.shown
+        if not copy.is_scholar and not self._text.tag_ranges("pagenum"):
             return None
         begins_on = None
-        if self._current_part is not None and self._part_start_pages:
-            begins_on = self._part_start_pages[self._current_part]
+        if self._current_part is not None:
+            begins_on = copy.page_at(self._current_part)
         return pin_cites.StarPages(self._text, self.citation.facts, begins_on)
 
     # ------------------------------------------------------------------
@@ -12449,13 +12203,13 @@ class _ScholarTextWindow:
             citation=self._case_citation()[0],
             name=case_citation.citation_name(self.citation.facts,
                                              self.citation.edited),
-            cite=self.citation.cite, parts=self._rendered_parts or self._parts,
+            cite=self.citation.cite, parts=self.copies.shown.parts,
             regions=self._part_region_indices(), byline=byline)
 
     def _opinion_rtf(self) -> str:
         """The opinion in Rich Text: all of it, for Google Scholar's copy,
         and for another the text as it is on screen."""
-        if self._mode == "scholar" and self._parts:
+        if self.copies.shown.is_scholar and self.copies.shown.parts:
             return self._with_full_view(lambda: self._export_document().rtf())
         return self._export_document().rtf_undivided()
 
@@ -12470,25 +12224,16 @@ class _ScholarTextWindow:
     def _with_full_view(self, build):
         """Run *build* with the full opinion rendered, restoring a
         single-part view afterwards."""
-        prev = self._current_part
-        rerender = None
-        if prev is not None:
-            if self._mode == "scholar" and self._parts:
-                rerender = self._render_scholar
-            elif self._mode == "courtlistener" and (
-                getattr(self, "_cl_parts", None)
-                or getattr(self, "_cl_blocks", None)
-            ):
-                rerender = self._render_cl_blocks
-        if rerender is None:
+        part, copy = self._current_part, self.copies.shown
+        if part is None or not copy.parts:
             return build()
         self._current_part = None
-        rerender()
+        self._render(copy)
         try:
             return build()
         finally:
-            self._current_part = prev
-            rerender()
+            self._current_part = part
+            self._render(copy)
 
     # ------------------------------------------------------------------
     # The side panel: the case's details, the cases citing it, its docket…
@@ -12496,15 +12241,15 @@ class _ScholarTextWindow:
 
     def _open_case(self) -> OpenCase:
         """The case as the side panel's views look it up."""
+        copy = self.copies.best
         return OpenCase(
             name=self.citation.facts.get("name", ""), cite=self.citation.cite,
             year=self.citation.facts.get("year", ""),
             court_id=str(self.citation.facts.get("court_id") or ""),
             is_scotus=self.citation.is_scotus,
             header_cites=self.citation.header_cites,
-            item=self._item or {}, blocks=self._blocks or [],
-            parts=self._parts, text=self._scholar_text or self._cl_text or "",
-            scholar_url=self._scholar_url or "")
+            item=self._item, blocks=copy.blocks, parts=copy.parts,
+            text=copy.words, scholar_url=self.copies.scholar_url)
 
     def _make_side_panel(self, parent: tk.Misc,
                          beside_scan: bool = False) -> SidePanel:
@@ -12651,160 +12396,71 @@ class _ScholarTextWindow:
         self._jumps.to_pin(cite, pin)
 
     # ------------------------------------------------------------------
-    # CourtListener toggle
+    # The copies of the opinion, and switching between them
     # ------------------------------------------------------------------
 
     def _toggle_source(self) -> None:
-        if self._mode == "courtlistener":
-            if self._cl_primary and not self._scholar_url:
-                return
-            self._render_scholar()
-            return
-        if self._cl_parts:
-            self._render_cl_blocks()
-            return
-        if self._cl_text is not None:
-            self._show_courtlistener()
-            return
-        client = self._app._get_client()
-        if client is None:
-            return
-        self._toggle_btn.configure(state="disabled")
-        self._status_var.set("Fetching CourtListener text…")
-        item = dict(self._item)
-        cite = self.citation.cite
-        case_name = self.citation.facts.get("name", "")
+        """Show the other source's copy, fetching CourtListener's if none is
+        here yet."""
+        copies = self.copies
+        wanted = copies.other if copies.shown.is_scholar else copies.scholar
+        if wanted is not None:
+            self._render(wanted)
+        elif copies.shown.is_scholar and self._finding.courtlistener(
+                self.citation.cite, self.citation.facts.get("name", ""),
+                self._other_copy_came, self._other_copy_failed):
+            self._toggle_btn.configure(state="disabled")
+            self._status_var.set("Fetching CourtListener text…")
 
-        def run() -> None:
-            try:
-                target = item
-                if not (target.get("cluster_id") or target.get("id")):
-                    if not cite:
-                        raise RuntimeError(
-                            "No citation available to locate this case on CourtListener."
-                        )
-                    target = cl_item_for_citation(client, cite, name=case_name)
-                    if not target:
-                        raise RuntimeError(f"No CourtListener match for {cite!r}.")
-                parts, blocks, plain, cluster = case_text.assemble_case_parts(
-                    client, target,
-                )
-                text = assemble_case_text(client, target) if not plain else plain
-                self._post(self._on_cl_ready, text, parts, blocks)
-            except Exception as exc:
-                self._post(self._on_cl_error, str(exc))
+    def _other_copy_came(self, copy: OpinionCopy) -> None:
+        self.copies.add(copy)
+        self._ensure_cached_location_maps()
+        self._render(copy)
 
-        threading.Thread(target=run, daemon=True).start()
-
-    def _on_cl_ready(self, text: str, parts=None, blocks=None) -> None:
-        self._cl_text = text
-        if parts:
-            self._cl_parts = parts
-            self._cl_blocks = blocks
-            self._ensure_cached_location_maps()
-            self._render_cl_blocks()
-        else:
-            self._ensure_cached_location_maps()
-            self._show_courtlistener()
-
-    def _on_cl_error(self, msg: str) -> None:
+    def _other_copy_failed(self, message: str) -> None:
         self._toggle_btn.configure(state="normal")
-        self._status_var.set(f"CourtListener: {msg}")
-        messagebox.showerror("CourtListener", msg, parent=self._win)
+        self._status_var.set(f"CourtListener: {message}")
+        messagebox.showerror("CourtListener", message, parent=self._win)
 
-    def _search_for_scholar_version(self, cl_text: Optional[str] = None) -> None:
-        """The CourtListener text is showing because Google Scholar's first
-        case didn't match; keep hunting for a matching Scholar opinion in the
-        background and, when one turns up, light up the "Scholar"
-        button so the reader can switch to it."""
-        if not _SCHOLAR_AVAILABLE:
-            return
-        if cl_text is not None and self._cl_text is None:
-            self._cl_text = cl_text
-        app = self._app
-        fetcher = app._get_scholar()
-        if fetcher is None:
-            return
-        client = app._get_client()
-        item = dict(self._item)
-        if not (item.get("cluster_id") or item.get("id")):
-            return
+    def search_scholar(self) -> None:
+        """Another source's text is on screen because Google Scholar's first
+        case didn't match: keep looking for its copy, to offer when found."""
+        if _SCHOLAR_AVAILABLE:
+            self._finding.scholar(self.attach_scholar)
 
-        def run() -> None:
-            try:
-                result, _cl, note = find_scholar_for_item(
-                    client, fetcher, item, lambda _m: None,
-                )
-            except Exception as exc:
-                print(f"[scholar] background match search failed: {exc}")
-                result, note = None, ""
-            if result:
-                url, html = result
-                self._post(
-                    self._attach_scholar_version, url, html,
-                    note or "matching Google Scholar version found",
-                )
+    def retry_scholar(self, cite: str, url: str, name: str = "",
+                      attempts: int = 3) -> None:
+        """Another source's text is on screen because a Google Scholar link
+        failed: keep trying it (see CopyFinder.scholar_again)."""
+        self._finding.scholar_again(cite, url, name, self.attach_scholar,
+                                    attempts)
 
-        threading.Thread(target=run, daemon=True).start()
-
-    def _attach_scholar_version(
-        self, url: str, html: str, note: str = "",
-    ) -> None:
-        """Wire a (later-found) matching Google Scholar opinion into a window
-        that opened on the CourtListener text, and enable the toggle so the
-        reader can switch over."""
+    def attach_scholar(self, url: str, html: str, note: str = "") -> None:
+        """Take Google Scholar's copy of the opinion, come after another
+        source's went up, and offer to show it."""
         try:
             if not self._win.winfo_exists():
                 return
         except tk.TclError:
             return
-        blocks = parse_opinion_blocks(html)
-        text = blocks_to_text(blocks) or strip_html(html)
-        if not (text or "").strip():
+        copy = scholar_copy(url, html, note)
+        if not copy.words.strip():
             return
-        self._scholar_url = url
-        self._blocks = blocks
-        self._scholar_text = text
-        self._parts = segment_blocks(blocks)
-        self._writers.label_lead(self._parts)
-        # Per-part starting pages, for pin cites when a single part is shown.
-        self._part_start_pages = []
-        page: Optional[int] = None
-        for part in self._parts:
-            self._part_start_pages.append(page)
-            for b in part.blocks:
-                for s in b.spans:
-                    if s.pagenum:
-                        m = re.search(r"\d+", s.text)
-                        if m:
-                            page = int(m.group(0))
-        self._scholar_has_text = len(re.sub(r"\s+", "", text or "")) >= 500
-        self._cl_primary = False
-        if note:
-            self._note = note
-        # These parts are new objects, so any pagination restored against the
-        # old ones addresses blocks that no longer exist; look it up again.
+        self.copies.add(copy)
+        self._writers.label_lead(copy.parts)
+        # Pagination restored against an earlier copy's blocks addresses
+        # blocks that no longer exist; look it up again.
         self._stored_location_maps.pop("scholar", None)
         self._stored_pagination_started = False
         self._saved_pagination_json = None
         self._ensure_cached_location_maps()
-        # Showing the CourtListener text: enable the switch-to-Scholar button.
-        # (If the PDF is up, its button is left alone — the Scholar text is
-        # picked up when the reader returns to the text view.)
-        if self._mode == "courtlistener":
-            style_ui_button(self._toggle_btn, primary=False)
-            self._toggle_btn.configure(
-                text="Scholar", command=self._toggle_source,
-                state="normal",
-            )
-            char_count = len(self._cl_text or self._scholar_text or "")
-            try:
-                self._status_var.set(
-                    f"{char_count:,} characters | CourtListener version | "
-                    f"Google Scholar version available — use the button to switch"
-                )
-            except tk.TclError:
-                pass
+        shown = self.copies.shown
+        if not shown.is_scholar:
+            self._toggle_btn.configure(state="normal")
+            self._safe_status(
+                f"{len(shown.plain or shown.words):,} characters | "
+                f"{shown.label} version | Google Scholar version available "
+                "— use the button to switch")
         # Built into the floating viewer, this reader's own bar is never
         # shown: the viewer's strip offers the switch, on its reload button.
         arrived = getattr(self._win, "scholar_text_arrived", None)
@@ -12813,11 +12469,10 @@ class _ScholarTextWindow:
 
     def show_scholar_in_place(self) -> bool:
         """Put Google Scholar's copy, found since this window opened on
-        another source's (see _attach_scholar_version), in place of the text
-        on screen, at the passage being read as near as the two copies allow.
+        another source's (see attach_scholar), in place of the text on
+        screen, at the passage being read as near as the two copies allow.
         The floating viewer's reload button.  Returns whether it did."""
-        if self._mode != "courtlistener" or not (
-                self._scholar_url and self._scholar_text):
+        if not self.copies.scholar_waits:
             return False
         txt = self._text
         runs, fraction = _reading_anchor(txt)
@@ -12825,7 +12480,7 @@ class _ScholarTextWindow:
         # once the new one is up.
         self._forget_pdf_viewport_request()
         self._jumps.forget()
-        self._render_scholar()
+        self._render(self.copies.scholar)
         index = _find_reading_anchor(txt, runs, fraction)
         mark = "__scholar_reload_place"
         if index:
@@ -12848,85 +12503,6 @@ class _ScholarTextWindow:
 
         self._win.after_idle(go)
         return True
-
-    def _retry_scholar_link(
-        self, cite: str, pin: str, url_val: str, name: str = "",
-        attempts: int = 3, delay: float = 4.0,
-    ) -> None:
-        """This window opened on the CourtListener text because a Google Scholar
-        link failed.  First try the case's *parallel* standard-reporter
-        citations — Google Scholar often holds an opinion under the regional
-        or S. Ct. reporter when the cite clicked (an official state reporter,
-        an old nominative form) finds nothing.  ``fetch_by_citation`` only
-        accepts a result bearing the queried cite, and a parallel cite of
-        this very cluster identifies exactly this case, so a hit counts as a
-        verified match: it is cached under the cluster's verified key and
-        wired in via ``_attach_scholar_version``, lighting up the "Google
-        Scholar Text" button.  Failing that, retry the original fetch
-        ``attempts`` more times, ``delay`` seconds apart — until Scholar
-        answers that it has no copy, which asking again won't change.
-
-        ``name`` — the link's own caption, else this window's case — goes
-        with every citation lookup: a parallel cite can open a page on which
-        another case begins as well, and the name is what tells them apart."""
-        fetcher = self._app._get_scholar()
-        if fetcher is None or not (url_val or cite):
-            return
-        client = self._app._get_client()
-        item = dict(self._item) if self._item else {}
-        case_name, year = case_name_and_year(item, name)
-
-        def attach(url: str, html: str, note: str) -> None:
-            cluster_id = item.get("cluster_id") or item.get("id")
-            if cluster_id:
-                try:
-                    fetcher.put_cached(
-                        f"verified:cluster:{cluster_id}", url, html)
-                except Exception:
-                    pass
-            self._post(self._attach_scholar_version, url, html, note)
-
-        def ask() -> None:
-            for alt in scholar_parallel_cites(client, item, cite):
-                if scholar_gave_up(fetcher):
-                    return
-                try:
-                    result = fetcher.fetch_by_citation(
-                        alt, case_name=case_name, year=year)
-                except Exception:
-                    result = None
-                if result:
-                    attach(*result,
-                           f"Google Scholar version found at {alt}")
-                    return
-            for _ in range(attempts):
-                if scholar_gave_up(fetcher):
-                    # Every browser failed this link: not asked again.
-                    return
-                time.sleep(delay)
-                try:
-                    result = (fetcher.fetch_by_url(url_val) if url_val
-                              else fetcher.fetch_by_citation(
-                                  cite, case_name=case_name, year=year))
-                except Exception:
-                    result = None
-                if result:
-                    url, html = result
-                    self._post(
-                        self._attach_scholar_version, url, html,
-                        "matching Google Scholar version found",
-                    )
-                    return
-                if fetcher.last_fetch_absent():
-                    return
-
-        def run() -> None:
-            # Follow-ups of the link's request: given up on, not taken
-            # through every browser again, once they have all failed it.
-            with scholar_follow_up(fetcher):
-                ask()
-
-        threading.Thread(target=run, daemon=True).start()
 
     # ------------------------------------------------------------------
     # PDF view (official opinion PDF, shown in-app)
@@ -12978,25 +12554,14 @@ class _ScholarTextWindow:
         """Immutable source snapshots safe to align on a worker thread, each
         against the reporter its own pages follow."""
         sources: dict[str, object] = {}
-        native_cite = self._native_cite_for("scholar")
-        if not self._cl_primary:
-            if self._parts:
-                sources["scholar"] = opinion_location.build_text_source(
-                    self._parts, native_cite=native_cite
-                )
-            elif self._scholar_text:
-                sources["scholar"] = opinion_location.build_plain_text_source(
-                    self._scholar_text, native_cite=native_cite
-                )
-        native_cite = self._native_cite_for("courtlistener")
-        if self._cl_parts:
-            sources["courtlistener"] = opinion_location.build_text_source(
-                self._cl_parts, native_cite=native_cite
-            )
-        elif self._cl_text:
-            sources["courtlistener"] = opinion_location.build_plain_text_source(
-                self._cl_text, native_cite=native_cite
-            )
+        for copy in self.copies:
+            cite = self.citation.native_cite(copy.blocks)
+            if copy.parts:
+                sources[copy.mode] = opinion_location.build_text_source(
+                    copy.parts, native_cite=cite)
+            elif copy.words:
+                sources[copy.mode] = opinion_location.build_plain_text_source(
+                    copy.words, native_cite=cite)
         return sources
 
     def _align_location_sources(
@@ -13128,8 +12693,7 @@ class _ScholarTextWindow:
             except Exception as exc:
                 print(f"[pdf-analysis] apply failed: {exc}")
         self._store_scholar_pagination(result.get("maps", {}).get("scholar"))
-        if self._mode in ("scholar", "courtlistener"):
-            self._install_current_location_map()
+        self._install_current_location_map()
 
     def _ensure_cached_location_maps(self, key: Optional[tuple] = None) -> None:
         """Align a text source that arrived after the PDF analysis finished."""
@@ -13169,7 +12733,8 @@ class _ScholarTextWindow:
         result.setdefault("maps", {})[mode] = location_map
         if mode == "scholar":
             self._store_scholar_pagination(location_map)
-        if key == self._active_pdf_analysis_key and self._mode == mode:
+        if key == self._active_pdf_analysis_key and (
+                self.copies.shown.mode == mode):
             self._install_current_location_map()
 
     # ------------------------------------------------------------------
@@ -13192,7 +12757,7 @@ class _ScholarTextWindow:
         if sid:
             return sid
         for url in (
-            getattr(self, "_scholar_url", ""),
+            self.copies.scholar_url,
             getattr(self, "_item", {}).get("scholar_url", ""),
             getattr(self, "_item", {}).get("url", ""),
         ):
@@ -13203,22 +12768,22 @@ class _ScholarTextWindow:
 
     def _start_stored_pagination_load(self) -> None:
         """Fetch this opinion's saved reporter pagination and install it."""
-        if self._stored_pagination_started or self._cl_primary:
-            return
-        if self._app is None:
+        copy = self.copies.scholar
+        if self._stored_pagination_started or self._app is None or (
+                copy is None or not copy.parts or self.copies.shown is not copy):
             return
         sid = self._opinion_scholar_id()
-        if not sid or not self._parts:
+        if not sid:
             return
         # The native star pagination already being U.S. Reports means the
         # opinion carries the pages itself; nothing to restore.  The pages
         # saved are Google Scholar's copy's, so its own reporter is the one.
-        native_cite = self._native_cite_for("scholar")
+        native_cite = self.citation.native_cite(copy.blocks)
         native = opinion_location.parse_reporter_cite(native_cite)
         if native is not None and native.reporter_key == "us":
             return
         self._stored_pagination_started = True
-        parts = self._parts
+        parts = copy.parts
         app = self._app
 
         def run() -> None:
@@ -13255,7 +12820,7 @@ class _ScholarTextWindow:
         self._stored_location_maps["scholar"] = location_map
         cite = str(getattr(location_map, "copy_cite", "") or "")
         print(f"[pagination] restored saved {cite} pages for this opinion")
-        if self._mode == "scholar":
+        if self.copies.shown.is_scholar:
             self._install_current_location_map()
         else:
             self._jumps.retry()
@@ -13266,7 +12831,8 @@ class _ScholarTextWindow:
         Called whenever a scan finishes aligning against the Scholar text; only
         a map good enough to pin-cite from is kept, and an unchanged pagination
         is not rewritten (the JSONL store is Git-synced)."""
-        if location_map is None or self._cl_primary or not self._parts:
+        copy = self.copies.scholar
+        if location_map is None or copy is None or not copy.parts:
             return
         if self._app is None:
             return
@@ -13275,7 +12841,7 @@ class _ScholarTextWindow:
             return
         try:
             pagination = opinion_location.pagination_from_map(
-                self._parts, location_map,
+                copy.parts, location_map,
             )
             payload = opinion_location.pagination_to_json(pagination)
         except Exception as exc:
@@ -13335,9 +12901,7 @@ class _ScholarTextWindow:
         """Freeze whether a ready map existed at the instant PDF was chosen."""
         self._pending_pdf_switch = True
         self._pending_pdf_target = None
-        if self._mode not in ("scholar", "courtlistener"):
-            return
-        location_map = self._location_map_for(self._mode, url)
+        location_map = self._location_map_for("", url)
         if (
             not self._location_map_navigation_ready(location_map)
             or not self._live_location_anchors
@@ -13394,7 +12958,7 @@ class _ScholarTextWindow:
         return target
 
     def _text_target_for_viewport(
-        self, viewport, mode: Optional[str] = None, url: str = "",
+        self, viewport, mode: str = "", url: str = "",
     ):
         """The place in the opinion matching where a PDF of it is scrolled.
 
@@ -13405,7 +12969,7 @@ class _ScholarTextWindow:
         the reader where it was, which is what it has always done."""
         if viewport is None:
             return None
-        location_map = self._location_map_for(mode or self._mode, url)
+        location_map = self._location_map_for(mode, url)
         if not self._location_map_navigation_ready(location_map):
             return None
         try:
@@ -13514,7 +13078,8 @@ class _ScholarTextWindow:
             item["court_id"] = "scotus"
             try:
                 from opinion_db import decision_date_from_blocks
-                decision_date = decision_date_from_blocks(self._blocks)
+                decision_date = decision_date_from_blocks(
+                    self.copies.best.blocks)
             except Exception:
                 decision_date = ""
             if decision_date:
@@ -13526,7 +13091,7 @@ class _ScholarTextWindow:
                 # Only the docket line counts: "Argued October 18-19, 1961"
                 # would otherwise read as docket No. 18-19.
                 front_matter = " ".join(
-                    b.text() for b in self._blocks[:16]
+                    b.text() for b in self.copies.best.blocks[:16]
                 )
                 dockets = _docket_numbers_in(front_matter)
                 if dockets:
@@ -13698,16 +13263,6 @@ class _ScholarTextWindow:
         pdf.pack(side="right", padx=4)
         scholar.pack(side="right", padx=4)
 
-    def _show_pdf_button(self) -> None:
-        """Reveal the View PDF button (CourtListener text view), kicking off the
-        background PDF search the first time so it ends up enabled or greyed."""
-        btn = self._active_pdf_button()
-        if btn is None:
-            return
-        self._pack_courtlistener_action_buttons()
-        self._refresh_pdf_button()
-        self._locate_pdf()
-
     def _hide_pdf_button(self) -> None:
         btn = getattr(self, "_pdf_btn", None)
         if btn is not None and btn.winfo_ismapped():
@@ -13718,8 +13273,7 @@ class _ScholarTextWindow:
         the original CL opinion it opened from, or a cluster/reporter citation
         to fetch the equivalent."""
         return bool(
-            self._cl_parts or self._cl_text is not None
-            or self._item.get("cluster_id") or self._item.get("id")
+            self.copies.other or self._item.get("cluster_id") or self._item.get("id")
             or self.citation.cite
         )
 
@@ -13742,7 +13296,7 @@ class _ScholarTextWindow:
             btn.pack_forget()
 
     def _active_pdf_button(self):
-        if getattr(self, "_mode", None) == "scholar":
+        if self.copies.shown.is_scholar:
             return getattr(self, "_toggle_btn", None)
         return getattr(self, "_pdf_btn", None)
 
@@ -14158,25 +13712,13 @@ class _ScholarTextWindow:
         The scan on show and this window's analysis of it go across too — that
         analysis carries the alignment between the opinion and the pages, which
         is what lets the viewer's T and P keep the reader's place."""
-        kwargs: dict = {"item": dict(self._item), "prefetch_pdf": False,
-                        "chromeless": True}
+        url, html, kwargs = self.copies.best.opened_on()
+        kwargs.update(item=dict(self._item), prefetch_pdf=False,
+                      chromeless=True)
         if self._pdf_bytes is not None and self._pdf_url:
             kwargs["initial_pdf"] = (self._pdf_bytes, self._pdf_url)
             kwargs["initial_pdf_analysis"] = self._pdf_analysis_for(
                 self._pdf_url)
-        if self._cl_primary:
-            kwargs.update(cl_text=self._cl_text, cl_parts=self._cl_parts,
-                          cl_blocks=self._cl_blocks)
-            if self._primary_source_kind == "case_law":
-                kwargs.update(
-                    primary_source_label=self._primary_source_label,
-                    primary_source_url=self._primary_source_url,
-                    primary_source_kind="case_law",
-                    history_pdf_url=self._history_pdf_url,
-                )
-            url, html = "", ""
-        else:
-            url, html = self._scholar_url, self._history_html
         return _ScholarTextWindow(host, self._app, url, html, **kwargs)
 
     def _float_pdf_master(self):
@@ -14334,7 +13876,7 @@ class _ScholarTextWindow:
         open_citation_in_browser(action, snippet)
 
     def _on_pdf_error(self, msg: str) -> None:
-        if self._mode == "courtlistener":
+        if not self.copies.shown.is_scholar:
             # Failure came from the CL view's View PDF button — restore it
             # rather than turning the Scholar toggle into a "PDF".
             self._refresh_pdf_button()
