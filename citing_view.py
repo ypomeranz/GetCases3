@@ -14,6 +14,7 @@ from typing import Callable, NamedTuple, Optional
 import citing_cases
 import citing_warnings
 import opinion_db
+import treatment_search
 import us_reports_cites
 import widgets
 from bluebook_names import normal_case_caption
@@ -169,14 +170,30 @@ class CitingView:
 
     def _new_warnings(self, lookup) -> citing_warnings.Warnings:
         """The search for the citing cases that overruled or questioned the
-        case: always CourtListener's, whose search can ask for a word close
-        by the case's name."""
+        case, on Google Scholar and CourtListener both, whichever the list is
+        from: each finds some that the other does not."""
         around, case = self._around, self._around.case()
-        return citing_warnings.Warnings(
-            NamedCase([case.name, case.record_name()], case.every_cite()),
-            str(case.court_id or case.item.get("court_id") or "").lower(),
-            lookup.target if around.client() is not None else None,
-            around.post, self._warned)
+        court = ("scotus" if case.is_scotus else str(
+            case.court_id or case.item.get("court_id") or "").lower())
+        named = NamedCase([case.name, case.record_name()], case.every_cite(),
+                          str(case.year or "").strip()
+                          or case.record_date()[:4])
+
+        def scholar(asked: bool) -> Optional[treatment_search.Found]:
+            listed = lookup.scholar_list()
+            return listed and treatment_search.find_on_scholar(
+                *listed, named, court_id=court, quiet=not asked)
+
+        def courtlistener(_asked: bool) -> Optional[treatment_search.Found]:
+            target = lookup.target()
+            return target and treatment_search.find(
+                target.client, target.opinion_ids, named, court_id=court)
+
+        sources = {treatment_search.SCHOLAR: scholar}
+        if around.client() is not None:
+            sources[treatment_search.COURTLISTENER] = courtlistener
+        return citing_warnings.Warnings(named, court, sources, around.post,
+                                        self._warned)
 
     def _warned(self) -> None:
         """There is something new in the warnings: show it."""
@@ -438,10 +455,13 @@ class CitingView:
 
     def _warned_row(self, warned) -> Row:
         """A case among the warnings."""
-        row = self._cl_row(warned.result, ())
-        return row._replace(
-            note=f"In a {warned.writing}" if warned.writing else "",
-            passage=warned.passage, warning=citing_warnings.says(warned.sign))
+        if warned.source == treatment_search.SCHOLAR:
+            row = self._scholar_row(warned.result)
+        else:
+            row = self._cl_row(warned.result, ())._replace(
+                note=f"In a {warned.writing}" if warned.writing else "")
+        return row._replace(passage=warned.passage,
+                            warning=citing_warnings.says(warned.sign))
 
     def _scholar_row(self, case) -> Row:
         """A case on Scholar's list."""

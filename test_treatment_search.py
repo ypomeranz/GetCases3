@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 import case_treatment as ct
 import citing_warnings as cw
 import treatment_search as ts
+from google_scholar import CitingPage, CitingResult
 from panel_fakes import Now
 
 CASE = ct.NamedCase(["Bowers v. Hardwick"], ["478 U.S. 186"])
@@ -119,6 +120,169 @@ class FindTests(unittest.TestCase):
         self.assertTrue(self.find(FakeClient(), ids=()).failed)
 
 
+CLOUTHIER = ct.NamedCase(["Clouthier v. County of Contra Costa"],
+                         ["591 F.3d 1232"], 2010)
+
+
+def quoted(title, source, words):
+    return CitingResult(title=title, url="", source=source,
+                        passage=[(words, False)])
+
+
+class FakeScholar:
+    def __init__(self, *pages):
+        self.pages = list(pages)
+        self.asked = []
+
+    def citing_page(self, cites_id, **options):
+        self.asked.append((cites_id, options))
+        page = self.pages.pop(0) if self.pages else []
+        if isinstance(page, Exception):
+            raise page
+        return CitingPage(page, total=len(page))
+
+
+CASTRO = quoted("Castro v. County of Los Angeles",
+                "833 F. 3d 1060 - Court of Appeals, 9th Circuit, 2016",
+                "We therefore overrule Clouthier to the extent that it …")
+SANDOVAL = quoted("Sandoval v. County of San Diego",
+                  "985 F. 3d 657 - Court of Appeals, 9th Circuit, 2021",
+                  "Clouthier v. County of Contra Costa, 591 F. 3d 1232 (9th "
+                  "Cir. 2010), overruled by Castro v. County of Los Angeles, "
+                  "833 F. 3d 1060 (9th Cir. 2016) …")
+
+
+class ScholarTests(unittest.TestCase):
+    def find(self, scholar, case=CLOUTHIER, court="ca9"):
+        return ts.find_on_scholar(scholar, "77", case, court_id=court)
+
+    def test_the_courts_that_could_are_asked_first(self):
+        scholar = FakeScholar([CASTRO, SANDOVAL])
+        found = self.find(scholar)
+        (cites_id, first), (_id, second) = scholar.asked
+        self.assertEqual(cites_id, "77")
+        self.assertEqual(first["courts"], ["ca9", "scotus"])
+        self.assertEqual(first["year_from"], 2010)
+        self.assertIn('"Clouthier" overruled OR', first["words"])
+        self.assertFalse(second["courts"])
+        self.assertTrue(first["quiet"] and second["quiet"])
+        self.assertIn('"2010 overruled"', second["words"])
+        self.assertEqual([w.name for w in found.cases],
+                         ["Sandoval v. County of San Diego",
+                          "Castro v. County of Los Angeles"])
+        # Castro says so itself, and Sandoval of Castro.
+        self.assertEqual((found.cause, found.agreeing),
+                         ("Castro v. County of Los Angeles, 833 F.3d 1060 "
+                          "(2016)", 2))
+
+    def test_enough_from_them_is_enough(self):
+        rows = [quoted(f"Case {n}", f"{n} F. 4th 1 - Court of Appeals, 9th "
+                       "Circuit, 2021", "Clouthier was overruled by Castro.")
+                for n in range(1, 5)]
+        scholar = FakeScholar(rows)
+        self.assertEqual(len(self.find(scholar).grave), 4)
+        self.assertEqual(len(scholar.asked), 1)
+
+    def test_a_court_unknown_is_asked_of_all(self):
+        scholar = FakeScholar([SANDOVAL])
+        self.assertEqual(len(self.find(scholar, court="").grave), 1)
+        self.assertEqual(len(scholar.asked), 1)
+
+    def test_what_was_found_before_it_was_blocked_is_kept(self):
+        found = self.find(FakeScholar([SANDOVAL], OSError("blocked")))
+        self.assertEqual(len(found.cases), 1)
+        self.assertIn("Google Scholar did not answer", found.failed)
+
+
+class CourtsTests(unittest.TestCase):
+    def test_the_courts_that_could_overrule_it(self):
+        for court, over in (("scotus", ["scotus"]),
+                            ("ca9", ["ca9", "scotus"]),
+                            ("cand", ["ca9", "scotus"]),
+                            ("cal", ["cal", "scotus"]),
+                            ("", [])):
+            with self.subTest(court=court):
+                self.assertEqual(ts.courts_over(court), over)
+        self.assertEqual(ts.courts_over("calctapp")[0], "cal")
+
+
+class TogetherTests(unittest.TestCase):
+    def warned(self, answer, sign, says="overruled"):
+        return ts.Warned(answer, sign, [("", False), (says, True)])
+
+    def test_a_case_both_found_is_listed_once(self):
+        plain = ct.Sign(ct.OVERRULED, "", "", False, 0, 1)
+        partly = ct.Sign(ct.OVERRULED, ct.IN_PART, "", False, 0, 1)
+        theirs = {"caseName": "Sandoval v. County of San Diego",
+                  "citation": ["985 F.3d 657"], "dateFiled": "2021-01-13",
+                  "court_id": "ca9"}
+        for sign, source in ((plain, ts.SCHOLAR), (partly, ts.COURTLISTENER)):
+            with self.subTest(source=source):
+                both = ts.together([ts.Found([self.warned(theirs, sign)]),
+                                    ts.Found([self.warned(SANDOVAL, plain)])],
+                                   "ca9")
+                self.assertEqual([w.source for w in both.cases], [source])
+
+    def test_a_slip_opinion_and_its_printed_self_are_one(self):
+        slip = {"caseName": "Sandoval v. County of San Diego", "citation": [],
+                "dateFiled": "2021-01-13", "court_id": "ca9"}
+        sign = ct.Sign(ct.OVERRULED, "", "", False, 0, 1)
+        both = ts.together([ts.Found([self.warned(slip, sign)]),
+                            ts.Found([self.warned(SANDOVAL, sign)])])
+        self.assertEqual(len(both.cases), 1)
+
+    def test_whose_words_they_are_is_kept(self):
+        sign = ct.Sign(ct.OVERRULED, "", "", False, 0, 1)
+        theirs = {"caseName": "Sandoval v. County of San Diego",
+                  "citation": ["985 F.3d 657"], "dateFiled": "2021-01-13",
+                  "court_id": "ca9"}
+        for says, writing in (("overruled", "dissent"), ("abrogated", "")):
+            with self.subTest(says=says):
+                dissent = self.warned(theirs, sign, says)
+                dissent.writing = "dissent"
+                both = ts.together([ts.Found([dissent]),
+                                    ts.Found([self.warned(SANDOVAL, sign)])])
+                self.assertEqual([(w.source, w.writing) for w in both.cases],
+                                 [(ts.SCHOLAR, writing)])
+
+    def test_what_kept_each_from_answering(self):
+        self.assertEqual(ts.together([ts.Found(failed="One."),
+                                      ts.Found(failed="Two.")]).failed,
+                         "One. Two.")
+
+
+class CauseTests(unittest.TestCase):
+    def cause(self, *said, court="scotus"):
+        return ts.cause([ts.Warned(
+            answer, ct.Sign(ct.OVERRULED, "", by, here, 0, 1),
+            [("", False), (says, True)]) for answer, by, here, says in said],
+            court)
+
+    def test_a_short_name_is_the_case_another_cites_so(self):
+        self.assertEqual(
+            self.cause((result(1), "Ring", False, "overruled"),
+                       (result(2), "Ring", False, "overruled"),
+                       (result(3), "Ring v. Arizona, 536 US 584 (2002)",
+                        False, "overruled")),
+            ("Ring v. Arizona, 536 U.S. 584 (2002)", 3))
+
+    def test_it_is_named_as_opinions_cite_it(self):
+        castro = dict(result(1), caseName="Jonathon Castro v. County of LA",
+                      citation=["833 F.3d 1060"], dateFiled="2016-08-15")
+        self.assertEqual(
+            self.cause((castro, "", True, "overrule Clouthier"),
+                       (result(2), "Castro v. County of LA, 833 F. 3d 1060 "
+                        "(2016)", False, "overruled"), court="ca9"),
+            ("Castro v. County of LA, 833 F.3d 1060 (2016)", 2))
+
+    def test_a_court_that_could_not_did_not(self):
+        # Delaware's court, quoting Ring v. Arizona.
+        said = (result(1, court="del"), "", True, "Walton is overruled")
+        self.assertEqual(self.cause(said), ("", 0))
+        self.assertEqual(self.cause((result(1, court="scotus"),) + said[1:]),
+                         ("Case 1, 1 F.3d 1 (2005)", 1))
+
+
 class WarningsTests(unittest.TestCase):
     def found(self, *signs):
         return ts.Found([ts.Warned(result(i), ct.Sign(kind, scope, "", False,
@@ -152,15 +316,25 @@ class WarningsTests(unittest.TestCase):
         self.assertEqual(
             cw.exceptions(self.found((ct.OVERRULED, ct.IN_PART))), "")
 
+    def test_no_court_s_own_opinion_says_it(self):
+        found = self.found((ct.OVERRULED, ""), (ct.OVERRULED, ""))
+        found.cases[0].writing = "dissent"
+        self.assertEqual(cw.exceptions(found), "")
+        found.cases[1].writing = "concurrence"
+        self.assertEqual(cw.exceptions(found),
+                         "Only dissents or concurrences say so.")
+        del found.cases[1]
+        self.assertEqual(cw.exceptions(found), "Only a dissent says so.")
+
     def test_what_one_says(self):
         self.assertEqual(
             cw.says(ct.Sign(ct.OVERRULED, ct.IN_PART, "A v. B, 1 U.S. 2",
                             False, 0, 1)),
             "Says it was overruled in part by A v. B, 1 U.S. 2")
 
-    def warnings(self, target):
+    def warnings(self, sources):
         changed = Mock()
-        return cw.Warnings(CASE, "scotus", target,
+        return cw.Warnings(CASE, "scotus", sources,
                            lambda fn, *args: fn(*args), changed), changed
 
     def written(self, warnings, **options):
@@ -170,13 +344,13 @@ class WarningsTests(unittest.TestCase):
         panel = Mock()
         panel.link.side_effect = lambda text, *_rest: words.append(text)
         warnings.write(panel, body,
-                       lambda case: words.append(f"<{case.result['caseName']}>"),
+                       lambda case: words.append(f"<{case.name}>"),
                        Mock(), **options)
         return "".join(words)
 
     def look(self, client):
-        target = Mock(client=client, opinion_ids=[5])
-        warnings, changed = self.warnings(lambda: target)
+        warnings, changed = self.warnings({ts.COURTLISTENER: lambda _asked: ts.find(
+            client, [5], CASE, court_id="scotus")})
         with patch("citing_warnings.threading.Thread", Now):
             warnings.look()
             warnings.look()
@@ -225,11 +399,85 @@ class WarningsTests(unittest.TestCase):
             warnings._again()
         self.assertIn("was overruled", self.written(warnings))
 
-    def test_without_a_token(self):
-        warnings, changed = self.warnings(None)
+    def test_without_either_source(self):
+        warnings, changed = self.warnings({})
         warnings.look()
         changed.assert_not_called()
         self.assertIn("API token", self.written(warnings))
+
+    def two(self, scholar, courtlistener):
+        """Warnings of both sources, and the calls that bring each's
+        answer."""
+        warnings, _changed = self.warnings({
+            ts.SCHOLAR: lambda _asked: scholar,
+            ts.COURTLISTENER: lambda _asked: courtlistener})
+        waiting = []
+        with patch("citing_warnings.threading.Thread",
+                   lambda target, daemon: Mock(
+                       start=lambda: waiting.append(target))):
+            warnings.look()
+        return warnings, waiting
+
+    def test_each_source_is_shown_as_it_comes(self):
+        warnings, (scholar, courtlistener) = self.two(
+            self.found((ct.OVERRULED, "")), ts.Found())
+        self.assertIn("Asking Google Scholar and CourtListener",
+                      self.written(warnings))
+        courtlistener()
+        # Nothing found yet is not that there is nothing.
+        text = self.written(warnings)
+        self.assertIn("Asking Google Scholar for cases", text)
+        self.assertNotIn("No citing case was found", text)
+        scholar()
+        text = self.written(warnings)
+        self.assertIn("One citing case says that it was overruled", text)
+        self.assertNotIn("sking", text)
+
+    def test_one_source_found_and_the_other_failed(self):
+        warnings, waiting = self.two(ts.Found(failed="Blocked."),
+                                     self.found((ct.OVERRULED, "")))
+        for answer in waiting:
+            answer()
+        text = self.written(warnings)
+        self.assertIn("One citing case says that it was overruled", text)
+        self.assertIn("was not finished: Blocked.", text)
+
+    def test_only_the_source_that_failed_is_asked_again(self):
+        asked = []
+
+        def source(name, failed=""):
+            def ask(by_reader):
+                asked.append((name, by_reader))
+                return ts.Found(failed=failed)
+            return ask
+
+        warnings, _changed = self.warnings({
+            ts.SCHOLAR: source("scholar", "Blocked."),
+            ts.COURTLISTENER: source("courtlistener")})
+        with patch("citing_warnings.threading.Thread", Now):
+            warnings.look()
+            warnings._again()
+        # A CAPTCHA may be put to the reader only for the last.
+        self.assertEqual(asked, [("scholar", False), ("courtlistener", False),
+                                 ("scholar", True)])
+
+    def test_a_source_without_a_list_is_asked_again(self):
+        answers = [None, self.found((ct.OVERRULED, ""))]
+        warnings, _changed = self.warnings({
+            ts.SCHOLAR: lambda _asked: answers.pop(0)})
+        with patch("citing_warnings.threading.Thread", Now):
+            for _page in range(3):
+                warnings.look()
+        self.assertEqual(answers, [])
+        self.assertIn("was overruled", self.written(warnings))
+
+    def test_no_list_anywhere_is_not_none_found(self):
+        warnings, waiting = self.two(None, None)
+        for answer in waiting:
+            answer()
+        text = self.written(warnings)
+        self.assertIn("lists the cases citing this one", text)
+        self.assertNotIn("No citing case was found", text)
 
 
 if __name__ == "__main__":

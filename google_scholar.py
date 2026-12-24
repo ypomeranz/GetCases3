@@ -757,16 +757,19 @@ class CitingPage:
 def citing_url(cites_id: str, *, by_date: bool = False,
                year_from: Optional[int] = None,
                year_to: Optional[int] = None, courts=(),
-               start: int = 0) -> Optional[str]:
+               start: int = 0, words: str = "") -> Optional[str]:
     """The page of Scholar's list of the cases citing the case it lists under
     *cites_id*, starting at the *start*-th: newest first when *by_date*
     (Scholar's own order otherwise, by relevance), decided from *year_from*
-    to *year_to*, by the *courts* given (CourtListener ids).  None when no
-    court asked for is one Scholar carries."""
+    to *year_to*, by the *courts* given (CourtListener ids), and holding
+    *words*, a search as Scholar's own box takes it.  None when no court
+    asked for is one Scholar carries."""
     jurisdiction = scholar_jurisdiction_value(courts)
     if jurisdiction is None:
         return None
     url = f"{SCHOLAR_BASE}/scholar?cites={cites_id}&as_sdt={jurisdiction}&hl=en"
+    if words:
+        url += f"&scipsc=1&q={quote_plus(words)}"
     if by_date:
         url += "&scisbd=2"
     if year_from:
@@ -3270,23 +3273,26 @@ class GoogleScholarFetcher:
     def citing_page(self, cites_id: str, *, by_date: bool = False,
                     year_from: Optional[int] = None,
                     year_to: Optional[int] = None, courts=(),
-                    start: int = 0) -> CitingPage:
+                    start: int = 0, words: str = "",
+                    quiet: bool = False) -> CitingPage:
         """A page of the cases citing the case Scholar lists under
-        *cites_id* (see :func:`citing_url` for the options).
+        *cites_id* (see :func:`citing_url` for the options).  *quiet* is for
+        one the reader did not ask for: no CAPTCHA is put to them for it.
 
         Raises when Scholar cannot be reached or answers with no results page
         (a challenge): an empty page is Scholar's answer that nothing cites
         the case — under those options — and is not to be confused with
         Scholar not answering."""
         url = citing_url(cites_id, by_date=by_date, year_from=year_from,
-                         year_to=year_to, courts=courts, start=start)
+                         year_to=year_to, courts=courts, start=start,
+                         words=words)
         if url is None:
             return CitingPage([], start=start, total=0)
         cached = self._citing_cache.get(url)
         if cached is not None:
             return cached
         print(f"[scholar] citing cases: {url}")
-        resp = self._get(url)
+        resp = self._get(url, once=quiet, quiet=quiet)
         if not _RESULTS_PAGE_RE.search(resp.text):
             raise ScholarError("Google Scholar sent no results page")
         page = parse_citing_page(resp.text, start)
@@ -4134,14 +4140,19 @@ class GoogleScholarFetcher:
             return None
         return _BrowserResponse(html, final_url)
 
-    def _route_fetch(self, route: str, once: bool):
+    def _route_fetch(self, route: str, once: bool, quiet: bool = False):
         """How *route* fetches a page now: None when it cannot, False when it
         is usable but sits this request out.  A stored-copy check (*once*)
         puts no CAPTCHA to the reader, and so does not use the extension,
-        which may show one."""
+        which may show one — unless it is *quiet*, when an extension that
+        takes errands it closes rather than show is sent it as one."""
         if route == "builtin" and self._builtin_usable():
             return lambda url: self._builtin_get(url, solve=not once)
         if route == "extension" and self._extension_usable():
+            if quiet:
+                import scholar_extension
+                return (scholar_extension.listening(quiet=True)
+                        and self._extension_get_quietly)
             return not once and self._extension_get
         if route == "firefox" and self._browser_usable():
             return lambda url: self._browser_get(url, solve=not once)
@@ -4236,10 +4247,11 @@ class GoogleScholarFetcher:
                 for name, value in ident.cookies.items()]
         print(f"[scholar] received Scholar cookies and headers from {ident.browser}")
 
-    def _get(self, url: str, referer: str = "", once: bool = False):
+    def _get(self, url: str, referer: str = "", once: bool = False,
+             quiet: bool = False):
         # Multiple workers can ask for a URL before any of them has cached it.
         # Keep stored-copy checks separate because they cannot prompt the user.
-        key = (url, once)
+        key = (url, "quiet" if quiet else once)
         with self._pending_lock:
             self._asked += 1
             pending = self._pending_requests.get(key)
@@ -4251,7 +4263,7 @@ class GoogleScholarFetcher:
             return pending.result()
         try:
             with self._request_lock:
-                response = self._get_serialized(url, referer, once)
+                response = self._get_serialized(url, referer, once, quiet)
             pending.set_result(response)
             return response
         except BaseException as exc:
@@ -4261,7 +4273,8 @@ class GoogleScholarFetcher:
             with self._pending_lock:
                 del self._pending_requests[key]
 
-    def _get_serialized(self, url: str, referer: str, once: bool):
+    def _get_serialized(self, url: str, referer: str, once: bool,
+                        quiet: bool = False):
         """Fetch through the browsers, in the reader's order (``routes``),
         or with the browser the startup search found to answer first
         (:meth:`find_route`) until that one fails.
@@ -4276,7 +4289,8 @@ class GoogleScholarFetcher:
         lookups wait out the cooldown — unless the reader has made a new
         request since (:meth:`new_request`), which tries the browsers again.
         Direct requests serve installations without a browser route.  A
-        stored-copy check (*once*) skips CAPTCHA prompts and retries.
+        stored-copy check (*once*) skips CAPTCHA prompts and retries;
+        a *quiet* one may go through Chrome or Edge too, unseen.
         """
         now = time.monotonic()
         if not once and self._browser_failed:
@@ -4306,7 +4320,7 @@ class GoogleScholarFetcher:
         tried = False
         caseless = None
         for route in self._route_order():
-            fetch = self._route_fetch(route, once)
+            fetch = self._route_fetch(route, once, quiet)
             if fetch is None:
                 continue
             # A usable browser keeps Scholar off the direct route, even when

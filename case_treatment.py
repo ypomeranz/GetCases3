@@ -23,7 +23,6 @@ Tkinter-free, and asks nothing of the network.
 from __future__ import annotations
 
 import re
-from collections import Counter
 from dataclasses import dataclass, replace
 from typing import Iterable, Optional
 
@@ -108,6 +107,13 @@ def _bare(word: str) -> str:
     return re.sub(r"['’]s?$|\.$|,$", "", word)
 
 
+def _is_everyones(name: str) -> bool:
+    """Whether *name* is that of a party to a great many cases: a state, the
+    United States."""
+    return is_common_party(set(name_tokens(name))) or name in (
+        "U.S", "U. S", "N.Y", "N. Y")
+
+
 def _openings(side: str) -> list[str]:
     """What an opinion calls a party for short: its first word, or its first
     two where the first says too little ("Cooling", "National League")."""
@@ -127,7 +133,11 @@ def _openings(side: str) -> list[str]:
 class NamedCase:
     """A case by the names and citations opinions know it by."""
 
-    def __init__(self, names: Iterable[str], cites: Iterable[str]) -> None:
+    def __init__(self, names: Iterable[str], cites: Iterable[str],
+                 year: "int | str" = 0) -> None:
+        #: When it was decided, where that is known: nothing decided earlier
+        #: overruled it.
+        self.year = int(str(year)[:4]) if str(year)[:4].isdigit() else 0
         self.cites = [c for c in dict.fromkeys(
             re.sub(r"\s+", " ", c or "").strip() for c in cites)
             if re.match(r"\d+\s+\D", c)]
@@ -153,6 +163,13 @@ class NamedCase:
         self.seconds = [s for s in dict.fromkeys(seconds)
                         if s not in self.firsts]
         self._mention_re = self._mentions(list(dict.fromkeys(rest)))
+        # Another case of the same first party: "Hill v. Medford" beside a
+        # bare "Hill" is what the bare name stands for.
+        alike = "|".join(re.escape(first) for first in self.firsts)
+        self._rival_re = re.compile(
+            rf"\b(?:{alike})\b(?:\s(?:[A-Z][\w.&'’-]*|&|of|the)){{0,4}}?"
+            r",?\sv\.?\s[A-Z]"
+        ) if alike else None
 
     @property
     def known(self) -> bool:
@@ -160,7 +177,12 @@ class NamedCase:
 
     @property
     def shorts(self) -> list[str]:
-        """What it may be called for short, likeliest first."""
+        """What it may be called for short, likeliest first.  "New York State
+        Rifle & Pistol Ass'n v. Cuomo" is not called "New York"."""
+        for names in (self.firsts, self.seconds):
+            telling = [name for name in names if not _is_everyones(name)]
+            if telling:
+                return telling
         return self.firsts or self.seconds
 
     def _mentions(self, rest: list[str]) -> "Optional[re.Pattern]":
@@ -191,7 +213,9 @@ class NamedCase:
                 re.escape(p) for p in re.findall(r"\d+|[^\W\d]+|[^\w\s]", cite)
             ) + r"(?!\d)")
         full = "|".join(ways)
-        shorts = words(self.firsts + self.seconds)
+        either = self.firsts + self.seconds
+        shorts = words([name for name in either if not _is_everyones(name)]
+                       or either)
         # Not the name of another case that begins or ends with the word:
         # "Smith v. Jones" is not "Smith", nor "Doe v. Smith".
         short = (rf"(?<!\bv\.\s)(?<!\bv\s)\b(?:{shorts})\b"
@@ -210,13 +234,24 @@ class NamedCase:
     def mentions(self, text: str) -> "list[re.Match]":
         if not self.known:
             return []
-        found = self._mention_re.finditer(text)
+        found = list(self._mention_re.finditer(text))
         if any(" U.S. " in cite for cite in self.cites):
             # "The Third Circuit's decision in Exxon Mobil", which the
             # Supreme Court's own reversed.
-            return [m for m in found if not _BELOW_RE.search(
+            found = [m for m in found if not _BELOW_RE.search(
                 text, max(0, m.start() - 60), m.start())]
-        return list(found)
+        full = [m for m in found if m.lastgroup == "full"]
+        rivals = [m for m in self._rival_re.finditer(text)
+                  if not any(m.start() < f.end() and f.start() < m.end()
+                             for f in full)] if self._rival_re else []
+        if rivals:
+            def away(short, others) -> float:
+                return min((abs(short.start() - o.start()) for o in others),
+                           default=float("inf"))
+
+            found = [m for m in found if m.lastgroup == "full"
+                     or away(m, full) <= away(m, rivals)]
+        return found
 
 
 # ---------------------------------------------------------------------------
@@ -414,10 +449,44 @@ _BY_RE = re.compile(
     r"(?:(?:this|the)\s+Court['’]s\s+decision\s+in\s+|(?:the\s+)?"
     r"Supreme\s+Court\s+in\s+)?" + _BY_NAME + ")")
 _NAMED_ALONE_RE = re.compile(
-    r"\s*by\s+(?P<by>[A-Z][^;()\[\],]{1,60}?\sv\.?\s[^;()\[\],]{2,60})")
-# "overruled by Dobbs, 142 S. Ct. at 2242", or as far as a quotation goes.
+    r"\s*(?:by|in)\s+(?P<by>[A-Z][^;()\[\],]{1,60}?\sv\.?\s[^;()\[\],]{2,60})")
+# A case cited whole, its two parties and all.
+_WHOLE_RE = re.compile(
+    r"(?<![\w.])(?P<by>" + _CAPITAL + r"(?:\s(?:" + _CAPITAL +
+    r"|&|of|the|for|and|ex|rel\.|on)){0,8}?\sv\.?\s" + _CAPITAL + r"(?:\s(?:"
+    + _CAPITAL + r"|&|of|the|for|and|ex|rel\.|on)){0,8}?,?\s\d+\s[A-Z]"
+    r"[\w.'’ ]{0,14}?\s?(?:\d[a-z]{1,2}\s)?\d+)"
+    r"(?:[^;()]{0,120}\((?P<year>[^()]*\d{4})\))?")
+# "overruled by Dobbs, 142 S. Ct. at 2242", "overruled in Ring,".
+_NOT_A_CASE = (r"(?!(?:Court|Congress|Supreme|Circuit|State|Legislature|Judge|"
+               r"Justice|Chief|Nos?|Act|Section|Rule|Title|Part|Appeals|"
+               r"District|January|February|March|April|May|June|July|August|"
+               r"September|October|November|December|Ante|Post|Id|See|"
+               # What opens a sentence.
+               r"\w+ly|Therefore|Thus|Then|However|Moreover|Hence|Indeed|"
+               r"Instead|Rather|Later|Today|Here|There|Because|Since|When|"
+               r"While|Although|Though|After|Before|Once|Until|Whether|What|"
+               r"Who|Which|Where|Having|The|This|That|These|Those|Its?|Our|"
+               r"We|He|She|They|His|Her|Their|In|On|At|By|To|For|From|With|"
+               r"Without|Under|And|But|Or|Nor|Neither|As|If|Such|Some|Other|"
+               r"Both|All|Any|Each|Also|Not|No|First|Second|Third|Fourth|"
+               r"Fifth|Next|Last|President|Governor|Senator|Professor)\b)")
+_SHORT = (_NOT_A_CASE + r"[A-Z][\w'’-]{2,}(?:\s(?:&\s)?" + _NOT_A_CASE +
+          r"[A-Z][\w'’-]{2,}){0,2}")
 _SHORT_BY_RE = re.compile(
-    r"\s*by\s+(?P<by>[A-Z][\w'’-]{2,})(?=\s*(?:…|$)|,\s\d|\s*[.;)])")
+    r"\s*(?:(?:on\s+other\s+grounds|in\s+part)\s+)?(?:by|in)\s+"
+    r"(?:(?:the|this)\s+(?:Supreme\s+)?Court['’]s\s+(?:\w+\s+)?"
+    r"(?:decision|opinion|holding)\s+in\s+|"
+    r"(?:the|this)\s+(?:Supreme\s+)?Court\s+in\s+)?"
+    r"(?P<by>" + _SHORT + r")(?=\s*(?:…|$)|,\s|\s*[.;)]|\s(?!v\b)[a-z]|"
+    r"\s+v\.?\s*(?:…|$))")
+# "Ring overruled Walton", "In Ring, the Court explicitly overruled Walton".
+_SHORT_DID_RE = re.compile(
+    r"(?<!v\.\s)(?<![A-Z]\.\s)(?<!and\s)(?<!or\s)(?<!of\s)(?<!under\s)\b"
+    r"(?P<by>" + _SHORT + r")(?:,?\s(?:the|this)\s(?:Supreme\s)?Court|,\s(?:we|it))?"
+    r"(?:,?\s(?:then|later|subsequently|expressly|explicitly|specifically|"
+    r"effectively|implicitly|recently|itself|also|has|had|"
+    r"reconsidered\sand|squarely|finally)){0,3},?\s$")
 _THEN_RE = re.compile(
     r"\s*,?\s*(?:sub\s+nom\.?|on\s+other\s+grounds,?|in\s+part,?)?\s*"
     + _BY_NAME)
@@ -438,7 +507,8 @@ _SCOPE_RE = re.compile(
     r"[^.;)]{0,60}?\b(?P<scope>in\s+(?:relevant\s+)?part|"
     r"on\s+(?:an)?other(?:\s+grounds?|\s*(?:…|$))|on\s*(?:…|$)|"
     r"on\s+(?:unrelated|different)\s+grounds?|"
-    r"to\s+the\s+extent|insofar)", re.I)
+    r"to\s+the\s+extent|insofar|only\s+(?:as\s+to|with\s+respect)|"
+    r"with\s+respect\s+to\s+its|as\s+to\b)", re.I)
 _WE_RE = re.compile(
     r"\b(?:we|today|hereby|this\s+court\s+now)\b[^.;:()]{0,50}$", re.I)
 _BARE_VERB_RE = re.compile(r"(?:overrule|disapprove|recede)\b", re.I)
@@ -461,7 +531,7 @@ def _scope(text: str, at: int) -> str:
     if m is None:
         return ""
     said = m["scope"].lower()
-    return OTHER_GROUNDS if said.startswith("on") else IN_PART
+    return OTHER_GROUNDS if said[:3] in ("on ", "on…") else IN_PART
 
 
 _NAME_LEAD_RE = re.compile(
@@ -551,7 +621,49 @@ def read_all(text: str, case: NamedCase, *, tidied: bool = False
     own = {cause_key(cite) for cite in case.cites}
     signs = [replace(sign, by="") if sign.by and cause_key(sign.by) in own
              else sign for sign in signs]
+    signs = [replace(sign, by=_in_full(sign.by, text, case)) if sign.by
+             else sign for sign in signs]
+    if case.year:
+        # What an earlier case did was done to another case than this one.
+        signs = [sign for sign in signs
+                 if not 0 < _year_of(sign.by) < case.year
+                 and not _joined(text[sign.start:sign.end], case.year)]
     return sorted(set(signs), key=lambda sign: sign.start)
+
+
+def _in_full(by: str, text: str, case: NamedCase) -> str:
+    """*by* as *text* cites it, where it is a short name cited somewhere in
+    it: "Acevedo" is California v. Acevedo, 500 U.S. 565 (1991).  "" for the
+    case itself."""
+    if by == "statute" or cause_key(by):
+        return by
+    if by in case.shorts or by in case.seconds or _is_everyones(by):
+        return ""
+    if " v" in by:
+        return by
+    for k, at in enumerate(re.finditer(rf"\b{re.escape(by)}\b", text)):
+        if k == 8:
+            break
+        low = max(0, at.start() - 70)
+        for m in _WHOLE_RE.finditer(text, low, min(len(text), at.end() + 160)):
+            if m.start() <= at.start() < m.end():
+                cited = _cited(m)
+                if re.search(rf"\b{re.escape(by)}\b", cited) and not (
+                        0 < _year_of(cited) < case.year) and cause_key(cited):
+                    return cited
+    return by
+
+
+def _joined(said: str, year: int) -> bool:
+    """Whether what is left out of *said* parts the case, of *year*, from
+    what follows: "Fyock, 779 F.3d 991 (9th … 2017), abrogated"."""
+    m = re.search(r"…[^…]*?(\d{4})\),?\s[^()…]*$", said)
+    return m is not None and int(m[1]) != year
+
+
+def _year_of(by: str) -> int:
+    m = re.search(r"\((\d{4})\)$", by)
+    return int(m[1]) if m else 0
 
 
 def _said_after(text: str, mention: "re.Match") -> list[Sign]:
@@ -630,9 +742,17 @@ def _said_before(text: str, mentions: "list[re.Match]") -> list[Sign]:
         cause = _BEFORE_RE.search(text[max(0, m.start() - 330):m.start()])
         if cause is not None:
             by = _cited(cause)
+            if " v" not in by and re.search(r"…\s*$", text[:max(
+                    0, m.start() - 330) + cause.start()]):
+                by = ""     # "Brown v. Board of … Education, 347 US 483"
+        if not by:
+            did = _SHORT_DID_RE.search(text, max(0, m.start() - 90), m.start())
+            by = did["by"] if did else ""
         signs.append(Sign(
             kind, _scope(text, mention.end())
-            or (IN_PART if re.match(r"in\s+part", text[m.end():]) else ""),
+            or (IN_PART if re.match(
+                r"in\s+part|(?:\w+\s+){0,2}(?:parts?|portions?|aspects?)\s+of",
+                text[m.end():]) else ""),
             by, bool(_WE_RE.search(before)), m.start(), mention.end()))
     for m in _SPURNED_RE.finditer(text):
         mention = first_after(m)
@@ -681,25 +801,3 @@ def cause_key(by: str) -> str:
     if m is None:
         return ""
     return f"{m[1]} {re.sub(r'[^A-Za-z0-9]', '', m[2]).lower()} {m[3]}"
-
-
-def commonest_cause(signs: Iterable[Sign]) -> tuple[str, int]:
-    """The case most of *signs* name as what did it, as most of them cite it,
-    and how many name it; ("", 0) when none names one."""
-    keys: Counter = Counter()
-    forms: dict[str, Counter] = {}
-    for sign in signs:
-        if sign.by and sign.by != "statute":
-            key = cause_key(sign.by) or sign.by
-            keys[key] += 1
-            forms.setdefault(key, Counter())[sign.by] += 1
-    if not keys:
-        return "", 0
-    # One given with its citation, which can be opened, before a bare name.
-    cited = Counter({key: n for key, n in keys.items() if key[0].isdigit()})
-    keys = cited or keys
-    key, count = keys.most_common(1)[0]
-    # The fullest of the likeliest: one with its year.
-    best = max(forms[key].items(),
-               key=lambda form: (form[0].endswith(")"), form[1]))
-    return best[0], count

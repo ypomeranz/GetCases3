@@ -247,9 +247,13 @@ maximized window takes the room from the page instead.
     so, and what did it when they name it (click it to open it). If there are
     none of those, cases that disapproved, questioned or would not follow it
     are listed instead. A case further down the list whose own passage says so
-    is marked ⚠ too. The warnings always come from CourtListener, even when
-    the list is Scholar's, so they need its API token and work when Scholar is
-    not answering. **This is not a citator:** see
+    is marked ⚠ too. Google Scholar and CourtListener are both searched, at
+    the same time, because each finds warnings that the other misses, and the
+    courts that could overrule the case (its own, and those above it) are
+    searched first. What each finds is shown as it comes. If one is not
+    answering, or you have no CourtListener API token, the other's are shown
+    alone. Scholar shows you no CAPTCHA for this unless you click **Look for
+    warnings again**. **This is not a citator:** see
     [What to double-check](#what-to-double-check).
 - **Recent SCOTUS:** the Supreme Court's latest opinions and opinions relating
   to orders.
@@ -574,10 +578,10 @@ automatic matching that can go wrong. In particular:
   or chart the placement can be a page or two out. Its years for SEC decisions
   are read the same way, from the decision's first page.
 - **No warning does not mean that a case is good law.** The warnings in
-  **Citing cases** are found by searching CourtListener's opinions for words
-  like "overruled" near the case's name. That misses cases overruled without
-  being named, by a statute, or in opinions CourtListener lacks, and now and
-  then it misreads a passage. A warning can also rest on one dissent, or
+  **Citing cases** are found by searching Google Scholar's and CourtListener's
+  opinions for words like "overruled" near the case's name. That misses cases
+  overruled without being named, by a statute, or in opinions neither has, and
+  now and then it misreads a passage. A warning can also rest on one dissent, or
   concern a point you are not relying on, so read the passage it quotes. Use
   KeyCite or Shepard's before you file.
 - **Coverage has gaps.** The Caselaw Access Project ends with volumes published

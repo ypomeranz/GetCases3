@@ -5,6 +5,7 @@ finds them)."""
 from __future__ import annotations
 
 import threading
+from functools import partial
 from collections import Counter
 from typing import Callable, Optional
 
@@ -36,8 +37,8 @@ _SAYS = {
     DISAPPROVED: "was disapproved",
     NOT_FOLLOWED: "was not followed", QUESTIONED: "was questioned",
 }
-_CAVEAT = ("Read from the words of CourtListener's opinions; this is not a "
-           "citator. Check before you rely on the case.")
+_CAVEAT = ("Read from what opinions on {} say; this is not a citator. Check "
+           "before you rely on the case.")
 _NONE = ("No citing case was found saying that this case was overruled, "
          "abrogated, superseded or not followed. That does not show that it "
          "is still good law.")
@@ -84,68 +85,86 @@ def summary(found: "treatment_search.Found") -> str:
 
 
 def exceptions(found: "treatment_search.Found") -> str:
-    """How many say that it was done only in part, where others do not."""
+    """What the summary's count leaves out: how many say that it was done
+    only in part, where others do not, and that no court's own opinion says
+    it, where none does."""
     grave = found.grave
+    notes = []
     partly = sum(bool(case.sign.scope) for case in grave)
-    if partly in (0, len(grave)):
-        return ""
-    return (f"{partly} of them {'says' if partly == 1 else 'say'} it was only "
-            "in part or on other grounds.")
+    if partly not in (0, len(grave)):
+        notes.append(f"{partly} of them {'says' if partly == 1 else 'say'} it "
+                     "was only in part or on other grounds.")
+    if grave and all(case.writing for case in grave):
+        notes.append("Only dissents or concurrences say so."
+                     if len(grave) > 1 else
+                     f"Only a {grave[0].writing} says so.")
+    return " ".join(notes)
 
 
 class Warnings:
     """The warnings of one case's citing cases, looked for once, when the
     first page of the list is in.
 
-    ``target()`` answers, on a worker, the citing_cases.CourtListenerTarget
-    of the case, or None; *changed* is told on the Tk thread when there is
-    something new to write; *post* takes a call to that thread."""
+    *sources* are those to ask, all at once, by name: each a call, made on a
+    worker and told whether the reader asked for this, that answers a treatment_search.Found, or None where the source
+    has no list of the case's citing cases.  What each finds is shown as it
+    comes.  *changed* is told on the Tk thread when there is something new to
+    write; *post* takes a call to that thread."""
 
     def __init__(self, case: NamedCase, court_id: str,
-                 target: Optional[Callable], post: Callable,
+                 sources: "dict[str, Callable]", post: Callable,
                  changed: Callable[[], None]) -> None:
         self.case = case
         self._court_id = court_id
-        self._target = target
+        self._sources = sources
         self._post = post
         self._changed = changed
-        self._looking = False
+        self._asking: set = set()
+        self._answers: dict = {}
         self._all = False
+        #: What has been found so far, or None before anything has.
         self.found: Optional[treatment_search.Found] = None
+
+    @property
+    def looking(self) -> bool:
+        return bool(self._asking)
 
     def read(self, words: str) -> Optional[Sign]:
         """What the passage *words* of a case on the list says."""
         return case_treatment.read(words, self.case)
 
-    def look(self) -> None:
-        """Look for them, unless that is done or under way."""
-        if self._looking or self.found is not None or self._target is None:
-            return
-        self._looking = True
+    def look(self, asked: bool = False) -> None:
+        """Look for them, wherever that is not done or under way; *asked* by
+        the reader, or else of the panel's own accord.  A source that had no
+        list may have one by now, Scholar having been tried again."""
+        for name, ask in self._sources.items():
+            if (self._answers.get(name) is None
+                    and name not in self._asking):
+                self._asking.add(name)
+                threading.Thread(target=partial(self._ask, name, ask, asked),
+                                 daemon=True).start()
 
-        def run() -> None:
-            try:
-                target = self._target()
-                found = (treatment_search.Found(
-                    failed="CourtListener does not have this case.")
-                    if target is None else treatment_search.find(
-                        target.client, target.opinion_ids, self.case,
-                        court_id=self._court_id))
-            except Exception as exc:
-                print(f"[citing] looking for warnings failed: {exc}")
-                found = treatment_search.Found(failed=f"{exc}")
-            self._post(self._take, found)
+    def _ask(self, name: str, ask: Callable, asked: bool) -> None:
+        try:
+            found = ask(asked)
+        except Exception as exc:
+            print(f"[citing] looking for warnings on {name} failed: {exc}")
+            found = treatment_search.Found(failed=f"{name}: {exc}")
+        self._post(self._take, name, found)
 
-        threading.Thread(target=run, daemon=True).start()
-
-    def _take(self, found: "treatment_search.Found") -> None:
-        self._looking = False
-        self.found = found
+    def _take(self, name: str, found) -> None:
+        self._asking.discard(name)
+        self._answers[name] = found
+        self.found = treatment_search.together(
+            [answer for answer in self._answers.values() if answer],
+            self._court_id)
         self._changed()
 
     def _again(self) -> None:
-        self.found = None
-        self.look()
+        """Ask those that did not answer once more."""
+        self._answers = {name: found for name, found in self._answers.items()
+                         if found is not None and not found.failed}
+        self.look(asked=True)
         self._changed()
 
     def _show_all(self) -> None:
@@ -158,15 +177,20 @@ class Warnings:
         cases that say it, each by ``write_case(warned)``.  ``open_cite``
         opens the case that did it.  *brief* leaves out the cases, on the
         list's later pages."""
-        if self._target is None:
-            body.insert("end", "Warnings need a CourtListener API token "
-                        "(Settings ▸ API Token…).\n", ("lbl",))
-            return
+        def note(text: str) -> None:
+            body.insert("end", text + "\n", ("lbl",))
+
+        asking = " and ".join(name for name in self._sources
+                              if name in self._asking)
         found = self.found
-        if found is None:
-            if self._looking and not brief:
-                body.insert("end", "Looking for cases that overruled or "
-                            "questioned it…\n", ("lbl",))
+        if not self._sources:
+            note("Warnings need Google Scholar or a CourtListener API token "
+                 "(Settings ▸ API Token…).")
+            return
+        if found is None or not found.cases and self._asking:
+            if asking and not brief:
+                note(f"Asking {asking} for cases that overruled or "
+                     "questioned it…")
             return
         line = summary(found)
         if line:
@@ -193,18 +217,29 @@ class Warnings:
                 body.insert("end", fewer + "\n", ("cname",))
         if brief:
             return
+        if asking:
+            note(f"Still asking {asking}…")
+        answered = [name for name in self._sources
+                    if self._answers.get(name) is not None
+                    and not self._answers[name].failed]
         if found.failed:
-            body.insert("end", ("The search for warnings was not finished: "
-                                if found.cases else
-                                "The search for warnings could not be made: ")
-                        + found.failed + "\n", ("lbl",))
+            note(("The search for warnings was not finished: " if found.cases
+                  or answered else "The search for warnings could not be "
+                  "made: ") + found.failed)
             panel.link("Look for warnings again", self._again)
             body.insert("end", "\n")
-        elif not found.cases:
-            body.insert("end", _NONE + "\n", ("lbl",))
+        elif not answered and not asking:
+            note("There are no warnings: neither Google Scholar nor "
+                 "CourtListener lists the cases citing this one."
+                 if len(self._sources) > 1 else
+                 f"There are no warnings: {next(iter(self._sources))} does "
+                 "not list the cases citing this one.")
         if not found.cases:
+            if answered:
+                note(_NONE)
             return
-        body.insert("end", _CAVEAT + "\n", ("lbl",))
+        note(_CAVEAT.format(" and ".join(dict.fromkeys(
+            case.source for case in found.cases))))
         shown = found.cases if self._all else found.cases[:SHOWN]
         for case in shown:
             write_case(case)

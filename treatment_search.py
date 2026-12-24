@@ -2,35 +2,45 @@
 the warnings at the head of the side panel's Citing Cases.
 
 A much-cited case has thousands of citing cases, too many to read through, so
-CourtListener is asked for those that cite it (its citation graph, as for the
-list itself) and have a word like "overruled" within a few words of its name.
+those that cite it are searched for a word like "overruled" beside its name —
+Google Scholar's list of them (:func:`find_on_scholar`) and CourtListener's
+(:func:`find`).  Both are asked first for what the courts that could overrule
+it said since: its own court, those above it and the Supreme Court.
+
 Most of what comes back is still about something else — objections are
 overruled in every other opinion that cites Miranda — and
-:mod:`case_treatment` reads each passage for what it says.
+:mod:`case_treatment` reads each passage for what it says.  Scholar quotes
+the passages of every case it finds, CourtListener of about half; the text of
+a few of the rest is read.  :func:`together` puts what both found into one
+list.
 
-CourtListener quotes the passage for about half of what it finds.  Where too
-few of those quoted say anything, the text of a few of the rest is read for
-it.  A case with a clear answer costs one request and any case at most
-:data:`MOST_REQUESTS`: an account may be allowed no more than five a minute.
+This is not a citator.  It finds what opinions say in words this program can
+read; a case with no warning may still have been overruled.
 
-This is not a citator.  It finds what CourtListener's opinions say in words
-this program can read; a case with no warning may still have been overruled.
-
-Tkinter-free: :func:`find` is called on a worker thread.
+Tkinter-free: the searches are made on worker threads.
 """
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from collections import Counter
+from dataclasses import dataclass, field, replace
 from typing import Optional
 
 import case_treatment
 from case_treatment import NamedCase, Sign
+from case_matching import name_tokens
 from cite_forms import pick_citation
 from citing_cases import clean_text, opinion_kind
+from court_catalog import CIRCUIT_OF_DISTRICT, SPECIAL_UP, STATE_COURTS
+from court_hints import scholar_source_to_court_id, scholar_source_year
+from scholar_cases import normalize_scholar_cite, scholar_source_cites
 
-#: How many opinions are read whole, and the requests that makes at the most.
+SCHOLAR = "Google Scholar"
+COURTLISTENER = "CourtListener"
+
+#: How many of CourtListener's opinions are read whole, and the requests that
+#: makes at the most: an account may be allowed no more than five a minute.
 TEXTS = 3
 MOST_REQUESTS = 2 + TEXTS
 #: Enough opinions saying a case is no longer the law to look no further.
@@ -49,13 +59,53 @@ _DOUBTS = ("declined to follow {}", "decline to follow {}",
 class Warned:
     """A citing case that says something of the case."""
 
-    #: CourtListener's search result for it.
-    result: dict
+    #: What the search that found it answered for it: CourtListener's
+    #: result (a dict) or Google Scholar's (google_scholar.CitingResult).
+    result: object
     sign: Sign
     #: The passage: ``(words, whether they say it)``.
     passage: list
     #: "dissent" or the like, where a separate writing says it.
     writing: str = ""
+
+    @property
+    def source(self) -> str:
+        return COURTLISTENER if isinstance(self.result, dict) else SCHOLAR
+
+    @property
+    def court(self) -> str:
+        """The CourtListener id of its court, "" where that is not known."""
+        if isinstance(self.result, dict):
+            return str(self.result.get("court_id") or "")
+        return scholar_source_to_court_id(self.result.source or "")
+
+    @property
+    def name(self) -> str:
+        if isinstance(self.result, dict):
+            return clean_text(self.result.get("caseName"))
+        return self.result.title
+
+    @property
+    def cites(self) -> "list[str]":
+        if isinstance(self.result, dict):
+            return [clean_text(c) for c in self.result.get("citation") or []]
+        return scholar_source_cites(self.result.source or "")
+
+    @property
+    def year(self) -> str:
+        if isinstance(self.result, dict):
+            return str(self.result.get("dateFiled") or "")[:4]
+        return scholar_source_year(self.result.source or "")
+
+    @property
+    def does_it(self) -> bool:
+        """Whether it overrules the case itself ("we overrule X", "X is
+        overruled"), rather than telling of it."""
+        words = "".join(words for words, says in self.passage if says)
+        return self.sign.here and not self.writing and bool(re.match(
+            r"(?:overrule|abrogate|disapprove|recede)\b|"
+            r".*\b(?:is|are)\s(?:\w+\s){0,2}(?:overruled|abrogated|"
+            r"disapproved)$", words, re.I | re.S))
 
 
 @dataclass
@@ -73,6 +123,81 @@ class Found:
     def grave(self) -> "list[Warned]":
         return [case for case in self.cases if case.sign.grave]
 
+
+def courts_over(court_id: str) -> "list[str]":
+    """The courts that could overrule a case of *court_id*: that court (but
+    not a trial court), those above it, and the Supreme Court; [] where the
+    court is not known."""
+    if not court_id:
+        return []
+    if court_id == "scotus":
+        return ["scotus"]
+    circuit = CIRCUIT_OF_DISTRICT.get(court_id) or SPECIAL_UP.get(court_id)
+    if circuit:
+        return [circuit, "scotus"]
+    for _state, courts in STATE_COURTS:
+        ids = [court[0] for court in courts]
+        if court_id in ids:
+            return ids[:ids.index(court_id) + 1] + ["scotus"]
+    return [court_id, "scotus"]
+
+
+# ---------------------------------------------------------------------------
+# Google Scholar
+# ---------------------------------------------------------------------------
+
+def scholar_queries(case: NamedCase) -> "tuple[str, str]":
+    """The words Scholar's list of the citing cases is searched for: among
+    the courts that could overrule *case*, and among all."""
+    short = case.shorts[0]
+    over = (f'"{short}" overruled OR overrule OR abrogated OR superseded OR '
+            'disapproved OR "good law"')
+    phrases = [f'"overruled {short}"', f'"overruling {short}"',
+               f'"{short} was overruled"', f'"{short} has been overruled"',
+               f'"abrogated {short}"']
+    if case.year:
+        # "… 591 F.3d 1232 (9th Cir. 2010), overruled by": Scholar passes
+        # over the marks between.
+        phrases = [f'"{case.year} {word}"' for word in (
+            "overruled", "abrogated", "superseded")] + phrases
+    return over, " OR ".join(phrases)
+
+
+def find_on_scholar(fetcher, cites_id: str, case: NamedCase, *,
+                    court_id: str = "", quiet: bool = True) -> Found:
+    """What the cases on Scholar's list *cites_id* of those citing *case* say
+    has become of it (see :func:`find`): two searches at the most.  *quiet*
+    puts no CAPTCHA to the reader for them."""
+    found = Found()
+    if not case.shorts:
+        found.failed = "The case's name is not known."
+        return found
+    said: dict = {}
+
+    def search(words: str, courts, year: Optional[int]) -> None:
+        page = fetcher.citing_page(cites_id, words=words, courts=courts,
+                                   year_from=year, quiet=quiet)
+        for result in page.results:
+            text = "".join(words for words, _hit in result.passage)
+            warned = _warned(result, text, case, "", excerpt=True)
+            if warned is not None:
+                _keep(said, warned, court_id)
+
+    over, anywhere = scholar_queries(case)
+    try:
+        courts = courts_over(court_id)
+        if courts:
+            search(over, courts, case.year or None)
+        if _settled(said) < ENOUGH:
+            search(anywhere, (), None)
+    except Exception as exc:
+        found.failed = f"Google Scholar did not answer ({exc})."
+    return _sorted(found, said.values(), court_id)
+
+
+# ---------------------------------------------------------------------------
+# CourtListener
+# ---------------------------------------------------------------------------
 
 def grave_query(case: NamedCase, reversible: bool) -> str:
     """The words that pick out the citing cases saying that *case* is no
@@ -92,10 +217,14 @@ def grave_query(case: NamedCase, reversible: bool) -> str:
     return " OR ".join(phrases)
 
 
-def doubting_query(case: NamedCase) -> str:
-    """The words that pick out those that would not follow it."""
-    short = (case.firsts or case.seconds)[0]
-    return " OR ".join(f'"{words.format(short)}"~3' for words in _DOUBTS)
+def over_query(case: NamedCase) -> str:
+    """The words that pick out what the courts that could overrule *case*
+    say of it: overruling it at some length, or doubting it."""
+    short = case.shorts[0]
+    return " OR ".join(
+        [f'"{short} {word}"~20' for word in ("overrule", "overruled",
+                                             "overruling", "abrogated")]
+        + [f'"{words.format(short)}"~3' for words in _DOUBTS])
 
 
 def find(client, opinion_ids, case: NamedCase, *, court_id: str = ""
@@ -112,19 +241,21 @@ def find(client, opinion_ids, case: NamedCase, *, court_id: str = ""
         return found
     graph = "(" + " OR ".join(f"cites:{int(i)}" for i in opinion_ids) + ")"
     own = {int(i) for i in opinion_ids}
-    said: dict = {}         # by cluster, so that a case is listed once
+    over = courts_over(court_id)
+    said: dict = {}
     unquoted: list = []
 
-    def search(words: str) -> None:
+    def search(words: str, courts=()) -> None:
         data = client.search(f"{graph} AND ({words})", type="o",
+                             court=" ".join(courts) or None,
                              highlight=True, extra={"order_by": "score desc"})
         for result in data.get("results") or []:
             if own & {op.get("id") for op in _opinions(result)}:
                 continue
             warned = _quoted(result, case)
             if warned is not None:
-                _keep(said, warned)
-            elif result.get("cluster_id") not in said:
+                _keep(said, warned, court_id)
+            else:
                 unquoted.append(result)
 
     def read_whole(results: list) -> None:
@@ -133,58 +264,106 @@ def find(client, opinion_ids, case: NamedCase, *, court_id: str = ""
             if warned is not None:
                 # In place of what was quoted, which may break off before
                 # "in part" or "on other grounds".
-                said[_key(result)] = warned
+                said[_same(said, warned)] = warned
 
     try:
         search(grave_query(case, court_id != "scotus"))
+        if _settled(said) < ENOUGH or not cause_is_cited(
+                cause(said.values(), court_id)[0]):
+            search(over_query(case), over)
         unread = []
-        if not cause(said.values(), court_id)[0]:
+        if not cause_is_cited(cause(said.values(), court_id)[0]):
             # They say that it was done and not, in so few words, by what:
             # it may be by one of those found, of a court that can.
-            grave = [w.result for w in sorted(said.values(), key=_order)
+            grave = [w.result for w in _in_order(said.values(), court_id)
                      if w.sign.grave]
             unread = [result for result in unquoted if grave
-                      and result.get("court_id") in ("scotus", court_id)
-                      ][:2] + grave[:1]
+                      and result.get("court_id") in over][:2] + grave[:1]
         if _settled(said) < ENOUGH:
-            unread += [result for result in _worth_reading(unquoted)
-                       if result not in unread]
+            quoted = {id(w.result) for w in said.values()}
+            unread += [result for result in _worth_reading(unquoted, over)
+                       if result not in unread and id(result) not in quoted]
         read_whole(unread[:TEXTS])
-        if not _settled(said):
-            search(doubting_query(case))
     except Exception as exc:
         found.failed = f"CourtListener did not answer ({exc})."
-    found.cases = sorted(said.values(), key=_order)
+    return _sorted(found, said.values(), court_id)
+
+
+# ---------------------------------------------------------------------------
+# What they come to
+# ---------------------------------------------------------------------------
+
+def together(founds, court_id: str = "") -> Found:
+    """What several searches found, as one: each case once.  What kept one of
+    them from being made matters only where none was."""
+    founds = list(founds)
+    said: dict = {}
+    for found in founds:
+        for warned in found.cases:
+            _keep(said, warned, court_id)
+    failed = [found.failed for found in founds if found.failed]
+    return _sorted(Found(failed=" ".join(failed)), said.values(), court_id)
+
+
+def _sorted(found: Found, cases, court_id: str) -> Found:
+    found.cases = _in_order(cases, court_id)
     found.cause, found.agreeing = cause(found.cases, court_id)
     return found
 
 
 def cause(cases, court_id: str) -> "tuple[str, int]":
-    """What overruled the case, and how many of *cases* say so: the one most
-    of them name, or an opinion among them that does it itself, of a court
-    that can — the Supreme Court, or the case's own.  What those that say it
-    of the whole case name comes before what did it in part."""
+    """What overruled the case, and how many of *cases* say so: an opinion
+    among them that does it itself, of a court that could, or the one most of
+    them name.  What those that say it of the whole case name comes before
+    what did it in part."""
+    over = courts_over(court_id)
     grave = [case for case in cases if case.sign.grave]
-    named = (case_treatment.commonest_cause(
-                 case.sign for case in grave if not case.sign.scope)
-             if any(not case.sign.scope for case in grave) else ("", 0))
-    if not cause_is_cited(named[0]):
-        named = max(named, case_treatment.commonest_cause(
-            case.sign for case in grave),
-            key=lambda each: (cause_is_cited(each[0]), bool(each[0])))
-    if named[0]:
-        return named
+    votes: Counter = Counter()
+    named: Counter = Counter()
+    forms: dict = {}
+
+    captions: set = set()
+
+    def vote(by: str, weight: int, caption: bool = False) -> None:
+        by = _bluebook(by)
+        key = case_treatment.cause_key(by) or by
+        votes[key] += weight
+        named[key] += 1
+        # As opinions cite it, before "Jonathon Castro v. County of …".
+        if key not in forms or by.endswith(")") and not caption and (
+                key in captions or not forms[key].endswith(")")):
+            forms[key] = by
+            (captions.add if caption else captions.discard)(key)
+
     for case in grave:
-        court = str(case.result.get("court_id") or "")
-        if case.sign.here and not case.writing and court in (
-                "scotus", court_id):
-            cites = [clean_text(c) for c in case.result.get("citation") or []]
-            year = str(case.result.get("dateFiled") or "")[:4]
-            name = clean_text(case.result.get("caseName"))
-            cite = pick_citation(cites)
+        if case.does_it and case.court in over:
+            cite = pick_citation(case.cites)
             if cite:
-                return f"{name}, {cite} ({year})", 1
-    return "", 0
+                vote(f"{case.name}, {cite} ({case.year})", 6, True)
+        elif case.sign.by and case.sign.by != "statute":
+            cited = cause_is_cited(case.sign.by)
+            vote(case.sign.by, (3 if not case.sign.scope else 2)
+                 if cited else 0)
+    # "Ring" is Ring v. Arizona, 536 U.S. 584, where another cites it so.
+    for short in [key for key in named if not cause_is_cited(forms[key])]:
+        whole = [key for key in named if cause_is_cited(forms[key])
+                 and re.search(rf"\b{re.escape(forms[short])}\b", forms[key])]
+        if whole:
+            key = max(whole, key=votes.__getitem__)
+            votes[key] += 2 * named[short]
+            named[key] += named.pop(short)
+    if not named:
+        return "", 0
+    key = max(named, key=lambda key: (cause_is_cited(forms[key]), votes[key],
+                                      named[key]))
+    return forms[key], named[key]
+
+
+def _bluebook(cited: str) -> str:
+    """*cited* with the periods Google Scholar leaves out of a reporter."""
+    m = re.fullmatch(r"(.*?,?\s)(\d+ [A-Z][\w.'’ ]*? \d+)((?: \(\d{4}\))?)",
+                     cited)
+    return m[1] + normalize_scholar_cite(m[2]) + m[3] if m else cited
 
 
 def cause_is_cited(cause: str) -> bool:
@@ -197,26 +376,66 @@ def _settled(said: dict) -> int:
     return sum(w.sign.grave and not w.sign.scope for w in said.values())
 
 
-def _key(result: dict):
-    return result.get("cluster_id") or id(result)
+def _same(said: dict, warned: Warned):
+    """The key in *said* of the case *warned* is, whichever source has it:
+    by its citations, or else by its name and year."""
+    keys = {key for key in map(case_treatment.cause_key, warned.cites) if key}
+    words = name_tokens(warned.name)
+    for key, other in said.items():
+        theirs = {k for k in map(case_treatment.cause_key, other.cites) if k}
+        if keys & theirs:
+            return key
+        # Two printings of one reporter are two cases; a slip opinion and
+        # its printed self are not.
+        if not (keys and theirs) and words and warned.year == other.year and (
+                words == name_tokens(other.name)):
+            return key
+    return len(said)
 
 
-def _keep(said: dict, warned: Warned) -> None:
-    key = _key(warned.result)
-    if key not in said or _order(warned) < _order(said[key]):
+def _keep(said: dict, warned: Warned, court_id: str) -> None:
+    key = _same(said, warned)
+    other = said.get(key)
+    if other is None:
         said[key] = warned
+        return
+    more, less = ((warned, other)
+                  if _tells_more(warned) > _tells_more(other)
+                  else (other, warned))
+    if less.writing and not more.writing and (
+            _words_that_say(more) == _words_that_say(less)):
+        # The same words: Scholar does not tell whose they are.
+        more = replace(more, writing=less.writing)
+    said[key] = more
 
 
-def _order(warned: Warned) -> tuple:
+def _words_that_say(warned: Warned) -> "list[str]":
+    return re.findall(r"\w+", "".join(
+        words for words, says in warned.passage if says).lower())
+
+
+def _tells_more(warned: Warned) -> tuple:
+    """Sorts what two sources quote of one case: that it was overruled before
+    that it was questioned; then the one that does it, that says how far, and
+    by what; else Scholar's, whose passages are the fuller."""
+    return (-case_treatment.KINDS.index(warned.sign.kind), warned.does_it,
+            bool(warned.sign.scope), bool(warned.sign.by),
+            warned.source == SCHOLAR)
+
+
+def _in_order(cases, court_id: str) -> "list[Warned]":
     """The gravest first; of those that say the same, a court's opinion
-    before a dissent, and the highest court's first."""
-    court = str(warned.result.get("court_id") or "")
-    return (*warned.sign.rank[:2], bool(warned.writing),
-            _court_rank(court), warned.sign.rank[2])
+    before a dissent, the one that does it before those that tell of it, and
+    those of the courts that could."""
+    over = courts_over(court_id)
+    return sorted(cases, key=lambda warned: (
+        *warned.sign.rank[:2], bool(warned.writing),
+        not (warned.does_it and warned.court in over),
+        _court_rank(warned.court, over), warned.sign.rank[2]))
 
 
-def _court_rank(court_id: str) -> int:
-    if court_id == "scotus":
+def _court_rank(court_id: str, over=()) -> int:
+    if court_id in over or court_id == "scotus":
         return 0
     return 1 if re.fullmatch(r"ca(?:\d+|dc|fc)", court_id) else 2
 
@@ -237,15 +456,17 @@ def _quoted(result: dict, case: NamedCase) -> Optional[Warned]:
             continue
         warned = _warned(result, clean_text(snippet), case,
                          opinion.get("type"), excerpt=True)
-        if warned and (best is None or _order(warned) < _order(best)):
+        if warned and (best is None
+                       or _tells_more(warned) > _tells_more(best)):
             best = warned
     return best
 
 
-def _worth_reading(results: list) -> list:
-    """*results* that quoted no passage, the highest courts' first."""
+def _worth_reading(results: list, over) -> list:
+    """*results* that quoted no passage, first those of the courts that could
+    overrule the case."""
     return sorted(results, key=lambda r: _court_rank(
-        str(r.get("court_id") or "")))
+        str(r.get("court_id") or ""), over))
 
 
 def _read_whole(client, result: dict, case: NamedCase, own: set
@@ -264,7 +485,7 @@ def _read_whole(client, result: dict, case: NamedCase, own: set
 _AROUND = 130
 
 
-def _warned(result: dict, text: str, case: NamedCase, kind,
+def _warned(result, text: str, case: NamedCase, kind,
             excerpt: bool = False) -> Optional[Warned]:
     text = case_treatment.tidy(text)
     sign = case_treatment.read(text, case, tidied=True)
@@ -278,7 +499,8 @@ def _warned(result: dict, text: str, case: NamedCase, kind,
         low = low and text.find(" ", low, start) + 1 or low
         high = text.rfind(" ", end, high) if high < len(text) else high
         high = high if high > end else end
-    passage = [("… " + text[low:start].lstrip(), False),
+    before = text[low:start].lstrip("… ")
+    passage = [("… " + before if start else "", False),
                (text[start:end], True),
-               (text[end:high].rstrip() + " …", False)]
+               (text[end:high].rstrip("… ") + " …", False)]
     return Warned(result, sign, passage, opinion_kind(kind))

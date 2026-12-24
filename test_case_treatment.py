@@ -168,18 +168,77 @@ class NotSaidOfItTests(unittest.TestCase):
                            "Nationwide Class Actions"),))
 
 
-class MoreThanOneTests(unittest.TestCase):
-    def sign(self, by, kind=ct.OVERRULED):
-        return ct.Sign(kind, "", by, False, 0, 1)
+class CauseTests(unittest.TestCase):
+    def check(self, rows):
+        for cited, text, by in rows:
+            with self.subTest(text=text):
+                sign = ct.read(text, cited)
+                self.assertIsNotNone(sign)
+                self.assertEqual(sign.by, by)
 
-    def test_the_cause_most_of_them_give(self):
-        lawrence = "Lawrence v. Texas, 539 U.S. 558 (2003)"
-        self.assertEqual(ct.commonest_cause([
-            self.sign(lawrence), self.sign("Romer v. Evans, 517 U.S. 620"),
-            self.sign("Lawrence v. Texas, 539 U.S. 558"), self.sign("")]),
-            (lawrence, 2))
-        self.assertEqual(ct.commonest_cause([self.sign("")]), ("", 0))
+    def test_the_case_that_did_it_is_its_subject(self):
+        monroe = case("Monroe v. Pape", "365 U.S. 167")
+        parden = case("Parden v. Terminal Ry.", "377 U.S. 184")
+        self.check((
+            (monroe, "But in Monell, the Court overruled Monroe, holding "
+                     "that", "Monell"),
+            (monroe, "And Monell overruled Monroe, undercutting", "Monell"),
+            (parden, '("College Savings expressly overruled Parden and its',
+             "College Savings"),
+            (monroe, "Monell v. Department of Social Services, 436 U.S. 658 "
+                     "(1978). There Monell overruled Monroe",
+             "Monell v. Department of Social Services, 436 U.S. 658 (1978)"),
+        ))
 
+    def test_what_opens_a_sentence_is_no_case(self):
+        apodaca = case("Apodaca v. Oregon", "406 U.S. 404")
+        self.check((
+            (apodaca, "effects? Third, overruling Apodaca would not unduly "
+                      "upset", ""),
+            (apodaca, "Therefore, the Court overruled Apodaca and", ""),
+        ))
+
+    def test_a_name_that_breaks_off_is_no_cause(self):
+        # Scholar's "…" stands for what it leaves out.
+        self.check(((
+            case("Plessy v. Ferguson", "163 U.S. 537"),
+            "Brown v. Board of … Education, 347 US 483 (1954) (overruling "
+            "Plessy v. Ferguson, 163 …", ""),))
+
+
+class YearAndRivalTests(unittest.TestCase):
+    def test_nothing_earlier_overruled_it(self):
+        text = ("Hill v. Smith, 100 F.3d 1, overruled by Doe v. Roe, 90 F.3d "
+                "5 (9th Cir. 1995)")
+        named = ["Hill v. Smith"], ["100 F.3d 1"]
+        self.assertIsNotNone(ct.read(text, ct.NamedCase(*named)))
+        self.assertIsNone(ct.read(text, ct.NamedCase(*named, 1996)))
+
+    def test_another_case_s_year_after_what_is_left_out(self):
+        fyock = ct.NamedCase(["Fyock v. Sunnyvale"], ["779 F.3d 991"], 2015)
+        for year, found in ((2015, True), (2017, False)):
+            with self.subTest(year=year):
+                self.assertEqual(ct.read(
+                    f"Fyock v. Sunnyvale, 779 F.3d 991, 995 (9th … {year}), "
+                    "abrogated on other grounds, Bruen", fyock) is not None,
+                    found)
+
+    def test_a_short_name_is_the_nearest_case_s_of_that_name(self):
+        text = ("Hill v. Medford was decided in 1990. Hill was overruled by "
+                "the full court. ")
+        self.assertIsNone(ct.read(text, case("Hill v. Smith", "1 F.3d 1")))
+        self.assertIsNotNone(ct.read(text, case("Hill v. Medford",
+                                                "2 F.3d 2")))
+
+
+    def test_a_case_named_beside_it_is_no_rival(self):
+        self.assertIsNotNone(ct.read(
+            "In 1975, the Court finally repudiated the reasoning of Hoyt in "
+            "Taylor v. Louisiana, 419 U.S. 522",
+            case("Hoyt v. Florida", "368 U.S. 57")))
+
+
+class SpeedTests(unittest.TestCase):
     def test_a_long_run_of_citations_is_read_in_good_time(self):
         text = ("Bowers v. Hardwick, 478 U.S. 186, " +
                 "106 S.Ct. 2841, 92 L.Ed.2d 140, " * 400)

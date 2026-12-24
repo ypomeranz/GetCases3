@@ -142,6 +142,11 @@ class ScholarFetchTests(unittest.TestCase):
         with self.assertRaises(gs.ScholarError):
             fetcher.citing_page(ROE)
 
+    def test_a_search_within_them(self):
+        url = gs.citing_url("77", words='"Roe" overruled OR "good law"')
+        self.assertIn("&scipsc=1&q=%22Roe%22+overruled+OR+%22good+law%22", url)
+        self.assertNotIn("scipsc", gs.citing_url("77"))
+
     def test_courts_scholar_lacks_ask_nothing(self):
         fetcher = self.fetcher()
         page = fetcher.citing_page(ROE, courts={"nmid"})
