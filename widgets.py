@@ -166,6 +166,40 @@ def work_area(widget: tk.Misc) -> tuple[int, int, int, int]:
 WM_GEOMETRY_RE = re.compile(r"^(\d+)x(\d+)([+-]-?\d+)([+-]-?\d+)$")
 
 
+def screen_text_scale(widget: tk.Misc) -> float:
+    """Conservative type nudge for dense/high-resolution displays.
+
+    Tk point sizes normally follow OS scaling, but GUI apps launched outside a
+    shell on macOS can still land with very small side-panel text on 4K/5K
+    screens.  Keep the main reader user-controlled and scale only supporting
+    panels that otherwise have fixed 9 pt labels.
+    """
+    scale = 1.0
+    try:
+        width = int(widget.winfo_screenwidth())
+        height = int(widget.winfo_screenheight())
+        long_side, short_side = max(width, height), min(width, height)
+        if long_side >= 5000 or short_side >= 2800:
+            scale = 1.45
+        elif long_side >= 3800 or short_side >= 2100:
+            scale = 1.33
+        elif long_side >= 3000 or short_side >= 1700:
+            scale = 1.22
+        elif long_side >= 2500 or short_side >= 1400:
+            scale = 1.12
+    except Exception:
+        pass
+    try:
+        dpi = float(widget.winfo_fpixels("1i"))
+        if dpi >= 180:
+            scale = max(scale, 1.22)
+        elif dpi >= 135:
+            scale = max(scale, 1.12)
+    except Exception:
+        pass
+    return min(scale, 1.45)
+
+
 def window_zoomed(win) -> bool:
     """Whether *win* is maximized, as far as its platform says: Windows (and
     Tk on macOS) through its state, X11 through the -zoomed attribute."""

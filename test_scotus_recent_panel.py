@@ -13,11 +13,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import courtlistener_gui
 import pdf_fetch
 import pdf_pages
 import scotus_recent
-from courtlistener_gui import _ScholarTextWindow, pdf_link_page_index
+from courtlistener_gui import pdf_link_page_index
+from panel_fakes import FakePanel, Now, window_around
+from panel_lines import recent_lines
+from panel_views import RecentScotusView
 
 
 # The Term's "Opinions of the Court" as supremecourt.gov lays it out: the
@@ -291,11 +293,6 @@ class TermTableCacheTests(unittest.TestCase):
                              [r.name for r in first])
 
 
-def panel():
-    status = SimpleNamespace(set=lambda _text: None)
-    return SimpleNamespace(_win=None, _status_var=status, _app=None)
-
-
 def texts(lines):
     return [(line[0], line[1], len(line) == 3) for line in lines]
 
@@ -311,8 +308,8 @@ class PanelLinesTests(unittest.TestCase):
             name="NRSC v. FEC", docket="24-621", date="June 30, 2026",
             description="FECA limits violate the First Amendment.",
             opinion_url="https://www.supremecourt.gov/opinions/25pdf/y.pdf")
-        lines = texts(_ScholarTextWindow._details_lines_recent(
-            panel(), [decision], [], self.ORDERS))
+        lines = texts(recent_lines(
+            [decision], [], self.ORDERS, None))
 
         self.assertIn(("title", "Recent decisions", False), lines)
         self.assertIn(("h", "NRSC v. FEC", False), lines)
@@ -329,8 +326,8 @@ class PanelLinesTests(unittest.TestCase):
                 name="People Not Politicians v. Onder", author="PC",
                 opinion_url=""),
         ]
-        lines = _ScholarTextWindow._details_lines_recent(
-            panel(), [], rows, self.ORDERS)
+        lines = recent_lines(
+            [], rows, self.ORDERS, None)
         flat = texts(lines)
 
         self.assertIn(("title", "Opinions of the Court", False), flat)
@@ -352,31 +349,17 @@ class PanelLinesTests(unittest.TestCase):
         self.assertIn(("", "Open the opinions", True), flat)
 
     def test_nothing_at_all_says_so(self):
-        lines = texts(_ScholarTextWindow._details_lines_recent(panel(), [], []))
+        lines = texts(recent_lines([], [], [], None))
         self.assertIn(("lbl", "No recent decisions were found on "
                               "supremecourt.gov.", False), lines)
 
 
 class PanelLoadTests(unittest.TestCase):
     def load(self, decisions):
-        shown = []
-        window = panel()
-        window._recent_loaded = False
-        window._set_details = lambda lines: None
-        window._post = lambda fn, *args: fn(*args)
-        window._apply_recent_scotus = lambda title, lines: shown.append(lines)
-        window._details_lines_recent = (
-            lambda d, m, o: _ScholarTextWindow._details_lines_recent(
-                window, d, m, o))
+        shown = FakePanel()
+        view = shown.view = RecentScotusView(shown, window_around(), None)
 
-        class Now:
-            def __init__(self, target, daemon=None):
-                self.target = target
-
-            def start(self):
-                self.target()
-
-        with patch("courtlistener_gui.threading.Thread", Now), \
+        with patch("panel_views.threading.Thread", Now), \
                 patch("scotus_recent.fetch_recent_decisions",
                       return_value=decisions), \
                 patch("scotus_recent.recent_merits_opinions",
@@ -384,8 +367,8 @@ class PanelLoadTests(unittest.TestCase):
                       ) as merits_fetch, \
                 patch("scotus_recent.recent_order_opinions",
                       return_value=[]) as orders_fetch:
-            _ScholarTextWindow._load_recent_scotus(window)
-        return shown[0], merits_fetch, orders_fetch
+            view.show()
+        return shown.lines, merits_fetch, orders_fetch
 
     def test_an_empty_homepage_falls_back_to_ten_opinions(self):
         lines, merits_fetch, orders_fetch = self.load([])
@@ -426,7 +409,7 @@ class PanelLoadTests(unittest.TestCase):
                 patch("scotus_recent.recent_merits_opinions",
                       return_value=term), \
                 patch("scotus_recent.recent_order_opinions", return_value=[]):
-            decisions, filled, _orders = courtlistener_gui._fetch_recent_scotus()
+            decisions, filled, _orders = scotus_recent.latest_opinions()
         self.assertEqual(decisions, [])
         self.assertEqual(filled, term)
 
@@ -446,7 +429,7 @@ class PanelLoadTests(unittest.TestCase):
                 patch("scotus_recent.recent_merits_opinions",
                       return_value=term), \
                 patch("scotus_recent.recent_order_opinions", return_value=[]):
-            _decisions, filled, _orders = courtlistener_gui._fetch_recent_scotus()
+            _decisions, filled, _orders = scotus_recent.latest_opinions()
         self.assertEqual([m.name for m in filled], ["Trump v. Slaughter"])
 
 

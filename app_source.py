@@ -35,6 +35,13 @@ FILES = (
     "text_justify.py",
     "reader_margins.py",
     "reader_popups.py",
+    "side_panel.py",
+    "panel_room.py",
+    "panel_lines.py",
+    "panel_views.py",
+    "citing_view.py",
+    "outline_view.py",
+    "court_picker.py",
 )
 
 SRC = "\n\n".join(

@@ -244,7 +244,7 @@ class HistoryMenuTests(unittest.TestCase):
 class RefreshTests(unittest.TestCase):
     def read(self, gui, found):
         with patch("courtlistener_gui.threading.Thread", Now), \
-                patch("courtlistener_gui._fetch_recent_scotus",
+                patch("scotus_recent.latest_opinions",
                       return_value=found) as fetch:
             gui._refresh_recent_scotus_menu()
         return fetch
@@ -286,7 +286,7 @@ class RefreshTests(unittest.TestCase):
     def test_a_failed_read_is_nothing_found(self):
         gui = app(None)
         with patch("courtlistener_gui.threading.Thread", Now), \
-                patch("courtlistener_gui._fetch_recent_scotus",
+                patch("scotus_recent.latest_opinions",
                       side_effect=OSError("offline")):
             gui._refresh_recent_scotus_menu()
         self.assertEqual(gui._recent_scotus_rows, ([], []))
@@ -300,7 +300,7 @@ class SharedFetchTests(unittest.TestCase):
                       return_value=["m"]) as merits_fetch, \
                 patch("scotus_recent.recent_order_opinions",
                       return_value=["o"]) as orders_fetch:
-            self.assertEqual(courtlistener_gui._fetch_recent_scotus(),
+            self.assertEqual(scotus_recent.latest_opinions(),
                              ([], ["m"], ["o"]))
         merits_fetch.assert_called_once_with(10)
         orders_fetch.assert_called_once_with(5)

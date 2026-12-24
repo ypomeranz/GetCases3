@@ -179,7 +179,6 @@ from citation_overrides import (
     update_overrides,
 )
 import case_name_usage
-import citing_cases
 import decision_year
 import courtlistener as cl_api
 import saved_cases
@@ -213,6 +212,20 @@ import browser_links
 from reader_margins import ReaderMargins
 from reader_popups import CopyPreview, FootnoteTip
 from text_justify import Justifier, padding_in
+from citing_view import CitingView
+from court_picker import CourtPickerDialog
+from outline_view import OutlineView
+from panel_room import PanelRoom
+from panel_views import (
+    CaseDetailsView,
+    CaseWindow,
+    OpenCase,
+    RecapDocketView,
+    RecentScotusView,
+    RelatedCasesView,
+    ScotusDocketView,
+)
+from side_panel import SidePanel
 from spotlight_list import (
     SpotlightList,
 )
@@ -297,8 +310,8 @@ from widgets import (
     ui_font,
     ui_frame,
     ui_label,
-    ui_mini_button,
     ui_toplevel,
+    screen_text_scale,
     work_area,
 )
 from window_menus import (
@@ -318,9 +331,7 @@ import print_citation
 import source_texts
 from case_records import (
     caption_in_link,
-    docket_number_list,
     item_docket_text,
-    recap_docket_for_case,
     scotus_docket_tokens,
 )
 from scan_names import (
@@ -345,7 +356,6 @@ from scholar_cases import (
     SCHOLAR_MATCH_THRESHOLD,
     scholar_named_hit,
     scholar_result_cite,
-    scholar_source_cite,
     take_page_mates,
 )
 from source_texts import (
@@ -367,7 +377,6 @@ from typed_citations import (
 )
 import rtf_output
 from latex_output import (
-    BARE_HEADING_RE,
     compile_latex,
     dump_export_paragraphs,
     ExpPara,
@@ -479,11 +488,8 @@ from case_search import (
     cl_name_search,
 )
 from court_hints import (
-    scholar_byline_trial_court,
     scholar_court_id,
     scholar_header_court,
-    scholar_source_segments,
-    scholar_source_to_court_id,
     scholar_source_year,
     scholar_trial_court,
     SCOTUS_COURT_ID,
@@ -569,7 +575,6 @@ from reading_cache import (
     parts_to_json,
     SavedStatuteDoc,
 )
-import oyez
 import slip_opinion
 import opinion_location
 from pdf_pages import (
@@ -602,11 +607,9 @@ from citations import (
     docket_numbers_in as _docket_numbers_in,
 )
 from court_catalog import (
-    CATALOG as _COURT_CATALOG,
     CIRCUIT_COURTS as _CIRCUIT_COURTS,
     COURT_BLUEBOOK as _COURT_BLUEBOOK,
     all_court_ids as _all_court_ids,
-    is_federal_court as _is_federal_court,
     state_of_court as _state_of_court,
 )
 
@@ -1497,57 +1500,11 @@ def _mac_activate_app(allow_osascript: bool = True) -> bool:
         return False
 
 
-def _fetch_recent_scotus() -> tuple:
-    """The Court's latest opinions, as the Recent SCOTUS lists show them:
-    ``(decisions, merits, orders)`` — the homepage's Recent Decisions, filled
-    out to ten with the latest opinions of the Court it does not list (all
-    ten of them when it lists none: between Terms, and early in one, when the
-    sitting Term's own tables are filled out from the last); then the five
-    latest orders that drew separate writings.  Worker thread: this waits on
-    supremecourt.gov whenever scotus_recent's cache has gone stale."""
-    import scotus_recent
-    decisions = scotus_recent.fetch_recent_decisions()
-    linked = sum(1 for d in decisions if d.opinion_url)
-    merits: list = []
-    if not decisions:
-        merits = scotus_recent.recent_merits_opinions(10)
-    elif linked < 10:
-        # The homepage lists only the Term's newest few: the Term's tables
-        # carry on from there, less what it has already — unless they have
-        # anything newer, when the homepage's list is an old one (kept from
-        # the last time the site answered) and the tables' own ten stand.
-        term = scotus_recent.recent_merits_opinions(10)
-        newest = max((iso for iso in (scotus_recent.iso_date(d.date)
-                                      for d in decisions) if iso), default="")
-        if newest and any(m.date > newest for m in term):
-            decisions, merits = [], term
-        else:
-            merits = scotus_recent.up_to_linked(
-                [m for m in term
-                 if not any(_same_recent_case(m, d) for d in decisions)],
-                10 - linked)
-    orders = scotus_recent.recent_order_opinions(5)
-    return decisions, merits, orders
-
-
-def _same_recent_case(a, b) -> bool:
-    """Whether two of the Court's listings are one decision: a docket number
-    in common (however its dash is set; the homepage may list several), or
-    the same name."""
-    import scotus_recent
-    if scotus_recent._docket_tokens(a.docket) & scotus_recent._docket_tokens(
-            b.docket):
-        return True
-    def name(x) -> str:
-        return re.sub(r"\W+", " ", (x.name or "").lower()).strip()
-    return bool(name(a)) and name(a) == name(b)
-
-
 def _recent_scotus_menu_rows(decisions, merits, orders, *,
                              most_opinions: int = 10,
                              most_orders: int = 5) -> "tuple[list, list]":
     """What a History menu lists of *decisions*, *merits* and *orders* (see
-    _fetch_recent_scotus): ``(opinions, orders)``, newest first, each row the
+    scotus_recent.latest_opinions): ``(opinions, orders)``, newest first, each row the
     case name, the date as printed ("June 30, 2026") and what
     CourtListenerGUI.open_supreme_court_pdf needs to open it.  Only what the
     Court has put a PDF up for can be opened, so only that is listed."""
@@ -1943,8 +1900,10 @@ class CourtListenerGUI:
         self._recent_scotus_loading = True
 
         def run() -> None:
+            import scotus_recent
             try:
-                found = _recent_scotus_menu_rows(*_fetch_recent_scotus())
+                found = _recent_scotus_menu_rows(
+                    *scotus_recent.latest_opinions())
             except Exception as exc:
                 print(f"[history] recent Supreme Court opinions: {exc}")
                 found = ([], [])
@@ -7706,7 +7665,7 @@ class CourtListenerGUI:
     # ------------------------------------------------------------------
 
     def _show_court_picker(self) -> None:
-        _CourtPickerDialog(self.root, self._selected_courts, self._on_courts_applied)
+        CourtPickerDialog(self.root, self._selected_courts, self._on_courts_applied)
 
     def _on_courts_applied(self, selected: set[str]) -> None:
         # Selecting everything is the same as no filter
@@ -10188,150 +10147,6 @@ class _BookmarkOrganizer:
             self._app._bookmark_organizer = None
 
 
-class _CourtPickerDialog:
-    """
-    Checkbox-tree dialog for choosing which courts to search.
-
-    The tree mirrors ``court_catalog.CATALOG``: Federal (the Supreme Court,
-    then a group to each circuit — its court of appeals, its district courts
-    by state, and the specialized courts it alone hears appeals from — and
-    the rest of the specialized courts) and State (each state with its
-    appellate courts).  Clicking a group toggles everything under it, so a
-    circuit's every court is one click; groups show ☑ / ☐ / ◪ for all /
-    none / some selected.  An empty selection means "all courts" (no
-    filter).
-    """
-
-    _GLYPH_ALL, _GLYPH_NONE, _GLYPH_SOME = "☑", "☐", "◪"
-
-    def __init__(
-        self,
-        parent: tk.Misc,
-        selected: set[str],
-        on_apply,
-    ) -> None:
-        self._on_apply = on_apply
-        self._checked: set[str] = set(selected)
-        self._labels: dict[str, str] = {}        # tree iid → bare label
-        self._group_leaves: dict[str, set[str]] = {}  # group iid → descendant ids
-
-        win = ui_toplevel(parent)
-        self._win = win
-        win.title("Select Courts")
-        win.geometry("440x560")
-        win.minsize(360, 400)
-        win.transient(parent)
-        win.grab_set()
-        ensure_modern_ttk_styles(win)
-
-        header = ui_label(
-            win, "Select Courts to Search", size=15, weight="bold",
-            anchor="w")
-        header.pack(fill="x", padx=16, pady=(14, 0))
-        ui_label(win, "Clicking a group toggles everything under it.",
-                 size=11, muted=True, anchor="w").pack(fill="x", padx=16,
-                                                        pady=(2, 8))
-
-        tree_frame = ui_frame(win, card=True)
-        tree_frame.pack(fill="both", expand=True, padx=12, pady=(0, 8))
-        tree_style = "Modern.Treeview" if widgets.CTK_AVAILABLE else "Treeview"
-        pad = 8 if widgets.CTK_AVAILABLE else 0
-        self._tree = ttk.Treeview(tree_frame, show="tree", selectmode="none",
-                                  style=tree_style)
-        sb_style = "Modern.Vertical.TScrollbar" if widgets.CTK_AVAILABLE else "Vertical.TScrollbar"
-        vsb = ttk.Scrollbar(tree_frame, orient="vertical", command=self._tree.yview,
-                            style=sb_style)
-        self._tree.configure(yscrollcommand=vsb.set)
-        vsb.pack(side="right", fill="y", pady=pad, padx=(0, pad))
-        self._tree.pack(side="left", fill="both", expand=True, padx=(pad, 0),
-                        pady=pad)
-
-        self._build_nodes("", _COURT_CATALOG)
-        # Open the two top-level branches so the structure is visible
-        for iid in self._tree.get_children(""):
-            self._tree.item(iid, open=True)
-        self._refresh_glyphs()
-        self._tree.bind("<Button-1>", self._on_click)
-
-        bot = ui_frame(win)
-        bot.pack(fill="x", padx=16, pady=(0, 14))
-        self._count_var = tk.StringVar()
-        ui_label(bot, muted=True, textvariable=self._count_var).pack(side="left")
-        ui_button(bot, "Apply", command=self._apply, primary=True,
-                  width=92).pack(side="right")
-        ui_button(bot, "Cancel", command=win.destroy, width=88).pack(
-            side="right", padx=8)
-        ui_button(bot, "Clear", command=self._clear, width=80).pack(side="right")
-        self._update_count()
-
-    # -- tree construction ---------------------------------------------------
-
-    def _build_nodes(self, parent_iid: str, nodes) -> set[str]:
-        leaves: set[str] = set()
-        for label_or_id, payload in nodes:
-            if isinstance(payload, list):
-                iid = self._tree.insert(parent_iid, "end", text=label_or_id)
-                self._labels[iid] = label_or_id
-                sub = self._build_nodes(iid, payload)
-                self._group_leaves[iid] = sub
-                leaves |= sub
-            else:
-                cid, label = label_or_id, payload
-                self._tree.insert(parent_iid, "end", iid=cid, text=label)
-                self._labels[cid] = label
-                leaves.add(cid)
-        return leaves
-
-    # -- interaction -----------------------------------------------------------
-
-    def _on_click(self, event: tk.Event) -> None:
-        # Let clicks on the expander triangle expand/collapse as usual
-        if "indicator" in self._tree.identify_element(event.x, event.y):
-            return
-        iid = self._tree.identify_row(event.y)
-        if not iid:
-            return
-        if iid in self._group_leaves:
-            leaves = self._group_leaves[iid]
-            if leaves <= self._checked:
-                self._checked -= leaves
-            else:
-                self._checked |= leaves
-        else:
-            self._checked.symmetric_difference_update({iid})
-        self._refresh_glyphs()
-        self._update_count()
-
-    def _refresh_glyphs(self) -> None:
-        for iid, label in self._labels.items():
-            if iid in self._group_leaves:
-                leaves = self._group_leaves[iid]
-                if leaves and leaves <= self._checked:
-                    glyph = self._GLYPH_ALL
-                elif leaves & self._checked:
-                    glyph = self._GLYPH_SOME
-                else:
-                    glyph = self._GLYPH_NONE
-            else:
-                glyph = self._GLYPH_ALL if iid in self._checked else self._GLYPH_NONE
-            self._tree.item(iid, text=f"{glyph} {label}")
-
-    def _update_count(self) -> None:
-        n = len(self._checked)
-        self._count_var.set(
-            "All courts (no filter)" if n == 0 else f"{n} court(s) selected"
-        )
-
-    def _clear(self) -> None:
-        self._checked.clear()
-        self._refresh_glyphs()
-        self._update_count()
-
-    def _apply(self) -> None:
-        self._on_apply(set(self._checked))
-        self._win.destroy()
-
-
 class _DbMatchDialog:
     """Pick a stored opinion from a database search and act on it: Open it,
     Refresh it (replace the stored copy with the latest Google Scholar
@@ -10677,78 +10492,6 @@ def _save_opinion_font_pt(pt: int) -> None:
 _OPINION_FONT_PT = _clamp_opinion_font_pt(
     load_config().get("opinion_font_pt", 11))
 
-# Side (details) panel text zoom — a point offset the user sets with the
-# panel's own A−/A+ control.  Persisted to config so it carries across cases
-# and app launches.  This sidesteps auto-DPI detection, which can't see a
-# Retina Mac's true resolution (Tk reports logical points and 72 dpi there),
-# leaving the panel small until the user nudges it.
-_DETAILS_FONT_MIN_DELTA = -4
-_DETAILS_FONT_MAX_DELTA = 16
-_details_font_delta: Optional[int] = None
-
-
-def _clamp_details_delta(delta: int) -> int:
-    return max(_DETAILS_FONT_MIN_DELTA, min(_DETAILS_FONT_MAX_DELTA, delta))
-
-
-def _get_details_font_delta() -> int:
-    """The saved side-panel zoom offset (loaded once, then cached)."""
-    global _details_font_delta
-    if _details_font_delta is None:
-        raw = load_config().get("details_font_delta", 0)
-        _details_font_delta = _clamp_details_delta(
-            int(raw) if isinstance(raw, (int, float)) else 0)
-    return _details_font_delta
-
-
-def _set_details_font_delta(delta: int) -> None:
-    """Update and persist the side-panel zoom offset."""
-    global _details_font_delta
-    _details_font_delta = _clamp_details_delta(delta)
-    data = load_config()
-    data["details_font_delta"] = _details_font_delta
-    save_config(data)
-
-
-def _screen_text_scale(widget: tk.Misc) -> float:
-    """Conservative type nudge for dense/high-resolution displays.
-
-    Tk point sizes normally follow OS scaling, but GUI apps launched outside a
-    shell on macOS can still land with very small side-panel text on 4K/5K
-    screens.  Keep the main reader user-controlled and scale only supporting
-    panels that otherwise have fixed 9 pt labels.
-    """
-    scale = 1.0
-    try:
-        width = int(widget.winfo_screenwidth())
-        height = int(widget.winfo_screenheight())
-        long_side, short_side = max(width, height), min(width, height)
-        if long_side >= 5000 or short_side >= 2800:
-            scale = 1.45
-        elif long_side >= 3800 or short_side >= 2100:
-            scale = 1.33
-        elif long_side >= 3000 or short_side >= 1700:
-            scale = 1.22
-        elif long_side >= 2500 or short_side >= 1400:
-            scale = 1.12
-    except Exception:
-        pass
-    try:
-        dpi = float(widget.winfo_fpixels("1i"))
-        if dpi >= 180:
-            scale = max(scale, 1.22)
-        elif dpi >= 135:
-            scale = max(scale, 1.12)
-    except Exception:
-        pass
-    return min(scale, 1.45)
-
-
-def _scaled_panel_font_size(widget: tk.Misc, base_size: int) -> int:
-    return max(base_size, min(base_size + 5,
-                              int(round(base_size * _screen_text_scale(widget)))))
-
-
 # The volume downloads and the legislative-history fetches say what they are
 # doing through hooks of their own (they know nothing of the GUI); these read
 # the calling thread's watch, so a download reports to the load it is part
@@ -10974,24 +10717,6 @@ class _ScholarTextWindow:
         "dissent": _DISSENT_COLOR, "concurrence": _CONCUR_COLOR,
         "separate": _SEPARATE_COLOR,
     }
-    # Approx. on-screen width of the right "Case details" panel (a 38-char Text
-    # plus its scrollbar and padding).  Used to widen the window for SCOTUS
-    # cases, where the panel opens by default, so the opinion text keeps its
-    # full width instead of shrinking to make room.
-    _DETAILS_PANEL_W = DETAILS_PANEL_W
-    #: Every view the side panel's "Show" selector can offer, in the order it
-    #: offers them.  "Docket" is a Supreme Court view and is dropped for any
-    #: other court (see _details_panel).
-    _DETAILS_VIEWS = ("Case details", "Citing cases", "Docket",
-                      "Recent SCOTUS", "Related cases", "Outline")
-    #: What the panel standing beside a scan offers: the case's own details,
-    #: the cases citing it and the docket behind it, which are what a reader
-    #: looking at the pages asks for, and the Court's recent opinions, a
-    #: glance at what is new.  Related cases and the outline answer questions
-    #: that want the room a window has.
-    _SCAN_DETAILS_VIEWS = ("Case details", "Citing cases", "Docket",
-                           "Recent SCOTUS")
-
     def __init__(
         self,
         parent: tk.Misc,
@@ -11261,10 +10986,9 @@ class _ScholarTextWindow:
         # SCOTUS cases open the Oyez "Case details" panel by default (wired up
         # in _build_ui); widen the window by the panel's width so the opinion
         # text keeps its usual room with the panel added to the right of it.
-        self._details_panel_w = int(
-            round(self._DETAILS_PANEL_W * _screen_text_scale(self._win))
-        )
-        win_w = 860 + (self._details_panel_w if self._is_scotus else 0)
+        self.side_panel_width = round(
+            DETAILS_PANEL_W * screen_text_scale(self._win))
+        win_w = 860 + (self.side_panel_width if self._is_scotus else 0)
         self._win.geometry(
             fit_toplevel_geometry(
                 self._win, win_w, 680, min_width=430, min_height=300
@@ -11534,7 +11258,7 @@ class _ScholarTextWindow:
         self._family = base.actual("family")
         self._base_size = base.actual("size")
         # The opinion sits in a holder of its own, so its width can be held
-        # fixed while the side panel opens beside it (see _pin_text_width).
+        # fixed while the side panel opens beside it (see panel_room.PanelRoom).
         holder = ttk.Frame(text_frame)
         self._text_holder = holder
         txt = _ReaderText(
@@ -11598,27 +11322,11 @@ class _ScholarTextWindow:
             text_frame, self._margins.parts.names, lambda: parts_strip)
         self._part_flash.watch(vsb)
         self._part_flash.watch(parts_strip)
-        self._details_frame: Optional[ttk.Frame] = None
-        # Where the side panel is built, and which views are offered there.
-        # In a case window it is a column of the window itself, and its "Show"
-        # selector offers every view.  The reporter interface sets both — the
-        # panel is built into a window of its own standing beside the scan,
-        # and offers the shorter list (see FloatingPdfWindow._open_details).
-        self._details_host: Optional[tk.Misc] = None
-        self._details_views = self._DETAILS_VIEWS
-        self._details_loaded = False
-        self._details_case: Optional[tuple] = None  # cached (title, lines)
-        self._related_loaded = False
-        self._details_related: Optional[tuple] = None  # cached (title, lines)
-        self._recent_loaded = False
-        self._details_recent: Optional[tuple] = None  # cached (title, lines)
-        self._docket_loaded = False
-        self._details_docket: Optional[tuple] = None  # cached (title, lines)
-        # A lower federal court's docket in CourtListener's RECAP archive:
-        # looked for once the panel opens, and offered as the "Docket" view
-        # only when there is one (see _check_recap_docket).
-        self._recap_checked = False
-        self._recap_docket: Optional[dict] = None
+        # Made when it is first opened (see _make_side_panel).
+        self._panel: Optional[SidePanel] = None
+        self._panel_room = PanelRoom(
+            win, holder, self.side_panel_width, self._show_side_panel,
+            on_released=self._fit_reading_column)
 
         txt.tag_configure("center", justify="center")
         txt.tag_configure("blockquote", lmargin1=36, lmargin2=36, rmargin=36)
@@ -11737,16 +11445,11 @@ class _ScholarTextWindow:
             width=108,
         )
         self._edit_citation_btn.pack(side="left", padx=(0, 10))
-        # "Side panel" drives whichever panel the current view has on its right:
-        # the Oyez/outline details panel in a text view, the separate-opinions
-        # strip in the PDF view.  Each remembers its own setting (see
-        # _toggle_details), so hiding the strip over a PDF does not close the
-        # details panel waiting behind it.  On by default for Supreme Court
-        # cases, whose Oyez panel the window was widened to fit.
-        self._details_var = tk.BooleanVar(value=self._is_scotus)
-        self._details_on = self._is_scotus
+        # On by default for Supreme Court cases, whose Oyez panel the window
+        # was widened to fit.
+        self._panel_on = tk.BooleanVar(value=self._is_scotus)
         checkbox(
-            btn_frame, "Side panel", self._details_var, self._toggle_details,
+            btn_frame, "Side panel", self._panel_on, self._toggle_side_panel,
         ).pack(side="left", padx=(0, 10))
         checkbox(
             btn_frame, "Justify text", self._justify_text,
@@ -11767,12 +11470,12 @@ class _ScholarTextWindow:
                     win.bind(seq, lambda _e: self._export_rtf() or "break")
                 except tk.TclError:
                     pass    # modifier not supported on this platform
-        # Bare "s" toggles whichever side panel the current view has, except
-        # while a text field has focus.  Chromeless, the key is the viewer's:
-        # it owns a side panel that stands beside the whole window, and serves
-        # the scan as well as the opinion (see FloatingPdfWindow._open_details).
+        # Bare "s" toggles the side panel, except while a text field has focus.
+        # Chromeless, the key is the viewer's: it owns a side panel that stands
+        # beside the whole window, and serves the scan as well as the opinion
+        # (see FloatingPdfWindow._open_details).
         if not self._chromeless:
-            win.bind("<KeyPress-s>", self._toggle_details_shortcut)
+            win.bind("<KeyPress-s>", self._side_panel_key)
         # Bare "x" cycles the persistent Ctrl-C style. Like the side-panel
         # shortcut, it stays out of fields where the user is typing.
         win.bind("<KeyPress-x>", self._cycle_copy_mode)
@@ -11808,7 +11511,7 @@ class _ScholarTextWindow:
         # opens the panel there, the window growing to hold it (see
         # FloatingPdfWindow._open_details).
         if self._is_scotus and not self._chromeless:
-            self._toggle_details()
+            self._toggle_side_panel()
 
     def _automatic_base_citation(self) -> str:
         """The app-computed citation without a pinpoint or final period."""
@@ -13489,14 +13192,18 @@ class _ScholarTextWindow:
                 continue
         return regions
 
-    def _parts_on_screen(self) -> list:
+    def _rendered_regions(self) -> list:
         """``(where it begins, its kind, its label)`` for each part of the
-        opinion, or nothing while one part is shown by itself."""
-        parts = getattr(self, "_rendered_parts", None)
-        if self._current_part is not None or not parts:
-            return []
+        opinion on screen."""
+        parts = getattr(self, "_rendered_parts", None) or []
         return [(start, parts[p].kind, parts[p].label)
-                for start, _end, p in self._part_region_indices()]
+                for start, _end, p in self._part_region_indices()
+                if p < len(parts)]
+
+    def _parts_on_screen(self) -> list:
+        """The same, or nothing while one part is shown by itself."""
+        return [] if self._current_part is not None else (
+            self._rendered_regions())
 
     def _render_scholar(self) -> None:
         txt = self._text
@@ -13563,7 +13270,6 @@ class _ScholarTextWindow:
         # Scholar's pages may follow another reporter than the copy shown
         # before them did: cite the one these follow.
         self._cite_to_text_on_screen()
-        self._sync_details_checkbox()  # back to the text view's own setting
         self._source_var.set(self._scholar_url)
         # From the Scholar view, offer the official PDF (the CourtListener text
         # is invariably worse, so it's no longer offered here).
@@ -13583,7 +13289,7 @@ class _ScholarTextWindow:
         self._finder.refresh()
         self._refresh_pdf_button()
         self._locate_pdf()
-        self._refresh_outline_panel()
+        self._refresh_outline()
         self._justifier.schedule()
         self._margins.redraw_soon()
         self._start_stored_pagination_load()
@@ -13673,7 +13379,6 @@ class _ScholarTextWindow:
         txt.config(state="disabled")
         self._mode = "courtlistener"
         self._cite_to_text_on_screen()   # these pages' reporter, as above
-        self._sync_details_checkbox()  # back to the text view's own setting
         source = self._primary_source_url or (
             "CourtListener (REST API)"
             if self._primary_source_kind == "courtlistener"
@@ -13695,7 +13400,7 @@ class _ScholarTextWindow:
         self._hide_cl_button()  # CL view uses the toggle for "Scholar"
         self._show_pdf_button()
         self._finder.refresh()
-        self._refresh_outline_panel()
+        self._refresh_outline()
         self._justifier.schedule()
         self._margins.redraw_soon()
         self._install_current_location_map()
@@ -13720,7 +13425,6 @@ class _ScholarTextWindow:
         )
         txt.config(state="disabled")
         self._mode = "courtlistener"
-        self._sync_details_checkbox()  # back to the text view's own setting
         source = self._primary_source_url or (
             "CourtListener (assembled from the REST API)"
             if self._primary_source_kind == "courtlistener"
@@ -13742,7 +13446,7 @@ class _ScholarTextWindow:
         )
         self._show_pdf_button()
         self._finder.refresh()
-        self._refresh_outline_panel()
+        self._refresh_outline()
         self._justifier.schedule()
         self._margins.redraw_soon()
         self._install_current_location_map()
@@ -16259,181 +15963,103 @@ class _ScholarTextWindow:
             CourtListenerGUI._open_file(path)
 
     # ------------------------------------------------------------------
-    # Case details side panel (authors and joins per opinion)
+    # The side panel: the case's details, the cases citing it, its docket…
     # ------------------------------------------------------------------
 
-    def _details_panel(self) -> ttk.Frame:
-        if self._details_frame is None:
-            # Keep every details view at the same physical width.  In
-            # particular, long docket filing names must wrap inside the panel
-            # rather than letting a child's requested width enlarge it.
-            f = ttk.Frame(
-                self._details_host if self._details_host is not None
-                else self._text_frame,
-                width=self._details_panel_w,
-            )
-            f.pack_propagate(False)
-            base_family = tkfont.nametofont("TkDefaultFont").actual("family")
-            # Base point sizes (auto-scaled for dense displays); the panel's own
-            # A−/A+ control then layers a persisted offset on top of these.
-            self._details_font_bases = {
-                "body": _scaled_panel_font_size(self._win, 9),
-                "title": _scaled_panel_font_size(self._win, 9),
-                "h": _scaled_panel_font_size(self._win, 9),
-                "lbl": _scaled_panel_font_size(self._win, 9),
-                "ctitle": _scaled_panel_font_size(self._win, 11),
-            }
-            # Named Font objects so a zoom just reconfigures them and Tk
-            # restyles the heading, body and every tag at once.
-            def _mk(key, **kw):
-                return tkfont.Font(
-                    family=base_family, size=self._details_font_bases[key], **kw)
-            self._details_fonts = {
-                "body": _mk("body"),
-                "title": _mk("title", weight="bold"),
-                "h": _mk("h", weight="bold"),
-                "lbl": _mk("lbl", slant="italic"),
-                "ctitle": _mk("ctitle", weight="bold"),
-            }
-            self._details_title_var = tk.StringVar(value="Opinions & Joins")
+    def _open_case(self) -> OpenCase:
+        """The case as the side panel's views look it up."""
+        return OpenCase(
+            name=self._bb.get("name", ""), cite=self._bb.get("cite", ""),
+            year=self._bb.get("year", ""),
+            court_id=str(self._bb.get("court_id") or ""),
+            is_scotus=self._is_scotus, header_cites=self._header_cites,
+            item=self._item or {}, blocks=self._blocks or [],
+            parts=self._parts, text=self._scholar_text or self._cl_text or "",
+            scholar_url=self._scholar_url or "")
 
-            header = ttk.Frame(f)
-            header.pack(fill="x", padx=6, pady=(4, 2))
-            ttk.Label(
-                header, textvariable=self._details_title_var, anchor="w",
-                font=self._details_fonts["title"],
-            ).pack(side="left", fill="x", expand=True)
-            # Text-size control for this panel, top-right opposite the heading —
-            # the side panel is otherwise fixed-size and can read small on
-            # high-resolution screens (e.g. a Retina Mac).
-            ui_button(header, "A+", command=lambda: self._zoom_details(+1),
-                      width=40).pack(side="right")
-            ui_button(header, "A−", command=lambda: self._zoom_details(-1),
-                      width=40).pack(side="right", padx=(0, 4))
+    def _make_side_panel(self, parent: tk.Misc,
+                         beside_scan: bool = False) -> SidePanel:
+        """The side panel, in *parent*.  One *beside_scan* offers what a
+        reader looking at the pages asks for, and the Court's recent opinions,
+        a glance at what is new; related cases and the outline want the room a
+        window has."""
+        panel = self._panel = SidePanel(
+            parent, self.side_panel_width, self._status_var.set,
+            on_refresh=lambda: recap.look())
+        around = CaseWindow(
+            app=self._app, window=self._win, case=self._open_case,
+            filing=self._pdf_item, post=self._post,
+            status=self._status_var.set)
+        details = CaseDetailsView(panel, around)
+        citing = CitingView(panel, around, scholar=self._scholar_fetcher)
+        briefs = ScotusDocketView(panel, around)
+        recent = RecentScotusView(panel, around, self._open_court_opinion)
+        related = RelatedCasesView(panel, around, self._open_related_case)
+        self._outline = OutlineView(panel, self._text, self._rendered_regions,
+                                    self._jump_to)
 
-            # What the panel shows: the case details (Oyez line-up/summary,
-            # falling back to CourtListener's cluster record, then to whatever
-            # the open text reveals), the selected Supreme Court case's
-            # filtered docket briefs, the Court's most recent decisions, the
-            # case's appellate family (appeals, decision below, remand
-            # proceedings), or the opinion's detected outline.  Case details
-            # and the recent-decisions list are separate views now, not one
-            # falling through to the other.
-            # Which of them this panel offers is the window's to say: a case
-            # window offers every view, a panel standing beside a scan the
-            # case's details, the docket behind them and the Court's recent
-            # opinions.  The docket comes off for a court that has none to
-            # show (see _details_view_names) — and a panel left with one view
-            # needs no selector at all (_details_mode then reads "case").
-            mode_values = self._details_view_names()
-            if len(mode_values) > 1:
-                mode_row = ttk.Frame(f)
-                mode_row.pack(fill="x", padx=6, pady=(0, 2))
-                ttk.Label(
-                    mode_row, text="Show",
-                    style="ModernMuted.TLabel" if widgets.CTK_AVAILABLE else "TLabel",
-                ).pack(side="left")
-                self._details_mode_combo = ttk.Combobox(
-                    mode_row, state="readonly", width=16,
-                    values=tuple(mode_values),
-                    style="Modern.TCombobox" if widgets.CTK_AVAILABLE else "TCombobox",
-                )
-                self._details_mode_combo.current(0)
-                self._details_mode_combo.pack(side="left", padx=(6, 0))
-                self._details_mode_combo.bind(
-                    "<<ComboboxSelected>>",
-                    lambda _e: self._refresh_details_view())
+        def offer() -> None:
+            views = {"Case details": details, "Citing cases": citing}
+            # A docket is the Supreme Court's briefs, or a lower federal
+            # court's own once the RECAP archive is found to hold it.
+            if self._is_scotus:
+                views["Docket"] = briefs
+            elif recap.found is not None:
+                views["Docket"] = recap
+            views["Recent SCOTUS"] = recent
+            if not beside_scan:
+                views["Related cases"] = related
+                views["Outline"] = self._outline
+            panel.offer(views)
 
-            body = tk.Text(
-                f, width=1, wrap="word",
-                font=self._details_fonts["body"],
-                state="disabled", padx=8, pady=4, relief="flat",
-                background="#f7f5ef", cursor="",
-            )
-            dvsb = ttk.Scrollbar(f, orient="vertical", command=body.yview)
-            body.configure(yscrollcommand=dvsb.set)
-            dvsb.pack(side="right", fill="y")
-            body.pack(side="left", fill="both", expand=True)
-            # The citing-cases view's controls are packed ahead of this, so
-            # they span the panel above the text (see _sync_citing_bar).
-            self._details_vsb = dvsb
-            body.tag_configure("title", font=self._details_fonts["ctitle"],
-                               spacing1=2, spacing3=2)
-            body.tag_configure("h", font=self._details_fonts["h"], spacing1=10)
-            body.tag_configure("lbl", font=self._details_fonts["lbl"],
-                               foreground="#666666")
-            body.tag_configure("olink", foreground=self._LINK_COLOR,
-                               underline=True)
-            body.tag_bind("olink", "<Enter>",
-                          lambda _e: body.config(cursor="hand2"))
-            body.tag_bind("olink", "<Leave>",
-                          lambda _e: body.config(cursor=""))
-            # Outline entries for the opinion's parts, in the same colors the
-            # text view's part map uses (configured after "olink" so the part
-            # color outranks the link blue).
-            body.tag_configure("olpart", font=self._details_fonts["h"],
-                               foreground="#333333", spacing1=8)
-            body.tag_configure("olmaj", font=self._details_fonts["h"],
-                               foreground=self._MAJORITY_COLOR, spacing1=8)
-            body.tag_configure("olconc", font=self._details_fonts["h"],
-                               foreground=self._CONCUR_COLOR, spacing1=8)
-            body.tag_configure("oldiss", font=self._details_fonts["h"],
-                               foreground=self._DISSENT_COLOR, spacing1=8)
-            # Supreme Court booklet-cover colors, matching SCOTUSblog's docket
-            # legend.  The colored background applies to the linked brief name
-            # itself, while the date beneath it stays muted and uncolored.
-            try:
-                import scotus_docket
-                docket_colors = scotus_docket.COVER_COLORS
-            except Exception:
-                docket_colors = {}
-            for cover, color in docket_colors.items():
-                body.tag_configure(
-                    f"docket_{cover}", background=color,
-                    foreground="#25232e", spacing1=3, spacing3=1,
-                )
-            body.tag_configure(
-                "docket_plain", foreground="#25232e",
-                spacing1=3, spacing3=1,
-            )
-            # The citing-cases view: each case's name a link, the passage
-            # where it cites this case with the words naming this case in
-            # bold, and Scholar's bars for how much it discusses this case in
-            # Scholar's green.
-            body.tag_configure("cname", font=self._details_fonts["h"],
-                               spacing1=12)
-            body.tag_configure("cdepth", foreground=self._CITING_DEPTH_COLOR)
-            body.tag_configure("cpass", foreground="#333333", spacing1=3)
-            body.tag_configure("chit", font=self._details_fonts["h"],
-                               foreground="#1c1d21")
-            body.tag_configure("cnav", spacing1=14, spacing3=6)
-            self._details_text = body
-            self._details_frame = f
-            self._apply_details_fonts()   # honor the persisted zoom choice
-        return self._details_frame
+        recap = RecapDocketView(panel, around, on_found=offer)
+        offer()
+        return panel
 
-    def _apply_details_fonts(self) -> None:
-        """Resize the side panel's fonts to their base size plus the saved zoom
-        offset.  Reconfiguring the shared Font objects restyles the heading,
-        body and every tag together."""
-        fonts = getattr(self, "_details_fonts", None)
-        if not fonts:
-            return
-        delta = _get_details_font_delta()
-        for name, font in fonts.items():
-            font.configure(
-                size=max(7, min(30, self._details_font_bases[name] + delta)))
+    def fill_side_panel(self, host: tk.Misc) -> None:
+        """Stand the side panel in *host*, a column beside the scan this
+        reader is the text of (see FloatingPdfWindow._details_column)."""
+        self._make_side_panel(host, beside_scan=True).frame.pack(
+            fill="both", expand=True)
+        self._panel_on.set(True)
+        self._panel.refresh()
 
-    def _zoom_details(self, delta: int) -> None:
-        """Grow/shrink the side panel's text with its A−/A+ control (delta 0
-        resets), persisting the choice across cases and launches."""
-        if not getattr(self, "_details_fonts", None):
-            return
-        _set_details_font_delta(0 if delta == 0 else
-                                _get_details_font_delta() + delta)
-        self._apply_details_fonts()
-        self._status_var.set(
-            f"Side panel text: {self._details_fonts['body'].cget('size')} pt")
+    def _toggle_side_panel(self) -> None:
+        """Open or close the panel, as the "Side panel" checkbox now says."""
+        self._panel_room.set(self._panel_on.get())
+
+    def _show_side_panel(self, on: bool) -> None:
+        """Pack or unpack the panel itself."""
+        if on:
+            panel = self._panel or self._make_side_panel(self._text_frame)
+            panel.frame.pack(side="right", fill="y", before=self._vsb)
+            panel.refresh()
+        elif self._panel is not None:
+            self._panel.frame.pack_forget()
+        # The panel takes its width from the row the reading column is
+        # centred in, wherever the window could not grow to hold it.
+        self._fit_reading_column()
+
+    def _refresh_outline(self) -> None:
+        """Rebuild the outline on show after the text has been."""
+        if (self._panel is not None and self._panel_on.get()
+                and self._panel.view is self._outline):
+            self._outline.show()
+
+    def _scholar_fetcher(self):
+        """Google Scholar's fetcher, or None where it cannot be asked."""
+        if self._app is None or not _SCHOLAR_AVAILABLE:
+            return None
+        try:
+            return self._app._get_scholar()
+        except Exception as exc:
+            print(f"[citing] Google Scholar unavailable: {exc}")
+            return None
+
+    def _open_court_opinion(self, url: str, name: str, **found) -> None:
+        """Open an opinion the Recent SCOTUS view links to."""
+        self._app.open_supreme_court_pdf(
+            self._win, url, name, status=self._status_var.set, **found)
 
     def _focused_widget(self):
         """The widget holding keyboard focus in this window, or None."""
@@ -16442,18 +16068,13 @@ class _ScholarTextWindow:
         except (KeyError, tk.TclError):
             return None
 
-    def _toggle_details_shortcut(self, event=None):
-        """Toggle the side panel from the bare "s" accelerator — the details
-        panel in a text view, the separate-opinions strip over a PDF, whichever
-        the current view has.
-
-        Ignored while focus is in a field that accepts typed text, so "s"
-        types normally in the Find bar and similar inputs.
-        """
+    def _side_panel_key(self, _event=None):
+        """The bare "s" key opens the side panel, or closes it — unless focus
+        is in a field that takes typing, such as the Find bar's."""
         if widget_accepts_typing(self._focused_widget()):
             return None
-        self._details_var.set(not self._details_var.get())
-        self._toggle_details()
+        self._panel_on.set(not self._panel_on.get())
+        self._toggle_side_panel()
         return "break"
 
     def _toggle_source_bar_from_menu(self) -> None:
@@ -16475,1095 +16096,6 @@ class _ScholarTextWindow:
                 bar.pack_forget()
         except tk.TclError:
             pass
-
-    def _toggle_details(self) -> None:
-        """Apply the "Side panel" checkbox to the current view's right-hand
-        panel, and remember the setting for that view.
-
-        The text views' panel is the details panel."""
-        on = self._details_var.get()
-        self._details_on = on
-        if not self._pin_text_width():
-            # Nowhere to grow — a maximized window, or a tab in the shared one.
-            # The panel takes its width from the opinion, as it always did.
-            self._show_details_panel(on)
-            return
-        # Tk applies a pack change and a window resize in separate layout
-        # passes, and a window manager answers a resize request in its own
-        # time.  With the opinion's width pinned across both, it is never
-        # given the panel's width in between — which is what used to re-wrap
-        # and repaint the whole text, twice, on every toggle.
-        if on:
-            self._resize_for_details(+1)
-            self._when_resized(self._open_details_panel)
-        else:
-            self._show_details_panel(False)
-            self._resize_for_details(-1)
-            self._when_resized(self._unpin_text_width)
-
-    def _show_details_panel(self, on: bool) -> None:
-        """Pack or unpack the side panel itself."""
-        if on:
-            self._details_panel().pack(side="right", fill="y",
-                                       before=self._vsb)
-            self._refresh_details_view()
-        elif self._details_frame is not None:
-            try:
-                self._details_frame.pack_forget()
-            except tk.TclError:
-                pass
-        # The panel takes its width from the row the reading column is
-        # centred in, wherever the window could not grow to hold it.
-        self._fit_reading_column()
-
-    def _open_details_panel(self) -> None:
-        """Fill the column the window just grew by, and let the opinion follow
-        the window's width again."""
-        self._show_details_panel(True)
-        self._unpin_text_width()
-
-    def _pin_text_width(self) -> bool:
-        """Hold the opinion at the width it has now, so a two-step layout
-        cannot re-wrap it in between.  False when the window cannot grow
-        anyway, in which case there is nothing to protect the text from."""
-        holder = getattr(self, "_text_holder", None)
-        if holder is None or not self._can_resize_for_details():
-            return False
-        try:
-            width = holder.winfo_width()
-            if width <= 1:
-                return False        # not laid out yet; nothing to pin
-            holder.configure(width=width)
-            holder.pack_propagate(False)
-            holder.pack_configure(expand=False)
-        except tk.TclError:
-            return False
-        return True
-
-    def _unpin_text_width(self) -> None:
-        """Let the opinion follow the window's width again.  Its share is the
-        same as it was pinned at — the window grew by exactly the panel — so
-        this changes nothing on screen."""
-        holder = getattr(self, "_text_holder", None)
-        if holder is None:
-            return
-        try:
-            holder.pack_propagate(True)
-            holder.pack_configure(expand=True)
-            holder.configure(width=0)   # back to taking what pack gives it
-        except tk.TclError:
-            pass
-        self._fit_reading_column()      # held back while it was pinned
-
-    def _when_resized(self, done, tries: int = 20, step_ms: int = 15) -> None:
-        """Run *done* once the window has taken the width last asked for — or
-        after a moment, should the window manager decline to give it.
-
-        A new window size is recorded before its children are laid out again,
-        and the re-layout is only queued; packing the panel in between would
-        have it share out the *old* width.  So the pending layout is flushed
-        first — safe here, because the opinion's width is pinned across it."""
-        target = getattr(self, "_details_resize_target", None)
-
-        def finish() -> None:
-            try:
-                self._win.update_idletasks()
-            except tk.TclError:
-                pass
-            done()
-
-        def check(n: int = 0) -> None:
-            try:
-                landed = (target is None
-                          or abs(self._win.winfo_width() - target) <= 2)
-            except tk.TclError:
-                return
-            if landed or n >= tries:
-                finish()
-                return
-            try:
-                self._win.after(step_ms, check, n + 1)
-            except tk.TclError:
-                pass
-
-        try:
-            self._win.after(1, check)
-        except tk.TclError:
-            finish()
-
-    def _can_resize_for_details(self) -> bool:
-        """Whether this window has room to widen for the panel at all."""
-        return not (isinstance(self._win, EmbeddedCaseHost)
-                    or self._window_is_maximized())
-
-    def _window_is_maximized(self) -> bool:
-        """Whether the window has no room to grow — maximized, or already as
-        wide as the desktop.  Window managers disagree about how they say so,
-        so all three answers are consulted."""
-        win = self._win
-        try:
-            if str(win.state()) == "zoomed":       # Windows
-                return True
-        except (AttributeError, tk.TclError):
-            pass
-        try:
-            if bool(win.attributes("-zoomed")):    # X11
-                return True
-        except (AttributeError, tk.TclError, TypeError):
-            pass
-        try:                                       # macOS says neither
-            _left, _top, work_w, _work_h = work_area(win)
-            return win.winfo_width() >= work_w - 16
-        except (AttributeError, tk.TclError):
-            return False
-
-    def _resize_for_details(self, delta: int) -> None:
-        """Give the side panel a column of its own instead of taking one from
-        the opinion: the window grows by the panel's width when it opens and
-        shrinks back when it closes, so the text keeps its measure and is not
-        re-wrapped.
-
-        Growing past the right edge of the desktop is allowed — the reader can
-        move the window, which beats re-flowing the opinion under them.  It is
-        skipped only where there is nothing to grow: a maximized window (the
-        panel then takes its width from the text, as it always did), and a tab
-        in the shared window, whose size is not one view's to change."""
-        self._details_resize_target = None
-        if delta == 0 or not self._can_resize_for_details():
-            return
-        try:
-            # The window manager's own geometry string round-trips exactly;
-            # rebuilding one from winfo_x/y drifts by the title bar on some
-            # window managers.
-            spec = str(self._win.wm_geometry())
-            width = self._win.winfo_width()
-        except (AttributeError, tk.TclError):
-            return
-        match = re.match(r"^(\d+)x(\d+)([+-]\d+[+-]\d+)$", spec)
-        if not match or width <= 1:
-            return
-        height, position = match.group(2), match.group(3)
-        new_width = max(430, width + delta * self._details_panel_w)
-        if new_width == width:
-            return
-        try:
-            self._win.geometry(f"{new_width}x{height}{position}")
-        except tk.TclError:
-            return
-        # What _when_resized waits for before packing the panel into the room
-        # this asked for.
-        self._details_resize_target = new_width
-
-    def _sync_details_checkbox(self) -> None:
-        """Point the "Side panel" checkbox at the setting for the view now
-        showing, without firing the toggle (nothing needs re-packing — the
-        view's own render put its panel in the right state)."""
-        try:
-            self._details_var.set(self._details_on)
-        except tk.TclError:
-            pass
-
-    def _details_mode(self) -> str:
-        """The selected side-panel view."""
-        combo = getattr(self, "_details_mode_combo", None)
-        try:
-            if combo is not None:
-                sel = combo.get()
-                if sel == "Outline":
-                    return "outline"
-                if sel == "Citing cases":
-                    return "citing"
-                if sel == "Related cases":
-                    return "related"
-                if sel == "Recent SCOTUS":
-                    return "recent"
-                if sel == "Docket":
-                    return "docket"
-        except tk.TclError:
-            pass
-        return "case"
-
-    def _details_view_names(self) -> list[str]:
-        """The views this panel offers now: the window's own (see
-        _details_views), the "Docket" among them only for the Supreme Court
-        — its briefs — or for a lower federal court whose docket the RECAP
-        archive holds (see _check_recap_docket)."""
-        return [name for name in self._details_views
-                if name != "Docket" or self._is_scotus
-                or getattr(self, "_recap_docket", None) is not None]
-
-    def _refresh_details_view(self) -> None:
-        """Fill the side panel for its selected mode."""
-        if self._details_frame is None:
-            return
-        mode = self._details_mode()
-        self._sync_citing_bar()
-        self._check_recap_docket()
-        if mode == "outline":
-            self._show_outline()
-        elif mode == "citing":
-            self._show_citing_cases()
-        elif mode == "related":
-            self._show_related_cases()
-        elif mode == "recent":
-            self._show_recent_scotus()
-        elif mode == "docket" and not self._is_scotus:
-            self._show_recap_docket()
-        elif mode == "docket":
-            self._show_scotus_docket()
-        else:
-            self._show_case_details()
-
-    def _show_case_details(self) -> None:
-        """The case-details view: cached lines when the lookup already ran,
-        else kick off the background load."""
-        cached = getattr(self, "_details_case", None)
-        if cached is not None:
-            self._apply_details(*cached)
-        elif not self._details_loaded:
-            self._load_details()
-        else:  # lookup still in flight
-            self._set_details([("lbl", "Loading case details…")])
-
-    def _apply_case_details(self, title: str, lines: list[tuple]) -> None:
-        """Store the fetched case details and show them — unless the user
-        has switched the panel to another view meanwhile."""
-        self._details_case = (title, lines)
-        if self._details_mode() == "case":
-            self._apply_details(title, lines)
-
-    def _set_details(self, lines: list[tuple]) -> None:
-        """Render the details pane.  Each line is ``(style, text)`` or, for a
-        clickable link, ``(style, text, target)`` — underlined; *target* is a
-        URL opened in the browser, or a callable invoked directly (an in-app
-        opener, e.g. the slip-opinion viewer)."""
-        body = self._details_text
-        body.config(state="normal")
-        body.delete("1.0", "end")
-        link_n = 0
-        for item in lines:
-            if len(item) == 3:
-                style, text, target = item
-                tag = f"olink{link_n}"
-                link_n += 1
-                body.tag_bind(
-                    tag, "<Button-1>",
-                    lambda _e, t=target: (
-                        t() if callable(t) else self._open_details_link(t)),
-                )
-                tags = ("olink", tag)
-                if style:
-                    tags += (style,)
-                body.insert("end", text + "\n", tags)
-            else:
-                style, text = item
-                body.insert("end", text + "\n", (style,) if style else ())
-        body.config(state="disabled")
-
-    def _apply_details(self, title: str, lines: list[tuple]) -> None:
-        """Set the panel heading and body together (called on the main thread)."""
-        if getattr(self, "_details_title_var", None) is not None and title:
-            self._details_title_var.set(title)
-        self._set_details(lines)
-
-    def _open_details_link(self, url: str) -> None:
-        webbrowser.open(url)
-        self._status_var.set("Opened in your browser.")
-
-    def _load_details(self) -> None:
-        """Fill the case-details panel: the Oyez line-up/summary for a Supreme
-        Court case; when Oyez has nothing, CourtListener's own record for the
-        case (parties, court, date, parallel citations, panel); last, whatever
-        authorship the open text itself reveals.  (The Court's recent decisions
-        are their own "Recent SCOTUS" view now, not a fallback here.)"""
-        self._details_loaded = True
-        self._set_details([("lbl", "Loading case details…")])
-        cite = self._bb["cite"]
-        is_scotus = self._is_scotus
-        oyez_cites = [c for c in ([cite] + list(self._header_cites)) if c]
-        name = self._bb.get("name", "")
-        year = self._bb.get("year", "")
-        # The docket numbers the opinion gives ("No. 08-1448"): Oyez has no
-        # page, and for the newest cases no citation, to find a case by.
-        dockets: list[str] = []
-        if is_scotus:
-            dockets = (sorted(scotus_docket_tokens(item_docket_text(
-                self._item or {})))
-                or _docket_numbers_in(" ".join(
-                    b.text() for b in (self._blocks or [])[:16])))
-        # Resolve the CourtListener client on the main thread (it reads tk vars),
-        # but only when a token is set — the case-details panel opens
-        # automatically for SCOTUS cases, and _get_client() pops a "Missing
-        # Token" dialog when there's none.  Oyez, the primary source, needs no
-        # token, so the CourtListener fallback simply stays unavailable.
-        client = None
-        if (self._app is not None
-                and self._app._token_var.get().strip()):
-            client = self._app._get_client()
-
-        def run() -> None:
-            title = "Opinions & Joins"
-            lines: list[tuple] = []
-            # Supreme Court cases: Oyez first — its majority/dissent line-up,
-            # plain-English summary and oral-argument audio are far richer than
-            # anything else.  Any failure falls through to the paths below.
-            if is_scotus:
-                try:
-                    case = oyez.lookup(cites=oyez_cites, name=name, year=year,
-                                       dockets=dockets)
-                    if case is not None and case.is_substantive:
-                        lines = self._details_lines_oyez(case)
-                        if lines:
-                            title = "Supreme Court · Oyez"
-                except Exception as exc:
-                    print(f"[details] oyez: {exc}")
-            # No Oyez entry (a case too recent or too obscure for it, or a
-            # lower-court case that Oyez never covers): fall back to
-            # CourtListener's record for the case — the parties, deciding court,
-            # date, every parallel citation and the panel — resolved by
-            # citation.
-            if not lines and client is not None and cite:
-                try:
-                    lines = self._details_lines_cl(client, cite, name)
-                    if lines:
-                        title = "Case details · CourtListener"
-                except Exception as exc:
-                    print(f"[details] courtlistener: {exc}")
-            if not lines:
-                lines = self._details_lines_parts()
-            if not lines:
-                lines = [("lbl", "No authorship details available "
-                                 "for this case.")]
-            self._post(self._apply_case_details, title, lines)
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _details_lines_cl(self, client, cite: str, name: str) -> list[tuple]:
-        """CourtListener's record for the cited case, used as the case-details
-        fallback when Oyez has nothing: parties, deciding court, decision date,
-        every parallel citation, precedential status and the panel, plus a link
-        to the opinion on CourtListener.  Returns [] when the citation resolves
-        to no cluster."""
-        item = cl_item_for_citation(client, cite, name=name)
-        if not item:
-            return []
-        cluster_id = item.get("cluster_id") or item.get("id")
-        cluster: dict = {}
-        if cluster_id:
-            try:
-                cluster = client.get_cluster(
-                    int(cluster_id),
-                    fields="case_name,case_name_full,date_filed,citations,"
-                           "judges,precedential_status,absolute_url,"
-                           "nature_of_suit",
-                ) or {}
-            except Exception as exc:
-                print(f"[details] cluster fetch failed: {exc}")
-
-        case_name = re.sub(r"<[^>]+>", "", str(
-            cluster.get("case_name_full") or cluster.get("case_name")
-            or item.get("caseName") or name or "")).strip()
-        lines: list[tuple] = []
-        if case_name:
-            lines.append(("title", case_name))
-
-        court_id = str(item.get("court_id") or "").strip().lower()
-        court_label = ""
-        try:
-            import court_catalog
-            court_label = court_catalog.COURT_BLUEBOOK.get(court_id, "")
-        except Exception:
-            court_label = ""
-        if court_label:
-            lines.append(("lbl", court_label))
-
-        date = str(cluster.get("date_filed") or item.get("dateFiled")
-                   or "")[:10]
-        if date:
-            lines.append(("h", "Decided"))
-            lines.append(("", date))
-
-        cites = case_records.gather_all_citations(client, item)
-        if cites:
-            lines.append(("h", "Citations"))
-            lines.append(("", "; ".join(cites)))
-
-        status = str(cluster.get("precedential_status") or "").strip()
-        if status:
-            lines.append(("h", "Status"))
-            lines.append(("", status))
-
-        judges = re.sub(r"<[^>]+>", "", str(cluster.get("judges") or "")).strip()
-        if judges:
-            lines.append(("h", "Panel"))
-            lines.append(("", judges))
-
-        nature = str(cluster.get("nature_of_suit") or "").strip()
-        if nature:
-            lines.append(("h", "Nature of suit"))
-            lines.append(("", nature))
-
-        rel = str(cluster.get("absolute_url") or "").strip()
-        if rel:
-            url = rel if rel.startswith("http") \
-                else "https://www.courtlistener.com" + rel
-            lines.append(("", ""))
-            lines.append(("", "View on CourtListener →", url))
-        return lines
-
-    def _details_lines_recent(self, decisions: list, merits: list = (),
-                              orders: list = ()) -> list[tuple]:
-        """The Recent SCOTUS view, in two parts.
-
-        First the Court's latest merits opinions: *decisions*, the Recent
-        Decisions panel of its homepage (name, date and docket, the holding
-        in plain English); or, when that panel is empty — between Terms, and
-        on days it has been cleared — *merits*, the latest entries of the
-        Term's "Opinions of the Court" (``scotus_recent.TermOpinion``), with
-        the opinion's author and the holding the Court puts on its link.
-        Then *orders*: the latest orders that drew separate writings
-        (``scotus_recent.OrderOpinion``), each once, naming who wrote.  A
-        linked entry opens in the viewer every Supreme Court opinion opens
-        in (CourtListenerGUI.open_supreme_court_pdf)."""
-        import scotus_recent
-
-        app = self._app
-
-        def opener(url: str, name: str, description: str = "", *,
-                   citation: str = "", docket: str = "", decided: str = "",
-                   writing: str = "merits"):
-            if app is not None and hasattr(app, "open_supreme_court_pdf"):
-                return lambda: app.open_supreme_court_pdf(
-                    self._win, url, name, citation=citation, docket=docket,
-                    decided=decided, writing=writing,
-                    status=self._status_var.set)
-            return lambda: _SlipOpinionWindow(
-                self._win, url, name, self._status_var.set, app=app,
-                description=description)
-
-        lines: list[tuple] = [
-            ("lbl", "The Court's latest opinions, from supremecourt.gov."),
-        ]
-        if decisions:
-            lines.append(("title", "Recent decisions"))
-        for d in decisions:
-            lines.append(("h", d.name))
-            sub = " · ".join(p for p in (
-                d.date, f"No. {d.docket}" if d.docket else "") if p)
-            if sub:
-                lines.append(("lbl", sub))
-            if d.description:
-                lines.append(("", d.description))
-            lines.append((
-                "", "Open the slip opinion",
-                opener(d.opinion_url, d.name, d.description, docket=d.docket,
-                       decided=scotus_recent.iso_date(d.date)),
-            ))
-        # The Term's opinions of the Court: the list itself when the homepage
-        # has none, else carrying on past the homepage's few.
-        if merits:
-            lines.append(("title", "Earlier opinions of the Court"
-                          if decisions else "Opinions of the Court"))
-        for m in merits:
-            lines.append(("h", m.name))
-            sub = " · ".join(p for p in (
-                scotus_recent.display_date(m.date),
-                f"No. {m.docket}" if m.docket else "",
-                scotus_recent.author_label(m.author),
-            ) if p)
-            lines.append(("lbl", sub))
-            if m.description:
-                lines.append(("", m.description))
-            if m.opinion_url:
-                lines.append((
-                    "", "Open the opinion",
-                    opener(m.opinion_url, m.name, m.description,
-                           citation=m.citation, docket=m.docket,
-                           decided=m.date),
-                ))
-                continue
-            # Listed before the Court has linked its PDF: the docket is
-            # where it will appear.
-            try:
-                import scotus_docket
-                docket_url = scotus_docket.official_docket_url(m.docket)
-            except Exception:
-                docket_url = ""
-            if docket_url:
-                lines.append(("", "Opinion not yet posted — the docket",
-                              docket_url))
-            else:
-                lines.append(("lbl", "Opinion not yet posted"))
-        if not (decisions or merits):
-            lines.append(("lbl", "No recent decisions were found on "
-                                 "supremecourt.gov."))
-        if orders:
-            lines.append(("title", "Opinions relating to orders"))
-        for o in orders:
-            lines.append(("h", o.name))
-            lines.append(("lbl", " · ".join(p for p in (
-                scotus_recent.display_date(o.date),
-                f"No. {o.docket}" if o.docket else "",
-            ) if p)))
-            writers = "; ".join(
-                scotus_recent.author_label(a) for a in o.authors)
-            if writers:
-                lines.append(("", f"Separate opinions: {writers}"))
-            if o.opinion_url:
-                lines.append((
-                    "", "Open the opinions",
-                    opener(o.opinion_url, o.name,
-                           f"Separate opinions: {writers}" if writers else "",
-                           citation=o.citation, docket=o.docket,
-                           decided=o.date, writing="order"),
-                ))
-        return lines
-
-    # ------------------------------------------------------------------
-    # Side panel: recent Supreme Court decisions (its own view)
-    # ------------------------------------------------------------------
-
-    def _show_recent_scotus(self) -> None:
-        """The recent-SCOTUS view: cached lines when the fetch already ran,
-        else kick off the background load."""
-        cached = getattr(self, "_details_recent", None)
-        if cached is not None:
-            self._apply_details(*cached)
-        elif not self._recent_loaded:
-            self._load_recent_scotus()
-        else:  # fetch still in flight
-            self._set_details([("lbl", "Loading recent decisions…")])
-
-    def _apply_recent_scotus(self, title: str, lines: list[tuple]) -> None:
-        """Store the fetched recent decisions and show them — unless the user
-        has switched the panel to another view meanwhile."""
-        self._details_recent = (title, lines)
-        if self._details_mode() == "recent":
-            self._apply_details(title, lines)
-
-    def _load_recent_scotus(self) -> None:
-        """Fetch the Court's most recent decisions (supremecourt.gov) off-thread
-        and render them with links into the Supreme Court viewer: the
-        homepage's Recent Decisions — or, when it lists none, the Term's ten
-        latest opinions of the Court — then the five latest orders with
-        separate writings."""
-        self._recent_loaded = True
-        self._set_details([("lbl", "Loading recent decisions…")])
-
-        def run() -> None:
-            title = "Recent Supreme Court Decisions"
-            try:
-                decisions, merits, orders = _fetch_recent_scotus()
-                lines = self._details_lines_recent(decisions, merits, orders)
-            except Exception as exc:
-                print(f"[details] recent decisions: {exc}")
-                lines = [("lbl", f"Could not load recent decisions: {exc}")]
-            self._post(self._apply_recent_scotus, title, lines)
-
-        threading.Thread(target=run, daemon=True).start()
-
-    # ------------------------------------------------------------------
-    # Side panel: the selected Supreme Court case's filtered docket
-    # ------------------------------------------------------------------
-
-    def _show_scotus_docket(self) -> None:
-        """Show cached docket lines or begin the two-source lookup."""
-        cached = getattr(self, "_details_docket", None)
-        if cached is not None:
-            self._apply_details(*cached)
-        elif not self._docket_loaded:
-            self._load_scotus_docket()
-        else:
-            self._set_details([("lbl", "Loading docket briefs\u2026")])
-
-    def _apply_scotus_docket(
-        self, title: str, lines: list[tuple],
-    ) -> None:
-        """Cache a completed docket lookup and show it if still selected."""
-        self._details_docket = (title, lines)
-        if self._details_mode() == "docket":
-            self._apply_details(title, lines)
-
-    @staticmethod
-    def _details_lines_docket(result) -> list[tuple]:
-        """Render a ``scotus_docket.CaseDocket`` in brief-stage order."""
-        lines: list[tuple] = [
-            (
-                "lbl",
-                "Selected filings only. Colors match Supreme Court booklet covers.",
-            ),
-        ]
-        documents = list(result.documents or [])
-        for stage, heading in (
-            ("cert", "Cert stage"),
-            ("merits", "Merits stage"),
-        ):
-            stage_documents = [
-                document for document in documents
-                if document.stage == stage
-            ]
-            if not stage_documents:
-                continue
-            lines.append(("h", heading))
-            for document in stage_documents:
-                lines.append((
-                    f"docket_{document.cover}",
-                    document.label,
-                    document.url,
-                ))
-                sub = " \u00b7 ".join(
-                    value for value in (
-                        document.date,
-                        (
-                            f"No. {document.docket}"
-                            if len(result.dockets) > 1 and document.docket
-                            else ""
-                        ),
-                    )
-                    if value
-                )
-                if sub:
-                    lines.append(("lbl", sub))
-
-        if not documents:
-            lines.append((
-                "lbl",
-                "No cert-stage or merits-stage brief files were found "
-                "in the online dockets.",
-            ))
-
-        source_links: list[tuple[str, str]] = []
-        for docket, url in zip(result.dockets, result.official_urls):
-            if url:
-                source_links.append((
-                    f"Full Supreme Court docket \u00b7 No. {docket}", url,
-                ))
-        if result.scotusblog_url:
-            source_links.append(("SCOTUSblog case file", result.scotusblog_url))
-        if source_links:
-            lines.append(("h", "Sources"))
-            for label, url in source_links:
-                lines.append(("", label, url))
-
-        try:
-            import scotus_docket
-            lines.append((
-                "",
-                "Official cover-color chart",
-                scotus_docket.BOOKLET_COLOR_CHART_URL,
-            ))
-        except Exception:
-            pass
-        return lines
-
-    def _load_scotus_docket(self) -> None:
-        """Fetch Court and SCOTUSblog docket files without blocking the UI."""
-        self._docket_loaded = True
-        if getattr(self, "_details_title_var", None) is not None:
-            self._details_title_var.set("Supreme Court Docket")
-        self._set_details([("lbl", "Loading docket briefs\u2026")])
-
-        item = self._pdf_item()
-        docket_text = item_docket_text(item)
-        dockets = tuple(sorted(scotus_docket_tokens(docket_text)))
-        name = self._bb.get("name", "")
-
-        def run() -> None:
-            title = "Supreme Court Docket"
-            if dockets:
-                title += " \u00b7 " + ", ".join(f"No. {d}" for d in dockets)
-            try:
-                import scotus_docket
-                if dockets:
-                    result = scotus_docket.fetch_case_docket(
-                        dockets, name=name, session=web_session.anon_session,
-                    )
-                    lines = self._details_lines_docket(result)
-                else:
-                    lines = [(
-                        "lbl",
-                        "No Supreme Court docket number was found in this "
-                        "opinion.",
-                    )]
-            except Exception as exc:
-                print(f"[details] Supreme Court docket: {exc}")
-                lines = [("lbl", f"Could not load the docket: {exc}")]
-            self._post(self._apply_scotus_docket, title, lines)
-
-        threading.Thread(target=run, daemon=True).start()
-
-    # ------------------------------------------------------------------
-    # Side panel: a lower federal court's docket in the RECAP archive
-    # ------------------------------------------------------------------
-
-    def _check_recap_docket(self) -> None:
-        """Look once, when the panel opens, for the docket of a lower federal
-        court's case in CourtListener's RECAP archive; one found is offered
-        as the panel's "Docket" view (_offer_recap_docket).  Not for the
-        Supreme Court, whose docket view is its briefs, nor a state court."""
-        if self._recap_checked or self._is_scotus:
-            return
-        item = self._pdf_item()
-        court = str(self._bb.get("court_id") or item.get("court_id")
-                    or "").strip().lower()
-        if court and (court == SCOTUS_COURT_ID
-                      or not _is_federal_court(court)):
-            self._recap_checked = True
-            return
-        # The client is resolved here, on the Tk thread (it reads the token
-        # field), and only with a token: no "Missing Token" dialog for a
-        # panel that merely opened.
-        if self._app is None or not self._app._token_var.get().strip():
-            return
-        client = self._app._get_client()
-        if client is None:
-            return
-        self._recap_checked = True
-        dockets = docket_number_list(item.get("docketNumber")
-                                      or item.get("docket_number") or "")
-        cite, name = self._bb.get("cite", ""), self._bb.get("name", "")
-
-        def run() -> None:
-            try:
-                found = recap_docket_for_case(client, dockets, court, cite,
-                                              name)
-            except Exception as exc:
-                print(f"[details] RECAP docket: {exc}")
-                found = None
-            self._post(self._offer_recap_docket, found)
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _offer_recap_docket(self, found: Optional[dict]) -> None:
-        """The RECAP archive's answer: a docket found joins the panel's views
-        as "Docket"."""
-        if not found:
-            return
-        self._recap_docket = found
-        combo = getattr(self, "_details_mode_combo", None)
-        if combo is not None:
-            try:
-                combo.configure(values=tuple(self._details_view_names()))
-            except tk.TclError:
-                pass
-        if self._details_mode() == "docket":
-            self._show_recap_docket()
-
-    def _show_recap_docket(self) -> None:
-        found = self._recap_docket
-        if not found:
-            self._apply_details("Docket", [(
-                "lbl", "CourtListener's RECAP archive has no docket for "
-                       "this case.")])
-            return
-        number = found.get("docket_number") or ""
-        self._apply_details(f"Docket · No. {number}" if number else "Docket",
-                            self._details_lines_recap(found))
-
-    @staticmethod
-    def _details_lines_recap(found: dict) -> list[tuple]:
-        """A RECAP docket (courtlistener.find_recap_docket, with its newest
-        filings): the case, its court and number, what the docket says of
-        it, the newest filings — each a link to its PDF where the archive
-        holds one, else to its page — and the whole docket on
-        CourtListener."""
-        lines: list[tuple] = []
-        if found.get("case_name"):
-            lines.append(("title", found["case_name"]))
-        court = _COURT_BLUEBOOK.get(str(found.get("court_id") or ""), "")
-        number = str(found.get("docket_number") or "")
-        sub = " · ".join(p for p in (court, f"No. {number}" if number
-                                      else "") if p)
-        if sub:
-            lines.append(("lbl", sub))
-        web = found.get("web_url") or ""
-        if int(found.get("count") or 1) > 1:
-            lines.append(("", f"{found['count']} dockets are filed under "
-                              f"this number; CourtListener lists them all.",
-                          web) if web else
-                         ("", f"{found['count']} dockets are filed under "
-                              "this number."))
-            return lines
-        filed = found.get("date_filed") or ""
-        ended = found.get("date_terminated") or ""
-        for heading, value in (
-                ("Filed", filed + (f" · terminated {ended}" if ended
-                                   else "")),
-                ("Judge", found.get("assigned_to") or ""),
-                ("Nature of suit", found.get("nature_of_suit") or ""),
-                ("Cause", found.get("cause") or "")):
-            if value:
-                lines.append(("h", heading))
-                lines.append(("", value))
-        latest = list(found.get("latest") or [])
-        if latest:
-            total = int(found.get("document_count") or len(latest))
-            lines.append(("h", "Newest filings in the archive"
-                          + (f" (of {total:,})" if total > len(latest)
-                             else "")))
-            for doc in latest:
-                # A court of appeals' entry is its docket text, tagged with
-                # the clerk's document number, the case number and the time
-                # it was entered ("OPINION [1695572] filed … [15-1202]
-                # [Entered: 09/29/2017 09:59 AM]"); its "entry number" is
-                # CM/ECF's document id, which numbers nothing.
-                text = re.sub(
-                    r"\s*\[(?:\d{5,}|\d{2}-\d{1,6}|Entered:[^\]]*"
-                    r"|Service Date:[^\]]*)\]", "",
-                    str(doc.get("description") or "")).strip()
-                if len(text) > 160:
-                    text = text[:157].rsplit(" ", 1)[0] + "…"
-                entry = doc.get("entry_number")
-                label = " · ".join(p for p in (
-                    f"No. {entry}"
-                    if entry and len(str(entry)) < 6 else "",
-                    text or "Document") if p)
-                target = doc.get("pdf_url") or doc.get("web_url") or ""
-                lines.append(("", label, target) if target else ("", label))
-                note = " · ".join(p for p in (
-                    doc.get("date_filed") or "",
-                    "" if doc.get("pdf_url") else "not in the archive") if p)
-                if note:
-                    lines.append(("lbl", note))
-        if web:
-            lines.append(("h", "Sources"))
-            lines.append(("", "The whole docket on CourtListener (RECAP)",
-                          web))
-        return lines
-
-    def _details_lines_parts(self) -> list[tuple[str, str]]:
-        """Authorship gleaned from the Scholar text: the syllabus
-        "delivered the opinion … joined" paragraph plus each separate
-        opinion's header line."""
-        def clean(raw: str) -> str:
-            t = re.sub(r"\s+", " ", raw).strip()
-            return re.sub(r"^(?:\*\d+\s+)+", "", t)  # leading page markers
-
-        lines: list[tuple[str, str]] = []
-        header = next((p for p in self._parts if p.kind == "header"), None)
-        if header is not None:
-            for b in header.blocks:
-                t = clean(b.text())
-                if len(t) < 900 and re.search(
-                    r"delivered the opinion|announced the judgment"
-                    r"|filed (?:a|an) (?:concurring|dissenting)"
-                    r"|join(?:ed|ing)\b",
-                    t, re.IGNORECASE,
-                ):
-                    if not lines:
-                        lines.append(("h", "Line-up"))
-                    lines.append(("", fix_name_case(t)))
-        for part in self._parts:
-            if part.kind == "header":
-                continue
-            if part.kind == "majority":
-                lines.append(("h", part.label or "Opinion"))
-                for b in part.blocks[:3]:
-                    t = clean(b.text())
-                    if len(t) <= 200 and re.search(
-                        r"delivered the opinion|announced the judgment",
-                        t, re.IGNORECASE,
-                    ):
-                        lines.append(("", fix_name_case(t)))
-                        break
-            else:
-                lines.append(("h", "Dissent" if part.kind == "dissent"
-                              else "Concurrence" if part.kind != "separate"
-                              else "Statement" if re.search(
-                                  r"^Statement\b|\brespecting\b",
-                                  part.label or "", re.IGNORECASE)
-                              else "Separate opinion"))
-                lines.append(("", fix_name_case(clean(part.label))))
-        return lines
-
-    @staticmethod
-    def _details_lines_oyez(case: "oyez.OyezCase") -> list[tuple]:
-        """Render an Oyez case: name + citation, a plain-English summary, the
-        majority-vs-dissent line-up (or, when Oyez has no per-justice vote, the
-        opinion authors), and links to the oral-argument recording(s) and the
-        full Oyez page.  Link lines are 3-tuples (style, text, url)."""
-        lines: list[tuple] = []
-        if case.name:
-            lines.append(("title", case.name))
-        if case.citation:
-            lines.append(("lbl", case.citation))
-        if case.court:
-            lines.append(("lbl", case.court))
-
-        about = case.description or case.question
-        if about:
-            lines.append(("h", "What it's about"))
-            lines.append(("", about))
-        if case.question and case.question != about:
-            lines.append(("h", "Question presented"))
-            lines.append(("", case.question))
-        # Oyez's "Conclusion" answers the question presented (how the Court
-        # resolved it, with the reasoning) — show it directly under the QP.
-        if case.conclusion:
-            lines.append(("h", "Answer"))
-            lines.append(("", case.conclusion))
-
-        if case.has_votes:
-            decs = case.voted_decisions
-            multi = len(decs) > 1
-            for dec in decs:
-                # A fractured case decided several questions with different
-                # majorities; name each holding so the line-up isn't ambiguous.
-                if multi and dec.description:
-                    lines.append(("h", "Holding"))
-                    lines.append(("", dec.description))
-                head = "Decision"
-                if dec.vote_line:
-                    head += f": {dec.vote_line}"
-                if dec.decision_type:
-                    head += f" ({dec.decision_type})"
-                lines.append(("h", head))
-                if dec.winning_party:
-                    lines.append(("", f"In favor of {dec.winning_party}"))
-                maj, dis, oth = dec.majority, dec.dissent, dec.other
-                if maj:
-                    lines.append(("h", f"Majority ({len(maj)})"))
-                    lines.append(("", ", ".join(j.label for j in maj)))
-                if dis:
-                    lines.append(("h", f"Dissent ({len(dis)})"))
-                    lines.append(("", ", ".join(j.label for j in dis)))
-                if oth:
-                    lines.append(("h", "Did not participate"))
-                    lines.append(("", ", ".join(j.last for j in oth)))
-        elif case.opinions:
-            # No per-justice vote recorded — show who *wrote* each opinion.
-            for kind, label in (("majority", "Majority opinion"),
-                                ("concurrence", "Concurrences"),
-                                ("dissent", "Dissents")):
-                ops = case.opinions_of(kind)
-                if ops:
-                    lines.append(("h", label))
-                    lines.append(("", ", ".join(o.last for o in ops)))
-            lines.append(("lbl", "Opinion authors only — Oyez records no "
-                                 "per-justice vote for this case."))
-
-        if case.oral_arguments:
-            lines.append(("h", "Oral argument"))
-            for oa in case.oral_arguments:
-                lines.append(("", oa.title, oa.url))
-
-        # The Oyez page carries the rest — full facts, the audio player with
-        # synchronized transcript, advocate info.  (No
-        # Justia "read the opinion" link: the app is already showing the
-        # opinion text, and Oyez's Justia URL is malformed for cases whose
-        # U.S. Reports page isn't assigned yet.)
-        if case.web_url:
-            lines.append(("", ""))
-            lines.append(("", "View full details on Oyez →", case.web_url))
-        return lines
-
-    # ------------------------------------------------------------------
-    # Side panel: related cases (appeals, decision below, remands)
-    # ------------------------------------------------------------------
-
-    def _show_related_cases(self) -> None:
-        """The related-cases view: cached lines when the lookup already
-        ran, else kick off the background load."""
-        cached = getattr(self, "_details_related", None)
-        if cached is not None:
-            self._apply_details(*cached)
-        elif not self._related_loaded:
-            self._load_related()
-        else:  # lookup still in flight
-            self._set_details([("lbl", "Finding related cases…")])
-
-    def _apply_related_cases(self, title: str, lines: list[tuple]) -> None:
-        """Store the fetched related cases and show them — unless the user
-        has switched the panel to another view meanwhile."""
-        self._details_related = (title, lines)
-        if self._details_mode() == "related":
-            self._apply_details(title, lines)
-
-    def _load_related(self) -> None:
-        """Fill the related-cases panel off-thread: this case's appellate
-        family — the appeal that reviewed it, the decision below, later
-        proceedings on remand — assembled by case_lineage from
-        CourtListener's docket, caption and citation signals."""
-        self._related_loaded = True
-        self._set_details([("lbl", "Finding related cases…")])
-        client = self._app._get_client()
-        if client is None:
-            self._apply_related_cases("Related Cases", [
-                ("lbl", "Related cases need a CourtListener API token."),
-            ])
-            return
-
-        item = self._item or {}
-        cluster_id = item.get("cluster_id") or item.get("id")
-        court_id = (str(item.get("court_id") or "").strip().lower()
-                    or scholar_court_id(self._blocks))
-        name = re.sub(r"<[^>]+>", "", str(
-            item.get("caseName") or item.get("case_name") or "")).strip()
-        if not name:
-            name = _scholar_caption_name(self._blocks) or self._bb.get(
-                "name", "")
-        cites: list[str] = []
-        for c in ([self._bb.get("cite", "")] + list(self._header_cites)
-                  + list(item.get("citation") or [])):
-            c = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", str(c))).strip()
-            if c and c not in cites:
-                cites.append(c)
-        date = str(item.get("dateFiled") or item.get("date_filed")
-                   or "")[:10]
-        docket_number = str(item.get("docketNumber")
-                            or item.get("docket_number") or "")
-        text = self._scholar_text or self._cl_text or ""
-
-        def run() -> None:
-            import case_lineage
-            try:
-                lineage = case_lineage.find_related(
-                    client, cluster_id=cluster_id, case_name=name,
-                    court_id=court_id, citations=cites, date_filed=date,
-                    docket_number=docket_number, opinion_text=text)
-                lines = self._related_lines(lineage)
-            except Exception as exc:
-                print(f"[related] lookup failed: {exc}")
-                lines = [("lbl", f"Related-case lookup failed: {exc}")]
-            self._post(self._apply_related_cases, "Related Cases", lines)
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _related_lines(self, lineage) -> list[tuple]:
-        """Render a case_lineage.Lineage: each related decision is a link
-        opening the opinion, grouped by its relationship to this case,
-        with the docket's appeal history beneath."""
-        import case_lineage
-        lines: list[tuple] = []
-        groups: dict[str, list] = {}
-        for rc in lineage.related:
-            groups.setdefault(rc.relation, []).append(rc)
-        for rel in case_lineage.REL_ORDER:
-            rcs = groups.pop(rel, [])
-            if not rcs:
-                continue
-            lines.append(("h", rel))
-            for rc in rcs:
-                lines.append(("", rc.case_name,
-                              lambda rc=rc: self._open_related_case(rc)))
-                sub = " · ".join(p for p in (
-                    rc.court_label, rc.date, rc.citation) if p)
-                if rc.confidence != "confirmed":
-                    sub = f"{sub} · probable match" if sub \
-                        else "probable match"
-                if sub:
-                    lines.append(("lbl", sub))
-        if lineage.events:
-            lines.append(("h", "Docket history"))
-            for date, text in lineage.events:
-                lines.append(("lbl", f"{date}  {text}"))
-        for note in lineage.notes:
-            lines.append(("lbl", note))
-        if not lines:
-            lines = [("lbl", "No appeal, decision below, or later "
-                             "proceeding found for this case on "
-                             "CourtListener.")]
-        return lines
 
     def _open_related_case(self, rc) -> None:
         """Open a related case in a new opinion window — straight from its
@@ -17594,596 +16126,6 @@ class _ScholarTextWindow:
         elif rc.url:
             webbrowser.open(rc.url)
             self._status_var.set("Opened on CourtListener in your browser.")
-
-    # ------------------------------------------------------------------
-    # Side panel: the cases citing this one (see citing_cases)
-    # ------------------------------------------------------------------
-
-    #: The green Scholar draws its bars in, for how much a case discusses the
-    #: one it cites.
-    _CITING_DEPTH_COLOR = "#3a7d44"
-    _citing_lookup = None
-    _citing_filters = citing_cases.Filters()
-    _citing_page = None
-    _citing_gen = 0
-    _citing_loading = False
-    _citing_bar = None
-
-    def _show_citing_cases(self) -> None:
-        """The citing-cases view: the page last read, else the first —
-        looked for only now, when the reader asks for it."""
-        if self._citing_page is None and not self._citing_loading:
-            self._load_citing(0)
-        else:
-            self._render_citing()
-
-    def _citing_facts(self) -> tuple[str, str, list[str]]:
-        """This case's name, year, and every citation it is known by, the
-        one it is cited by first."""
-        item = self._item or {}
-        name = (self._bb.get("name") or re.sub(r"<[^>]+>", "", str(
-            item.get("caseName") or item.get("case_name") or ""))).strip()
-        cites: list[str] = []
-        for c in ([self._bb.get("cite", "")] + list(self._header_cites)
-                  + list(item.get("citation") or [])):
-            c = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", str(c))).strip()
-            if c and c not in cites:
-                cites.append(c)
-        year = str(self._bb.get("year") or "").strip() or str(
-            item.get("dateFiled") or item.get("date_filed") or "")[:4]
-        return name, year, cites
-
-    def _citing_scholar_ids(self, name: str, cites: list[str]) -> list[str]:
-        """The ids Scholar may list this case's citing cases under: the open
-        opinion's own, then the opinion database's for the case — the one
-        stored at its citation that answers to its name (or, with no name to
-        go on, the only one stored there)."""
-        import opinion_db
-        ids: list[str] = []
-        own = opinion_db.scholar_id_from_url(self._scholar_url or "")
-        if own:
-            ids.append(own)
-        db = getattr(self._app, "_opinion_db", None)
-        if db is None:
-            return ids
-        for cite in cites[:3]:
-            try:
-                hits = db.find(cite)
-            except Exception:
-                continue
-            for hit in hits:
-                sid = str(hit.get("scholar_id") or "")
-                if not sid or sid in ids:
-                    continue
-                if (len(hits) == 1 and not name) or (
-                        name and name_match_score(
-                            name, str(hit.get("name") or ""))
-                        >= NAME_MATCH_MIN):
-                    ids.append(sid)
-        return ids
-
-    def _new_citing_lookup(self) -> "citing_cases.CitingLookup":
-        """Where this case's citing cases come from: Google Scholar's list,
-        found by the ids known for the case or by its citation, else
-        CourtListener's citation graph (without a token, CourtListener is
-        not asked, and the panel says so)."""
-        app = self._app
-        name, year, cites = self._citing_facts()
-        scholar = None
-        if app is not None and _SCHOLAR_AVAILABLE:
-            try:
-                scholar = app._get_scholar()
-            except Exception as exc:
-                print(f"[citing] Google Scholar unavailable: {exc}")
-        client = None
-        if app is not None and app._token_var.get().strip():
-            client = app._get_client()
-        item = dict(self._item or {})
-        target = None
-        if client is not None:
-            def target() -> "Optional[citing_cases.CourtListenerTarget]":
-                ids = us_reports_cites.cited_opinion_ids(client, item, name,
-                                         cites[0] if cites else "")
-                if not ids:
-                    return None
-                case_name = re.sub(r"<[^>]+>", "", str(
-                    item.get("caseName") or item.get("case_name") or ""))
-                return citing_cases.CourtListenerTarget(
-                    client, ids, cites + [n for n in (name, case_name) if n])
-        return citing_cases.CitingLookup(
-            scholar=scholar,
-            scholar_ids=self._citing_scholar_ids(name, cites),
-            citation=cites[0] if cites else "", name=name, year=year,
-            courtlistener=target)
-
-    def _load_citing(self, index: int, first=None) -> None:
-        """Read the *index*-th page under the filters set, on a worker.
-        *first* — the lookup's retry_scholar or use_courtlistener — runs on
-        the worker ahead of it: those wait for a page already being read."""
-        self._citing_gen += 1
-        gen = self._citing_gen
-        if self._citing_lookup is None:
-            self._citing_lookup = self._new_citing_lookup()
-        lookup, filters = self._citing_lookup, self._citing_filters
-        self._citing_loading = True
-        self._render_citing()
-
-        def run() -> None:
-            try:
-                if first is not None:
-                    first(lookup)
-                page = lookup.page(filters, index)
-            except Exception as exc:
-                print(f"[citing] {exc}")
-                page = citing_cases.CitingPage(
-                    "", [], index, failed=True,
-                    note=f"The citing cases could not be read ({exc}).")
-            self._post(self._apply_citing_page, gen, page)
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _apply_citing_page(self, gen: int, page) -> None:
-        """Take a page read on the worker — unless the reader has since
-        asked for another — and show it if the view is still up."""
-        if gen != self._citing_gen:
-            return
-        self._citing_loading = False
-        self._citing_page = page
-        try:
-            if page.source and self._citing_bar is not None:
-                # The order the list is in, which the source chose unless
-                # the reader did.
-                self._citing_sort_combo.set(
-                    "Date" if page.newest_first else "Relevance")
-            if self._details_mode() == "citing":
-                self._render_citing()
-        except tk.TclError:
-            pass                    # the window closed while it was read
-
-    # -- the controls ------------------------------------------------------
-
-    def _sync_citing_bar(self) -> None:
-        """Show the citing-cases view's controls with that view, and only
-        with it."""
-        showing = self._details_mode() == "citing"
-        bar = self._citing_bar
-        if bar is None:
-            if not showing:
-                return
-            bar = self._build_citing_bar()
-        try:
-            if showing:
-                if not bar.winfo_manager():
-                    bar.pack(fill="x", padx=6, pady=(2, 4),
-                             before=self._details_vsb)
-            else:
-                bar.pack_forget()
-        except tk.TclError:
-            pass
-
-    def _build_citing_bar(self) -> ttk.Frame:
-        """The order the list is in (Scholar's own, by relevance, or newest
-        first), the years it spans and the courts it is narrowed to."""
-        muted = "ModernMuted.TLabel" if widgets.CTK_AVAILABLE else "TLabel"
-        bar = ttk.Frame(self._details_frame)
-        top = ttk.Frame(bar)
-        top.pack(fill="x")
-        ttk.Label(top, text="Sort", style=muted).pack(side="left")
-        sort = ttk.Combobox(
-            top, state="readonly", width=9, values=("Relevance", "Date"),
-            style="Modern.TCombobox" if widgets.CTK_AVAILABLE else "TCombobox")
-        sort.current(0)
-        sort.pack(side="left", padx=(6, 0))
-        sort.bind("<<ComboboxSelected>>",
-                  lambda _e: self._citing_sort_chosen())
-        courts = ui_mini_button(top, self._citing_courts_label(),
-                                command=self._citing_pick_courts, width=104)
-        courts.pack(side="right")
-        years = ttk.Frame(bar)
-        years.pack(fill="x", pady=(4, 0))
-        ttk.Label(years, text="Years", style=muted).pack(side="left")
-        entry_style = "Modern.TEntry" if widgets.CTK_AVAILABLE else "TEntry"
-        self._citing_from_var = tk.StringVar(master=bar)
-        self._citing_to_var = tk.StringVar(master=bar)
-        for i, var in enumerate((self._citing_from_var, self._citing_to_var)):
-            if i:
-                ttk.Label(years, text="to", style=muted).pack(
-                    side="left", padx=4)
-            entry = ttk.Entry(years, width=6, textvariable=var,
-                              style=entry_style)
-            entry.pack(side="left", padx=(6, 0) if not i else 0)
-            entry.bind("<Return>", lambda _e: self._citing_years_entered())
-            entry.bind("<FocusOut>", lambda _e: self._citing_years_entered())
-        clear = ui_mini_button(years, "Clear",
-                               command=self._citing_clear_filters, width=52)
-        clear.pack(side="right")
-        self._citing_sort_combo = sort
-        self._citing_courts_btn = courts
-        self._citing_bar = bar
-        return bar
-
-    def _citing_courts_label(self) -> str:
-        courts = self._citing_filters.courts
-        if not courts:
-            return "Courts: All ▾"
-        if len(courts) == 1:
-            cid = next(iter(courts))
-            label = "SCOTUS" if cid == "scotus" else _COURT_BLUEBOOK.get(
-                cid, cid)
-            return f"Courts: {label} ▾"
-        return f"Courts: {len(courts)} ▾"
-
-    def _set_citing_filters(self, filters) -> None:
-        """Narrow or reorder the list, back to its first page."""
-        if filters == self._citing_filters:
-            return
-        self._citing_filters = filters
-        try:
-            self._citing_courts_btn.configure(
-                text=self._citing_courts_label())
-            self._citing_from_var.set(str(filters.year_from or ""))
-            self._citing_to_var.set(str(filters.year_to or ""))
-        except (AttributeError, tk.TclError):
-            pass
-        self._load_citing(0)
-
-    def _citing_sort_chosen(self) -> None:
-        by_date = self._citing_sort_combo.get() == "Date"
-        page = self._citing_page
-        if (self._citing_filters.by_date is None and page is not None
-                and page.source and page.newest_first == by_date):
-            return          # the order the list is in already
-        self._set_citing_filters(_dc_replace(
-            self._citing_filters, by_date=by_date))
-
-    def _citing_years_entered(self) -> None:
-        """The years typed in, once they make a span: each blank or a year,
-        the earlier first however they were typed."""
-        years: list[Optional[int]] = []
-        for var in (self._citing_from_var, self._citing_to_var):
-            text = var.get().strip()
-            if not text:
-                years.append(None)
-                continue
-            if not re.fullmatch(r"1[6-9]\d\d|20\d\d", text):
-                self._status_var.set(
-                    "Citing cases: a year is four figures, like 1973.")
-                return
-            years.append(int(text))
-        low, high = years
-        if low and high and low > high:
-            low, high = high, low
-        self._citing_from_var.set(str(low or ""))
-        self._citing_to_var.set(str(high or ""))
-        self._set_citing_filters(_dc_replace(
-            self._citing_filters, year_from=low, year_to=high))
-
-    def _citing_pick_courts(self) -> None:
-        def chosen(selected: set) -> None:
-            if selected >= _all_court_ids():
-                selected = set()        # every court is no narrowing
-            self._set_citing_filters(_dc_replace(
-                self._citing_filters, courts=frozenset(selected)))
-
-        _CourtPickerDialog(self._win, set(self._citing_filters.courts),
-                           chosen)
-
-    def _citing_clear_filters(self) -> None:
-        """Every year and court again (the order stays as chosen)."""
-        for var in (self._citing_from_var, self._citing_to_var):
-            var.set("")
-        self._set_citing_filters(_dc_replace(
-            self._citing_filters, year_from=None, year_to=None,
-            courts=frozenset()))
-
-    # -- the list ------------------------------------------------------------
-
-    def _render_citing(self) -> None:
-        """Write the page in hand into the panel: where the list is from and
-        how long it is, each case — its name a link, its citation, court and
-        date, how much it discusses this case, the passage citing it — and
-        the way to the pages either side."""
-        body = self._details_text
-        page = self._citing_page
-        if getattr(self, "_details_title_var", None) is not None:
-            self._details_title_var.set("Citing Cases")
-        body.config(state="normal")
-        body.delete("1.0", "end")
-        links = 0
-
-        def link(text: str, action, *tags) -> None:
-            nonlocal links
-            tag = f"clink{links}"
-            links += 1
-            body.tag_bind(tag, "<Button-1>", lambda _e: action())
-            body.insert("end", text, ("olink", tag) + tags)
-
-        if self._citing_loading:
-            busy = ("Looking for the cases citing this one…"
-                    if page is None else "Loading…")
-            body.insert("end", busy + "\n", ("lbl",))
-        if page is None:
-            body.config(state="disabled")
-            return
-        head = self._citing_heading(page)
-        if head:
-            body.insert("end", head + "\n", ("lbl",))
-        if page.note:
-            body.insert("end", page.note + "\n", ("lbl",))
-        lookup = self._citing_lookup
-        if page.failed:
-            link("Try again", lambda: self._load_citing(page.index))
-            body.insert("end", "\n")
-        if page.source == citing_cases.SCHOLAR and page.failed:
-            link("Show CourtListener's instead", lambda: self._load_citing(
-                0, first=citing_cases.CitingLookup.use_courtlistener))
-            body.insert("end", "\n")
-        if lookup is not None and lookup.scholar_unanswered:
-            link("Try Google Scholar again", lambda: self._load_citing(
-                0, first=citing_cases.CitingLookup.retry_scholar))
-            body.insert("end", "\n")
-        if not page.cases and not page.failed and page.source:
-            body.insert("end", self._citing_none_found(page) + "\n",
-                        ("lbl",))
-        for case in page.cases:
-            row = (self._citing_scholar_row(case)
-                   if page.source == citing_cases.SCHOLAR
-                   else self._citing_cl_row(case, page.opinion_ids))
-            name, meta, depth, extra, passage, opener = row
-            if opener is not None:
-                link(name, opener, "cname")
-            else:
-                body.insert("end", name, ("cname",))
-            body.insert("end", "\n")
-            if meta:
-                body.insert("end", meta + "\n", ("lbl",))
-            if depth or extra:
-                if depth:
-                    body.insert("end", "▮" * depth + "▯" * (3 - depth),
-                                ("cdepth",))
-                    body.insert("end", " ")
-                body.insert("end", extra + "\n", ("lbl",))
-            if passage:
-                for text, hit in passage:
-                    body.insert("end", text,
-                                ("cpass", "chit") if hit else ("cpass",))
-                body.insert("end", "\n", ("cpass",))
-        if page.index > 0 or page.has_next:
-            if page.index > 0:
-                link("◀ Previous 10",
-                     lambda: self._load_citing(page.index - 1), "cnav")
-            if page.index > 0 and page.has_next:
-                body.insert("end", "      ", ("cnav",))
-            if page.has_next:
-                link("Next 10 ▶", lambda: self._load_citing(page.index + 1),
-                     "cnav")
-            body.insert("end", "\n", ("cnav",))
-        body.config(state="disabled")
-
-    def _citing_heading(self, page) -> str:
-        """Where the list is from, how many cases it holds, which of them
-        are on show, and in what order."""
-        if not page.source or not page.cases:
-            return {citing_cases.SCHOLAR: "Google Scholar",
-                    citing_cases.COURTLISTENER: "CourtListener"}.get(
-                        page.source, "")
-        source = ("Google Scholar" if page.source == citing_cases.SCHOLAR
-                  else "CourtListener")
-        first = page.index * citing_cases.PAGE_SIZE + 1
-        last = first + len(page.cases) - 1
-        parts = [source]
-        if page.total:
-            many = f"{page.total:,} citing case" + (
-                "" if page.total == 1 else "s")
-            parts.append(f"about {many}" if page.total_estimated else many)
-        parts.append(f"{first}–{last}")
-        if page.newest_first:
-            parts.append("newest first")
-        return " · ".join(parts)
-
-    def _citing_none_found(self, page) -> str:
-        filters = self._citing_filters
-        narrowed = bool(filters.year_from or filters.year_to
-                        or filters.courts)
-        if (page.source == citing_cases.SCHOLAR and filters.courts
-                and _SCHOLAR_AVAILABLE):
-            import google_scholar
-            if google_scholar.scholar_jurisdiction_value(
-                    filters.courts) is None:
-                return "Google Scholar does not carry the courts chosen."
-        if page.index > 0:
-            return "No more citing cases."
-        if narrowed:
-            return "No citing cases in the years or courts chosen."
-        return "No citing cases found."
-
-    def _citing_scholar_row(self, case) -> tuple:
-        """A Scholar citing case as (name, citation · court · year, depth,
-        what the depth means · cited by, passage, opener)."""
-        source = case.source or ""
-        cite = scholar_source_cite(source)
-        court_id = scholar_source_to_court_id(source)
-        segs = scholar_source_segments(source)
-        desc = re.sub(r",?\s*(1[6-9]\d{2}|20\d{2})\s*$", "",
-                      segs[-1]).strip() if segs else ""
-        if court_id == "scotus":
-            court = "Supreme Court"
-        else:
-            court = (_COURT_BLUEBOOK.get(court_id, "") if court_id else ""
-                     ) or scholar_byline_trial_court(desc) or desc
-        year = scholar_source_year(source)
-        meta = " · ".join(p for p in (cite, court, year) if p)
-        extra = []
-        if case.depth:
-            extra.append(re.sub(r"\bcited case\b", "it",
-                                case.depth_label or "Discusses it"))
-        if case.cited_by:
-            extra.append(f"Cited by {case.cited_by:,}")
-        # Scholar prints some captions in capitals ("FUND TEXAS CHOICE v.
-        # DESKI"); the list reads them in ordinary case.
-        name = normal_case_caption(case.title) or case.title
-
-        def opener() -> None:
-            self._open_scholar_citing_case(case, cite)
-
-        can_open = bool(case.url or cite)
-        return (name, meta, case.depth, " · ".join(extra), case.passage,
-                opener if can_open else None)
-
-    def _citing_cl_row(self, result: dict, opinion_ids) -> tuple:
-        """A CourtListener citing case, in the shape of a Scholar one."""
-        name = citing_cases.clean_text(
-            result.get("caseName") or result.get("caseNameFull"))
-        name = normal_case_caption(name) or name or "(untitled)"
-        cites = [citing_cases.clean_text(c)
-                 for c in (result.get("citation") or [])]
-        cite = pick_citation([c for c in cites if c])
-        court_id = str(result.get("court_id") or "").strip().lower()
-        court = ("Supreme Court" if court_id == "scotus" else
-                 citing_cases.clean_text(result.get("court_citation_string"))
-                 or _COURT_BLUEBOOK.get(court_id, "")
-                 or citing_cases.clean_text(result.get("court")))
-        date = (decision_date_paren(
-            {"dateFiled": result.get("dateFiled")}, [])
-            or str(result.get("dateFiled") or "")[:4])
-        passage, writing = citing_cases.cl_passage(result, opinion_ids)
-        extra = f"In a {writing}" if writing else ""
-        meta = " · ".join(p for p in (cite, court, date) if p)
-        item = dict(result)
-        item["caseName"] = name
-
-        def opener() -> None:
-            self._open_cl_citing_case(item)
-
-        return name, meta, 0, extra, passage, opener
-
-    # -- opening a citing case ---------------------------------------------
-
-    def _open_scholar_citing_case(self, case, cite: str) -> None:
-        """Open a case on Scholar's list the way a hit in the main window's
-        Scholar column opens — its scan when the reporter view is on, else
-        its text from Scholar — or, where Scholar holds only its citation,
-        the way a citation in an opinion is followed."""
-        app = self._app
-        if app is None:
-            return
-        self._status_var.set(f"Opening {case.title}…")
-        if case.url:
-            from google_scholar import ScholarResult
-            result = ScholarResult(title=case.title, url=case.url,
-                                   source=case.source)
-            app._scholar_result_opener(result, cite)()
-        elif cite:
-            _follow_brief_action(app, self._win, ("cite", cite),
-                                 status=self._status_var.set,
-                                 snippet=f"{case.title}, {cite}")
-
-    def _open_cl_citing_case(self, item: dict) -> None:
-        """Open a case on CourtListener's list the way the main window opens
-        one of its results."""
-        app = self._app
-        if app is None:
-            return
-        self._status_var.set(f"Opening {item.get('caseName')}…")
-        app.open_search_result(item, status=self._status_var.set)
-
-    # ------------------------------------------------------------------
-    # Side panel: detected outline
-    # ------------------------------------------------------------------
-
-    _OUTLINE_PART_STYLES = {"majority": "olmaj", "concurrence": "olconc",
-                            "dissent": "oldiss"}
-
-    def _show_outline(self) -> None:
-        """The outline view: each opinion part (colored like the part map)
-        and the section headings inside it — SCOTUS's bare "II"/"A"/"1"
-        markers and other courts' explanatory headings — as links that jump
-        the reader to that spot."""
-        entries = self._collect_outline()
-        lines: list[tuple] = []
-        if not entries:
-            lines.append(("lbl", "No outline detected in this opinion."))
-        else:
-            lines.append(("lbl", "Detected outline — click to jump."))
-            for level, style, text, pos in entries:
-                lines.append((style, "   " * level + text,
-                              lambda p=pos: self._outline_jump(p)))
-        self._apply_details("Outline", lines)
-
-    def _outline_jump(self, pos: str) -> None:
-        """Scroll the reader so *pos* tops the view, and flash its line."""
-        try:
-            self._text.yview(pos)
-        except tk.TclError:
-            return
-        self._jump_to(pos)
-
-    def _refresh_outline_panel(self) -> None:
-        """Rebuild the outline after a re-render — its stored text indices
-        go stale whenever the text is rebuilt (part switch, source toggle)."""
-        if (self._details_frame is not None and self._details_on
-                and self._details_mode() == "outline"):
-            self._show_outline()
-
-    def _collect_outline(self) -> list[tuple[int, str, str, str]]:
-        """Outline entries of the rendered text, in document order:
-        (indent level, panel style tag, display text, text index).  Level 0
-        is an opinion part; headings nest roman → letter → number the way
-        Supreme Court opinions subdivide (II → A → 1)."""
-        txt = getattr(self, "_text", None)
-        if txt is None:
-            return []
-        entries: list[tuple[tuple[int, int], int, str, str, str]] = []
-        parts = getattr(self, "_rendered_parts", None) or []
-        for rs, _rend, pi in self._part_region_indices():
-            if pi >= len(parts):
-                continue
-            part = parts[pi]
-            label = re.sub(r"\s+", " ", part.label or "").strip() or "Part"
-            if len(label) > 110:
-                label = label[:107] + "…"
-            style = self._OUTLINE_PART_STYLES.get(part.kind, "olpart")
-            entries.append((tk_ix(rs), 0, style, label, rs))
-        for tag in ("heading", "center"):
-            ranges = txt.tag_ranges(tag)
-            for i in range(0, len(ranges), 2):
-                start = str(ranges[i])
-                text = txt.get(start, str(ranges[i + 1]))
-                off = 0  # adjacent blocks share one tag range; walk its lines
-                for line in text.split("\n"):
-                    t = re.sub(r"^(?:\*\d+\s*)+", "", line).strip()
-                    level = self._outline_level(t, tag)
-                    if level is not None:
-                        pos = txt.index(f"{start}+{off}c")
-                        entries.append((tk_ix(pos), level, "", t, pos))
-                    off += len(line) + 1
-        entries.sort(key=lambda e: e[0])
-        return [(level, style, text, pos)
-                for _ix, level, style, text, pos in entries]
-
-    @staticmethod
-    def _outline_level(t: str, tag: str) -> Optional[int]:
-        """The outline depth of one heading/centered line, or None when the
-        line isn't a heading (a caption line, a "* * *" divider…)."""
-        def depth(marker: str) -> int:
-            if marker.isdigit():
-                return 3
-            if len(marker) == 1 and marker not in "IVX":
-                return 2  # a lettered subsection ("A"), not a roman numeral
-            return 1
-        if not t:
-            return None
-        if tag == "heading":
-            if len(t) > 80:
-                return None  # a paragraph that merely carries the tag
-            m = re.match(r"([IVXLCDM]+|[A-Z]|\d{1,2})[.)]\s+\S", t)
-            return depth(m.group(1)) if m else 1
-        # Centered lines: only the bare section markers count ("II", "A.").
-        m = BARE_HEADING_RE.match(t)
-        if not m:
-            return None
-        lead = re.match(r"[IVXLCDM]+|[A-Z]|\d{1,2}", t)
-        return depth(lead.group(0)) if lead else 1
 
     # ------------------------------------------------------------------
     # Citation links

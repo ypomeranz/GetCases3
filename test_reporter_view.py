@@ -21,6 +21,7 @@ import typing
 import unittest
 
 import app_source
+import panel_room
 from cite_forms import bluebook_display_name
 
 
@@ -1511,26 +1512,15 @@ def _no_window_of_its_own(*_a, **_kw):
 class _DetailsReader:
     """The chromeless opinion the details panel is built by."""
 
-    _SCAN_DETAILS_VIEWS = _class_value(
-        "_ScholarTextWindow", "_SCAN_DETAILS_VIEWS")
+    side_panel_width = 300
 
     def __init__(self):
-        self._details_panel_w = 300
-        self._details_host = None
-        self._details_views = True
-        self._details_on = False
-        self._details_var = _Var(False)
         self.built = 0
-        self.refreshed = 0
-        self.panel = None
+        self.host = None
 
-    def _details_panel(self):
+    def fill_side_panel(self, host):
         self.built += 1
-        self.panel = _Packable(self._details_host)
-        return self.panel
-
-    def _refresh_details_view(self):
-        self.refreshed += 1
+        self.host = host
 
 
 class _PanelIcon:
@@ -1582,6 +1572,7 @@ DETAILS_NS = _load(
          ["widget_accepts_typing"])["widget_accepts_typing"],
      "EmbeddedCaseHost": lambda body, window: _Packable(body),
      "DETAILS_PANEL_W": 300,
+     "when_resized": panel_room.when_resized,
      },
 )
 
@@ -1671,27 +1662,8 @@ class DetailsPanelTests(unittest.TestCase):
         reader = viewer.reader
         (column,) = viewer.columns()
         self.assertEqual(reader.built, 1)
-        self.assertIs(reader.panel.master, reader._details_host)
-        self.assertIs(reader._details_host.master, column)
-        self.assertTrue(reader.panel.packed)
-        self.assertTrue(reader._details_on)
-        self.assertEqual(reader.refreshed, 1)
-
-    def test_it_offers_the_case_s_details_and_the_docket_behind_them(self):
-        # The shorter list — the case, its docket, the Court's recent
-        # opinions: related cases and the outline want a window's room.
-        viewer = _DetailsViewer()
-        viewer.press_s()
-        self.assertEqual(
-            viewer.reader._details_views,
-            _class_value("_ScholarTextWindow", "_SCAN_DETAILS_VIEWS"))
-
-    def test_and_opens_on_the_case_s_own_details(self):
-        # First in the list is what the selector starts on, so a panel opened
-        # with "s" shows the Oyez/CourtListener details, not the docket.
-        viewer = _DetailsViewer()
-        viewer.press_s()
-        self.assertEqual(viewer.reader._details_views[0], "Case details")
+        self.assertIs(reader.host.master, column)
+        self.assertTrue(reader.host.packed)
 
     def test_the_window_grows_by_the_column_s_width(self):
         viewer = _DetailsViewer(x=100, y=80, w=720, h=880)

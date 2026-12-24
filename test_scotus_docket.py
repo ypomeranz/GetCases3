@@ -1,6 +1,5 @@
 import unittest
 
-import app_source
 import requests
 import scotus_docket
 import web_session
@@ -594,35 +593,6 @@ class DocketFetchAndPanelTests(unittest.TestCase):
             document.stage == "cert"
             for document in result.documents[:5]
         ))
-
-    def test_right_panel_exposes_docket_mode_and_cover_color_tags(self):
-        source = app_source.SRC
-
-        # The panel now names its views in a tuple and drops the docket for
-        # any court but the Supreme Court, rather than appending it.
-        self.assertIn(
-            '_DETAILS_VIEWS = ("Case details", "Citing cases", "Docket",',
-            source)
-        self.assertIn(
-            '_SCAN_DETAILS_VIEWS = ("Case details", "Citing cases", "Docket",',
-            source)
-        self.assertIn('if name != "Docket" or self._is_scotus', source)
-        self.assertIn('if sel == "Docket":', source)
-        self.assertIn('elif mode == "docket":', source)
-        self.assertIn('f"docket_{cover}"', source)
-        self.assertIn('f"docket_{document.cover}"', source)
-        self.assertIn('"docket_plain", foreground="#25232e"', source)
-
-    def test_right_panel_has_a_fixed_width_and_wraps_its_entries(self):
-        source = app_source.SRC
-
-        self.assertIn(
-            "else self._text_frame,\n"
-            "                width=self._details_panel_w,",
-            source,
-        )
-        self.assertIn("f.pack_propagate(False)", source)
-        self.assertIn('f, width=1, wrap="word"', source)
 
 
 class FrontMatterDocketTests(unittest.TestCase):

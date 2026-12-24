@@ -847,6 +847,51 @@ def recent_order_opinions(limit: int = 5, *, session=None) -> list[OrderOpinion]
     return up_to_linked(out, limit)
 
 
+def latest_opinions() -> tuple:
+    """The Court's latest opinions, as the Recent SCOTUS lists show them:
+    ``(decisions, merits, orders)`` — the homepage's Recent Decisions, filled
+    out to ten with the latest opinions of the Court it does not list (all
+    ten of them when it lists none: between Terms, and early in one, when the
+    sitting Term's own tables are filled out from the last); then the five
+    latest orders that drew separate writings.  Worker thread: this waits on
+    supremecourt.gov whenever this module's cache has gone stale."""
+    decisions = fetch_recent_decisions()
+    linked = sum(1 for d in decisions if d.opinion_url)
+    merits: list = []
+    if not decisions:
+        merits = recent_merits_opinions(10)
+    elif linked < 10:
+        # The homepage lists only the Term's newest few: the Term's tables
+        # carry on from there, less what it has already — unless they have
+        # anything newer, when the homepage's list is an old one (kept from
+        # the last time the site answered) and the tables' own ten stand.
+        term = recent_merits_opinions(10)
+        newest = max((iso for iso in (iso_date(d.date)
+                                      for d in decisions) if iso), default="")
+        if newest and any(m.date > newest for m in term):
+            decisions, merits = [], term
+        else:
+            merits = up_to_linked(
+                [m for m in term
+                 if not any(_same_case(m, d) for d in decisions)],
+                10 - linked)
+    orders = recent_order_opinions(5)
+    return decisions, merits, orders
+
+
+def _same_case(a, b) -> bool:
+    """Whether two of the Court's listings are one decision: a docket number
+    in common (however its dash is set; the homepage may list several), or
+    the same name."""
+    if _docket_tokens(a.docket) & _docket_tokens(b.docket):
+        return True
+
+    def name(x) -> str:
+        return re.sub(r"\W+", " ", (x.name or "").lower()).strip()
+
+    return bool(name(a)) and name(a) == name(b)
+
+
 def author_label(initials: str) -> str:
     """The "J." column's initials as a byline: "Roberts, C.J.", "Kagan, J.",
     "Per curiam" — or the initials as printed, for ones not known here."""

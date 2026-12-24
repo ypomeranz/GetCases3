@@ -16,7 +16,6 @@ exec'd without tkinter, so they are read out of the source with ``ast``.
 """
 
 import ast
-import pathlib
 import unittest
 
 import app_source
@@ -230,7 +229,7 @@ class SidePanelKeyTests(unittest.TestCase):
     def test_an_opinion_in_a_window_of_its_own_opens_it_too(self):
         src = _method_source("_ScholarTextWindow", "_build_ui")
         self.assertIn("<KeyPress-s>", _bound_sequences(src))
-        self.assertIn("self._toggle_details_shortcut", src)
+        self.assertIn("self._side_panel_key", src)
 
     def test_the_save_key_cannot_swallow_it_off_a_mac(self):
         # The bug this pins: <Command-s> next to <KeyPress-s> on the same
@@ -244,31 +243,8 @@ class SidePanelKeyTests(unittest.TestCase):
 
     def test_the_key_yields_to_a_field_being_typed_in(self):
         for cls, name in (("FloatingPdfWindow", "_details_shortcut"),
-                          ("_ScholarTextWindow", "_toggle_details_shortcut")):
+                          ("_ScholarTextWindow", "_side_panel_key")):
             self.assertIn("widget_accepts_typing", _method_source(cls, name))
-
-    def test_the_panel_opens_on_the_case_s_details(self):
-        # _details_mode reads the selector; "case" is the Oyez/CourtListener
-        # view, and it is what the selector starts on either way.
-        src = _method_source("_ScholarTextWindow", "_details_mode")
-        self.assertIn('return "case"', src)
-        self.assertIn("self._details_mode_combo.current(0)",
-                      _method_source("_ScholarTextWindow", "_details_panel"))
-
-    def test_and_the_docket_is_offered_beside_it(self):
-        src = _method_source("_ScholarTextWindow", "_details_view_names")
-        self.assertIn("for name in self._details_views", src)
-        self.assertIn('if name != "Docket" or self._is_scotus', src)
-        self.assertIn("reader._details_views = reader._SCAN_DETAILS_VIEWS",
-                      _method_source("FloatingPdfWindow", "_details_column"))
-
-    def test_the_docket_comes_from_the_court_and_scotusblog(self):
-        src = _method_source("_ScholarTextWindow", "_load_scotus_docket")
-        self.assertIn("import scotus_docket", src)
-        self.assertIn("scotus_docket.fetch_case_docket", src)
-        module = pathlib.Path(__file__).with_name("scotus_docket.py").read_text()
-        self.assertIn("supremecourt.gov", module)
-        self.assertIn("scotusblog.com", module)
 
 
 if __name__ == "__main__":

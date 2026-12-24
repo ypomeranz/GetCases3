@@ -989,11 +989,7 @@ class ChromelessReaderTests(unittest.TestCase):
         self.assertIn("if self._chromeless and not self._standalone_embed:",
                       _source_of("_ScholarTextWindow", "_record_history"))
 
-    def test_it_never_widens_the_window_for_the_side_panel(self):
-        src = _source_of("_ScholarTextWindow", "_can_resize_for_details")
-        self.assertIn("EmbeddedCaseHost", src)
-
-    def test_and_does_not_open_that_panel_on_its_own(self):
+    def test_it_does_not_open_the_side_panel_on_its_own(self):
         src = _source_of("_ScholarTextWindow", "_build_ui")
         self.assertIn("if self._is_scotus and not self._chromeless:", src)
 

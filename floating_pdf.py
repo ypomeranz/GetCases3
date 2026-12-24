@@ -12,6 +12,7 @@ from typing import Optional
 import load_watch
 import widgets
 from load_watch import ui_first
+from panel_room import when_resized
 from pdf_pane import PdfPane
 from reader_keys import (
     accel_sequences,
@@ -1076,7 +1077,7 @@ class FloatingPdfWindow:
         right-hand side behind a hairline, built by the opinion that owns
         them: it opens on the case's own details and, for a Supreme Court
         case, offers the docket behind them (see
-        ``_ScholarTextWindow._details_panel``).  Built once, and not packed
+        ``_ScholarTextWindow._make_side_panel``).  Built once, and not packed
         here — _open_details says when it stands in the window."""
         side = ttk.Frame(self._win)
         rule = tk.Frame(side, width=self._DETAILS_RULE_W, bg=UI["border"])
@@ -1086,15 +1087,7 @@ class FloatingPdfWindow:
         # A chromeless reader builds no panel of its own — it has neither the
         # checkbox nor the key for one — so this is the panel, and it is built
         # here, in this window.
-        reader._details_host = host
-        reader._details_views = reader._SCAN_DETAILS_VIEWS
-        reader._details_panel().pack(fill="both", expand=True)
-        reader._details_on = True
-        try:
-            reader._details_var.set(True)
-        except (AttributeError, tk.TclError):
-            pass
-        reader._refresh_details_view()
+        reader.fill_side_panel(host)
         # Esc with the panel in hand puts it away, as it did the window the
         # panel used to stand in; "s" and the close keys are the window's.
         bind_recursive(side, "<Escape>",
@@ -1121,7 +1114,7 @@ class FloatingPdfWindow:
 
     def _details_width(self) -> int:
         """The panel's own width — the column it is given in a case window."""
-        width = getattr(self._reader, "_details_panel_w", 0)
+        width = getattr(self._reader, "side_panel_width", 0)
         return int(width) if width else DETAILS_PANEL_W
 
     def _pin_body_width(self) -> bool:
@@ -1215,41 +1208,10 @@ class FloatingPdfWindow:
             x = f"+{int(x[1:]) + shift}"
         return f"{max(self._MIN_W, current - width)}x{match.group(2)}{x}{y}"
 
-    def _when_resized(self, done, tries: int = 20, step_ms: int = 15) -> None:
-        """Run *done* once the window has taken the width last asked for — or
-        after a moment, should the window manager decline to give it.
-
-        A new window size is recorded before its children are laid out again,
-        and the re-layout is only queued; packing the panel in between would
-        have it share out the *old* width.  So the pending layout is flushed
-        first — safe here, because the pages' width is held across it."""
-        target = self._details_resize_target
-
-        def finish() -> None:
-            try:
-                self._win.update_idletasks()
-            except tk.TclError:
-                pass
-            done()
-
-        def check(n: int = 0) -> None:
-            try:
-                landed = (target is None
-                          or abs(self._win.winfo_width() - target) <= 2)
-            except tk.TclError:
-                return
-            if landed or n >= tries:
-                finish()
-                return
-            try:
-                self._win.after(step_ms, check, n + 1)
-            except tk.TclError:
-                pass
-
-        try:
-            self._win.after(1, check)
-        except tk.TclError:
-            finish()
+    def _when_resized(self, done) -> None:
+        """Run *done* once the window has taken the width last asked for (see
+        panel_room.when_resized); the pages' width is held until then."""
+        when_resized(self._win, self._details_resize_target, done)
 
     def _sync_bar(self) -> None:
         """Point the strip at whichever surface is showing: T becomes P, Fit

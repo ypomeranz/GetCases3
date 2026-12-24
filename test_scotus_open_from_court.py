@@ -18,6 +18,7 @@ from types import SimpleNamespace
 from unittest.mock import ANY, patch
 
 import scotus_recent
+from panel_lines import recent_lines
 from search_ranking import page_decided_on, supreme_court_writing_urls
 from source_texts import slip_text_source
 from courtlistener_gui import (
@@ -46,11 +47,6 @@ class RecordingApp:
         self.opened.append((parent, url, name, kw))
 
 
-def panel(app=None):
-    status = SimpleNamespace(set=lambda _text: None)
-    return SimpleNamespace(_win="panel-window", _status_var=status, _app=app)
-
-
 def click_all(lines):
     for line in lines:
         if len(line) == 3 and callable(line[2]):
@@ -76,10 +72,17 @@ ORDER = scotus_recent.OrderOpinion(
 
 
 class PanelLinkTests(unittest.TestCase):
+    def lines(self, app, decisions, merits, orders):
+        reader = object.__new__(_ScholarTextWindow)
+        reader._app, reader._win = app, "panel-window"
+        reader._status_var = SimpleNamespace(set=lambda _text: None)
+        return recent_lines(decisions, merits, orders,
+                            reader._open_court_opinion)
+
     def test_a_homepage_decision_opens_by_its_docket_and_date(self):
         app = RecordingApp()
-        click_all(_ScholarTextWindow._details_lines_recent(
-            panel(app), [DECISION], [], []))
+        click_all(self.lines(
+            app, [DECISION], [], []))
 
         self.assertEqual(app.opened, [(
             "panel-window", DECISION.opinion_url, "West Virginia v. B. P. J.",
@@ -88,8 +91,8 @@ class PanelLinkTests(unittest.TestCase):
 
     def test_an_opinion_of_the_court_carries_its_citation(self):
         app = RecordingApp()
-        click_all(_ScholarTextWindow._details_lines_recent(
-            panel(app), [], [MERITS], []))
+        click_all(self.lines(
+            app, [], [MERITS], []))
 
         self.assertEqual(app.opened, [(
             "panel-window", MERITS.opinion_url, "West Virginia v. B. P. J.",
@@ -98,22 +101,13 @@ class PanelLinkTests(unittest.TestCase):
 
     def test_an_orders_writings_open_as_an_order(self):
         app = RecordingApp()
-        click_all(_ScholarTextWindow._details_lines_recent(
-            panel(app), [], [], [ORDER]))
+        click_all(self.lines(
+            app, [], [], [ORDER]))
 
         self.assertEqual(app.opened, [(
             "panel-window", ORDER.opinion_url, "NIH v. APHA",
             {"citation": "606 U.S. 999", "docket": "25A103",
              "decided": "2025-08-21", "writing": "order", "status": ANY})])
-
-    def test_without_the_app_the_slip_opinion_viewer_still_opens(self):
-        with patch("courtlistener_gui._SlipOpinionWindow") as slip:
-            click_all(_ScholarTextWindow._details_lines_recent(
-                panel(), [DECISION], [], []))
-
-        slip.assert_called_once_with(
-            "panel-window", DECISION.opinion_url, "West Virginia v. B. P. J.",
-            ANY, app=None, description=DECISION.description)
 
     def test_the_homepage_date_in_iso_form(self):
         self.assertEqual(scotus_recent.iso_date("June 30, 2026"),

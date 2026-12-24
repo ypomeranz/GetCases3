@@ -26,10 +26,6 @@ class MainWindowTests(unittest.TestCase):
                     re.escape(tree) + r"\.bind\(\s*\"<Button-[23]>\"", src))
         self.assertNotIn("_CitingOpinionsWindow(", src)
 
-    def test_the_side_panel_still_shows_them(self):
-        src = _class_source("_ScholarTextWindow")
-        self.assertIn('"Citing cases"', src)
-        self.assertIn("def _show_citing_cases", src)
 
 
 if __name__ == "__main__":
