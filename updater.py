@@ -27,6 +27,7 @@ from __future__ import annotations
 import functools
 import json
 import os
+import re
 import shutil
 import ssl
 import subprocess
@@ -129,23 +130,32 @@ def latest_commit() -> dict:
 
 
 def latest_release() -> Optional[dict]:
-    """``{'published', 'url', 'programs'}`` of the newest release on GitHub
-    that has a program to download, for a packaged GetCases; None where there
-    is none.  The programs are by their SHA-256 ("sha256:…")."""
+    """``{'published', 'version', 'url', 'programs'}`` of the newest release
+    on GitHub, for a packaged GetCases; None where it has no program for this
+    kind of computer.  The version is its tag's, as numbers ("v2026.12.24" is
+    (2026, 12, 24)), or (); the programs are by their SHA-256 ("sha256:…")."""
     try:
         data = _api_get_json(f"{_API}/repos/{REPO_SLUG}/releases/latest")
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             return None             # nothing has been published yet
         raise
-    if not any(str(asset.get("name", "")).lower().endswith((".exe", ".zip",
-                                                            ".dmg"))
-               for asset in data.get("assets") or ()):
+    ends = {"win32": (".exe",), "darwin": (".zip", ".dmg")}.get(
+        sys.platform, (".tar.gz", ".appimage"))
+    programs = [asset for asset in data.get("assets") or ()
+                if str(asset.get("name", "")).lower().endswith(ends)]
+    if not programs:
         return None
     return {"published": data.get("published_at") or "",
+            "version": version_numbers(data.get("tag_name") or ""),
             "url": data.get("html_url") or "",
-            "programs": [asset.get("digest") or ""
-                         for asset in data["assets"]]}
+            "programs": [asset.get("digest") or "" for asset in programs]}
+
+
+def version_numbers(version: str) -> tuple:
+    """"v2026.12.24" as (2026, 12, 24); () for a name that is no version."""
+    match = re.fullmatch(r"v?(\d+(?:\.\d+)+)", version.strip(), re.I)
+    return tuple(map(int, match.group(1).split("."))) if match else ()
 
 
 def compare(base_sha: str) -> Optional[dict]:

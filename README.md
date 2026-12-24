@@ -540,25 +540,18 @@ footnotes at the foot of the column that cites them and a running head showing t
 reporter pages on each sheet. The syllabus or headnotes and each separate
 opinion begin on a page of their own. GetCases finds an installed LaTeX by itself.
 
-### Building GetCases.exe
+### Building GetCases.exe or GetCases.app
 
-In the GetCases folder, on Windows:
+In the GetCases folder, on the kind of computer it is for:
 
 ```bash
 python -m pip install -r requirements.txt pyinstaller
 python -m PyInstaller --noconfirm GetCases.spec
 ```
 
-The first line is needed once. The second takes three to five minutes and makes
-`dist\GetCases.exe`: one file of some 270 MB with Python, every package, every
-index, the saved opinions and the browser extension inside. It stops, and names
-them, if any package is missing. (On a Mac the same command makes
-`dist/GetCases.app`.)
-
-**To let others download it,** open the project on GitHub, choose **Releases →
-Draft a new release**, give it a tag such as `v2026.12.24`, drag
-`dist\GetCases.exe` into the box for files and publish. The download link above
-and **Check for Updates…** in every GetCases.exe then find it.
+That makes `dist\GetCases.exe` on Windows and `dist/GetCases.app` on a Mac.
+[BUILDING.md](BUILDING.md) goes through both step by step, and says how to
+publish them.
 
 GetCases.exe keeps saved opinions in `%LOCALAPPDATA%\GetCases`, except that one
 with a `data` folder beside it, as earlier versions made, goes on using that.

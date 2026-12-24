@@ -57,8 +57,12 @@ def _newer_release() -> dict:
         release = updater.latest_release()
     except Exception as exc:
         return {"error": f"Update check failed: {exc}"}
-    built = str(app_files.build_info().get("built") or "")
+    build = app_files.build_info()
+    built = str(build.get("built") or "")
     if not release or not built or release["published"] <= built:
+        return {}
+    if release["version"] and release["version"] <= updater.version_numbers(
+            str(build.get("version") or "")):
         return {}
     # Every build is older than its own publication.
     with open(app_files.program(), "rb") as file:
@@ -77,9 +81,11 @@ def _checked_release(app, found: dict) -> None:
     elif messagebox.askyesno(
             "Update Available",
             f"A newer GetCases was published on {found['published'][:10]}."
-            "\n\nOpen the page to download it? Once it has downloaded, open "
-            "it: it takes this one's place and keeps your settings and saved "
-            "opinions."):
+            "\n\nOpen the page to download it? "
+            + ("Quit GetCases, then drag the new one to Applications in "
+               "place of this one. " if sys.platform == "darwin" else
+               "Once it has downloaded, open it: it takes this one's place. ")
+            + "Your settings and saved opinions are kept."):
         webbrowser.open(found["url"])
 
 

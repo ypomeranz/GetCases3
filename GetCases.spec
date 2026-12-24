@@ -4,7 +4,7 @@
     python -m pip install -r requirements.txt pyinstaller
     python -m PyInstaller --noconfirm GetCases.spec
 
-builds dist/GetCases.exe (dist/GetCases.app on a Mac).  PyInstaller packs only
+builds dist/GetCases.exe (dist/GetCases.app on a Mac; see BUILDING.md).  PyInstaller packs only
 what is installed where it runs, and says nothing of what is not, so this
 stops with the names of any packages missing.
 """
@@ -188,8 +188,17 @@ if sys.platform == "win32":
                     always_on_top=False)
     splash = [screen, screen.binaries]
 
-exe = EXE(pyz, a.scripts, *splash, a.binaries, a.datas, [],
-          name="GetCases", **LOOKS)
 if sys.platform == "darwin":
-    app = BUNDLE(exe, name="GetCases.app", icon=str(icon),
-                 bundle_identifier="org.getcases.GetCases", version=version)
+    # An app is a folder already: its files go in it unpacked, so that it
+    # starts at once.
+    exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="GetCases",
+              **LOOKS)
+    app = BUNDLE(
+        COLLECT(exe, a.binaries, a.datas, name="GetCases", upx=False),
+        name="GetCases.app", icon=str(icon), version=version,
+        bundle_identifier="org.getcases.GetCases",
+        info_plist={"NSHighResolutionCapable": True,
+                    "CFBundleDisplayName": "GetCases"})
+else:
+    exe = EXE(pyz, a.scripts, *splash, a.binaries, a.datas, [],
+              name="GetCases", **LOOKS)

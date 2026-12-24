@@ -236,10 +236,10 @@ class InstallTests(_Config):
 class ReleaseTests(_Config):
     """Check for Updates in a packaged GetCases."""
 
-    def check(self, published, programs=("sha256:x",)):
+    def check(self, published, programs=("sha256:x",), version=()):
         self.package()
         with patch.object(updater, "latest_release", return_value={
-                "published": published, "url": "u",
+                "published": published, "url": "u", "version": version,
                 "programs": list(programs)}):
             return app_updates._newer_release().get("url")
 
@@ -254,6 +254,26 @@ class ReleaseTests(_Config):
         own = hashlib.sha256(b"the new program").hexdigest()
         self.assertIsNone(self.check("2027-01-01T00:00:00Z",
                                      [f"sha256:{own}"]))
+
+    def test_the_tag_tells_a_build_of_the_same_day(self):
+        later = "2027-01-01T00:00:00Z"
+        self.assertIsNone(self.check(later, version=(2026, 12, 24)))
+
+    def test_a_later_tag_is_offered(self):
+        self.assertEqual(self.check("2027-01-01T00:00:00Z",
+                                    version=(2026, 12, 25)), "u")
+
+    def test_only_a_program_for_this_kind_of_computer_counts(self):
+        release = {"tag_name": "v2027.1.2", "published_at": "p",
+                   "html_url": "u", "assets": [
+                       {"name": "GetCases.exe", "digest": "sha256:w"}]}
+        with patch.object(updater, "_api_get_json", return_value=release):
+            with patch.object(updater.sys, "platform", "win32"):
+                self.assertEqual(updater.latest_release(), {
+                    "published": "p", "version": (2027, 1, 2), "url": "u",
+                    "programs": ["sha256:w"]})
+            with patch.object(updater.sys, "platform", "darwin"):
+                self.assertIsNone(updater.latest_release())
 
     def test_none_published(self):
         import urllib.error
