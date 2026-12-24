@@ -391,7 +391,9 @@ def cl_item_for_citation(client, cite: str, name: str = "",
         for q in (f"citation:({lookup_cite})", f'"{lookup_cite}"'):
             try:
                 results = client.search(q, type="o", page_size=5).get("results") or []
-            except Exception:
+            except Exception as exc:
+                print(f"[case-search] searching CourtListener for {q!r}: "
+                      f"{exc}")
                 continue
             for item in results:
                 if not (want_keys & norm_cites(item.get("citation"))):

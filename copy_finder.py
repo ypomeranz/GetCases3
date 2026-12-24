@@ -38,7 +38,7 @@ class CopyFinder:
                       failed: Callable) -> bool:
         """Fetch CourtListener's copy, and call ``found(copy)`` or
         ``failed(message)``.  False if it cannot be asked."""
-        client = self._app._get_client()
+        client = self._app.get_client()
         if client is None:
             return False
         item = dict(self._item)
@@ -79,10 +79,10 @@ class CopyFinder:
         item = dict(self._item)
         if not (item.get("cluster_id") or item.get("id")):
             return
-        fetcher = self._app._get_scholar()
+        fetcher = self._app.scholar_fetcher()
         if fetcher is None:
             return
-        client = self._app._get_client()
+        client = self._app.get_client()
 
         def run() -> None:
             try:
@@ -114,10 +114,10 @@ class CopyFinder:
         *name* — the link's own caption, else this window's case — goes with
         every question: a parallel cite can open a page on which another case
         begins as well, and the name is what tells them apart."""
-        fetcher = self._app._get_scholar()
+        fetcher = self._app.scholar_fetcher()
         if fetcher is None or not (url or cite):
             return
-        client = self._app._get_client()
+        client = self._app.get_client()
         item = dict(self._item)
         case_name, year = case_name_and_year(item, name)
 
@@ -172,5 +172,6 @@ def _tried(ask: Callable, value: str):
     """What *ask* answers, or None if it fails."""
     try:
         return ask(value)
-    except Exception:
+    except Exception as exc:
+        print(f"[copies] asking for {value!r}: {exc}")
         return None

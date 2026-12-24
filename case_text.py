@@ -95,7 +95,8 @@ def headmatter_blocks(headmatter: str) -> "tuple[list, list]":
             continue
         try:
             parsed, fns = parse_cl_html(m.group(2), fn_prefix="hm_")
-        except Exception:
+        except Exception as exc:
+            print(f"[case text] reading the head matter: {exc}")
             parsed, fns = [], []
         # Drop star-pagination marker spans (see docstring).
         cleaned = []
@@ -371,7 +372,8 @@ def assemble_case_parts(client, item: dict) -> tuple:
             body = [b for p in cparts for b in p.blocks]
             try:
                 plain = blocks_to_text(body)
-            except Exception:
+            except Exception as exc:
+                print(f"[case text] reading the text: {exc}")
                 plain = ""
             return cparts, body, plain, cluster
         if cblocks:
@@ -460,7 +462,8 @@ def assemble_case_parts(client, item: dict) -> tuple:
 
     try:
         plain_text = blocks_to_text(all_blocks)
-    except Exception:
+    except Exception as exc:
+        print(f"[case text] reading the text: {exc}")
         plain_text = ""
 
     return parts, all_blocks, plain_text, cluster

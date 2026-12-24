@@ -526,9 +526,9 @@ class FollowingHowCitedLinksTests(unittest.TestCase):
 
     def test_a_clicked_link_is_a_new_request(self):
         fetcher, scope = self._recording_scholar()
-        self._follow(follower(scholar=fetcher),
-                     one_link(("cite", "138 Mass. 165")))
-        fetcher.new_request.assert_called_once_with()
+        following = follower(scholar=fetcher)
+        self._follow(following, one_link(("cite", "138 Mass. 165")))
+        following._app.scholar.new_request.assert_called_once_with()
         self.assertEqual(scope["seen"], [False])
 
     def test_its_text_sought_after_the_scan_is_a_follow_up(self):
@@ -552,7 +552,7 @@ class FollowingHowCitedLinksTests(unittest.TestCase):
     def _retry_behind(self, fetcher, *attempts):
         """A reader open on another copy goes on asking for Scholar's."""
         app = mock.Mock()
-        app._get_scholar.return_value = fetcher
+        app.scholar_fetcher.return_value = fetcher
         finder = copy_finder.CopyFinder(app, {}, lambda fn, *args: fn(*args))
         with mock.patch.object(copy_finder.threading, "Thread", _Inline), \
                 mock.patch.object(copy_finder.time, "sleep") as sleep, \

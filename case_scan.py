@@ -132,7 +132,7 @@ class CaseScan:
 
     def _client(self):
         token = self._app._token_var.get().strip()
-        return self._app._get_client() if token else None
+        return self._app.get_client() if token else None
 
     def _resolve(self, client, item: dict) -> str:
         try:
@@ -232,7 +232,7 @@ class CaseScan:
     def _saved_cites(self, scholar_id: str) -> list:
         """The citations saved with the opinion, if the database is open."""
         try:
-            db = self._app._get_opinion_db(wait=False)
+            db = self._app.opinions.get(wait=False)
             return list(db.stored_citations(scholar_id)) if db else []
         except Exception as exc:
             print(f"[db] loading saved parallel citations failed: {exc}")

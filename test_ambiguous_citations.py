@@ -27,10 +27,12 @@ try:
     import source_texts
     import case_text
     import case_search
+    import cited_text
     import us_reports_cites
     import case_matching
     from google_scholar import ScholarResult
     from spotlight_fakes import make_search
+    from typed_lookup import TypedLookup
 except ImportError:  # pragma: no cover - exercised on a bare checkout
     gui = None
 
@@ -155,18 +157,18 @@ class SameNameAnotherCaseTests(unittest.TestCase):
                   "citation": ["2 Va. 319"], "dateFiled": "1822-11-15"}
         app = object.__new__(gui.CourtListenerGUI)
         app.root = object()
-        app._post_root = mock.Mock()
+        app.post_root = mock.Mock()
         with mock.patch.object(source_texts, "case_law_text_source",
                                return_value=None), \
-                mock.patch.object(gui, "cl_item_for_citation",
+                mock.patch.object(cited_text, "cl_item_for_citation",
                                   return_value=target) as lookup, \
                 mock.patch.object(case_text, "assemble_case_parts",
                                   return_value=([], [], "WHITE, J;", {})):
-            self.assertTrue(app._try_open_citation(
+            self.assertTrue(app.open_cited_text(
                 "Commonwealth v. Carter", "2 Va 319", "", fetcher, object()))
         fetcher.fetch_by_url.assert_not_called()
         lookup.assert_called_once()          # asked once, used twice
-        (open_cl,), _kw = app._post_root.call_args
+        (open_cl,), _kw = app.post_root.call_args
         with mock.patch.object(reader_window, "ReaderWindow") as window:
             open_cl()
         self.assertIs(window.call_args.kwargs["item"], target)
@@ -179,7 +181,7 @@ class LastResortTests(unittest.TestCase):
     def _app(self):
         win = object.__new__(gui.CourtListenerGUI)
         win.root = object()
-        win._post_root = mock.Mock()
+        win.post_root = mock.Mock()
         return win
 
     def test_the_text_of_the_case_not_another_case_opens(self):
@@ -195,15 +197,15 @@ class LastResortTests(unittest.TestCase):
         app = self._app()
         with mock.patch.object(source_texts, "case_law_text_source",
                                return_value=None), \
-                mock.patch.object(gui, "cl_item_for_citation",
+                mock.patch.object(cited_text, "cl_item_for_citation",
                                   return_value=target) as lookup, \
                 mock.patch.object(case_text, "assemble_case_parts",
                                   return_value=([], [], "ROANE, Judge.", {})):
-            self.assertTrue(app._try_open_citation(
+            self.assertTrue(app.open_cited_text(
                 "Pleasants v Pleasants", "2 Va 319", "", fetcher, object()))
         fetcher.fetch_by_url.assert_not_called()
         lookup.assert_called_once()
-        (open_cl,), _kw = app._post_root.call_args
+        (open_cl,), _kw = app.post_root.call_args
         with mock.patch.object(reader_window, "ReaderWindow") as window:
             open_cl()
         self.assertIs(window.call_args.kwargs["item"], target)
@@ -307,11 +309,11 @@ class SharedCitationTests(unittest.TestCase):
 class _NowThread:
     """threading.Thread, run where it is started."""
 
-    def __init__(self, target=None, daemon=None, **_kw):
-        self._target = target
+    def __init__(self, target=None, daemon=None, args=()):
+        self._target, self._args = target, args
 
     def start(self):
-        self._target()
+        self._target(*self._args)
 
 
 @unittest.skipIf(gui is None, "courtlistener_gui needs tkinter")
@@ -321,10 +323,11 @@ class WhichCaseTests(unittest.TestCase):
     def _app(self):
         win = object.__new__(gui.CourtListenerGUI)
         win.root = object()
-        win._post_root = mock.Mock()
+        win.post_root = mock.Mock()
         win._status_var = mock.Mock()
         win.open_cited_case_pdf = mock.Mock(return_value=False)  # no scan
-        win._try_open_citation = mock.Mock(return_value=False)  # no text
+        win.open_cited_text = mock.Mock(return_value=False)  # no text
+        win.typed_lookup = TypedLookup(win)
         return win
 
     def _open(self, app, name="", choose=True):
@@ -332,46 +335,46 @@ class WhichCaseTests(unittest.TestCase):
         with mock.patch.object(us_reports_cites, "cases_bearing_citation",
                                return_value=THREE), \
                 mock.patch.object(gui.threading, "Thread", _NowThread):
-            app._open_typed_case_citation("2 Va 319", name, "2 Va 319", "",
+            app.typed_lookup.open_case("2 Va 319", name, "2 Va 319", "",
                                           "", None, client, choose=choose)
         return client
 
     def test_nothing_opening_at_a_shared_citation_asks_which(self):
         app = self._app()
         client = self._open(app)
-        app._post_root.assert_called_once_with(
-            app._ask_which_cited_case, "2 Va 319", "2 Va 319", "", THREE,
-            None, client)
+        app.post_root.assert_called_once_with(
+            app.typed_lookup._ask_which, "2 Va 319", "2 Va 319", "", THREE,
+            None, client, "")
 
     def test_the_case_picked_opens_by_its_name_and_year(self):
         app = self._app()
-        app._open_typed_case_citation = mock.Mock()
+        app.typed_lookup.open_case = mock.Mock()
         with mock.patch.object(case_chooser, "choose_cited_case",
                                return_value=THREE[0]) as choose:
-            app._ask_which_cited_case("2 Va 319", "2 Va 319", "", THREE,
+            app.typed_lookup._ask_which("2 Va 319", "2 Va 319", "", THREE,
                                       "fetcher", "client")
         choose.assert_called_once_with(app.root, "2 Va 319", THREE,
-                                       bring_to_front=gui.bring_to_front,
+                                       bring_to_front=mock.ANY,
                                        name="")
-        app._open_typed_case_citation.assert_called_once_with(
+        app.typed_lookup.open_case.assert_called_once_with(
             "2 Va 319", "Pleasants v. Pleasants", "2 Va 319", "", "1800",
             "fetcher", "client", choose=False)
 
     def test_cancelling_opens_nothing(self):
         app = self._app()
-        app._open_typed_case_citation = mock.Mock()
+        app.typed_lookup.open_case = mock.Mock()
         with mock.patch.object(case_chooser, "choose_cited_case", return_value=None):
-            app._ask_which_cited_case("2 Va 319", "2 Va 319", "", THREE,
+            app.typed_lookup._ask_which("2 Va 319", "2 Va 319", "", THREE,
                                       None, None)
-        app._open_typed_case_citation.assert_not_called()
+        app.typed_lookup.open_case.assert_not_called()
 
     def test_asked_once_a_miss_is_a_miss(self):
         # The case picked that cannot be opened either is not asked about
         # again.
         app = self._app()
         self._open(app, name="Pleasants v. Pleasants", choose=False)
-        (fn, message), _kw = app._post_root.call_args
-        self.assertEqual(fn, app._notify_lookup_miss)
+        (fn, message), _kw = app.post_root.call_args
+        self.assertEqual(fn, app.tell_not_found)
         self.assertEqual(message,
                          "No case found for Pleasants v. Pleasants, 2 Va 319.")
 

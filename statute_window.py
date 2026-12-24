@@ -153,7 +153,8 @@ class StatuteWindow:
                 # where a U.S. Code section sits, for its breadcrumb bar
                 "crumbs": [list(c) for c in getattr(doc, "crumbs", [])],
             }
-        except Exception:
+        except Exception as exc:
+            print(f"[statute] keeping the section: {exc}")
             return None
         # A U.S. Code section is filed under its OLRC address even when its
         # text came from Cornell's copy, so it is one bookmark either way.

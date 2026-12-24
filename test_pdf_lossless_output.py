@@ -21,6 +21,7 @@ import os
 import tempfile
 import unittest
 from types import SimpleNamespace
+from typing import Optional
 
 try:
     import pypdfium2 as pdfium
@@ -627,7 +628,7 @@ class BlackAndWhiteTests(unittest.TestCase):
         written = []
         asked = mock.Mock(return_value=answer)
         with mock.patch.object(g.messagebox, "askyesnocancel", asked), \
-                mock.patch.object(g.filedialog, "asksaveasfilename",
+                mock.patch.object(pdf_window.filedialog, "asksaveasfilename",
                                   return_value="out.pdf"), \
                 mock.patch.object(print_citation, "case_law_print_citation",
                                   return_value=""), \

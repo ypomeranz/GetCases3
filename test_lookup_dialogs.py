@@ -37,12 +37,12 @@ class _App:
         self.root = root
         self._status_var = mock.Mock()
         self._token_var = SimpleNamespace(get=lambda: "token")
-        self._get_client = lambda: "client"
+        self.get_client = lambda: "client"
         self.scholar_fetcher = lambda: "fetcher"
-        self._try_open_citation = mock.Mock(return_value=True)
-        self._notify_lookup_miss = mock.Mock()
+        self.open_cited_text = mock.Mock(return_value=True)
+        self.tell_not_found = mock.Mock()
 
-    def _post_root(self, fn, *args):
+    def post_root(self, fn, *args):
         fn(*args)
 
 
@@ -84,7 +84,7 @@ class QuickLookupTests(DialogTests):
 
     def test_a_case_opens_at_its_pin(self):
         self.look_up("Monroe v. Pape, 365 U.S. 167, 171 (1961)")
-        self.app._try_open_citation.assert_called_once_with(
+        self.app.open_cited_text.assert_called_once_with(
             "Monroe v. Pape", "365 U.S. 167", "171", "fetcher", "client",
             year="1961")
         self.assertEqual(self.said(), "Opened 365 U.S. 167.")
@@ -92,10 +92,10 @@ class QuickLookupTests(DialogTests):
             str(next(self.widgets(ttk.Button)).cget("state")), "normal")
 
     def test_one_not_found_is_told_over_the_dialog(self):
-        self.app._try_open_citation.return_value = False
+        self.app.open_cited_text.return_value = False
         self.look_up("145 S. Ct. 9999")
         self.assertEqual(self.said(), "Not found: 145 S. Ct. 9999")
-        message, over = self.app._notify_lookup_miss.call_args.args
+        message, over = self.app.tell_not_found.call_args.args
         self.assertEqual(message, "No case found for 145 S. Ct. 9999.")
         self.assertIs(over, next(self.widgets(tk.Toplevel)))
 
@@ -103,9 +103,9 @@ class QuickLookupTests(DialogTests):
         with mock.patch.object(citation_opener, "open_statute_action") as opened:
             self.look_up("42 USC 1983(b)")
         self.assertEqual(opened.call_args.args[1][0], "usc")
-        self.app._try_open_citation.assert_not_called()
+        self.app.open_cited_text.assert_not_called()
         opened.call_args.kwargs["on_missing"]("No such provision.")
-        self.app._notify_lookup_miss.assert_called_once_with(
+        self.app.tell_not_found.assert_called_once_with(
             "No such provision.", next(self.widgets(tk.Toplevel)))
 
     def test_words_that_are_neither_are_said_to_be(self):
@@ -122,14 +122,14 @@ class QuickLookupTests(DialogTests):
         def closes(*_args, **_known):
             next(self.widgets(tk.Toplevel)).destroy()
             return False
-        self.app._try_open_citation.side_effect = closes
+        self.app.open_cited_text.side_effect = closes
         self.look_up("365 U.S. 167")
-        self.app._notify_lookup_miss.assert_not_called()
+        self.app.tell_not_found.assert_not_called()
 
 
 class CitationListTests(DialogTests):
     def test_each_line_is_opened_and_those_not_found_listed(self):
-        self.app._try_open_citation.side_effect = [True, False, True]
+        self.app.open_cited_text.side_effect = [True, False, True]
         lookup_dialogs.open_citation_list(self.app)
         typed, missed = self.widgets(tk.Text)
         typed.insert("1.0", "Roe v. Wade, 410 U.S. 113 (1973)\nnonsense\n\n"
@@ -174,10 +174,10 @@ class StoredOpinionTests(DialogTests):
         self.db.count.return_value = 2
         self.db.get_by_scholar_id.return_value = {
             "url": "u", "html": "<p>old</p>"}
-        self.app._get_opinion_db = lambda: self.db
+        self.app.opinions = SimpleNamespace(get=lambda: self.db)
         self.fetcher = mock.Mock()
         self.app.scholar_fetcher = lambda: self.fetcher
-        self.app._open_scholar_window = mock.Mock()
+        self.app.case_opener = mock.Mock()
 
     def found(self):
         window = stored_opinions.FoundOpinions(self.app, [dict(self.ROE)])
@@ -198,14 +198,14 @@ class StoredOpinionTests(DialogTests):
         window, _tree = self.found()
         self.fetcher.current.return_value = ("u", "<p>new</p>")
         window._open()
-        self.app._open_scholar_window.assert_called_once_with(
+        self.app.case_opener.show_scholar.assert_called_once_with(
             "u", "<p>new</p>", None, None,
             "from Google Scholar (newer than the database's)", True)
 
     def test_or_the_stored_copy_where_scholar_fails(self):
         self.fetcher.current.side_effect = RuntimeError("offline")
         stored_opinions.open_stored(self.app, "1")
-        self.assertEqual(self.app._open_scholar_window.call_args.args,
+        self.assertEqual(self.app.case_opener.show_scholar.call_args.args,
                          ("u", "<p>old</p>", None, None, "from database",
                           True))
 

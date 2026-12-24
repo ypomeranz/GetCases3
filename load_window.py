@@ -155,7 +155,7 @@ class LoadWatch:
     def fail(self, message: str) -> None:
         """Nothing could be opened.  A window showing says so, and why, until
         the reader closes it.  One that never showed stays unshown, and the
-        reader is told all the same (CourtListenerGUI._notify_lookup_miss):
+        reader is told all the same (CourtListenerGUI.tell_not_found):
         the status line of the window the load was asked for from was all
         that ever said it, and a citation clicked to nothing — tried on Google
         Scholar, static.case.law and CourtListener in turn — looked like a
@@ -164,7 +164,7 @@ class LoadWatch:
             return
         if self._win is None:
             self._end()
-            notify = getattr(self._app, "_notify_lookup_miss", None)
+            notify = getattr(self._app, "tell_not_found", None)
             if notify is not None:
                 text = f"Couldn't open {self.label}."
                 if message:
@@ -206,7 +206,7 @@ class LoadWatch:
         spec = beside_geometry(
             self._root, anchor, FloatingPdfWindow._W, FloatingPdfWindow._H,
             FloatingPdfWindow._MIN_W, FloatingPdfWindow._MIN_H)
-        showing = sum(1 for w in getattr(self._app, "_load_watches", ())
+        showing = sum(1 for w in getattr(self._app, "load_watches", ())
                       if w is not self and w._win is not None and not w.done)
         match = WM_GEOMETRY_RE.match(spec)
         if showing and match is not None:
@@ -452,6 +452,6 @@ class LoadWatch:
                 pass
 
     def _unregister(self) -> None:
-        ended = getattr(self._app, "_load_watch_ended", None)
+        ended = getattr(self._app, "load_watch_ended", None)
         if ended is not None:
             ended(self)

@@ -604,7 +604,8 @@ def citation_links_from_pages(pages: list, italics: "Optional[list]" = None,
     try:
         links = detect_links(
             text, italic=slants if italics is not None else None)
-    except Exception:
+    except Exception as exc:
+        print(f"[pdf] finding a page's citations: {exc}")
         return {}
 
     result: dict = {}

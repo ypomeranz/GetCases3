@@ -73,7 +73,7 @@ def client_for_window(app) -> "Optional[object]":
     the token lives in a tk variable."""
     try:
         if app is not None and app._token_var.get().strip():
-            return app._get_client()
+            return app.get_client()
     except Exception:
         pass
     return None
@@ -787,8 +787,8 @@ class PdfWindow:
             return False
         self._bytes = data
         self._float = viewer
-        if app is not None and hasattr(app, "_cited_pdf_windows"):
-            app._cited_pdf_windows.add(viewer)
+        if app is not None and hasattr(app, "cited_pdf_windows"):
+            app.cited_pdf_windows.add(viewer)
         if shown:
             try:
                 self._win.withdraw()

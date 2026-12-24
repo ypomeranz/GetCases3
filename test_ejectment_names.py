@@ -248,7 +248,7 @@ class TextViewTests(unittest.TestCase):
 
         win._app = Mock()
         win._app._token_var.get.return_value = "token"
-        win._app._get_client.return_value = client
+        win._app.get_client.return_value = client
         win._post = Mock()
         with (
             patch("courtlistener_gui.threading.Thread", ImmediateThread),

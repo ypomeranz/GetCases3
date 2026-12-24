@@ -268,11 +268,15 @@ class CourtListenerClient:
         self._timeout = timeout
         self._cache = _AnswerCache()
         self._limited_until = 0.0       # time.monotonic(), after a 429
+        self._trouble = ""              # with the last request
 
-    def limit_notice(self) -> str:
-        """What to tell the reader while the account may not ask, or ""."""
+    def notice(self) -> str:
+        """What to tell the reader where CourtListener's answers are missing —
+        the account may not ask for a while, or the last request failed — or
+        ""."""
         wait = self._limited_until - time.monotonic()
-        return RateLimitedError(wait).notice if wait > _SHORT_PAUSE_S else ""
+        return (RateLimitedError(wait).notice if wait > _SHORT_PAUSE_S
+                else self._trouble)
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -310,7 +314,17 @@ class CourtListenerClient:
                 time.sleep(wait)
             send = (self._session.post if method == "POST"
                     else self._session.get)
-            response: Response = send(url, timeout=self._timeout, **kwargs)
+            try:
+                response: Response = send(url, timeout=self._timeout,
+                                          **kwargs)
+            except requests.RequestException:
+                self._trouble = "CourtListener did not answer"
+                raise
+            self._trouble = (
+                "CourtListener refused the API token"
+                if response.status_code in (401, 403)
+                else "CourtListener did not answer"
+                if response.status_code >= 500 else "")
             if response.status_code != 429:
                 break
             self._limited_until = time.monotonic() + _retry_after(response)
@@ -723,7 +737,8 @@ def _answer(session, endpoint: str, params: dict, timeout: int) -> dict:
         response = session.get(urljoin(BASE_URL, endpoint), params=params,
                                timeout=timeout)
         return response.json() if response.status_code == 200 else {}
-    except Exception:
+    except Exception as exc:
+        print(f"[courtlistener] {endpoint}: {exc}")
         return {}
 
 

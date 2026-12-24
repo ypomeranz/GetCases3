@@ -391,6 +391,7 @@ class WindowFetchTests(unittest.TestCase):
 
     def _window(self):
         win = object.__new__(eng_rep_window.EngRepPdfWindow)
+        win._app = None
         win._case = mock.Mock(year=1854, num=296, web_url=WEB)
         win._status_var, win._watch = mock.Mock(), None
         win._post = lambda fn, *args: fn(*args)
@@ -459,6 +460,7 @@ class PanelTests(unittest.TestCase):
         self.root.withdraw()
         self.addCleanup(self.root.destroy)
         win = object.__new__(eng_rep_window.EngRepPdfWindow)
+        win._app = None
         win._case = mock.Mock(web_url=WEB)
         win._body = ttk.Frame(self.root)
         win._win, win._status_var = mock.Mock(), mock.Mock()

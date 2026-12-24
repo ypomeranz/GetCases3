@@ -199,7 +199,7 @@ class ScanView:
             on_citation_edited=self.retitle, bookmarks=self._bookmarks,
             **self._handlers())
         # Nothing else holds it once the reader is gone.
-        self._app._cited_pdf_windows.add(viewer)
+        self._app.cited_pdf_windows.add(viewer)
         return viewer
 
     def _handlers(self) -> dict:
@@ -211,7 +211,7 @@ class ScanView:
     def _closed(self, viewer) -> None:
         if self._viewer is viewer:
             self._viewer = None
-        self._app._cited_pdf_windows.discard(viewer)
+        self._app.cited_pdf_windows.discard(viewer)
 
     def show_in(self, window) -> None:
         """Give the scan, or word that there is none, to the reporter window

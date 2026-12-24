@@ -22,7 +22,10 @@ CLASSES = ("CourtListenerGUI", "ReaderWindow", "CitationReader",
            "ScanReadings", "ScanView", "TextAhead", "TextPlaces",
            "StatuteWindow", "SlipOpinionWindow", "SlipTextWindow",
            "BriefTextWindow", "LinkedPdfWindow", "BriefCompileResolver",
-           "CompileProgressDialog", "OpenWindows", "LineBox", "FoundOpinions")
+           "CompileProgressDialog", "OpenWindows", "LineBox", "FoundOpinions",
+           "MainWindow", "CaseOpener", "CitedText", "TypedLookup",
+           "BrowserClicks", "AppTray", "BriefFiles", "ScholarAccess",
+           "OpinionStore", "WarmUp")
 
 
 def _self_attributes(tree, context):
@@ -69,6 +72,48 @@ class DefinedNamesTests(unittest.TestCase):
                          | _asked_by_name(tree))
                 self.assertEqual(sorted(
                     n for n in asked - has if not n.startswith("__")), [])
+
+
+def _is_app(node) -> bool:
+    """Whether *node* is the app, as the modules name it."""
+    return (getattr(node, "id", "") == "app"
+            or getattr(node, "attr", "") in ("_app", "app"))
+
+
+class TheAppTests(unittest.TestCase):
+    """What the modules ask the app for, and the parts it is made of."""
+
+    def test_it_has_everything_it_is_asked_for(self):
+        classes = {node.name: node for node in app_source.TREE.body
+                   if isinstance(node, ast.ClassDef)}
+
+        def members(name):
+            return (_self_attributes(classes[name], ast.Store)
+                    | {node.name for node in classes[name].body
+                       if isinstance(node, ast.FunctionDef)})
+
+        app = classes["CourtListenerGUI"]
+        has = members("CourtListenerGUI")
+        # self.windows = OpenWindows(self): what the part named so is.
+        parts = {node.targets[0].attr: node.value.func.id
+                 for node in ast.walk(app)
+                 if isinstance(node, ast.Assign)
+                 and isinstance(node.targets[0], ast.Attribute)
+                 and isinstance(node.value, ast.Call)
+                 and getattr(node.value.func, "id", "") in classes}
+        self.assertIn("case_opener", parts)
+        missing = set()
+        for node in ast.walk(app_source.TREE):
+            if not isinstance(node, ast.Attribute):
+                continue
+            of = node.value
+            if _is_app(of) and node.attr not in has:
+                missing.add(f"app.{node.attr}")
+            if (isinstance(of, ast.Attribute) and _is_app(of.value)
+                    and of.attr in parts
+                    and node.attr not in members(parts[of.attr])):
+                missing.add(f"app.{of.attr}.{node.attr}")
+        self.assertEqual(sorted(missing), [])
 
 
 if __name__ == "__main__":

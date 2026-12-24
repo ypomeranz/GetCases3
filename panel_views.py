@@ -97,7 +97,7 @@ class CaseWindow:
         that merely opened."""
         if self.app is None or not self.app._token_var.get().strip():
             return None
-        return self.app._get_client()
+        return self.app.get_client()
 
 
 class LookedUpView:
@@ -267,7 +267,7 @@ class RelatedCasesView(LookedUpView):
     def prepare(self) -> Callable[[], tuple]:
         # Asked for by name, so without a token the app may say it needs one.
         app, case = self._around.app, self._around.case()
-        client = app._get_client() if app is not None else None
+        client = app.get_client() if app is not None else None
         if client is None:
             return lambda: (self.TITLE, [
                 ("lbl", "Related cases need a CourtListener API token.")])

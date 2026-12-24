@@ -121,7 +121,8 @@ class CfrSection:
         try:
             order = _section_order(self.title, self.date)
             i = order.index(self.section)
-        except Exception:
+        except Exception as exc:
+            print(f"[ecfr] the sections beside {self.section}: {exc}")
             return None, None
         prev = (self.title, order[i - 1]) if i > 0 else None
         nxt = (self.title, order[i + 1]) if i + 1 < len(order) else None
@@ -150,8 +151,9 @@ def _issue_date(title: str) -> str:
                 date = (entry.get("up_to_date_as_of")
                         or entry.get("latest_issue_date") or date)
                 break
-    except Exception:
-        pass  # fall back to today; the full endpoint accepts recent dates
+    except Exception as exc:
+        # fall back to today; the full endpoint accepts recent dates
+        print(f"[ecfr] the date title {title} is current to: {exc}")
     with _lock:
         _dates[title] = date
     return date
@@ -212,8 +214,9 @@ def load_section(title: str, section: str) -> CfrSection:
     def find_place() -> None:
         try:
             place["crumbs"] = section_crumbs(title, candidates[0], date)
-        except Exception:
-            pass        # its place is a nicety, not the section
+        except Exception as exc:
+            # its place is a nicety, not the section
+            print(f"[ecfr] the place of {candidates[0]}: {exc}")
     place_thread = threading.Thread(target=find_place, daemon=True)
     place_thread.start()
     last_err = "section not found"
@@ -664,7 +667,8 @@ def parse_section_html(
     try:
         parser.feed(_TABLE_RE.sub(set_aside, html or ""))
         parser.close()
-    except Exception:
+    except Exception as exc:
+        print(f"[ecfr] reading a table: {exc}")
         return [], []
     return parser.paras, parser.para_styles
 

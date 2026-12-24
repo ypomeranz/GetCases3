@@ -15,6 +15,7 @@ which, clicked in Chrome or in a case on screen.  The reader is now asked.
 import contextlib
 import json
 import unittest
+import webbrowser
 from types import SimpleNamespace
 from unittest import mock
 
@@ -27,6 +28,7 @@ import courtlistener as cl
 try:
     import case_chooser
     import citation_opener
+    import cited_text
     import courtlistener
     import courtlistener_gui as gui
     import scholar_cases
@@ -189,7 +191,7 @@ class RecapClickTests(unittest.TestCase):
     def _app(self):
         app = mock.Mock()
         app._token_var.get.return_value = "token"
-        app._post_root.side_effect = lambda fn, *args: fn(*args)
+        app.post_root.side_effect = lambda fn, *args: fn(*args)
         app.scholar_fetcher.return_value.fetch_by_name.return_value = None
         return app
 
@@ -199,7 +201,7 @@ class RecapClickTests(unittest.TestCase):
                 mock.patch.object(courtlistener, "find_recap_docket",
                                   return_value=docket) as lookup, \
                 mock.patch.object(gui.threading, "Thread", _NowThread), \
-                mock.patch.object(gui.webbrowser, "open") as browser:
+                mock.patch.object(webbrowser, "open") as browser:
             citation_opener.open_recap_citation(app, "parent", self.SPEC)
         return lookup, browser
 
@@ -213,7 +215,7 @@ class RecapClickTests(unittest.TestCase):
         self.assertEqual(lookup.call_args.args[:3],
                          ("CR-90-135-JFM", "mdd", "United States v. Braxton"))
         browser.assert_called_once_with("https://www.courtlistener.com/?type=r")
-        app._notify_lookup_miss.assert_not_called()
+        app.tell_not_found.assert_not_called()
         # The name searched on Scholar was cleaned too.
         app.scholar_fetcher.return_value.fetch_by_name.assert_called_once_with(
             "United States v. Braxton", "2001")
@@ -223,7 +225,7 @@ class RecapClickTests(unittest.TestCase):
         # opinion from the docket's other filings by, so no document is
         # looked for — the docket is.
         app = self._app()
-        app._try_open_citation.return_value = False
+        app.open_cited_text.return_value = False
         spec = json.dumps({"cite": "2008 WL 465653", "docket": "05-cv-1234",
                            "court": "njd", "year": "2008",
                            "name": "Foxtons, Inc. v. Cirri Germain Realty"})
@@ -234,23 +236,23 @@ class RecapClickTests(unittest.TestCase):
                 mock.patch.object(courtlistener, "find_recap_docket",
                                   return_value=found) as docket, \
                 mock.patch.object(gui.threading, "Thread", _NowThread), \
-                mock.patch.object(gui.webbrowser, "open") as browser:
+                mock.patch.object(webbrowser, "open") as browser:
             citation_opener.open_recap_citation(app, "parent", spec)
         document.assert_not_called()
         self.assertEqual(docket.call_args.args[:3],
                          ("05-cv-1234", "njd",
                           "Foxtons, Inc. v. Cirri Germain Realty"))
         browser.assert_called_once_with(found["web_url"])
-        self.assertEqual(app._try_open_citation.call_args.kwargs["year"],
+        self.assertEqual(app.open_cited_text.call_args.kwargs["year"],
                          "2008")
-        app._notify_lookup_miss.assert_not_called()
+        app.tell_not_found.assert_not_called()
 
     def test_nothing_anywhere_is_said(self):
         app = self._app()
         _lookup, browser = self._click(app, None)
         browser.assert_not_called()
-        app._notify_lookup_miss.assert_called_once()
-        message, parent = app._notify_lookup_miss.call_args.args
+        app.tell_not_found.assert_called_once()
+        message, parent = app.tell_not_found.call_args.args
         self.assertIn("United States v. Braxton, No. CR-90-135-JFM", message)
         self.assertEqual(parent, "parent")
 
@@ -321,7 +323,7 @@ class ScholarPageMatesTests(unittest.TestCase):
     def _app(self):
         app = object.__new__(gui.CourtListenerGUI)
         app.root = object()
-        app._post_root = mock.Mock()
+        app.post_root = mock.Mock()
         return app
 
     def test_a_bare_citation_scholar_cannot_settle_is_asked_about(self):
@@ -329,24 +331,24 @@ class ScholarPageMatesTests(unittest.TestCase):
         fetcher.fetch_by_citation.return_value = None
         fetcher.take_page_mates.return_value = [self.NIH, self.NETCHOICE]
         app = self._app()
-        self.assertTrue(app._try_open_citation(
+        self.assertTrue(app.open_cited_text(
             "", "145 S. Ct. 2658", "2660", fetcher, None))
-        app._post_root.assert_called_once_with(
-            app._ask_which_scholar_case, app.root, "145 S. Ct. 2658", "2660",
+        app.post_root.assert_called_once_with(
+            app.ask_which_scholar_case, app.root, "145 S. Ct. 2658", "2660",
             [self.NIH, self.NETCHOICE], fetcher, None, True)
         fetcher.fetch_by_url.assert_not_called()
 
     def test_the_case_picked_is_opened_by_its_name_and_year(self):
         app = self._app()
-        app._try_open_citation = mock.Mock(return_value=True)
-        app._notify_lookup_miss = mock.Mock()
+        app.open_cited_text = mock.Mock(return_value=True)
+        app.tell_not_found = mock.Mock()
         parent = mock.Mock()
         with mock.patch.object(
                 case_chooser, "choose_cited_case",
                 side_effect=lambda host, cite, cases, **kw: cases[1]) \
                 as choose, \
                 mock.patch.object(gui.threading, "Thread", _NowThread):
-            app._ask_which_scholar_case(parent, "145 S. Ct. 2658", "2660",
+            app.ask_which_scholar_case(parent, "145 S. Ct. 2658", "2660",
                                         [self.NIH, self.NETCHOICE], "fetcher",
                                         "client")
         cases = choose.call_args.args[2]
@@ -354,10 +356,10 @@ class ScholarPageMatesTests(unittest.TestCase):
         self.assertEqual(cases[0]["name"],
                          "Nat Inst of Health v. Am Public Health Assn")
         # …and not asked about again (choose=False).
-        app._try_open_citation.assert_called_once_with(
+        app.open_cited_text.assert_called_once_with(
             cases[1]["name"], "145 S. Ct. 2658", "2660", "fetcher", "client",
             prefetch_pdf=True, view_parent=parent, year="2025", choose=False)
-        app._notify_lookup_miss.assert_not_called()
+        app.tell_not_found.assert_not_called()
 
 
 @unittest.skipIf(gui is None, "courtlistener_gui needs tkinter")
@@ -391,14 +393,14 @@ class CasesAtAPageTests(unittest.TestCase):
     def _app(self):
         app = object.__new__(gui.CourtListenerGUI)
         app.root = object()
-        app._post_root = mock.Mock()
+        app.post_root = mock.Mock()
         app._status_var = mock.Mock()
         return app
 
     def _nothing_opens(self):
         return (mock.patch.object(source_texts, "case_law_text_source",
                                   return_value=None),
-                mock.patch.object(gui, "cl_item_for_citation",
+                mock.patch.object(cited_text, "cl_item_for_citation",
                                   return_value=None),
                 mock.patch.object(case_law_files, "case_law_pdf_for_cite",
                                   return_value=None),
@@ -411,43 +413,43 @@ class CasesAtAPageTests(unittest.TestCase):
         app = self._app()
         patches = self._nothing_opens()
         with patches[0], patches[1], patches[2], patches[3], patches[4]:
-            self.assertTrue(app._try_open_citation(
+            self.assertTrue(app.open_cited_text(
                 "", "1 Cranch 299", "301", None, "client"))
-            app._post_root.assert_called_once_with(
-                app._ask_which_case_at, app.root, "1 Cranch 299", "301",
-                self.CASES, None, "client", True)
+            app.post_root.assert_called_once_with(
+                app.ask_which_case, app.root, "1 Cranch 299", "301",
+                self.CASES, None, "client", True, "")
             # The case picked is never asked about again.
-            app._post_root.reset_mock()
-            self.assertFalse(app._try_open_citation(
+            app.post_root.reset_mock()
+            self.assertFalse(app.open_cited_text(
                 "Stuart v. Laird", "1 Cranch 299", "301", None, "client",
                 choose=False))
-            app._post_root.assert_not_called()
+            app.post_root.assert_not_called()
 
     def test_the_case_picked_opens_by_its_scan_if_nothing_else(self):
         app = self._app()
-        app._try_open_citation = mock.Mock(return_value=False)
-        app._post_case_law_pdf = mock.Mock()
-        app._notify_lookup_miss = mock.Mock()
+        app.open_cited_text = mock.Mock(return_value=False)
+        app.open_case_law_scan = mock.Mock()
+        app.tell_not_found = mock.Mock()
         cases = [{"name": "Stuart v. Laird", "year": "1803",
                   "url": "u-stuart"},
                  {"name": "Wiggins v. Wiggins", "year": "1806"}]
         for pick, scan in ((0, True), (1, False)):
-            app._post_case_law_pdf.reset_mock()
-            app._post_root.reset_mock()
+            app.open_case_law_scan.reset_mock()
+            app.post_root.reset_mock()
             with mock.patch.object(
                     case_chooser, "choose_cited_case",
                     side_effect=lambda host, cite, cs, **kw: cs[pick]), \
                     mock.patch.object(gui.threading, "Thread", _NowThread):
-                app._ask_which_case_at("parent", "1 Cranch 299", "", cases,
+                app.ask_which_case("parent", "1 Cranch 299", "", cases,
                                        None, "client")
             if scan:
-                app._post_case_law_pdf.assert_called_once_with(
+                app.open_case_law_scan.assert_called_once_with(
                     "u-stuart", "1 Cranch 299", "", "Stuart v. Laird",
                     parent="parent", expected_name="Stuart v. Laird")
             else:
-                app._post_case_law_pdf.assert_not_called()
-                app._post_root.assert_called_once_with(
-                    app._notify_lookup_miss,
+                app.open_case_law_scan.assert_not_called()
+                app.post_root.assert_called_once_with(
+                    app.tell_not_found,
                     "Couldn't open Wiggins v. Wiggins, 1 Cranch 299.",
                     "parent")
 

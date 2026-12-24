@@ -127,7 +127,9 @@ class BriefCompileResolver:
         if self._fetcher is not None:
             try:
                 cached = self._fetcher.cached_by_citation(cite, name)
-            except Exception:
+            except Exception as exc:
+                print(f"[cited cases] Google Scholar's saved copy of {cite}: "
+                      f"{exc}")
                 cached = None
             if cached:
                 blocks = _parse_opinion_blocks_safe(cached[1])
@@ -166,7 +168,8 @@ class BriefCompileResolver:
         if item is None and self._client is not None:
             try:
                 item = cl_item_for_citation(self._client, cite, name=name)
-            except Exception:
+            except Exception as exc:
+                print(f"[cited cases] CourtListener's record of {cite}: {exc}")
                 item = None
         stem = self._case_stem(item, blocks, cite, name)
         return opinion_rtf_from_blocks(blocks, stem), stem, source

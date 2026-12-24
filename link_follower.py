@@ -26,12 +26,7 @@ from citations import cite_for_era, pin_after, pin_display
 from cite_forms import FED_APPX_RE, link_cite
 from opinion_links import OpinionLinks
 from pdf_window import open_case_law_pdf
-from scholar_cases import (
-    new_scholar_request,
-    scholar_follow_up,
-    scholar_gave_up,
-    take_page_mates,
-)
+from scholar_cases import scholar_follow_up, scholar_gave_up, take_page_mates
 from typed_citations import citation_link_name
 
 #: How often Google Scholar is asked again for a case it could not be asked
@@ -101,7 +96,7 @@ class LinkFollower:
             return
         # A new request of the reader's: browsers that all failed an earlier
         # one are tried again for it.
-        new_scholar_request(getattr(self._app, "_scholar", None))
+        self._app.scholar.new_request()
         case = self._cited(action, links, tag)
         if not self._open_scan(case, lambda: self._open_text(
                 case, links, tag, follow_up=True)):
@@ -174,7 +169,7 @@ class LinkFollower:
                 self._read_how_cited(case, links, tag)
                 return
             case = case._replace(url="")    # not asked for by any retry
-        fetcher = self._app._get_scholar()
+        fetcher = self._app.scholar_fetcher()
         if fetcher is not None:
             label = "cited case" if case.url else case.cite
             self._status.set(f"Fetching {label} from Google Scholar…")
@@ -223,10 +218,10 @@ class LinkFollower:
         its citation or name, and go on asking Scholar behind it: the
         window's "Scholar" button lights up if the case comes.  Once it has
         said it has none, only the case's parallel citations are tried."""
-        if case.cite or (case.name and self._app._get_client() is not None):
+        if case.cite or (case.name and self._app.get_client() is not None):
             self.seek_elsewhere(case, retry=0 if absent else _ATTEMPTS,
                                 scholar_absent=absent)
-        elif case.url and not absent and self._app._get_scholar() is not None:
+        elif case.url and not absent and self._app.scholar_fetcher() is not None:
             self._ask_scholar_again(case)
         else:
             self._fail(case.cite,
@@ -238,7 +233,7 @@ class LinkFollower:
                            attempts: int = _ATTEMPTS) -> None:
         """The last resort, for a case nothing else could find: ask Google
         Scholar again a few times, and open the case if it comes."""
-        fetcher = self._app._get_scholar()
+        fetcher = self._app.scholar_fetcher()
         if fetcher is None:
             self._fail(case.cite, "Google Scholar: cited case not found.")
             return
@@ -251,7 +246,8 @@ class LinkFollower:
                 time.sleep(_APART_S)
                 try:
                     result = _fetch(fetcher, case)
-                except Exception:
+                except Exception as exc:
+                    print(f"[scholar] Google Scholar: {exc}")
                     result = None
                 if result:
                     return self._scholar_answered, result, case
@@ -277,7 +273,7 @@ class LinkFollower:
         """Take the citation of *case* from Google Scholar's "How cited" page
         of it, its link giving none we can read ("13 Ib., 441"), and follow
         the link by that."""
-        fetcher = self._app._get_scholar()
+        fetcher = self._app.scholar_fetcher()
         if fetcher is None:
             self._how_cited_read(case, links, tag, "")
             return
@@ -307,7 +303,7 @@ class LinkFollower:
                 case.url, cite=cite, name=name,
                 pin=case.pin or _pin_in(links.words(tag), cite))
             self.follow(links, tag)
-        elif name and self._app._get_client() is not None:
+        elif name and self._app.get_client() is not None:
             self.seek_elsewhere(Cited(pin=case.pin, name=name),
                                 scholar_absent=True)
         else:
@@ -325,7 +321,7 @@ class LinkFollower:
         for its copy — 0, for its parallel citations alone — and None if it
         is not.  *scholar_absent* says Scholar has answered that it has none:
         it is not asked again when nothing else has the case either."""
-        client = self._app._get_client()
+        client = self._app.get_client()
         if client is None and not case.cite:
             return              # nothing to look it up by
         asking = retry is not None
@@ -461,7 +457,7 @@ class LinkFollower:
         """Open a case the side panel lists as related: by its record on
         CourtListener if it is known, else by its citation, else its page
         there in the browser."""
-        client = self._app._get_client()
+        client = self._app.get_client()
         if related.cluster_id and client is not None:
             item = {"cluster_id": related.cluster_id,
                     "court_id": related.court_id,
@@ -480,7 +476,7 @@ class LinkFollower:
 
     def _open_cl_opinion(self, url: str) -> None:
         """Open the opinion on CourtListener's page *url*."""
-        client = self._app._get_client()
+        client = self._app.get_client()
         m = re.search(r"/opinion/(\d+)/", url)
         if client is None or not m:
             return
@@ -518,9 +514,9 @@ class LinkFollower:
         self._status.set(f"{len(mates)} cases begin at {case.cite} — "
                          "choose one.")
         self._end_load(case.cite)       # the load ends in the question
-        self._app._ask_which_scholar_case(
+        self._app.ask_which_scholar_case(
             self._parent(), case.cite, case.pin, mates,
-            self._app._get_scholar(), self._client_if_token())
+            self._app.scholar_fetcher(), self._client_if_token())
 
     def _ask_cases_at(self, case: Cited, sharing: list,
                       name: str = "") -> None:
@@ -532,13 +528,13 @@ class LinkFollower:
             if name else
             f"{len(sharing)} cases begin at {case.cite} — choose one.")
         self._end_load(case.cite)
-        self._app._ask_which_case_at(
+        self._app.ask_which_case(
             self._parent(), case.cite, case.pin, sharing,
-            self._app._get_scholar(), self._client_if_token(), name=name)
+            self._app.scholar_fetcher(), self._client_if_token(), name=name)
 
     def _client_if_token(self):
         app = self._app
-        return app._get_client() if app._token_var.get().strip() else None
+        return app.get_client() if app._token_var.get().strip() else None
 
     # -- the loads that wait on a case's text ---------------------------------
 
@@ -558,7 +554,7 @@ class LinkFollower:
             self._app.end_text_load(watch, failure)
         elif failure:
             label = f"Couldn't open {cite}. " if cite else ""
-            self._app._notify_lookup_miss(f"{label}{failure}", self._parent())
+            self._app.tell_not_found(f"{label}{failure}", self._parent())
 
     def _fail(self, cite: str, message: str) -> None:
         self._status.set(message)

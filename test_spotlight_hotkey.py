@@ -16,6 +16,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import spotlight_hotkey
+from app_tray import AppTray
 from courtlistener_gui import CourtListenerGUI
 from spotlight_hotkey import SpotlightHotkey, keys_pressed
 from spotlight_window import SpotlightWindow
@@ -25,6 +26,8 @@ def app():
     win = object.__new__(CourtListenerGUI)
     win.root = Mock()
     win.spotlight = SpotlightWindow(win, has_scholar=False)
+    win.tray = AppTray(win)
+    win.browser_clicks = Mock()
     with patch.object(spotlight_hotkey, "load_saved_spotlight_hotkey",
                       return_value="<ctrl>+<space>"):
         win.hotkey = SpotlightHotkey(

@@ -24,10 +24,11 @@ os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 
 import citations
 import brief_windows
-import courtlistener_gui as gui
+
 import text_links
 import pdf_text
 import scan_process
+from google_scholar import blocks_to_text
 
 HERE = pathlib.Path(__file__).parent
 SRC = app_source.SRC
@@ -36,7 +37,7 @@ SRC = app_source.SRC
 def _opinion_text(name="johnson_scholar.html"):
     html = (HERE / "test_data" / name).read_text(encoding="utf-8")
     blocks, _parts = text_links.parsed_opinion(html)
-    return gui.blocks_to_text(blocks)
+    return blocks_to_text(blocks)
 
 
 class HelperTests(unittest.TestCase):
@@ -149,7 +150,7 @@ class EntryPointTests(unittest.TestCase):
     def test_it_is_read_before_any_window_or_dependency_check(self):
         switch = SRC.index(scan_process.WORKER_FLAG)
         self.assertLess(switch, SRC.index("import tkinter as tk"))
-        self.assertLess(switch, SRC.index("def _ensure_dependencies"))
+        self.assertLess(switch, SRC.index("dependencies.ensure()"))
 
     def test_the_app_starts_it(self):
         node = next(n for n in app_source.TREE.body

@@ -95,7 +95,6 @@ import bookmarks
 from bookmarks import Bookmarks
 from bookmarks_menu import BookmarksMenu
 from saved_documents import SavedDocuments
-import citation_opener
 from citation_opener import (
     follow_citation, open_authority, open_statute_action,
 )
@@ -3262,9 +3261,9 @@ class NominativeCitationSearchTests(unittest.TestCase):
         parent = Mock()
         client = object()
         app.scholar_fetcher.return_value = None
-        app._get_client.return_value = client
+        app.get_client.return_value = client
         app._token_var.get.return_value = "token"
-        app._try_open_citation.return_value = True
+        app.open_cited_text.return_value = True
 
         class ImmediateThread:
             def __init__(self, *, target, daemon):
@@ -3282,9 +3281,10 @@ class NominativeCitationSearchTests(unittest.TestCase):
                     "The Buena Ventura, 243 F. 797, 799 "
                     "(S.D.N.Y. 1916)"
                 ),
+                as_text=True,
             )
 
-        app._try_open_citation.assert_called_once_with(
+        app.open_cited_text.assert_called_once_with(
             "The Buena Ventura",
             "243 F. 797",
             "799",
@@ -3308,12 +3308,12 @@ class NominativeCitationSearchTests(unittest.TestCase):
     def test_direct_lookup_retries_us_reports_alias_after_scholar_miss(self):
         win = object.__new__(CourtListenerGUI)
         win.root = object()
-        win._post_root = Mock()
+        win.post_root = Mock()
         fetcher = Mock()
         fetcher.fetch_by_citation.side_effect = [None, ("url", "html")]
 
         self.assertTrue(
-            win._try_open_citation("", "8 Wall 168", "", fetcher, None)
+            win.open_cited_text("", "8 Wall 168", "", fetcher, None)
         )
         self.assertEqual(
             fetcher.fetch_by_citation.call_args_list,
@@ -3326,27 +3326,29 @@ class NominativeCitationSearchTests(unittest.TestCase):
         # first cost sixteen seconds before static.case.law answered.
         win = object.__new__(CourtListenerGUI)
         win.root = object()
-        win._post_root = Mock()
+        win.post_root = Mock()
         fetcher = Mock()
         with patch("source_texts.case_law_text_source",
-                   return_value=Mock()) as by_cite:
-            self.assertTrue(win._try_open_citation(
+                   return_value=Mock(
+                       item={}, parts=[], blocks=[])) as by_cite:
+            self.assertTrue(win.open_cited_text(
                 "Ex parte Merryman", "17 F. Cas. 144", "", fetcher, None))
         by_cite.assert_called_once_with(["17 F. Cas. 144"], "Ex parte Merryman",
                                         "")
         fetcher.fetch_by_citation.assert_not_called()
-        win._post_root.assert_called_once()
+        win.post_root.assert_called_once()
 
     def test_so_do_federal_decisions_older_than_scholar_s(self):
         # Loeb v. Eastman Kodak Co., 183 F. 704 (3d Cir. 1910): Scholar's
         # copies of the lower federal courts' decisions begin in 1923.
         win = object.__new__(CourtListenerGUI)
         win.root = object()
-        win._post_root = Mock()
+        win.post_root = Mock()
         fetcher = Mock()
         with patch("source_texts.case_law_text_source",
-                   return_value=Mock()) as by_cite:
-            self.assertTrue(win._try_open_citation(
+                   return_value=Mock(
+                       item={}, parts=[], blocks=[])) as by_cite:
+            self.assertTrue(win.open_cited_text(
                 "Loeb v. Eastman Kodak Co.", "183 F. 704", "", fetcher, None,
                 year="1910"))
         by_cite.assert_called_once_with(["183 F. 704"],
@@ -3357,14 +3359,14 @@ class NominativeCitationSearchTests(unittest.TestCase):
         # static.case.law without the case: Scholar under both spellings.
         win = object.__new__(CourtListenerGUI)
         win.root = object()
-        win._post_root = Mock()
+        win.post_root = Mock()
         fetcher = Mock()
         fetcher.fetch_by_citation.side_effect = [None, ("url", "html")]
 
         with patch("source_texts.case_law_text_source",
                    return_value=None):
             self.assertTrue(
-                win._try_open_citation("", "18 Fed. Cas. 9", "", fetcher, None)
+                win.open_cited_text("", "18 Fed. Cas. 9", "", fetcher, None)
             )
         self.assertEqual(
             fetcher.fetch_by_citation.call_args_list,
@@ -4627,13 +4629,13 @@ class CaseWindowTests(unittest.TestCase):
         app = object.__new__(CourtListenerGUI)
         app.root = object()
         app._status_var = Mock()
-        app._post_root = lambda fn, *args: fn(*args)
+        app.post_root = lambda fn, *args: fn(*args)
         fetcher = Mock()
         fetcher.fetch_by_citation.return_value = ("url", "html")
         parent = object()
 
         with patch("reader_window.ReaderWindow") as text_window:
-            opened = app._try_open_citation(
+            opened = app.open_cited_text(
                 "", "410 U.S. 113", "", fetcher, None,
                 view_parent=parent,
             )

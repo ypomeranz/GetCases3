@@ -130,8 +130,8 @@ def _tell(hook, *args) -> None:
     if hook is not None:
         try:
             hook(*args)
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[us-reports] telling of a step: {exc}")
 
 _session: Optional[requests.Session] = None
 
@@ -314,7 +314,8 @@ def _head_lines(pdf, index: int, n: int = 2) -> list[str]:
         with PDFIUM_LOCK:
             page = pdf[index]
             text = page.get_textpage().get_text_bounded()
-    except Exception:
+    except Exception as exc:
+        print(f"[us-reports] reading a page: {exc}")
         return []
     lines = []
     for line in text.splitlines():

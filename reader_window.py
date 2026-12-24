@@ -1338,7 +1338,7 @@ class ReaderWindow:
         if app is not None and lookup.asks_courtlistener():
             try:
                 if app._token_var.get().strip():
-                    client = app._get_client()
+                    client = app.get_client()
             except Exception:
                 client = None
         fetcher = self._scholar_fetcher() if lookup.year else None

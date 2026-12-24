@@ -5,7 +5,6 @@ the app for a search to be made for it."""
 
 from __future__ import annotations
 
-import threading
 from types import SimpleNamespace
 
 import spotlight_search
@@ -107,21 +106,20 @@ def make_search(query, *, scholar=None, client=None, saved=None):
         root=root,
         _token_var=SimpleNamespace(get=lambda: "token" if client else ""),
         _status_var=SimpleNamespace(set=lambda text: None),
-        _get_client=lambda: client,
-        _get_scholar=lambda: scholar,
-        _get_opinion_db=lambda wait=True: saved,
-        _scholar_result_opener=lambda result, cite: ("scholar", result.url),
-        _case_law_citation_opener=lambda cite, facts, year="": (
-            "caselaw", cite),
-        _spotlight_snippet_cache={},
-        _spotlight_snippet_lock=threading.Lock())
+        get_client=lambda: client,
+        scholar_fetcher=lambda: scholar,
+        opinions=SimpleNamespace(get=lambda wait=True: saved),
+        case_opener=SimpleNamespace(
+            scholar_result=lambda result, cite: ("scholar", result.url),
+            case_law_citation=lambda cite, facts, year="": (
+                "caselaw", cite)))
     search = spotlight_search.SpotlightSearch(
         app, query, lambda: True, has_scholar=scholar is not None)
     search._rows = SpotlightRows(
         root, FakeView(), kind=search._kind,
         is_citation=bool(search._typed_cite), searching="Searching…",
         current=lambda: True, client=search._client,
-        opener=app._scholar_result_opener)
+        opener=app.case_opener.scholar_result)
     search._rows.expect(4)
     search.view, search.root = search._rows._view, root
     return search

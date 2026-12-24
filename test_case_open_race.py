@@ -58,7 +58,7 @@ class _App:
         self.scans: list = []
         self.asked: list = []
 
-    def _post_root(self, fn, *args):
+    def post_root(self, fn, *args):
         fn(*args)
 
     def open_text_reader(self, host, url="", html="", **kw):
@@ -67,7 +67,7 @@ class _App:
     def show_cited_case(self, *args, **kw):
         self.scans.append((args, kw))
 
-    def _ask_which_scholar_case(self, *args):
+    def ask_which_scholar_case(self, *args):
         self.asked.append(args)
 
 

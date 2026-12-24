@@ -44,7 +44,7 @@ class CaseSuggestions:
         except Exception as exc:
             print(f"[spotlight-db] recent cases not read: {exc}")
         try:
-            db = self._app._get_opinion_db()
+            db = self._app.opinions.get()
             if db is not None:
                 saved = db.saved_cases()
         except Exception as exc:
@@ -85,10 +85,10 @@ class CaseSuggestions:
         and any other as its citation typed in full would be.  False where
         its citation is not one the app can open."""
         if isinstance(case, saved_cases.SavedCase) and case.scholar_id:
-            self._app._open_saved_opinion(
-                self._app._get_opinion_db(), case.scholar_id, case.cite,
+            self._app.case_opener.saved_opinion(
+                self._app.opinions.get(), case.scholar_id, case.cite,
                 {"caseName": case.name, "citation": list(case.cites),
                  "dateFiled": f"{case.year}-01-01" if case.year else "",
                  "court_id": case.court})
             return True
-        return self._app._open_lookup_query(f"{case.name}, {case.cite}")
+        return self._app.typed_lookup.open(f"{case.name}, {case.cite}")

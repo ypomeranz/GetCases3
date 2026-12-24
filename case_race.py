@@ -256,7 +256,7 @@ class CaseOpenRace:
         self._settled[lane].set()
         self._log(f"{lane} {'arrived' if ok else 'came to nothing'}")
         try:
-            self.app._post_root(self._decide)
+            self.app.post_root(self._decide)
         except (AttributeError, RuntimeError, tk.TclError):
             pass
 
@@ -440,7 +440,9 @@ class CaseOpenRace:
                 try:
                     self.scholar_retry_url = (
                         fetcher.take_post_search_failure() or "")
-                except Exception:
+                except Exception as exc:
+                    print(f"[race] the page Google Scholar would not serve: "
+                          f"{exc}")
                     self.scholar_retry_url = ""
             if (not (result or self.scholar_mates or self.scholar_retry_url
                      or self.quick) and self.name):
@@ -680,7 +682,7 @@ class CaseOpenRace:
         if self.scholar_mates and self.fetcher is not None:
             if watch is not None:
                 watch.finish()
-            self.app._ask_which_scholar_case(
+            self.app.ask_which_scholar_case(
                 self.parent, self.cite, self.pin, self.scholar_mates,
                 self.fetcher, self.client)
             return

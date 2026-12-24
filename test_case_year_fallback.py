@@ -11,13 +11,11 @@ opens the case's pages at once, as a search result does, with the text
 coming in behind them — also when typed over an earlier search's results.
 """
 
-import ast
-import pathlib
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 from unittest.mock import Mock, patch
 
-import courtlistener_gui
 import source_texts
 import opinion_db
 from text_ahead import TextAhead, page_record
@@ -28,6 +26,7 @@ from source_texts import fallback_decision_year
 from citation_fakes import cited_reader
 from citation_lookup import Learned
 from google_scholar import GoogleScholarFetcher, ScholarResult
+from typed_lookup import TypedLookup
 
 MILLIGAN = "https://scholar.google.com/scholar_case?case=111"
 OTHER = "https://scholar.google.com/scholar_case?case=222"
@@ -204,26 +203,32 @@ class TextWindowTests(unittest.TestCase):
         self.assertEqual(kept, ["the report's text"])
 
 
-SRC = pathlib.Path(courtlistener_gui.__file__).read_text(encoding="utf-8")
-TREE = ast.parse(SRC)
+class _NowThread:
+    """threading.Thread, run where it is started."""
 
+    def __init__(self, target=None, daemon=None, args=()):
+        self._run = lambda: target(*args)
 
-def gui_source(name):
-    return ast.get_source_segment(SRC, next(
-        n for c in TREE.body if isinstance(c, ast.ClassDef)
-        and c.name == "CourtListenerGUI" for n in c.body
-        if isinstance(n, ast.FunctionDef) and n.name == name))
+    def start(self):
+        self._run()
 
 
 class SpotlightCitationTests(unittest.TestCase):
     def test_a_typed_citation_opens_its_pages_with_the_text_behind(self):
-        # Spotlight reads a typed citation through _open_lookup_query (see
-        # test_spotlight_window).
-        self.assertIn("self._open_typed_case_citation(",
-                      gui_source("_open_lookup_query"))
-        src = gui_source("_open_typed_case_citation")
-        self.assertIn("self.open_cited_case_pdf(", src)
-        self.assertIn("fallback=as_text", src)
+        app = mock.Mock()
+        self.assertTrue(TypedLookup(app).open(
+            "Monroe v. Pape, 365 U.S. 167, 171 (1961)"))
+        asked = app.open_cited_case_pdf.call_args
+        self.assertEqual(asked.args[:3], (
+            app.root, ("cite", "365 U.S. 167@171"),
+            "Monroe v. Pape, 365 U.S. 167, 171 (1961)"))
+        self.assertEqual((asked.kwargs["name"], asked.kwargs["year"]),
+                         ("Monroe v. Pape", "1961"))
+        app.open_cited_text.assert_not_called()
+        # No scan anywhere: its text.
+        with mock.patch("threading.Thread", _NowThread):
+            asked.kwargs["fallback"]()
+        app.open_cited_text.assert_called_once()
 
 
 if __name__ == "__main__":

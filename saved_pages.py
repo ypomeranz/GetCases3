@@ -63,7 +63,7 @@ class SavedPages:
 
         def run() -> None:
             try:
-                db = self._app._get_opinion_db()
+                db = self._app.opinions.get()
                 saved = db and db.stored_pagination(scholar_id)
                 found = saved and opinion_location.location_map_from_pagination(
                     parts, opinion_location.pagination_from_json(saved),
@@ -104,7 +104,7 @@ class SavedPages:
 
         def run() -> None:
             try:
-                db = self._app._get_opinion_db()
+                db = self._app.opinions.get()
                 if db is not None and db.save_pagination(scholar_id, pages):
                     print(f"[pagination] saved {pages.get('cite')} pages "
                           f"({len(pages.get('pages') or ())} boundaries) "

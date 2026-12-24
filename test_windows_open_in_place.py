@@ -91,8 +91,8 @@ class WindowsOpenInPlaceTests(unittest.TestCase):
         viewer.close()
 
     def test_a_slow_documents_window_opens_in_its_place(self):
-        app = SimpleNamespace(root=self.root, _load_watches=[],
-                              _load_watch_ended=lambda w: None)
+        app = SimpleNamespace(root=self.root, load_watches=[],
+                              load_watch_ended=lambda w: None)
         watch = load_window.LoadWatch(app, self.reader, "Roe v. Wade, 410 U.S. 113")
         watch._show()
         self.assertOpensInPlace(watch._win)

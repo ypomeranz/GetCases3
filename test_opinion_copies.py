@@ -79,7 +79,7 @@ class Now:
 class FinderTests(unittest.TestCase):
     def setUp(self):
         self.app = mock.Mock()
-        self.fetcher = self.app._get_scholar.return_value
+        self.fetcher = self.app.scholar_fetcher.return_value
         self.found = mock.Mock()
         for patched in (
                 mock.patch.object(copy_finder.threading, "Thread", Now),
@@ -114,7 +114,7 @@ class FinderTests(unittest.TestCase):
         failed.assert_called_once_with("No CourtListener match for '1 X 1'.")
 
     def test_nothing_is_asked_without_a_client(self):
-        self.app._get_client.return_value = None
+        self.app.get_client.return_value = None
         self.assertFalse(self.finder().courtlistener(
             "1 X 1", "", self.found, mock.Mock()))
 

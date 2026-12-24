@@ -154,7 +154,8 @@ def case_law_case_json(url: str, timeout: int = 8) -> "Optional[dict]":
             return None
         data = resp.json()
         return with_true_citations(data, json_url)             if isinstance(data, dict) else None
-    except Exception:
+    except Exception as exc:
+        print(f"[case.law] {json_url}: {exc}")
         return None
 
 
@@ -327,8 +328,8 @@ def case_law_print_citation(pdf_bytes: bytes, url: str, title: str = "",
         try:
             name = abbreviate_case_name(   # the app's Bluebook form
                 name, court_state=court_state)
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[print] abbreviating {name!r}: {exc}")
     # Cases reported together under one name are cited by it (see
     # group_case_name), an old ejectment case by its settled party.
     name = (group_case_name(cite, *m_cites)

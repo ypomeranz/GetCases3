@@ -256,7 +256,7 @@ class AskingForTheCourtTests(unittest.TestCase):
         often its court was asked for."""
         scan = CitedScan(
             Mock(_token_var=Mock(get=Mock(return_value=token)),
-                 _post_root=lambda fn, *args: fn(*args)),
+                 post_root=lambda fn, *args: fn(*args)),
             b"", "", cite, "Brown v. United States")
         scan.retitle = Mock()
         with patch.object(source_texts, "cl_court_and_year",

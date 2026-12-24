@@ -23,6 +23,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import app_source
+import main_menu
 import open_windows
 from open_windows import OpenWindows
 TREE = app_source.TREE
@@ -293,12 +294,12 @@ class _Window:
 class _App:
     def __init__(self, root=None):
         self.root = root or _Window("CourtListener Case Law Search")
-        self._root_hidden = False
-        self._cited_pdf_windows: set = set()
+        self.root_hidden = False
+        self.cited_pdf_windows: set = set()
         self.shown_main = 0
         self.windows = OpenWindows(self)
 
-    def _show_main_window(self):
+    def show_main_window(self):
         self.shown_main += 1
 
 
@@ -373,7 +374,7 @@ class WindowSwitchTests(_WindowMenuCase):
         self.assertEqual(self.statute.raised, ["deiconify", "lift", "focus"])
 
     def test_a_hidden_search_window_is_left_off(self):
-        self.app._root_hidden = True
+        self.app.root_hidden = True
         self.assertEqual(self.app.windows.all(), [self.case, self.statute])
 
     def test_withdrawn_and_closed_windows_are_left_off(self):
@@ -412,7 +413,7 @@ class WindowSwitchTests(_WindowMenuCase):
                          "Untitled Window")
 
     def test_the_search_window_hidden_comes_back_through_its_own_door(self):
-        self.app._root_hidden = True
+        self.app.root_hidden = True
         self.app.windows.bring_forward(self.app.root)
         self.assertEqual((self.app.shown_main, self.app.root.raised), (1, []))
 
@@ -438,10 +439,16 @@ class DocumentWindowRegistrationTests(unittest.TestCase):
         self.assertIn("ttk.Frame(self._win)", column)
 
     def test_the_search_window_carries_the_window_menu_too(self):
-        body = _source_of("CourtListenerGUI", "_build_ui")
-        self.assertIn("add_window_cascade(menubar, self, self.root)", body)
-        self.assertLess(body.index("add_bookmarks_cascade(menubar"),
-                        body.index("add_window_cascade(menubar"))
+        root = mock.Mock()
+        with mock.patch("main_menu.tk.Menu"), \
+                mock.patch("main_menu.tk.BooleanVar"), \
+                mock.patch("main_menu.add_bookmarks_cascade") as bookmarks, \
+                mock.patch("main_menu.add_window_cascade") as windows:
+            windows.side_effect = lambda *_a: self.assertTrue(
+                bookmarks.called)       # the Window menu is the last
+            app = mock.Mock(root=root)
+            bar = main_menu.add_main_menu(app)
+        windows.assert_called_once_with(bar, app, root)
 
 
 # ---------------------------------------------------------------------------

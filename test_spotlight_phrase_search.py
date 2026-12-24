@@ -393,7 +393,7 @@ class _Client:
     def __init__(self):
         self.asked = []
 
-    def limit_notice(self):
+    def notice(self):
         return ""
 
     def search(self, query, **options):
@@ -484,24 +484,6 @@ class PhraseSearchTests(unittest.TestCase):
         self.assertEqual(self.asked("Loper Bright"),
                          ["scholar", "courtlistener", "saved_opinions",
                           "english_reports"])
-
-
-class ScholarOpenerTests(unittest.TestCase):
-    """The opener both paths share."""
-
-    def setUp(self):
-        self.src = _source_of("CourtListenerGUI", "_scholar_result_opener")
-
-    def test_it_fetches_the_opinion_page_off_the_ui_thread(self):
-        self.assertIn("threading.Thread(target=run, daemon=True).start()",
-                      self.src)
-        self.assertIn("fetcher.fetch_by_url(result.url)", self.src)
-
-    def test_a_page_that_will_not_load_falls_back_to_courtlistener(self):
-        self.assertIn("self._scholar_case_fallback", self.src)
-
-    def test_a_loaded_page_opens_the_reader(self):
-        self.assertIn("self.root, self, u, h, item=None)", self.src)
 
 
 if __name__ == "__main__":

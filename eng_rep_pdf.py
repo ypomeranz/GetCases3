@@ -151,8 +151,8 @@ def _tell(text: str) -> None:
     if hook is not None:
         try:
             hook(text)
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[engrep] telling of a step: {exc}")
 
 
 def _given_up() -> bool:
@@ -317,7 +317,8 @@ def open_in_firefox(url: str) -> bool:
     try:
         subprocess.Popen([exe, url])
         return True
-    except Exception:
+    except Exception as exc:
+        print(f"[engrep] starting {exe}: {exc}")
         return False
 
 
@@ -325,8 +326,8 @@ def open_in_browser(url: str) -> None:
     """Open *url* in the user's default browser (the no-Firefox fallback)."""
     try:
         webbrowser.open(url)
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"[engrep] opening the browser: {exc}")
 
 
 # ---------------------------------------------------------------------------
@@ -669,7 +670,8 @@ def _launch_extension_browser(browser: ExtensionBrowser,
         args.append("--no-startup-window")
     try:
         process = subprocess.Popen(args, **_BROWSER_LAUNCH)
-    except Exception:
+    except Exception as exc:
+        print(f"[engrep] starting the browser: {exc}")
         return False
     if hidden:
         threading.Thread(target=_minimize_new_windows, args=(process.pid,),
@@ -1334,8 +1336,8 @@ def get_cached(year: int, num: int) -> Optional[bytes]:
             data = p.read_bytes()
             if data[:4] == b"%PDF":
                 return data
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"[engrep] reading a scan kept: {exc}")
     return None
 
 

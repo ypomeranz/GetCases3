@@ -27,6 +27,8 @@ try:  # the app itself needs tkinter, which a headless run may not have
     import us_reports_cites
     import case_law_files
     import case_search
+    import cited_text
+    from typed_lookup import TypedLookup
 except Exception:  # pragma: no cover - depends on the machine
     gui = None
 
@@ -91,9 +93,10 @@ class AskedTests(unittest.TestCase):
     def _app(self):
         app = object.__new__(gui.CourtListenerGUI)
         app.root = object()
-        app._post_root = mock.Mock()
-        app._post_case_law_pdf = mock.Mock()
+        app.post_root = mock.Mock()
+        app.open_case_law_scan = mock.Mock()
         app._status_var = mock.Mock()
+        app.typed_lookup = TypedLookup(app)
         return app
 
     def _nothing_opens(self, cases=LEGAL_TENDER):
@@ -102,7 +105,7 @@ class AskedTests(unittest.TestCase):
         for patch in (
                 mock.patch.object(source_texts, "case_law_text_source",
                                   return_value=None),
-                mock.patch.object(gui, "cl_item_for_citation",
+                mock.patch.object(cited_text, "cl_item_for_citation",
                                   return_value=None),
                 mock.patch.object(case_search, "cl_item_for_citation",
                                   return_value=None),
@@ -119,40 +122,40 @@ class AskedTests(unittest.TestCase):
     def test_the_reader_is_asked_before_the_scan_opens_unasked(self):
         self._nothing_opens()
         app = self._app()
-        self.assertTrue(app._try_open_citation(
+        self.assertTrue(app.open_cited_text(
             "Knox v. Lee", CITE, "", None, "client", year="1871"))
-        app._post_root.assert_called_once_with(
-            app._ask_which_case_at, app.root, CITE, "", LEGAL_TENDER, None,
+        app.post_root.assert_called_once_with(
+            app.ask_which_case, app.root, CITE, "", LEGAL_TENDER, None,
             "client", True, "Knox v. Lee")
         self.pdf.assert_not_called()
 
     def test_not_to_ask_is_to_leave_it_to_the_caller(self):
         self._nothing_opens()
         app = self._app()
-        self.assertFalse(app._try_open_citation(
+        self.assertFalse(app.open_cited_text(
             "Knox v. Lee", CITE, "", None, "client", choose=False))
-        app._post_root.assert_not_called()
+        app.post_root.assert_not_called()
         self.pdf.assert_not_called()
 
     def test_another_case_at_the_citation_opens_as_before(self):
         self._nothing_opens([{"name": "Brown v. Green", "year": ""}])
         app = self._app()
-        self.assertTrue(app._try_open_citation(
+        self.assertTrue(app.open_cited_text(
             "Smith v. Jones", CITE, "", None, "client"))
-        app._post_case_law_pdf.assert_called_once()
-        app._post_root.assert_not_called()
+        app.open_case_law_scan.assert_called_once()
+        app.post_root.assert_not_called()
 
     def test_a_citation_typed_into_spotlight(self):
         self._nothing_opens()
         app = self._app()
         app.open_cited_case_pdf = mock.Mock(return_value=False)  # no scan
-        app._try_open_citation = mock.Mock(return_value=False)  # no text
+        app.open_cited_text = mock.Mock(return_value=False)  # no text
         with mock.patch.object(gui.threading, "Thread", _NowThread):
-            app._open_typed_case_citation(
+            app.typed_lookup.open_case(
                 f"Knox v. Lee, {CITE}", "Knox v. Lee", CITE, "", "1871",
                 None, "client")
-        app._post_root.assert_called_once_with(
-            app._ask_which_cited_case, f"Knox v. Lee, {CITE}", CITE, "",
+        app.post_root.assert_called_once_with(
+            app.typed_lookup._ask_which, f"Knox v. Lee, {CITE}", CITE, "",
             LEGAL_TENDER, None, "client", "Knox v. Lee")
 
     def test_a_link_clicked_in_a_case(self):
@@ -167,16 +170,16 @@ class AskedTests(unittest.TestCase):
 
     def test_the_case_picked_opens_by_its_own_name(self):
         app = self._app()
-        app._try_open_citation = mock.Mock(return_value=True)
+        app.open_cited_text = mock.Mock(return_value=True)
         with mock.patch.object(
                 case_chooser, "choose_cited_case",
                 side_effect=lambda host, cite, cases, **kw: cases[0]) \
                 as choose, \
                 mock.patch.object(gui.threading, "Thread", _NowThread):
-            app._ask_which_case_at("parent", CITE, "", LEGAL_TENDER, None,
+            app.ask_which_case("parent", CITE, "", LEGAL_TENDER, None,
                                    "client", name="Knox v. Lee")
         self.assertEqual(choose.call_args.kwargs["name"], "Knox v. Lee")
-        app._try_open_citation.assert_called_once_with(
+        app.open_cited_text.assert_called_once_with(
             "Legal Tender Cases", CITE, "", None, "client",
             prefetch_pdf=True, view_parent="parent", year="1871",
             choose=False)

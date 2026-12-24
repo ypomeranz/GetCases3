@@ -86,7 +86,8 @@ def run_text(cmd: list[str], timeout: int = PRINT_TIMEOUT) -> str:
     try:
         done = subprocess.run(cmd, capture_output=True, text=True,
                               timeout=timeout, check=False)
-    except Exception:
+    except Exception as exc:
+        print(f"[print] {cmd[0]}: {exc}")
         return ""
     return done.stdout or ""
 
@@ -531,5 +532,6 @@ def open_pdf_externally(path: str) -> bool:
     except Exception:
         try:
             return bool(webbrowser.open("file://" + path))
-        except Exception:
+        except Exception as exc:
+            print(f"[print] opening the PDF to print: {exc}")
             return False

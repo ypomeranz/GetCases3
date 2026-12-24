@@ -17,7 +17,6 @@ from typing import Optional
 
 import widgets
 from case_suggestions import CaseSuggestions
-from scholar_cases import new_scholar_request
 from spotlight_list import SpotlightList
 from spotlight_search import SpotlightSearch
 from spotlight_suggest import SuggestionPanel
@@ -130,8 +129,7 @@ class SpotlightWindow:
 
     def _open(self, query: str) -> None:
         popup = self.popup = tk.Toplevel(self._app.root)
-        self._app._warm_for_lookup()
-        self._app._warm_name_indexes()
+        self._app.warm_up.for_lookup()
         self.suggestions.read()
         self._empty_returns = self._searches = 0
         self._results = None
@@ -214,7 +212,7 @@ class SpotlightWindow:
             panel.hide()
             # A citation, of any kind the app reads, opens at once; anything
             # else is searched for, and the window grows to list the results.
-            if not self._app._open_lookup_query(query,
+            if not self._app.typed_lookup.open(query,
                                                 before_open=self.close):
                 self._show_results(popup, card, entry, query, keys, submit)
 
@@ -239,7 +237,7 @@ class SpotlightWindow:
         self._empty_returns += 1
         if self._empty_returns >= 2:
             self.close()
-            self._app._show_main_window()
+            self._app.show_main_window()
 
     def _take_keyboard(self, popup, field, attempt: int = 0) -> None:
         """Bring the window forward with the cursor in its field, trying again
@@ -319,7 +317,7 @@ class SpotlightWindow:
         """List *query*'s results under the field, as they come in from each
         source searched.  Return on a query edited over them reads it as it
         reads a fresh one."""
-        new_scholar_request(getattr(self._app, "_scholar", None))
+        self._app.scholar.new_request()
         # What an earlier search still finds is let go by its number.
         self._searches += 1
         number = self._searches

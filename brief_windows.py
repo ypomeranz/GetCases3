@@ -179,7 +179,7 @@ class BriefTextWindow:
         client = None
         try:
             if self._app is not None and self._app._token_var.get().strip():
-                client = self._app._get_client()
+                client = self._app.get_client()
         except Exception as exc:
             print(f"[compile] client unavailable: {exc}")
         fetcher = None
@@ -333,7 +333,7 @@ class LinkedPdfWindow:
             # the same citations (just not drawn on the page).
             name = self._win.title().replace("PDF citations — ", "")
             self._win.destroy()
-            self._app._open_brief_from_bytes(self._bytes, name)
+            self._app.briefs.open_as_text(self._bytes, name)
             return
         try:
             # Citation links are painted as light-blue text on the page (the

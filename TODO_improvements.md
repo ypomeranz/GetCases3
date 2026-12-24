@@ -43,7 +43,7 @@ Supreme Court cases saved in `data/opinions.jsonl` that it lists singly:
 - A keystroke takes 16 ms in the median and under 40 ms nine times in ten.
   Drawing the rows is a small part of it, so they are not reused.
 
-## Stage 3: break up `courtlistener_gui.py` (begun: 48,700 lines, now 3,900)
+## Stage 3: break up `courtlistener_gui.py` (done: 48,700 lines, now 750)
 
 About 30 of the 116 test files read this file's source, so each move changes
 tests as well: they read it through `app_source.py`, whose list of files a new
@@ -119,24 +119,32 @@ window module must be added to. Move code without changing it, one commit each, 
    scan may be, in order), `cited_scan.py` (the window it opens in) and
    `text_ahead.py` (the text fetched behind it).
 
-The GUI file went from 48,700 lines on `main` to 3,900. One class is left in
-it: the app itself, `CourtListenerGUI` (3,500 lines). Out of the app so far,
-each a class it owns or a module it calls:
+The GUI file went from 48,700 lines on `main` to 750. It holds the app itself,
+`CourtListenerGUI`: the parts it is made of, the windows documents open in, and
+what the parts ask of it (`open_cited_text`, `reporter_open_case`,
+`scholar_fetcher`, `tell_not_found`). Its parts, each a class it owns or a
+module it calls:
 
+- the main window (`main_window.py`, `main_menu.py`, `case_download.py`);
+- the opening of a case: out of a list (`case_opener.py`), as typed or clicked
+  in Chrome (`typed_lookup.py`), and by the text its citation names
+  (`cited_text.py`);
 - Spotlight's window (`spotlight_window.py`, `case_suggestions.py`,
   `window_front.py`) and its shortcut (`spotlight_hotkey.py`);
 - the bookmarks (`bookmarks.py`, `bookmarks_menu.py`, `bookmark_organizer.py`),
   the history (`case_history.py`, `latest_opinions_menu.py`) and the reopening
   of what either lists (`saved_documents.py`);
 - the menus' dialogs (`settings_dialogs.py`, `lookup_dialogs.py`,
-  `stored_opinions.py`) and the list of open windows (`open_windows.py`);
+  `stored_opinions.py`), the briefs (`brief_files.py`) and the list of open
+  windows (`open_windows.py`);
 - the opening of what a citation names (`citation_opener.py`,
   `case_chooser.py`) and the windows it opens (`statute_window.py`,
-  `slip_opinion_window.py`, `brief_windows.py`, `cited_cases_download.py`).
-
-Next, from the app: the main window's searches, Google Scholar's results, what
-Spotlight and the browser ask to be opened, and the tray, the browser
-extension and the warming up.
+  `slip_opinion_window.py`, `brief_windows.py`, `cited_cases_download.py`);
+- what runs behind it: the saved opinions (`opinion_store.py`), Google Scholar
+  (`scholar_access.py`), getting ready for a lookup (`warm_up.py`), the
+  taskbar icon (`app_tray.py`), the browser extension (`browser_clicks.py`),
+  updates (`app_updates.py`), the packages needed (`dependencies.py`) and
+  staying awake on a Mac (`mac_awake.py`).
 
 What the first moves taught:
 
@@ -165,8 +173,11 @@ What the first moves taught:
 - Compare the old and new code on real data: every saved opinion's citation,
   and one scan's links and saved PDF.
 
-While moving, look at each of the 340 `except …: pass` handlers: keep those
-that guard a closed window, and log the rest.
+The `except` handlers that said nothing have been read. Those left guard a
+closing window, one character of a PDF, or a nicety; the rest print what
+failed, and Spotlight says when CourtListener did not answer.
+`test_defined_names.py` also checks that the app has every part and method the
+modules ask it for.
 
 ## Asked for: recently opened cases in Spotlight's suggestions — done
 

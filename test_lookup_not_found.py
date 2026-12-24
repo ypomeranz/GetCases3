@@ -21,6 +21,7 @@ from unittest.mock import Mock, patch
 import app_source
 import ecfr
 import us_code
+from typed_lookup import TypedLookup
 
 
 class _Response:
@@ -179,17 +180,17 @@ class StatuteFetchTests(unittest.TestCase):
                 (RuntimeError("uscode.house.gov: 503"),
                  "Couldn't open 42 U.S.C. § 99999: uscode.house.gov: 503")):
             with self.subTest(message=message):
-                app = SimpleNamespace(_notify_lookup_miss=Mock())
+                app = SimpleNamespace(tell_not_found=Mock())
                 self._fetcher(error)(_Parent(), "usc", "42:99999:", app=app)
-                app._notify_lookup_miss.assert_called_once_with(message)
+                app.tell_not_found.assert_called_once_with(message)
 
     def test_a_caller_with_its_own_notice_keeps_it(self):
-        app = SimpleNamespace(_notify_lookup_miss=Mock())
+        app = SimpleNamespace(tell_not_found=Mock())
         missing = []
         self._fetcher(us_code.SectionNotFound("no such"))(
             _Parent(), "usc", "42:99999:", app=app, on_missing=missing.append)
         self.assertEqual(len(missing), 1)
-        app._notify_lookup_miss.assert_not_called()
+        app.tell_not_found.assert_not_called()
 
     def test_with_no_app_to_tell_it_goes_to_the_status_line(self):
         status = []
@@ -202,7 +203,7 @@ class StatuteFetchTests(unittest.TestCase):
 class NoticeTests(unittest.TestCase):
     def _app(self):
         ns = {"tk": _Tk, "messagebox": Mock()}
-        notify = _method("CourtListenerGUI", "_notify_lookup_miss", ns)
+        notify = _method("CourtListenerGUI", "tell_not_found", ns)
         app = SimpleNamespace(_status_var=Mock(), spotlight=Mock())
         return app, notify, ns["messagebox"]
 
@@ -232,22 +233,32 @@ class NoticeTests(unittest.TestCase):
 class WhereItIsAskedTests(unittest.TestCase):
     """Every hand-typed lookup hands its misses to the notice."""
 
-    def _source(self, name):
-        body = next(n.body for n in TREE.body
-                    if isinstance(n, ast.ClassDef)
-                    and n.name == "CourtListenerGUI")
-        node = next(n for n in body
-                    if isinstance(n, ast.FunctionDef) and n.name == name)
-        return app_source.segment(node)
-
     def test_spotlight(self):
-        # Spotlight reads a citation through _open_lookup_query, which the
-        # browser extension's clicks share.
-        src = self._source("_open_lookup_query")
-        self.assertIn("on_missing=self._notify_lookup_miss", src)
-        self.assertIn("self._open_typed_case_citation(", src)
-        self.assertIn('f"No case found for {label}."',
-                      self._source("_open_typed_case_citation"))
+        # The browser extension's clicks come the same way.
+        app = Mock()
+        with patch("citation_opener.open_statute_action") as opened:
+            TypedLookup(app).open("42 USC 1983")
+        self.assertEqual(opened.call_args.kwargs["on_missing"],
+                         app.tell_not_found)
+        app.open_cited_text.return_value = False
+        app.open_cited_case_pdf.return_value = False
+        with patch("threading.Thread", _NowThread), \
+                patch("us_reports_cites.cases_beginning_at",
+                      return_value=[]):
+            TypedLookup(app).open("Roe v. Nobody, 999 U.S. 1")
+        app.post_root.assert_called_once_with(
+            app.tell_not_found,
+            "No case found for Roe v. Nobody, 999 U.S. 1.")
+
+
+class _NowThread:
+    """threading.Thread, run where it is started."""
+
+    def __init__(self, target=None, daemon=None, args=()):
+        self._run = lambda: target(*args)
+
+    def start(self):
+        self._run()
 
 
 class WhereALinkIsClickedTests(unittest.TestCase):

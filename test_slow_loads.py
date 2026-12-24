@@ -86,17 +86,17 @@ class FakeRoot:
 class FakeApp:
     def __init__(self, root=None):
         self.root = root or FakeRoot()
-        self._load_watches: list = []
+        self.load_watches: list = []
 
-    def _load_watch_ended(self, watch):
-        CourtListenerGUI._load_watch_ended(self, watch)
+    def load_watch_ended(self, watch):
+        CourtListenerGUI.load_watch_ended(self, watch)
 
 
 def watch(app=None, **kw):
     app = app or FakeApp()
     w = LoadWatch(app, None, "Roe v. Wade, 410 U.S. 113",
                    cite="410 U.S. 113", **kw)
-    app._load_watches.append(w)
+    app.load_watches.append(w)
     return w
 
 
@@ -113,7 +113,7 @@ class WatchTests(unittest.TestCase):
         with mock.patch.object(LoadWatch, "_build") as build:
             app.root.run(upto_ms=10 ** 6)
         build.assert_not_called()
-        self.assertEqual(app._load_watches, [])
+        self.assertEqual(app.load_watches, [])
 
     def test_a_slow_one_shows_after_the_threshold(self):
         app = FakeApp()
@@ -164,17 +164,17 @@ class WatchTests(unittest.TestCase):
         # nothing — Forth v. Chapman, 1 Wms. 663, tried on Google Scholar
         # and static.case.law — looked like a click that did nothing.
         app = FakeApp()
-        app._notify_lookup_miss = mock.Mock()
+        app.tell_not_found = mock.Mock()
         w = watch(app)
         w.fail("No scan of it could be found.")
         self.assertTrue(w.done)
         self.assertFalse(w.failed)              # nothing was shown to fail
-        self.assertEqual(app._load_watches, [])
-        app._notify_lookup_miss.assert_called_once_with(
+        self.assertEqual(app.load_watches, [])
+        app.tell_not_found.assert_called_once_with(
             f"Couldn't open {w.label}. No scan of it could be found.",
             w._parent)
         w.fail("again")                         # told once
-        app._notify_lookup_miss.assert_called_once()
+        app.tell_not_found.assert_called_once()
 
     def test_stop_waiting_gives_up_the_scan(self):
         w = watch()
@@ -251,8 +251,8 @@ class WatchWindowTests(unittest.TestCase):
     def setUp(self):
         self.root = tk.Tk()
         self.root.withdraw()
-        self.app = SimpleNamespace(root=self.root, _load_watches=[],
-                                   _load_watch_ended=lambda w: None)
+        self.app = SimpleNamespace(root=self.root, load_watches=[],
+                                   load_watch_ended=lambda w: None)
 
     def tearDown(self):
         self.root.destroy()
@@ -545,39 +545,37 @@ class TextFallbackReportingTests(unittest.TestCase):
     def test_a_brief_s_lookup_that_finds_nothing_says_so(self):
         watch_ = mock.Mock()
         app = mock.Mock()
-        app._following_as_text = True
         app.claim_text_load.return_value = watch_
         app._token_var.get.return_value = "token"
-        app._try_open_citation.return_value = False
+        app.open_cited_text.return_value = False
         parent = mock.Mock()
         parent.after.side_effect = lambda ms, fn: fn()
         with mock.patch.object(gui.threading, "Thread",
                                lambda target, daemon=None: SimpleNamespace(
                                    start=target)):
             citation_opener.follow_citation(app, parent, ("cite", "5 Johns. 37@40"),
-                                     lambda _s: None, snippet="Kilburn")
+                                     lambda _s: None, snippet="Kilburn",
+                                     as_text=True)
         app.claim_text_load.assert_called_once_with(parent, "5 Johns. 37")
         app.end_text_load.assert_called_once_with(
             watch_, "Neither its scan nor its text could be found.")
 
     def test_and_one_that_opened_it_ends_the_wait(self):
         app = mock.Mock()
-        app._following_as_text = True
         app._token_var.get.return_value = "token"
-        app._try_open_citation.return_value = True
+        app.open_cited_text.return_value = True
         parent = mock.Mock()
         parent.after.side_effect = lambda ms, fn: fn()
         with mock.patch.object(gui.threading, "Thread",
                                lambda target, daemon=None: SimpleNamespace(
                                    start=target)):
             citation_opener.follow_citation(app, parent, ("cite", "5 Johns. 37"),
-                                     lambda _s: None)
+                                     lambda _s: None, as_text=True)
         app.end_text_load.assert_called_once_with(
             app.claim_text_load.return_value, "")
 
     def test_nothing_is_claimed_when_it_is_no_fallback(self):
         app = mock.Mock()
-        app._following_as_text = False
         app.open_cited_case_pdf.return_value = True
         citation_opener.follow_citation(app, mock.Mock(), ("cite", "5 Johns. 37"),
                                  lambda _s: None)
@@ -599,20 +597,19 @@ class TextFallbackReportingTests(unittest.TestCase):
         following = follower()
         following._cl_failed("No match.", "5 Johns. 37")
         following._app.end_text_load.assert_not_called()
-        following._app._notify_lookup_miss.assert_called_once_with(
+        following._app.tell_not_found.assert_called_once_with(
             "Couldn't open 5 Johns. 37. No match.", following._win)
 
     def test_one_that_opened_tells_nobody(self):
         following = follower()
         following._end_load("5 Johns. 37")
-        following._app._notify_lookup_miss.assert_not_called()
+        following._app.tell_not_found.assert_not_called()
 
     def test_a_brief_s_lookup_nobody_waits_on_tells_the_reader(self):
         app = mock.Mock()
-        app._following_as_text = True
         app.claim_text_load.return_value = None
         app._token_var.get.return_value = "token"
-        app._try_open_citation.return_value = False
+        app.open_cited_text.return_value = False
         parent = mock.Mock()
         parent.after.side_effect = lambda ms, fn: fn()
         with mock.patch.object(gui.threading, "Thread",
@@ -620,8 +617,9 @@ class TextFallbackReportingTests(unittest.TestCase):
                                    start=target)):
             citation_opener.follow_citation(app, parent, ("cite", "1 Wms. 663"),
                                      lambda _s: None,
-                                     snippet="Forth v. Chapman, 1 Wms. 663")
-        app._notify_lookup_miss.assert_called_once_with(
+                                     snippet="Forth v. Chapman, 1 Wms. 663",
+                                     as_text=True)
+        app.tell_not_found.assert_called_once_with(
             "No case found for Forth v. Chapman, 1 Wms. 663.", parent)
 
 

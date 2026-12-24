@@ -49,8 +49,8 @@ def follower(app=None, *, scholar=None, client=None, year: str = "",
     is kept by the mock ``_post``, or done *at_once*."""
     if app is None:
         app = mock.Mock()
-        app._scholar = app._get_scholar.return_value = scholar
-        app._get_client.return_value = client
+        app.scholar_fetcher.return_value = scholar
+        app.get_client.return_value = client
         app.open_cited_case_pdf.return_value = False
         app.claim_text_load.return_value = None
     win = mock.Mock()

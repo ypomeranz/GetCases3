@@ -30,8 +30,10 @@ class _App:
         item.update(self.learns)
         return self.url
 
-    def _get_opinion_db(self, wait=True):
-        return NS(stored_citations=lambda sid: list(self.saved))
+    @property
+    def opinions(self):
+        return NS(get=lambda wait=True: NS(
+            stored_citations=lambda sid: list(self.saved)))
 
 
 class _Case(unittest.TestCase):
@@ -227,8 +229,8 @@ class RecordTests(_Case):
 
     def test_a_database_that_cannot_be_read_is_done_without(self):
         scan = self.scan(held=copies(url=SCHOLAR), facts={"cite": "1 X 1"})
-        self.app._get_opinion_db = lambda **_known: 1 / 0
-        with patch("builtins.print"):
+        with patch.object(_App, "opinions", NS(get=lambda **_: 1 / 0)), \
+                patch("builtins.print"):
             self.assertEqual(scan.record()["citation"], ["1 X 1"])
 
     def test_the_result_the_reader_was_opened_from_is_not_changed(self):

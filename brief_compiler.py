@@ -412,7 +412,8 @@ def _resolve_statute(resolver, auth: Authority) -> _Resolved:
     label = ""
     try:
         label = resolver.authority_label(auth.kind, auth.value) or ""
-    except Exception:
+    except Exception as exc:
+        print(f"[brief] the label of {auth.value!r}: {exc}")
         label = ""
     if auth.kind in ("statpdf", "frpdf"):
         data = resolver.statute_pdf_bytes(auth.value)

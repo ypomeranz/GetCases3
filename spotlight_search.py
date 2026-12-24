@@ -21,12 +21,7 @@ from case_search import (
     item_from_cluster,
 )
 from citations import HAND_TYPED_CITE_RE
-from cite_forms import (
-    FED_APPX_RE,
-    citation_search_variants,
-    item_is_fed_appx,
-    pick_citation,
-)
+from cite_forms import FED_APPX_RE, citation_search_variants, pick_citation
 from court_hints import (
     SCOTUS_COURT_ID,
     scholar_source_to_court_id,
@@ -58,6 +53,10 @@ from search_ranking import (
 from source_texts import download_scan_ahead
 from spotlight_rows import SpotlightRows
 from spotlight_view import ResultsView
+
+#: The opening paragraphs already fetched for previews, by the opinion's
+#: CourtListener id, for as long as the app runs.
+_PREVIEWS: dict = {}
 
 
 class SpotlightSearch:
@@ -101,7 +100,7 @@ class SpotlightSearch:
             self._app.root, view, kind=self._kind,
             is_citation=bool(self._typed_cite), searching=searching,
             current=self._current, client=self._client,
-            opener=self._app._scholar_result_opener)
+            opener=self._app.case_opener.scholar_result)
         self._start()
         return view
 
@@ -124,7 +123,7 @@ class SpotlightSearch:
             # open it is searched as an independent source; when it is not,
             # its background open is kicked off (so later lookups have it) and
             # the others proceed without it.
-            saved = self._app._get_opinion_db(wait=False)
+            saved = self._app.opinions.get(wait=False)
             if saved is not None:
                 searches.append(lambda: self._ask_saved_opinions(saved))
             searches.append(self._ask_english_reports)
@@ -187,7 +186,8 @@ class SpotlightSearch:
         app = self._app
         try:
             cases = eng_rep.search_by_name(self._query, limit=1)
-        except Exception:
+        except Exception as exc:
+            print(f"[spotlight] the English Reports: {exc}")
             cases = []
         for case in cases:
             # No year column: ERCase.year is CommonLII's neutral-cite year,
@@ -260,7 +260,8 @@ class SpotlightSearch:
                else self._rows.add_after_scholar)
         self._rows.post(
             add, "opiniondb", court_id, name, cite, year, "Opinion database",
-            lambda: self._app._open_saved_opinion(db, scholar_id, cite, item),
+            lambda: self._app.case_opener.saved_opinion(
+                db, scholar_id, cite, item),
             opinion_id=f"scholar:{scholar_id}" if scholar_id else "",
             snippet=str(hit.get("snippet") or ""))
         return item
@@ -270,7 +271,7 @@ class SpotlightSearch:
     def _ask_scholar(self) -> None:
         rows = self._rows
         try:
-            fetcher = self._app._get_scholar() if self._has_scholar else None
+            fetcher = self._app.scholar_fetcher() if self._has_scholar else None
             if fetcher is not None:
                 self._add_scholar_page(self._scholar_page(fetcher))
         finally:
@@ -290,7 +291,8 @@ class SpotlightSearch:
         for query in self._variants:
             try:
                 found = fetcher.search_cases(query, limit=10, citations=True)
-            except Exception:
+            except Exception as exc:
+                print(f"[spotlight] Google Scholar: {exc}")
                 found = []
             if any(getattr(r, "url", "") for r in found):
                 page = found
@@ -339,7 +341,7 @@ class SpotlightSearch:
             rows.post(
                 rows.add, "scholar", scholar_source_to_court_id(result.source),
                 result.title, cite, scholar_source_year(result.source),
-                "Scholar", self._app._scholar_result_opener(result, cite),
+                "Scholar", self._app.case_opener.scholar_result(result, cite),
                 opinion_id=scholar_result_identity(result.url),
                 snippet=result.snippet)
 
@@ -398,7 +400,7 @@ class SpotlightSearch:
             self._rows.add, "caselaw",
             scholar_source_to_court_id(result.source), result.title,
             case_law_cite, year, "static.case.law",
-            self._app._case_law_citation_opener(case_law_cite, facts, year),
+            self._app.case_opener.case_law_citation(case_law_cite, facts, year),
             details=details, also_cites=scholar_result_cite(result))
 
     # -- CourtListener ----------------------------------------------------
@@ -466,14 +468,16 @@ class SpotlightSearch:
                          for entry in self._client.lookup_citation(cite)
                          if entry.get("status") in (200, 300)
                          for cluster in entry.get("clusters") or []]
-            except Exception:
+            except Exception as exc:
+                print(f"[spotlight] CourtListener's lookup of {cite}: {exc}")
                 found = []
             if found:
                 return found
         for query in self._variants:
             try:
                 found = self._cl_search(query)
-            except Exception:
+            except Exception as exc:
+                print(f"[spotlight] CourtListener: {exc}")
                 found = []
             if found:
                 return found[:3]
@@ -498,7 +502,8 @@ class SpotlightSearch:
             add, bucket, court_id, name, pick_citation(item.get("citation", [])),
             date[:4] if len(date) >= 4 else "",
             "CourtListener (phrase match)" if is_phrase else "CourtListener",
-            lambda: self._open_courtlistener(item, name),
+            lambda: self._app.case_opener.courtlistener_result(
+                item, name=name),
             opinion_id=("" if opinion_id is None
                         else f"courtlistener:{opinion_id}"),
             snippet=courtlistener_result_snippet(item),
@@ -507,42 +512,12 @@ class SpotlightSearch:
     def _cl_preview(self, item: dict) -> str:
         """The opening paragraph of a CourtListener hit's opinion, kept for the
         session (worker thread)."""
-        app, opinion_id = self._app, courtlistener_opinion_id(item)
+        opinion_id = courtlistener_opinion_id(item)
         key = (f"opinion:{opinion_id}" if opinion_id is not None
                else f"cluster:{item.get('cluster_id') or item.get('id')}")
-        with app._spotlight_snippet_lock:
-            cached = app._spotlight_snippet_cache.get(key)
-        if cached is not None:
-            return cached
-        preview = courtlistener_full_opinion_preview(self._client, item)
-        if preview:
-            with app._spotlight_snippet_lock:
-                app._spotlight_snippet_cache[key] = preview
+        preview = _PREVIEWS.get(key)
+        if preview is None:
+            preview = courtlistener_full_opinion_preview(self._client, item)
+            if preview:
+                _PREVIEWS[key] = preview
         return preview
-
-    def _open_courtlistener(self, item: dict, name: str) -> None:
-        app = self._app
-        fetcher = app._get_scholar() if self._has_scholar else None
-        client = app._get_client()
-
-        def run() -> None:
-            # Federal Appendix cases are scans that Google Scholar almost
-            # never has — open straight on the static.case.law PDF instead of
-            # falling back to the (often wrong) CourtListener text.
-            if item_is_fed_appx(item):
-                app._post_root(app._open_fed_appx_pdf, item)
-            else:
-                # Same Scholar-first / CourtListener-fallback flow as the main
-                # window: show Scholar only when its first case verifies
-                # against the CourtListener text.
-                app._scholar_first_worker(item, fetcher, client)
-
-        def ordinary() -> None:
-            threading.Thread(target=run, daemon=True).start()
-
-        # The reporter interface answers a search with the report itself.
-        # Federal Appendix already has a scan route of its own, so leave that
-        # one alone.
-        if item_is_fed_appx(item) or not app.reporter_open_case(
-                app.root, item, name=name, fallback=ordinary):
-            ordinary()

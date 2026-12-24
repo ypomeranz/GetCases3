@@ -164,7 +164,7 @@ class CitedScanTests(unittest.TestCase):
 
     @staticmethod
     def page_comes(window):
-        scan = CitedScan(SimpleNamespace(_post_root=lambda fn: fn()), b"",
+        scan = CitedScan(SimpleNamespace(post_root=lambda fn: fn()), b"",
                          "", "1 X 1", "")
         scan.window = window
         scan._page_came("https://s/1", "<html/>")

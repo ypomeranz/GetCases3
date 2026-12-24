@@ -16,13 +16,13 @@ import pathlib
 import threading
 import time
 import unittest
-from types import SimpleNamespace
 from unittest import mock
 
 import browser_bridge
 import courtlistener_gui
 import eng_rep_pdf
 import google_scholar as gs
+import scholar_access
 import scholar_browser as sb
 import scholar_extension
 from test_browser_extension import _Bridge
@@ -446,53 +446,53 @@ def _source(name, cls=None):
 
 
 class StartupSettingTests(unittest.TestCase):
-    def _gui(self):
+    def _scholar(self):
+        """The app's Google Scholar, its fetcher made already."""
         searched = threading.Event()
-        scholar = mock.Mock()
-        scholar.find_route.side_effect = lambda: searched.set()
-        gui = SimpleNamespace(_get_scholar=lambda: scholar,
-                              _warm_scholar=mock.Mock())
-        return gui, scholar, searched
+        scholar = scholar_access.ScholarAccess(mock.Mock())
+        scholar._fetcher = mock.Mock()
+        scholar._fetcher.find_route.side_effect = searched.set
+        return scholar, searched
+
+    def _with(self, config):
+        return mock.patch.object(scholar_access, "load_config",
+                                 return_value=config)
 
     def test_on_by_default_the_app_searches_scholar_as_it_starts(self):
-        gui, scholar, searched = self._gui()
-        with mock.patch.object(courtlistener_gui, "load_config",
-                               return_value={}):
-            courtlistener_gui.CourtListenerGUI._scholar_at_startup(gui)
+        scholar, searched = self._scholar()
+        with self._with({}):
+            scholar.at_startup()
         self.assertTrue(searched.wait(5))
-        gui._warm_scholar.assert_not_called()
         # No second warm-up of the browser while the search starts it.
-        self.assertIsInstance(gui._scholar_warmed_at, float)
+        with mock.patch.object(scholar_access.threading, "Thread") as thread:
+            scholar.warm()
+        thread.assert_not_called()
 
     def test_turned_off_only_the_first_browser_is_prepared(self):
-        gui, scholar, searched = self._gui()
-        with mock.patch.object(courtlistener_gui, "load_config",
-                               return_value={"scholar_startup_search": False}):
-            courtlistener_gui.CourtListenerGUI._scholar_at_startup(gui)
-        gui._warm_scholar.assert_called_once_with()
+        scholar, searched = self._scholar()
+        with self._with({"scholar_startup_search": False}), \
+                mock.patch.object(scholar, "warm") as warm:
+            scholar.at_startup()
+        warm.assert_called_once_with()
         self.assertFalse(searched.wait(0.2))
 
     def test_the_menu_item_saves_the_setting(self):
         saved = {}
-        gui = SimpleNamespace(_scholar_startup_var=mock.Mock(
-            get=mock.Mock(return_value=False)))
-        with mock.patch.object(courtlistener_gui, "load_config",
-                               return_value={"api_token": "t"}), \
-                mock.patch.object(courtlistener_gui, "save_config",
+        with self._with({"api_token": "t"}), \
+                mock.patch.object(scholar_access, "save_config",
                                   side_effect=saved.update):
-            courtlistener_gui.CourtListenerGUI._toggle_scholar_startup_search(
-                gui)
+            scholar_access.search_at_startup(False)
         self.assertEqual(saved, {"api_token": "t",
                                  "scholar_startup_search": False})
 
-    def test_the_menu_item_shows_the_setting_on_unless_turned_off(self):
-        src = _source("_build_ui", "CourtListenerGUI")
-        self.assertIn('label="Warm Up Google Scholar at Startup"', src)
-        self.assertIn('load_config().get("scholar_startup_search") '
-                      'is not False', src)
+    def test_it_is_on_unless_turned_off(self):
+        for config, on in (({}, True), ({"scholar_startup_search": True}, True),
+                           ({"scholar_startup_search": False}, False)):
+            with self.subTest(config=config), self._with(config):
+                self.assertIs(scholar_access.searches_at_startup(), on)
 
     def test_main_starts_it(self):
-        self.assertIn("root.after(1000, app._scholar_at_startup)",
+        self.assertIn("root.after(1000, app.scholar.at_startup)",
                       _source("main"))
 
 

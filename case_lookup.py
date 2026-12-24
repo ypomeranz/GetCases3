@@ -113,7 +113,7 @@ class CaseLookup:
             pass
 
     def _post(self, fn: Callable, *args) -> None:
-        self._app._post_root(fn, *args)
+        self._app.post_root(fn, *args)
 
     # -- a page inside a case ----------------------------------------------------------
 
@@ -477,10 +477,10 @@ def _open_known(app, parent, label: str, cite: str, name: str,
         if watch.cancelled:
             return
         if fetched is None:
-            app._post_root(not_found)
+            app.post_root(not_found)
             return
         data, address, page = fetched
-        app._post_root(lambda: app.show_cited_case(
+        app.post_root(lambda: app.show_cited_case(
             parent, data, address, cite, name, start_page=page,
             status=status, watch=watch, page_meta=page_meta, **known))
 

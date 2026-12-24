@@ -322,8 +322,8 @@ def _write_slip_cache(term: str, items: list[SlipOpinion]) -> None:
             "term": _term_slug(term),
             "items": [item.to_dict() for item in items],
         }), encoding="utf-8")
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"[scotus] keeping the Term's slip opinions: {exc}")
 
 
 def fetch_slip_opinions(
@@ -548,8 +548,8 @@ def _write_cache(items: list[RecentDecision]) -> None:
             "fetched_at": time.time(),
             "items": [it.to_dict() for it in items],
         }), encoding="utf-8")
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"[scotus] keeping the recent decisions: {exc}")
 
 
 def fetch_recent_decisions(
@@ -709,8 +709,8 @@ def _write_term_cache(kind: str, term: str, items: list[TermOpinion]) -> None:
             "fetched_at": time.time(),
             "items": [item.to_dict() for item in items],
         }), encoding="utf-8")
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"[scotus] keeping the Term's opinions: {exc}")
 
 
 def fetch_term_opinions(

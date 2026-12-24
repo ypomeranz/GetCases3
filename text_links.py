@@ -336,7 +336,8 @@ def text_opinion_link_ranges(parts, state_court: bool = False,
                 return None
         else:
             detected = detected_text_links(text, italic)
-    except Exception:
+    except Exception as exc:
+        print(f"[links] finding the citations: {exc}")
         return {}  # retain the span-by-span legacy path on detector failure
     if state_court:
         # "Article I, § 7" in a state court's opinion: as likely its own.

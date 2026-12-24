@@ -134,7 +134,8 @@ def _blocks(html: str) -> list:
     try:
         from google_scholar import parse_opinion_blocks
         return parse_opinion_blocks(html)
-    except Exception:
+    except Exception as exc:
+        print(f"[db] reading an opinion: {exc}")
         return []
 
 
@@ -144,7 +145,8 @@ def _blocks_text(blocks: list) -> str:
     try:
         from google_scholar import blocks_to_text
         return blocks_to_text(blocks)
-    except Exception:
+    except Exception as exc:
+        print(f"[db] reading an opinion's text: {exc}")
         return ""
 
 
@@ -206,7 +208,8 @@ def _gz_unpack(packed: str) -> str:
         return gzip.decompress(base64.b64decode(packed.encode("ascii"))).decode(
             "utf-8", "replace"
         )
-    except Exception:
+    except Exception as exc:
+        print(f"[db] unpacking a saved opinion: {exc}")
         return ""
 
 
@@ -993,8 +996,9 @@ class OpinionDB:
                 try:
                     self._ingest_tail(stored_size)
                     return
-                except Exception:
-                    pass  # fall back to a full rebuild
+                except Exception as exc:
+                    # fall back to a full rebuild
+                    print(f"[db] what was added; reading it all again: {exc}")
             self.rebuild_index()
 
     def _appended_cleanly(self, offset: int) -> bool:
@@ -1026,8 +1030,8 @@ class OpinionDB:
                         added += 1
                     except sqlite3.Error:
                         raise  # an index fault: let the caller rebuild
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        print(f"[db] a record that cannot be read: {exc}")
                 pos += len(raw)
         prev = int(self._get_meta("jsonl_lines") or "0")
         self._set_meta("jsonl_lines", str(prev + added))
@@ -1591,7 +1595,8 @@ class OpinionDB:
                 f.seek(offset)
                 raw = f.read(length if length and length > 0 else -1)
             rec = json.loads(raw.split(b"\n", 1)[0].decode("utf-8"))
-        except Exception:
+        except Exception as exc:
+            print(f"[db] reading a saved opinion: {exc}")
             return None
         if str(rec.get("scholar_id") or "") != str(sid):
             return None

@@ -588,7 +588,8 @@ def case_law_opinion_name(opinion: CaseLawPageOpinion) -> str:
             normal_case_caption(opinion.name),
             court_state=state_of_court(opinion.court_id),
         )
-    except Exception:
+    except Exception as exc:
+        print(f"[case.law] abbreviating {opinion.name!r}: {exc}")
         return opinion.name
 
 

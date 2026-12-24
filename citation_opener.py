@@ -60,7 +60,7 @@ def fetch_statute_window(parent: tk.Misc, kind: str, spec: str,
     title, section, subs = spec.split(":", 2)
     label = mod.spec_label(spec)
     if on_missing is None:
-        on_missing = getattr(app, "_notify_lookup_miss", None)
+        on_missing = getattr(app, "tell_not_found", None)
 
     safe_status = _until_closed(status)
 
@@ -155,7 +155,8 @@ def recap_opinion_is_cited(html: str, court: str, date: str) -> bool:
     try:
         from google_scholar import parse_opinion_blocks
         blocks = parse_opinion_blocks(html)
-    except Exception:
+    except Exception as exc:
+        print(f"[scholar] reading an opinion: {exc}")
         return False
     from opinion_db import decision_date_from_blocks
     header_court = scholar_header_court(blocks)
@@ -197,7 +198,7 @@ def open_recap_citation(app, parent: tk.Misc,
     safe_status = _until_closed(status)
     safe_status(f"Looking up {label} on RECAP…")
     # Resolve these on the calling (main) thread — they touch tk variables.
-    client = app._get_client() if app._token_var.get().strip() else None
+    client = app.get_client() if app._token_var.get().strip() else None
     fetcher = app.scholar_fetcher()
 
     def run() -> None:
@@ -216,8 +217,8 @@ def open_recap_citation(app, parent: tk.Misc,
             def open_pdf(url=info["pdf_url"], t=title):
                 pdf_window.PdfWindow(parent, url, t, safe_status, app=app,
                                      is_case=True)
-            app._post_root(open_pdf)
-            app._post_root(lambda: safe_status(
+            app.post_root(open_pdf)
+            app.post_root(lambda: safe_status(
                 f"Opened {label} from RECAP "
                 f"({info.get('description') or 'document'})."))
             return
@@ -229,7 +230,7 @@ def open_recap_citation(app, parent: tk.Misc,
         ok = False
         if cite and (fetcher is not None or client is not None):
             try:
-                ok = app._try_open_citation(name, cite, "", fetcher, client,
+                ok = app.open_cited_text(name, cite, "", fetcher, client,
                                             prefetch_pdf=False,
                                             view_parent=parent,
                                             year=(spec.get("date")
@@ -262,14 +263,14 @@ def open_recap_citation(app, parent: tk.Misc,
                                              prefetch_pdf=False)
                     except tk.TclError:
                         pass
-                app._post_root(open_scholar)
+                app.post_root(open_scholar)
                 ok = True
         if ok:
-            app._post_root(lambda: safe_status(f"Opened {label}."))
+            app.post_root(lambda: safe_status(f"Opened {label}."))
             return
         if info and info.get("web_url"):
             webbrowser.open(info["web_url"])
-            app._post_root(lambda: safe_status(
+            app.post_root(lambda: safe_status(
                 f"{label}: PDF not in RECAP — opened the docket in your "
                 "browser."))
             return
@@ -295,15 +296,15 @@ def open_recap_citation(app, parent: tk.Misc,
                     + " in your browser"
                     + (f", filed as {filed}." if filed and name
                        and not is_the_named_case(name, filed) else "."))
-            app._post_root(lambda: safe_status(note))
+            app.post_root(lambda: safe_status(note))
             return
         # Said where it can be seen: the status line alone made a click that
         # found nothing look like one that did nothing.
         miss = (f"Couldn't find {name + ', ' if name else ''}{label}: it "
                 "isn't in RECAP" + (", nor is its docket" if docket else "")
                 + ", and no other copy of it turned up.")
-        app._post_root(lambda: safe_status(f"Not found: {label}"))
-        app._post_root(app._notify_lookup_miss, miss, parent)
+        app.post_root(lambda: safe_status(f"Not found: {label}"))
+        app.post_root(app.tell_not_found, miss, parent)
 
     threading.Thread(target=run, daemon=True).start()
 
@@ -332,7 +333,7 @@ def open_fedcas_citation(app, parent: tk.Misc,
     safe_status = _until_closed(status)
     safe_status(f"Looking up {label} on CourtListener…")
     # Resolve these on the calling (main) thread — they touch tk variables.
-    client = app._get_client() if app._token_var.get().strip() else None
+    client = app.get_client() if app._token_var.get().strip() else None
     fetcher = app.scholar_fetcher()
 
     def run() -> None:
@@ -366,8 +367,8 @@ def open_fedcas_citation(app, parent: tk.Misc,
                     except tk.TclError:
                         pass
 
-                app._post_root(open_cl)
-                app._post_root(lambda: safe_status(
+                app.post_root(open_cl)
+                app.post_root(lambda: safe_status(
                     f"Opened {label}" + (f" — {cite}" if cite else "")
                     + f" ({how})."))
                 return
@@ -386,12 +387,12 @@ def open_fedcas_citation(app, parent: tk.Misc,
                                              prefetch_pdf=False)
                     except tk.TclError:
                         pass
-                app._post_root(open_scholar)
-                app._post_root(lambda: safe_status(
+                app.post_root(open_scholar)
+                app.post_root(lambda: safe_status(
                     f"CourtListener hasn't {label} — opened a Google "
                     "Scholar name match (verify it yourself)."))
                 return
-        app._post_root(lambda: safe_status(f"Not found: {label}"))
+        app.post_root(lambda: safe_status(f"Not found: {label}"))
 
     threading.Thread(target=run, daemon=True).start()
 
@@ -447,16 +448,16 @@ def open_scotus_citation(app, parent: tk.Misc,
                 except tk.TclError:
                     pass
 
-            app._post_root(open_slip)
+            app.post_root(open_slip)
             return
         url = browser_links.scotus_docket_url(spec_json)
         if url:
             webbrowser.open(url)
-            app._post_root(lambda: safe_status(
+            app.post_root(lambda: safe_status(
                 f"{label}: no slip opinion in the Court's archive — opened "
                 "its docket in your browser."))
         else:
-            app._post_root(lambda: safe_status(f"Not found: {label}"))
+            app.post_root(lambda: safe_status(f"Not found: {label}"))
 
     threading.Thread(target=run, daemon=True).start()
 
@@ -465,14 +466,15 @@ def follow_citation(app, parent: tk.Misc,
                     action: tuple[str, str],
                     status=lambda _s: None,
                     prefetch_pdf: bool = True,
-                    snippet: str = "") -> None:
+                    snippet: str = "",
+                    as_text: bool = False) -> None:
     """Open whatever a highlighted brief citation points at, reusing the exact
     paths the rest of the app uses — so briefs behave like the opinion reader
     and the Quick Look Up dialog rather than a parallel implementation:
 
       * statutes / rules / regulations / Constitution → ``open_statute_action``
         (in-app viewer, or a browser link-out for link-only states),
-      * cases → ``CourtListenerGUI._try_open_citation`` (Google Scholar by
+      * cases → ``CourtListenerGUI.open_cited_text`` (Google Scholar by
         citation with a name retry, the static.case.law shortcut for Federal
         Appendix scans, then the CourtListener text), with the pincite jump.
     """
@@ -488,17 +490,14 @@ def follow_citation(app, parent: tk.Misc,
     # where one reached from the pages would.  Falls through to the ordinary
     # path below when no scan exists anywhere.
     opener = getattr(app, "open_cited_case_pdf", None)
-    if opener is not None and not getattr(app, "_following_as_text", False):
-        def as_text() -> None:
-            app._following_as_text = True
-            try:
-                follow_citation(app, parent, action, status,
-                                prefetch_pdf, snippet)
-            finally:
-                app._following_as_text = False
+    if opener is not None and not as_text:
+        def text_instead() -> None:
+            follow_citation(app, parent, action, status, prefetch_pdf,
+                            snippet, as_text=True)
 
         try:
-            if opener(parent, action, snippet, status, fallback=as_text):
+            if opener(parent, action, snippet, status,
+                      fallback=text_instead):
                 return
         except Exception as exc:
             print(f"[reporter] following {value!r} to its scan failed: {exc}")
@@ -509,10 +508,10 @@ def follow_citation(app, parent: tk.Misc,
     # finds (see LoadWatch.to_text), and hears how the lookup ends.
     watch = None
     claim = getattr(app, "claim_text_load", None)
-    if claim is not None and getattr(app, "_following_as_text", False):
+    if claim is not None and as_text:
         watch = claim(parent, cite.strip())
     fetcher = app.scholar_fetcher()
-    client = app._get_client() if app._token_var.get().strip() else None
+    client = app.get_client() if app._token_var.get().strip() else None
     if fetcher is None and client is None:
         status("Neither Google Scholar nor CourtListener is available.")
         if watch is not None:
@@ -532,16 +531,16 @@ def follow_citation(app, parent: tk.Misc,
         elif not ok:
             # No load to tell (see LoadWatch.fail): tell the reader.
             label = f"{name}, {cite}" if name else cite
-            app._notify_lookup_miss(f"No case found for {label}.", parent)
+            app.tell_not_found(f"No case found for {label}.", parent)
 
     def run() -> None:
-        ok = app._try_open_citation(name, cite, pin, fetcher, client,
+        ok = app.open_cited_text(name, cite, pin, fetcher, client,
                                     prefetch_pdf=prefetch_pdf,
                                     view_parent=parent)
         try:
             parent.after(0, lambda: ended(ok))
         except (tk.TclError, RuntimeError):
             if watch is not None:
-                app._post_root(lambda: ended(ok))
+                app.post_root(lambda: ended(ok))
 
     threading.Thread(target=run, daemon=True).start()

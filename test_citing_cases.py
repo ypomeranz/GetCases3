@@ -465,9 +465,9 @@ class OpeningACitingCaseTests(unittest.TestCase):
         fund = fixture_page().results[1]
         *_rest, opener = view._scholar_row(fund)
         opener()
-        (result, cite), _kw = view._around.app._scholar_result_opener.call_args
+        (result, cite), _kw = view._around.app.case_opener.scholar_result.call_args
         self.assertEqual((result.url, cite), (fund.url, "790 F. Supp. 3d 534"))
-        view._around.app._scholar_result_opener.return_value.assert_called_once()
+        view._around.app.case_opener.scholar_result.return_value.assert_called_once()
 
     def test_a_case_scholar_holds_only_the_citation_of_is_followed_by_it(
             self):
@@ -490,7 +490,7 @@ class OpeningACitingCaseTests(unittest.TestCase):
         result = {"caseName": "A v. B", "cluster_id": 3, "opinions": []}
         *_rest, opener = view._cl_row(result, [])
         opener()
-        (item,), kwargs = view._around.app.open_search_result.call_args
+        (item,), kwargs = view._around.app.case_opener.courtlistener_result.call_args
         self.assertEqual(item["cluster_id"], 3)
 
 
@@ -657,12 +657,12 @@ class LookupTests(unittest.TestCase):
         app = app_with_token("")
         view = CitingView(FakePanel(), window_around(self.CASE, app=app),
                           scholar=lambda: None)
-        app._opinion_db = None
+        app.opinions.get.return_value = None
         with patch("citing_cases.CitingLookup") as lookup:
             view._new_lookup()
         self.assertIsNone(lookup.call_args.kwargs["courtlistener"])
         self.assertEqual(lookup.call_args.kwargs["citation"], "410 U.S. 113")
-        app._get_client.assert_not_called()
+        app.get_client.assert_not_called()
 
 
 if __name__ == "__main__":

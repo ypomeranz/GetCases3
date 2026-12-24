@@ -88,7 +88,8 @@ def strip_page_proof_watermark(data: bytes) -> bytes:
     try:
         with PDFIUM_LOCK:
             doc = pdfium.PdfDocument(data, autoclose=False)
-    except Exception:
+    except Exception as exc:
+        print(f"[pdf] a PDF that cannot be opened: {exc}")
         return data
     try:
         with PDFIUM_LOCK:
@@ -187,7 +188,8 @@ def strip_preliminary_print_cover(data: bytes) -> bytes:
     try:
         with PDFIUM_LOCK:
             doc = pdfium.PdfDocument(data, autoclose=False)
-    except Exception:
+    except Exception as exc:
+        print(f"[pdf] a PDF that cannot be opened: {exc}")
         return data
     try:
         with PDFIUM_LOCK:

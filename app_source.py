@@ -95,6 +95,21 @@ FILES = (
     "opinion_export.py",
     "export_dialogs.py",
     "reader_window.py",
+    "main_window.py",
+    "main_menu.py",
+    "case_opener.py",
+    "cited_text.py",
+    "typed_lookup.py",
+    "case_download.py",
+    "browser_clicks.py",
+    "app_tray.py",
+    "app_updates.py",
+    "brief_files.py",
+    "scholar_access.py",
+    "opinion_store.py",
+    "warm_up.py",
+    "mac_awake.py",
+    "dependencies.py",
 )
 
 SRC = "\n\n".join(

@@ -218,7 +218,7 @@ class CaseDetailsTests(unittest.TestCase):
         app = app_with_token("  ")
         with patch("panel_views.oyez.lookup", return_value=None):
             panel = self.show(OpenCase(cite="1 U.S. 1", is_scotus=True), app)
-        app._get_client.assert_not_called()
+        app.get_client.assert_not_called()
         self.assertEqual(panel.title, "Opinions & Joins")
 
     def test_courtlistener_s_record_stands_in_for_oyez(self):

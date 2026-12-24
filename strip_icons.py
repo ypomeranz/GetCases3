@@ -141,8 +141,8 @@ def pdf_strip_icons(widget: tk.Misc, color: str = "#3f4650",
             try:
                 return ctk.CTkImage(
                     light_image=small, size=(STRIP_ICON_W, STRIP_ICON_H))
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"[icons] an icon of the strip: {exc}")
         from PIL import ImageTk
         return ImageTk.PhotoImage(small, master=widget)
 

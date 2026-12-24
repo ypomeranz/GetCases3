@@ -68,8 +68,8 @@ def _tell(hook, *args) -> None:
     if hook is not None:
         try:
             hook(*args)
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[scholar-browser] telling of a step: {exc}")
 
 
 def _challenged(url: str, source: str) -> bool:
@@ -456,7 +456,8 @@ class ScholarBrowser:
         try:
             self._earned = self._valid_cookies(
                 list(driver.get_cookies() or []) + self._earned)
-        except Exception:
+        except Exception as exc:
+            print(f"[scholar-browser] the cookies of the browser: {exc}")
             return  # A closed window must not discard the previous clearance.
         self._save_cookies()
 

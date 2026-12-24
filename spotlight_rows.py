@@ -384,10 +384,10 @@ class SpotlightRows:
             self.show_phrase_page()
             text = self._finished_text(len(self._view.rows))
             # Few results, or none, may only mean that CourtListener would
-            # not be asked.
-            limited = self._client.limit_notice() if self._client else ""
-            if limited:
-                text = f"{text} — {limited}"
+            # not be asked, or did not answer.
+            notice = self._client.notice() if self._client else ""
+            if notice:
+                text = f"{text} — {notice}"
         else:
             # Words that may not be a name: Scholar's page is in, and if its
             # name pass found no case called that, the page is shown now as

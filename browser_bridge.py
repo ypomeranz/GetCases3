@@ -153,8 +153,8 @@ class Errand:
         if self._on_event is not None:
             try:
                 self._on_event(state)
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"[browser] telling of a browser check: {exc}")
         return True
 
     def _untake(self) -> bool:
@@ -168,8 +168,8 @@ class Errand:
         if self._on_event is not None:
             try:
                 self._on_event("queued")
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"[browser] telling of a browser check: {exc}")
         return True
 
     def wait_until(self, states, timeout: float) -> bool:
@@ -278,8 +278,8 @@ def action_label(action: "tuple[str, str]", text: str = "") -> str:
         if kind == "leghist":
             import legislative_history
             return legislative_history.spec_label(value)
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"[browser] the label of a link: {exc}")
     return " ".join((text or "").split())
 
 
@@ -312,7 +312,8 @@ def detect(text: str, italic_ranges=None) -> "list[dict]":
         snippet = text[start:end]
         try:
             url = browser_links.browser_url(action, snippet)
-        except Exception:
+        except Exception as exc:
+            print(f"[browser] the web page of a link: {exc}")
             url = ""
         out.append({
             "start": _to_utf16(offsets, start),

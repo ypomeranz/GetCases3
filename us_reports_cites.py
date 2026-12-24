@@ -230,7 +230,8 @@ def cited_opinion_ids(
     if not cluster_id:
         try:
             matched = cl_item_for_citation(client, sct_cite, name=case_name)
-        except Exception:
+        except Exception as exc:
+            print(f"[us-reports] CourtListener's record of {sct_cite}: {exc}")
             matched = None
         cluster_id = (matched or {}).get("cluster_id")
     if cluster_id:

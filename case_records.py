@@ -281,7 +281,8 @@ def courtlistener_pdf_fallback_item(
     for cite in cites:
         try:
             target = cl_item_for_citation(client, cite, name=name)
-        except Exception:
+        except Exception as exc:
+            print(f"[case] CourtListener's record of {cite}: {exc}")
             target = None
         if target:
             target_date = str(

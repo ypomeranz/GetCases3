@@ -19,7 +19,6 @@ from unittest.mock import Mock, patch
 os.environ["GETCASES_SKIP_DEPENDENCY_PROMPT"] = "1"
 
 import slip_opinion_window
-import courtlistener_gui
 import pdf_window
 import floating_pdf
 import window_menus
@@ -97,7 +96,7 @@ class _App:
     def __init__(self):
         self.root = object()
         self._status_var = Mock()
-        self._safe_root_status = self._status_var.set
+        self.say_status = self._status_var.set
         self.saved_documents = SavedDocuments(self)
         self.bookmarks = Bookmarks()
         self.bookmarks_menu = BookmarksMenu(self)

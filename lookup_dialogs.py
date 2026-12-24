@@ -86,14 +86,14 @@ class LineBox:
         it outlives this one."""
         citation_opener.open_statute_action(
             self.app.root, action, self.say, app=self.app,
-            on_missing=lambda m: self.app._notify_lookup_miss(m, self.window))
+            on_missing=lambda m: self.app.tell_not_found(m, self.window))
 
 
 def _case_sources(app) -> tuple:
     """Google Scholar's fetcher and CourtListener's client, either of them
     None where it cannot be asked.  Asked for on the Tk thread."""
     return (app.scholar_fetcher(),
-            app._get_client() if app._token_var.get().strip() else None)
+            app.get_client() if app._token_var.get().strip() else None)
 
 
 # -- by citation ---------------------------------------------------------------
@@ -128,9 +128,9 @@ def _open_typed(box: LineBox, typed: str) -> None:
     box.say(f"Searching {cite}…")
 
     def run() -> None:
-        opened = app._try_open_citation(name, cite, pin, *sources,
+        opened = app.open_cited_text(name, cite, pin, *sources,
                                         year=citation_line_year(typed))
-        app._post_root(finish, opened)
+        app.post_root(finish, opened)
 
     def finish(opened: bool) -> None:
         if not box.busy(False):
@@ -138,7 +138,7 @@ def _open_typed(box: LineBox, typed: str) -> None:
         box.say(f"Opened {cite}." if opened else f"Not found: {cite}")
         if not opened:
             label = f"{name}, {cite}" if name else cite
-            app._notify_lookup_miss(f"No case found for {label}.", box.window)
+            app.tell_not_found(f"No case found for {label}.", box.window)
 
     threading.Thread(target=run, daemon=True).start()
 
@@ -214,13 +214,13 @@ def open_citation_list(app) -> None:
         opened = 0
         for i, line in enumerate(lines, 1):
             name, cite, pin = cited[line]
-            app._post_root(say, f"({i}/{len(lines)}) Searching {cite}…")
-            if app._try_open_citation(name, cite, pin, *sources,
+            app.post_root(say, f"({i}/{len(lines)}) Searching {cite}…")
+            if app.open_cited_text(name, cite, pin, *sources,
                                       year=citation_line_year(line)):
                 opened += 1
             else:
                 failures.append(line)
-        app._post_root(finish, opened, failures)
+        app.post_root(finish, opened, failures)
 
     def say(text: str) -> None:
         try:
@@ -319,7 +319,7 @@ def search_eng_rep(app) -> None:
             cases, note = find_eng_rep(query)
         except Exception as exc:
             cases, note = [], f"Search failed: {exc}"
-        app._post_root(show, cases, note, number)
+        app.post_root(show, cases, note, number)
 
     def show(cases: list, note: str, number: int) -> None:
         if number != asked or not listing.winfo_exists():

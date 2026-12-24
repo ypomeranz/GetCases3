@@ -8,6 +8,7 @@ and from decisions whose citations and years are well known.
 """
 
 import unittest
+import webbrowser
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -16,7 +17,6 @@ from citation_reader import CitationReader
 import citations
 import app_source
 import citation_opener
-import courtlistener_gui
 import open_links
 import pdf_pane
 from saved_documents import SavedDocuments
@@ -199,7 +199,7 @@ class BriefCompilerTests(unittest.TestCase):
 class GuiTests(unittest.TestCase):
     def setUp(self):
         self.opened = []
-        patcher = patch.object(courtlistener_gui.webbrowser, "open",
+        patcher = patch.object(webbrowser, "open",
                                side_effect=self.opened.append)
         patcher.start()
         self.addCleanup(patcher.stop)

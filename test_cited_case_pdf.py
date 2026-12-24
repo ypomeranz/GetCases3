@@ -467,13 +467,13 @@ class _App:
 
     open_cited_case_pdf = CourtListenerGUI.open_cited_case_pdf
     show_cited_case = CourtListenerGUI.show_cited_case
-    _cited_pdf_window_closed = CourtListenerGUI._cited_pdf_window_closed
+    cited_pdf_window_closed = CourtListenerGUI.cited_pdf_window_closed
 
     def __init__(self, token="tok", resolves=True, scholar=True):
         self.root = _FakeHost()
         self._token_var = mock.Mock()
         self._token_var.get.return_value = token
-        self._cited_pdf_windows = set()
+        self.cited_pdf_windows = set()
         self.resolved_items = []
         self._resolves = resolves
         self._scholar_has_it = scholar   # whether Scholar carries the case
@@ -484,7 +484,7 @@ class _App:
         self.history = mock.Mock()
         self.root_status: list = []
 
-    def _safe_root_status(self, text):
+    def say_status(self, text):
         self.root_status.append(text)
 
     # --- collaborators ---
@@ -493,7 +493,7 @@ class _App:
             _FakeWatch(parent, label, cite)]
         return self.watches[-1]
 
-    def _get_client(self):
+    def get_client(self):
         return "client"
 
     def find_scan(self, client, item):
@@ -505,7 +505,7 @@ class _App:
                 return RESOLVED[cite]
         return None
 
-    def _post_root(self, fn, *args):
+    def post_root(self, fn, *args):
         fn(*args)
 
     def open_text_reader(self, host, url="", html="", **kw):
@@ -704,9 +704,9 @@ class CitedCasePdfTests(unittest.TestCase):
     def test_the_app_holds_the_window_until_it_closes(self):
         self._click()
         window = _FakeViewer.opened[0]
-        self.assertIn(window, self.app._cited_pdf_windows)
-        self.app._cited_pdf_window_closed(window)
-        self.assertNotIn(window, self.app._cited_pdf_windows)
+        self.assertIn(window, self.app.cited_pdf_windows)
+        self.app.cited_pdf_window_closed(window)
+        self.assertNotIn(window, self.app.cited_pdf_windows)
 
     def test_the_pin_is_reported_but_the_scan_is_what_opens(self):
         self._click(action=("cite", "410 U.S. 113@153"))

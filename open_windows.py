@@ -59,7 +59,7 @@ class OpenWindows:
     def all(self) -> list:
         """The windows to go between: the search window while it is up, then
         every document window, in the order they opened."""
-        search = [] if self._app._root_hidden else [self._app.root]
+        search = [] if self._app.root_hidden else [self._app.root]
         return [w for w in search + self._documents if is_open(w)]
 
     def of(self, view):
@@ -81,8 +81,8 @@ class OpenWindows:
 
     def bring_forward(self, win) -> None:
         """Raise *win* and give it the keyboard."""
-        if win is self._app.root and self._app._root_hidden:
-            self._app._show_main_window()
+        if win is self._app.root and self._app.root_hidden:
+            self._app.show_main_window()
             return
         try:
             win.deiconify()

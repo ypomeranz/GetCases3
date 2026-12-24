@@ -757,7 +757,8 @@ def _session_get(session, url: str) -> str:
         if int(getattr(response, "status_code", 200)) != 200:
             return ""
         return str(getattr(response, "text", "") or "")
-    except Exception:
+    except Exception as exc:
+        print(f"[scotus-docket] a page of the Supreme Court's: {exc}")
         return ""
 
 
@@ -772,7 +773,8 @@ def _session_get_json(session, url: str, *, headers: Optional[dict] = None) -> d
             return {}
         data = response.json()
         return data if isinstance(data, dict) else {}
-    except Exception:
+    except Exception as exc:
+        print(f"[scotus-docket] a docket of the Supreme Court's: {exc}")
         return {}
 
 

@@ -156,8 +156,8 @@ class OpenFromTheCourtTests(unittest.TestCase):
             return self.watches[-1]
 
         gui = SimpleNamespace(
-            _safe_root_status=self.statuses.append,
-            _post_root=lambda fn, *args: fn(*args),
+            say_status=self.statuses.append,
+            post_root=lambda fn, *args: fn(*args),
             show_cited_case=lambda *a, **kw: self.shown.append((a, kw)),
             watch_load=watch_load)
 
@@ -219,7 +219,7 @@ class OpenFromTheCourtTests(unittest.TestCase):
 
         self.shown = []
         gui = SimpleNamespace(
-            _safe_root_status=lambda _s: None, _post_root=lambda fn, *args: fn(*args),
+            say_status=lambda _s: None, post_root=lambda fn, *args: fn(*args),
             show_cited_case=lambda *a, **kw: self.shown.append(a),
             watch_load=lambda parent, label, cite="": Cancelled(
                 parent, label, cite))
@@ -595,7 +595,7 @@ class SlipTextTests(unittest.TestCase):
 class DocketCitationTests(unittest.TestCase):
     def test_a_slip_opinion_found_in_the_archive_opens_in_the_viewer(self):
         app = RecordingApp()
-        app._post_root = lambda fn: fn()
+        app.post_root = lambda fn: fn()
         match = scotus_recent.SlipOpinion(
             term="25", release="70", date="2026-08-24", docket="26A124",
             name="Trump v. California",

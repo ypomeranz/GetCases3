@@ -25,7 +25,7 @@ from widgets import (
 
 def _database(app):
     """The database, or None, having said so, when it cannot be opened."""
-    db = app._get_opinion_db()
+    db = app.opinions.get()
     if db is None:
         messagebox.showwarning("Database Unavailable",
                                "The opinion database could not be opened.")
@@ -63,7 +63,7 @@ def open_stored(app, scholar_id: str) -> None:
     """Open a stored opinion — or, for one Google Scholar is still expected
     to revise, Scholar's current version of it, which then replaces the
     stored copy (see GoogleScholarFetcher.current)."""
-    db = app._get_opinion_db()
+    db = app.opinions.get()
     if db is None:
         return
     record = db.get_by_scholar_id(scholar_id)
@@ -74,7 +74,7 @@ def open_stored(app, scholar_id: str) -> None:
     stored = (record.get("url", ""), record["html"])
     fetcher = app.scholar_fetcher()
     if fetcher is None:
-        app._open_scholar_window(*stored, None, None, "from database", True)
+        app.case_opener.show_scholar(*stored, None, None, "from database", True)
         return
     app._status_var.set("Opening the stored opinion…")
 
@@ -86,7 +86,7 @@ def open_stored(app, scholar_id: str) -> None:
             opened = stored
         note = ("from database" if opened is stored
                 else "from Google Scholar (newer than the database's)")
-        app._post_root(app._open_scholar_window, *opened, None, None, note,
+        app.post_root(app.case_opener.show_scholar, *opened, None, None, note,
                        True)
 
     threading.Thread(target=run, daemon=True).start()
@@ -105,10 +105,10 @@ def _work(app, saying: str, failed: str, work: Callable[[], object],
         try:
             result = work()
         except Exception as exc:
-            app._post_root(app._status_var.set, f"{failed}.")
-            app._post_root(messagebox.showerror, failed, str(exc))
+            app.post_root(app._status_var.set, f"{failed}.")
+            app.post_root(messagebox.showerror, failed, str(exc))
             return
-        app._post_root(done, result)
+        app.post_root(done, result)
 
     threading.Thread(target=run, daemon=True).start()
 
@@ -254,7 +254,7 @@ class FoundOpinions:
 
         def run() -> None:
             result = work()
-            self._app._post_root(finish, result)
+            self._app.post_root(finish, result)
 
         threading.Thread(target=run, daemon=True).start()
 
@@ -296,7 +296,7 @@ class FoundOpinions:
     def _deleted(self, scholar_id: str) -> str:
         """Delete the opinion; what went wrong, if anything did."""
         try:
-            db = self._app._get_opinion_db()
+            db = self._app.opinions.get()
             record = db.get_by_scholar_id(scholar_id) if db else None
             if not db or not db.delete(scholar_id):
                 return "Delete failed."
@@ -322,7 +322,7 @@ class FoundOpinions:
             self._said.set(
                 "Refreshing needs beautifulsoup4 (pip install beautifulsoup4).")
             return
-        db = self._app._get_opinion_db()
+        db = self._app.opinions.get()
         if db is None:
             return
         record = db.get_by_scholar_id(opinion["scholar_id"])

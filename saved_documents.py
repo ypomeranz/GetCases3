@@ -7,13 +7,13 @@ then nothing has to be fetched.  Any other is fetched from where it came from.
 
 from __future__ import annotations
 
-import re
 import threading
 from typing import Callable, Optional
 
 import case_lookup
 import open_links
 import pdf_window
+from case_opener import plain_name
 from case_search import cl_item_for_citation
 from cite_forms import pick_citation
 from eng_rep import ERCase
@@ -70,28 +70,10 @@ class SavedDocuments:
 
     def _fetch_scholar(self, url: str, item: dict, cite: str, label: str,
                        prefetch: bool) -> None:
-        app = self._app
-        fetcher = app._get_scholar()
-        if fetcher is None:
-            return
         self._say(f"Opening {label}…")
-
-        def run() -> None:
-            page, absent = None, False
-            try:
-                page = fetcher.fetch_by_url(url)
-                absent = not page and fetcher.last_fetch_absent()
-            except Exception as exc:
-                print(f"[history] Scholar reopen failed for {url!r}: {exc}")
-            if page:
-                app._post_root(app._open_scholar_window, *page, item or None,
-                               None, "opened from history", prefetch)
-                return
-            name = str(item.get("caseName") or item.get("case_name") or "")
-            app._post_root(app._scholar_case_fallback, url, cite, "", prefetch,
-                           re.sub(r"<[^>]+>", "", name).strip(), absent)
-
-        threading.Thread(target=run, daemon=True).start()
+        self._app.case_opener.scholar_page(
+            url, cite, plain_name(item), item=item or None,
+            note="opened from history", prefetch_pdf=prefetch)
 
     def _other_text(self, payload: dict, label: str):
         """A case whose text is CourtListener's, or static.case.law's."""
@@ -115,7 +97,7 @@ class SavedDocuments:
 
     def _fetch_text(self, item: dict, label: str, prefetch: bool) -> None:
         app = self._app
-        client = app._get_client() if app._token_var.get().strip() else None
+        client = app.get_client() if app._token_var.get().strip() else None
         # With no token static.case.law can still have the case, by one of
         # its citations.
         if client is None and not item.get("citation"):
@@ -133,11 +115,10 @@ class SavedDocuments:
             if client is not None and cite and not is_known(case):
                 case = cl_item_for_citation(client, cite) or case
             if not is_known(case) and not case.get("citation"):
-                app._post_root(self._say,
+                app.post_root(self._say,
                                f"Could not open {label} from CourtListener.")
                 return
-            app._assemble_and_open_cl(case, client, prefetch, lambda: None,
-                                      search=False)
+            app.case_opener.other_text(case, client, prefetch_pdf=prefetch)
 
         threading.Thread(target=run, daemon=True).start()
 
@@ -162,7 +143,7 @@ class SavedDocuments:
         def open_it() -> None:
             self._app.bookmarks.touch(f"pdf:{url}")
             case_lookup.reopen_scan(self._app, dict(payload), label,
-                                    self._app._safe_root_status)
+                                    self._app.say_status)
 
         return open_it
 

@@ -355,7 +355,9 @@ class RecoveredCitationPersistenceTests(unittest.TestCase):
                 db.save_parallel_citation("123456", "590 U.S. 83")
 
                 scan = CaseScan(
-                    SimpleNamespace(_get_opinion_db=lambda wait=False: db),
+                    SimpleNamespace(
+                        opinions=SimpleNamespace(
+                            get=lambda wait=False: db)),
                     {}, citation(
                         {"name": "Ramos v. Louisiana",
                          "cite": "140 S. Ct. 1390"},

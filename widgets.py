@@ -312,8 +312,8 @@ def style_ui_button(button, primary: bool = False) -> None:
                     text_color=UI["text"], border_width=1,
                     border_color=UI["border"], font=ui_font(13, "normal"),
                 )
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"[widgets] styling a button: {exc}")
 
 
 def ui_mini_button(parent, text: str, command=None, width: int = 30,

@@ -136,7 +136,7 @@ class StatusTests(unittest.TestCase):
 
     def test_it_says_when_courtlistener_would_not_be_asked(self):
         client = mock.Mock()
-        client.limit_notice.return_value = "CourtListener is resting"
+        client.notice.return_value = "CourtListener is resting"
         rows = make_rows(searches=0, client=client)
         rows.show_status()
         self.assertEqual(rows.view.status,

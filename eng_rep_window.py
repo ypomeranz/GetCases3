@@ -96,10 +96,15 @@ class CloudflarePdfWindow(pdf_window.PdfWindow):
         for child in self._body.winfo_children():
             child.destroy()
 
+    def _extension_bridge(self):
+        """The port the GetCases extension knocks on, while the app has it
+        open."""
+        return self._app and self._app.browser_clicks.bridge
+
     def _extension_listening(self) -> bool:
         """Whether the GetCases extension can hand a clearance to this app
         now: the app has the port it knocks on (browser_bridge)."""
-        bridge = getattr(getattr(self, "_app", None), "_browser_bridge", None)
+        bridge = self._extension_bridge()
         return bool(getattr(bridge, "bound", False))
 
     def _extension_browsers(self) -> "list[eng_rep_pdf.ExtensionBrowser]":
@@ -186,7 +191,7 @@ class CloudflarePdfWindow(pdf_window.PdfWindow):
 
         # In Chrome or Edge the page opens out of sight, and comes to the
         # front only if the check wants the reader (eng_rep_pdf's errands).
-        bridge = getattr(getattr(self, "_app", None), "_browser_bridge", None)
+        bridge = self._extension_bridge()
 
         def errand_said(name: str):
             def said(state: str) -> None:           # off the Tk thread
@@ -279,7 +284,8 @@ class CloudflarePdfWindow(pdf_window.PdfWindow):
                 time.sleep(self._CLEARANCE_POLL)
                 try:
                     changed = self._clearance_mark() != mark
-                except Exception:
+                except Exception as exc:
+                    print(f"[engrep] looking for the clearance: {exc}")
                     return
                 if changed:
                     self._post(load)

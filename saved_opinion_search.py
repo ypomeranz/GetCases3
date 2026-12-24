@@ -40,7 +40,8 @@ def bluebook_saved_opinion_name(db, hit: dict, *,
         try:
             rec = db.get_by_scholar_id(sid) or {}
             body = str(rec.get("text") or "")
-        except Exception:
+        except Exception as exc:
+            print(f"[spotlight-db] reading a saved opinion: {exc}")
             body = ""
     try:
         name = refine_caption_case(normal_case_caption(raw), body)
@@ -49,7 +50,8 @@ def bluebook_saved_opinion_name(db, hit: dict, *,
         return abbreviate_case_name(
             name, court_state=state_of_court(str(hit.get("court") or "")),
             body_text=body)
-    except Exception:
+    except Exception as exc:
+        print(f"[spotlight-db] abbreviating {raw!r}: {exc}")
         return raw
 
 

@@ -2709,7 +2709,8 @@ class GoogleScholarFetcher:
                     ).fetchone()
                     if row and row[0] and self._opinion_db.add_opinion(url, row[0]):
                         added += 1
-                except Exception:
+                except Exception as exc:
+                    print(f"[scholar] keeping {url} in the database: {exc}")
                     continue
             if added:
                 print(f"[scholar] backed up {added} cached opinions into the database")
@@ -3756,7 +3757,10 @@ class GoogleScholarFetcher:
             with open(_COOKIE_STORE, "r", encoding="utf-8") as fh:
                 data = json.load(fh)
             return data if isinstance(data, dict) else {}
-        except Exception:
+        except FileNotFoundError:
+            return {}               # none kept yet
+        except Exception as exc:
+            print(f"[scholar] reading the cookies kept: {exc}")
             return {}
 
     def _save_state(self) -> None:
@@ -3781,8 +3785,9 @@ class GoogleScholarFetcher:
                     "browser_first_until_wall": self._browser_first_wall,
                     "quick_hop_off_until_wall": self._quick_hop_off_wall,
                 }, fh)
-        except Exception:
-            pass  # persistence is best-effort
+        except Exception as exc:
+            # persistence is best-effort
+            print(f"[scholar] keeping the cookies: {exc}")
 
     def close(self) -> None:
         """Release the browsers the app started. Safe to call again on shutdown."""
@@ -4029,7 +4034,8 @@ class GoogleScholarFetcher:
                           f"{time.monotonic() - began:.1f}s")
                     try:
                         results = self._parse_results(resp.text, bare=True)
-                    except Exception:
+                    except Exception as exc:
+                        print(f"[scholar] reading a page of results: {exc}")
                         results = []
                     if any(r.url for r in results):
                         self._search_cache.setdefault((query, ()), results)

@@ -114,7 +114,7 @@ class _InBothLooks(_Patched):
         self.patch(spotlight_window, "SpotlightSearch", self._search)
         self.read = {}
         self.app = mock.Mock(root=self.root)
-        self.app._open_lookup_query.side_effect = self._lookup
+        self.app.typed_lookup.open.side_effect = self._lookup
         self.spotlight = SpotlightWindow(self.app, has_scholar=True)
         self.patch(self.spotlight, "suggestions")
         self.spotlight.suggestions.for_text.return_value = []
@@ -164,7 +164,7 @@ class _InBothLooks(_Patched):
     def test_a_citation_opens_and_the_window_is_gone(self):
         self.type("410 U.S. 113")
         self.press("Return")
-        self.assertEqual(self.app._open_lookup_query.call_args.args,
+        self.assertEqual(self.app.typed_lookup.open.call_args.args,
                          ("410 U.S. 113",))
         self.assertIsNone(self.spotlight.popup)
         self.assertEqual(self.searches, [])
@@ -199,9 +199,9 @@ class _InBothLooks(_Patched):
 
     def test_return_twice_on_nothing_opens_the_main_window(self):
         self.press("Return")
-        self.app._show_main_window.assert_not_called()
+        self.app.show_main_window.assert_not_called()
         self.press("Return")
-        self.app._show_main_window.assert_called_once_with()
+        self.app.show_main_window.assert_called_once_with()
         self.assertIsNone(self.spotlight.popup)
 
     def test_escape_closes_it(self):
@@ -266,7 +266,7 @@ class SuggestionsTests(_Patched):
         self.patch(case_suggestions.threading, "Thread", _NowThread)
         self.app = mock.Mock()
         self.app.recent_cases.by_court.return_value = ([], [])
-        self.app._get_opinion_db().saved_cases.return_value = [
+        self.app.opinions.get().saved_cases.return_value = [
             _saved("7", "Roe v. Smith", "159 F.2d 169")]
         self.cases = CaseSuggestions(self.app)
 
@@ -293,7 +293,7 @@ class SuggestionsTests(_Patched):
     def test_a_database_that_cannot_be_read_loses_only_its_own(self):
         self.app.recent_cases.by_court.return_value = (
             [], [_saved("", "Roe v. Doe", "9 P.2d 9", "cal")])
-        self.app._get_opinion_db.side_effect = OSError("busy")
+        self.app.opinions.get.side_effect = OSError("busy")
         with mock.patch("builtins.print"):
             self.cases.read()
         self.assertEqual(self.names("roe v. d"), ["Roe v. Doe"])
@@ -307,14 +307,14 @@ class SuggestionsTests(_Patched):
     def test_a_case_with_its_text_saved_opens_from_it(self):
         self.cases.read()
         self.assertTrue(self.cases.open(self.cases.for_text("roe v. sm")[0]))
-        args = self.app._open_saved_opinion.call_args.args
+        args = self.app.case_opener.saved_opinion.call_args.args
         self.assertEqual(args[1:3], ("7", "159 F.2d 169"))
         self.assertEqual(args[3]["dateFiled"], "1947-01-01")
 
     def test_any_other_opens_as_its_citation_would(self):
-        self.app._open_lookup_query.return_value = False
+        self.app.typed_lookup.open.return_value = False
         self.assertFalse(self.cases.open(self.ROE))
-        self.app._open_lookup_query.assert_called_once_with(
+        self.app.typed_lookup.open.assert_called_once_with(
             "Roe v. Wade, 410 U.S. 113")
 
 

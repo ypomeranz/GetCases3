@@ -122,7 +122,7 @@ class CitedScan:
                 on_cite=self.follow, on_cite_browser=open_citation_in_browser,
                 on_build_text=(None if self.is_orders_page
                                else self.build_text),
-                on_close=self._app._cited_pdf_window_closed,
+                on_close=self._app.cited_pdf_window_closed,
                 on_citation_edited=self.retitle,
                 bookmarks=bookmark,
                 geometry=geometry, page_meta=page_meta)
@@ -130,7 +130,7 @@ class CitedScan:
             self._status(f"Could not show the PDF of {self.cite}: {exc}")
             return
         self.window = window
-        self._app._cited_pdf_windows.add(window)
+        self._app.cited_pdf_windows.add(window)
         if not self.is_orders_page:
             entry = bookmark.bookmark_descriptor()
             self._app.history.record(entry["key"], entry["label"],
@@ -173,7 +173,7 @@ class CitedScan:
             self.window.apply_analysis(reading)
             self.go_to_pin(reading["pages"])
 
-        self._app._post_root(show)
+        self._app.post_root(show)
 
     def follow(self, action: tuple, snippet: str) -> None:
         """Follow a citation clicked on a page: a case to its own scan, or to
@@ -244,7 +244,8 @@ class CitedScan:
         app = self._app
         try:
             fetcher = app.scholar_fetcher()
-        except Exception:
+        except Exception as exc:
+            print(f"[scholar] Google Scholar is not to be had: {exc}")
             fetcher = None
         TextAhead(
             self.cite, self.name, fetcher=fetcher,
@@ -256,7 +257,7 @@ class CitedScan:
 
     def _page_came(self, url: str, html: str) -> None:
         self.page = (url, html)
-        self._app._post_root(self._offer_page)
+        self._app.post_root(self._offer_page)
 
     def _text_came(self, source: CasePdfTextSource) -> None:
         self.text = source
@@ -269,7 +270,7 @@ class CitedScan:
             self.retitle()
             self._ask_for_court()
 
-        self._app._post_root(tell)
+        self._app.post_root(tell)
 
     def _offer_page(self) -> None:
         """Google Scholar's page came after T had shown another site's text:
@@ -390,7 +391,7 @@ class CitedScan:
                       f"{exc}")
                 return
             if court:
-                self._app._post_root(take, court.strip().lower())
+                self._app.post_root(take, court.strip().lower())
 
         def take(court: str) -> None:
             if not self.record.get("court"):    # it may have come meanwhile

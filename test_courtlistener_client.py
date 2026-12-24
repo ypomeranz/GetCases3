@@ -68,17 +68,38 @@ class ClientTests(unittest.TestCase):
             self.client.search("Roe v. Wade")
         self.assertEqual(self.get.call_count, 1)
         self.assertEqual(self.slept, [])
-        self.assertEqual(self.client.limit_notice(),
+        self.assertEqual(self.client.notice(),
                          "CourtListener limit reached; try in 30 minutes")
         self.now += 1801
-        self.assertEqual(self.client.limit_notice(), "")
+        self.assertEqual(self.client.notice(), "")
         self.get.return_value = _answer({"id": 7})
         self.assertEqual(self.client.get_cluster(7), {"id": 7})
+
+    def test_a_request_that_fails_is_told_of_until_one_succeeds(self):
+        for failure, notice in (
+                (courtlistener.requests.ConnectionError("reset"),
+                 "CourtListener did not answer"),
+                ([_answer({"detail": "x"}, status=502)],
+                 "CourtListener did not answer"),
+                ([_answer({"detail": "x"}, status=401)],
+                 "CourtListener refused the API token")):
+            with self.subTest(notice=notice):
+                self.get.side_effect = failure
+                with self.assertRaises(Exception):
+                    self.client.get_cluster(7)
+                self.assertEqual(self.client.notice(), notice)
+                self.get.side_effect = [_answer({"detail": "no"}, status=404),
+                                        _answer({"id": 7})]
+                with self.assertRaises(
+                        courtlistener.CourtListenerError):
+                    self.client.get_cluster(8)      # no such case: no trouble
+                self.assertEqual(self.client.notice(), "")
 
     def test_an_error_is_not_kept(self):
         self.get.return_value = _answer({"detail": "no"}, status=404)
         for _ in range(2):
-            with self.assertRaises(courtlistener.CourtListenerError):
+            with self.assertRaises(
+                        courtlistener.CourtListenerError):
                 self.client.get_cluster(7)
         self.assertEqual(self.get.call_count, 2)
 

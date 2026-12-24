@@ -447,13 +447,13 @@ class WhatTheAppPassesAlongTests(unittest.TestCase):
     def _app(self):
         win = object.__new__(gui.CourtListenerGUI)
         win.root = object()
-        win._post_root = mock.Mock()
+        win.post_root = mock.Mock()
         return win
 
     def test_a_typed_citation_s_name_and_year_go_to_scholar(self):
         fetcher = mock.Mock()
         fetcher.fetch_by_citation.return_value = ("url", "html")
-        self.assertTrue(self._app()._try_open_citation(
+        self.assertTrue(self._app().open_cited_text(
             "NetChoice, LLC v. Fitch", SCT, "", fetcher, None, year="2025"))
         fetcher.fetch_by_citation.assert_called_once_with(
             SCT, case_name="NetChoice, LLC v. Fitch", year="2025")
@@ -475,7 +475,7 @@ class WhatTheAppPassesAlongTests(unittest.TestCase):
                         mock.patch.object(
                             fetcher, "fetch_by_url",
                             side_effect=lambda u: opened.append(u) or (u, "h")):
-                    self.assertTrue(self._app()._try_open_citation(
+                    self.assertTrue(self._app().open_cited_text(
                         "NetChoice, LLC v. Fitch", SCT, "", fetcher, None))
                 self.assertEqual([_case_id(u) for u in opened], [NETCHOICE])
             finally:

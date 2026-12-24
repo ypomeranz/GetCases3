@@ -245,7 +245,7 @@ class SavedPagesTests(unittest.TestCase):
         db = NS(stored_pagination=lambda sid: self.stored,
                 save_pagination=lambda sid, pages: self.kept.append(
                     (sid, pages)) or True)
-        self.app = NS(_get_opinion_db=lambda: db)
+        self.app = NS(opinions=NS(get=lambda: db))
         block = NS(spans=[NS(text="Opening passage of the opinion. ",
                              page_marker=False, page=None)], kind="p")
         self.parts = [NS(blocks=[block], footnotes=[])]

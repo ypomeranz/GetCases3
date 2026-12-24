@@ -60,7 +60,7 @@ class _Viewer:
 class _Case(unittest.TestCase):
     def setUp(self):
         _Viewer.opened = []
-        self.app = mock.Mock(_cited_pdf_windows=set())
+        self.app = mock.Mock(cited_pdf_windows=set())
         self.said, self.buttons, self.asked = [], [], []
         self.place = None
         self.left = []
@@ -181,9 +181,9 @@ class ViewerTests(_Case):
     def test_the_app_owns_it_so_it_outlives_the_reader(self):
         viewer = self.show()
         self.assertIs(viewer.parent, self.app.root)
-        self.assertIn(viewer, self.app._cited_pdf_windows)
+        self.assertIn(viewer, self.app.cited_pdf_windows)
         viewer.given["on_close"](viewer)
-        self.assertNotIn(viewer, self.app._cited_pdf_windows)
+        self.assertNotIn(viewer, self.app.cited_pdf_windows)
 
     def test_the_u_s_reports_get_more_room(self):
         self.assertIsNone(self.show().given["margin"])

@@ -94,7 +94,8 @@ def scholar_ids(url: str, db, name: str, cites: list[str]) -> list[str]:
     for cite in cites[:3]:
         try:
             hits = db.find(cite)
-        except Exception:
+        except Exception as exc:
+            print(f"[citing] looking for {cite} in the saved opinions: {exc}")
             continue
         for hit in hits:
             sid = str(hit.get("scholar_id") or "")
@@ -154,7 +155,7 @@ class CitingView:
         return citing_cases.CitingLookup(
             scholar=self._scholar(),
             scholar_ids=scholar_ids(
-                case.scholar_url, getattr(around.app, "_opinion_db", None),
+                case.scholar_url, around.app.opinions.get(wait=False),
                 name, cites),
             citation=cite, name=name,
             year=str(case.year or "").strip() or case.record_date()[:4],
@@ -447,7 +448,7 @@ class CitingView:
             from google_scholar import ScholarResult
             result = ScholarResult(title=case.title, url=case.url,
                                    source=case.source)
-            app._scholar_result_opener(result, cite)()
+            app.case_opener.scholar_result(result, cite)()
         else:
             app.follow_citation(self._around.window, ("cite", cite),
                                 status=status,
@@ -460,4 +461,4 @@ class CitingView:
         if app is None:
             return
         status(f"Opening {item['caseName']}…")
-        app.open_search_result(item, status=status)
+        app.case_opener.courtlistener_result(item, status=status)

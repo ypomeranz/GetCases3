@@ -450,5 +450,6 @@ def shared_pdf_answer(url: str) -> bool:
         return False
     try:
         return bool(future.result(timeout=45))
-    except Exception:
+    except Exception as exc:
+        print(f"[pdf] fetching a scan ahead: {exc}")
         return False

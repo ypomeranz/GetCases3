@@ -191,16 +191,16 @@ class ViewTests(unittest.TestCase):
         for court in ("ny", "scotus"):
             view = self._view(court)
             view.look()
-            self.app._get_client.assert_not_called()
+            self.app.get_client.assert_not_called()
 
     def test_nor_without_a_token_until_there_is_one(self):
         view = self._view("nysd", token="")
         view.look()
-        self.app._get_client.assert_not_called()
+        self.app.get_client.assert_not_called()
         self.app._token_var.get = lambda: "secret"
-        self.app._get_client.return_value = None
+        self.app.get_client.return_value = None
         view.look()
-        self.app._get_client.assert_called_once()
+        self.app.get_client.assert_called_once()
 
     def test_one_that_is_found_is_offered_and_looked_for_once(self):
         view = self._view("nysd", filing={"docketNumber": "08 Civ. 1034"})

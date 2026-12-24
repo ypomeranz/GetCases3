@@ -17,8 +17,10 @@ exec'd without tkinter, so they are read out of the source with ``ast``.
 
 import ast
 import unittest
+from pathlib import Path
 
 import app_source
+import main_menu
 TREE = app_source.TREE
 
 
@@ -86,7 +88,7 @@ class QuickLookupGivesUpTheSaveKeyTests(unittest.TestCase):
     """The main window's Ctrl/Cmd+S is free."""
 
     def setUp(self):
-        self.src = _method_source("CourtListenerGUI", "_build_ui")
+        self.src = Path(main_menu.__file__).read_text(encoding="utf-8")
 
     def test_the_key_no_longer_opens_the_lookup_box(self):
         self.assertNotIn('("s", ', self.src)
@@ -99,8 +101,8 @@ class QuickLookupGivesUpTheSaveKeyTests(unittest.TestCase):
         self.assertNotIn("accelerator", entry)
 
     def test_the_other_two_lookup_keys_are_untouched(self):
-        self.assertIn('("l", partial(lookup_dialogs.statute_lookup, self))', self.src)
-        self.assertIn('("b", self._open_brief)', self.src)
+        self.assertIn('("l", partial(lookup_dialogs.statute_lookup, app))', self.src)
+        self.assertIn('("b", app.briefs.open)', self.src)
 
     def test_and_the_main_window_binds_no_save_key_of_its_own(self):
         # Nothing to shadow the case windows, which own this key now.

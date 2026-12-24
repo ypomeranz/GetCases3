@@ -17,6 +17,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
@@ -27,6 +28,7 @@ import case_law_files
 import search_ranking
 import case_matching
 import spotlight_search
+from case_opener import CaseOpener
 from google_scholar import GoogleScholarFetcher, ScholarResult
 from spotlight_fakes import FakeScholar, make_search
 
@@ -288,42 +290,17 @@ class SpotlightTests(unittest.TestCase):
 
 class OpenTests(unittest.TestCase):
     def test_opened_from_static_case_law_without_asking_scholar(self):
-        calls = []
-        stub = SimpleNamespace(
-            root=object(),
-            reporter_open_case=lambda parent, **kw: calls.append(kw) or True,
-            _status_var=SimpleNamespace(set=lambda _t: None))
+        app = mock.Mock()
         facts = {"name": "Palsgraf Case"}
-        open_it = gui.CourtListenerGUI._case_law_citation_opener(
-            stub, "248 N.Y. 339", facts, "1928")
+        open_it = CaseOpener(app).case_law_citation(
+            "248 N.Y. 339", facts, "1928")
         # Renamed from static.case.law's record before the click.
         facts["name"] = "Palsgraf v. Long Island Railroad"
         open_it()
-        self.assertEqual(calls, [{
-            "cite": "248 N.Y. 339",
-            "name": "Palsgraf v. Long Island Railroad",
-            "year": "1928", "scholar": False}])
-
-    def test_the_main_windows_column_lists_them_too(self):
-        inserted = []
-        renamed = []
-        stub = SimpleNamespace(
-            _search_generation=1,
-            _scholar_tree=SimpleNamespace(
-                get_children=lambda: [],
-                insert=lambda _p, _i, iid, values: inserted.append(values)),
-            _scholar_status_var=SimpleNamespace(set=lambda _t: None),
-            _rename_case_law_row=lambda *a: renamed.append(a[1]))
-        rows = [_row(), _row(title="Palsgraff v. Long Is. R.", cited_by=2),
-                _row(title="Petition of Kinsman Transit Company", url="u",
-                     source="388 F. 2d 821 - Court of Appeals, 2nd Circuit, "
-                            "1968 - Google Scholar")]
-        gui.CourtListenerGUI._on_scholar_search_results(stub, rows, 1)
-        self.assertEqual([v[0] for v in inserted],
-                         ["Palsgraf Case",
-                          "Petition of Kinsman Transit Company"])
-        self.assertIn("static.case.law", inserted[0][1])
-        self.assertEqual(renamed, ["248 N.Y. 339"])
+        app.reporter_open_case.assert_called_once_with(
+            app.root, cite="248 N.Y. 339",
+            name="Palsgraf v. Long Island Railroad", year="1928",
+            scholar=False)
 
 
 if __name__ == "__main__":

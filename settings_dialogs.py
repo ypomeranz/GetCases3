@@ -99,7 +99,7 @@ def choose_scholar_browsers(app) -> None:
     from google_scholar import SCHOLAR_ROUTE_NAMES, SCHOLAR_ROUTES
 
     def saved() -> None:
-        routes = app.scholar_routes_changed()
+        routes = app.scholar.routes_changed()
         app._status_var.set("Google Scholar: " + ", then ".join(
             SCHOLAR_ROUTE_NAMES[route] for route in routes))
 
@@ -110,7 +110,7 @@ def choose_scholar_browsers(app) -> None:
         blurb="Tried from the top.  Each shows you Google's CAPTCHA when it "
               "asks for one;\nif a browser can't get the page, or the CAPTCHA "
               "is closed unanswered,\nthe next one is tried.",
-        builtin=app._background_browser_available, saved=saved)
+        builtin=app.scholar.builtin_available, saved=saved)
 
 
 def choose_eng_rep_browsers(app) -> None:
@@ -286,7 +286,7 @@ def choose_shortcut(app) -> None:
         elif keys and hotkey.change(keys):
             app._status_var.set(f"Spotlight shortcut: {display_hotkey(keys)}"
                                 + (" (after relaunch)" if later else ""))
-            app.shortcut_changed()
+            app.tray.shortcut_changed()
             close()
         elif keys:
             said.set("That shortcut could not be registered.")
@@ -294,7 +294,7 @@ def choose_shortcut(app) -> None:
 
     def reset() -> None:
         hotkey.change(default_spotlight_hotkey())
-        app.shortcut_changed()
+        app.tray.shortcut_changed()
         close()
 
     row = _buttons(dialog)
@@ -359,7 +359,7 @@ def edit_token(app, first_run: bool = False, wait: bool = False) -> None:
                     f"+{top + max(0, (depth - height) // 3)}")
     dialog.resizable(False, False)
     # A window whose master is hidden is hidden with it.
-    if not app._root_hidden:
+    if not app.root_hidden:
         dialog.transient(app.root)
     dialog.grab_set()
 
@@ -426,7 +426,7 @@ def edit_token(app, first_run: bool = False, wait: bool = False) -> None:
         entry.configure(state="disabled")   # what is checked is what is saved
 
         def run() -> None:
-            app._post_root(checked, token, token_problem(token))
+            app.post_root(checked, token, token_problem(token))
 
         threading.Thread(target=run, daemon=True).start()
 

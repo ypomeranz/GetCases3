@@ -84,7 +84,7 @@ def app(rows=None, history=()):
     gui = SimpleNamespace(
         root=SimpleNamespace(after_idle=Mock()), bookmarks=Mock(),
         open_supreme_court_pdf=Mock(), _status_var=Mock(),
-        _post_root=lambda fn, *args: fn(*args))
+        post_root=lambda fn, *args: fn(*args))
     gui.saved_documents = SavedDocuments(gui)
     with patch.object(case_history, "load_config", return_value={}):
         gui.history = CaseHistory(gui)

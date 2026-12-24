@@ -91,7 +91,7 @@ class LatestOpinionsMenu:
             except Exception as exc:
                 print(f"[history] recent Supreme Court opinions: {exc}")
                 found = ([], [])
-            self._app._post_root(self._came, found)
+            self._app.post_root(self._came, found)
 
         threading.Thread(target=run, daemon=True).start()
 

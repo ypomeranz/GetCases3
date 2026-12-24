@@ -35,6 +35,16 @@ class SavingTests(unittest.TestCase):
                 app_settings.save_config({"api_token": "u"})
         self.assertEqual(app_settings.load_config(), {"api_token": "t"})
 
+    def test_a_broken_file_is_kept_before_anything_replaces_it(self):
+        app_settings.save_config({"api_token": "t"})
+        self.path.write_text('{"api_token": "t", "bookm', "utf-8")
+        with patch("builtins.print"):
+            self.assertEqual(app_settings.load_config(), {})
+            app_settings.save_token("u")
+        self.assertEqual(app_settings.load_config(), {"api_token": "u"})
+        kept = self.path.with_name("config.unreadable.json")
+        self.assertEqual(kept.read_text("utf-8"), '{"api_token": "t", "bookm')
+
     def test_what_cannot_be_written_as_json_leaves_it_too(self):
         app_settings.save_config({"api_token": "t"})
         app_settings.save_config({"api_token": object()})

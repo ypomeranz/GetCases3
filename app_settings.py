@@ -22,12 +22,26 @@ INSTANCE_PATH = CONFIG_PATH.with_name("instance.json")
 
 
 def load_config() -> dict:
-    """Return the saved app config, or an empty dict if it is missing/broken."""
+    """Return the saved app config, or an empty dict if it is missing/broken.
+
+    A broken one is copied beside itself first: it holds the bookmarks and
+    the token, and the next setting saved replaces it."""
     try:
         data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
+    except FileNotFoundError:
+        return {}                   # nothing saved yet
+    except ValueError as exc:
+        kept = CONFIG_PATH.with_name("config.unreadable.json")
+        print(f"[settings] {CONFIG_PATH} is broken ({exc}); it is kept as "
+              f"{kept.name}")
+        try:
+            shutil.copy2(CONFIG_PATH, kept)
+        except OSError as err:
+            print(f"[settings] it could not be kept: {err}")
+    except OSError as exc:
+        print(f"[settings] {CONFIG_PATH} could not be read: {exc}")
+    return {}
 
 
 def save_config(data: dict) -> None:
@@ -51,8 +65,8 @@ def save_config(data: dict) -> None:
             # Held open by another program, or the folder takes no new file.
             path.write_text(text, encoding="utf-8")
             draft.unlink(missing_ok=True)
-    except Exception:
-        pass
+    except (OSError, TypeError, ValueError) as exc:
+        print(f"[settings] could not be saved: {exc}")
 
 
 def load_saved_token() -> str:

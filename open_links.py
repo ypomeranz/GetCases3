@@ -57,5 +57,5 @@ def open_citation_in_browser(action: tuple[str, str], text: str = "") -> None:
         return
     try:
         webbrowser.open(url)
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"[browser] opening {url}: {exc}")

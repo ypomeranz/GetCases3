@@ -27,8 +27,10 @@ from link_fakes import follower, one_link
 from citation_fakes import copies
 import app_source
 import case_citation
+import citation_opener
 import panel_room
 from bookmarks_menu import BookmarksMenu
+from case_opener import CaseOpener, plain_name
 from cite_forms import bluebook_display_name
 
 
@@ -189,11 +191,12 @@ class _Var:
 # PDF-first: a citation is looked up as a scan before it is looked up as text
 # ---------------------------------------------------------------------------
 
-APP_NAMES = ["reporter_open_case", "_safe_root_status"]
+APP_NAMES = ["reporter_open_case", "say_status"]
 
 APP_NS = _load(
     "CourtListenerGUI", APP_NAMES,
     {"pick_citation": lambda cites: (cites[0] if cites else ""),
+     "plain_name": plain_name,
      "case_name_and_year": lambda item, name="": (
          name or (item or {}).get("caseName", ""),
          str((item or {}).get("dateFiled") or "")[:4])},
@@ -289,16 +292,29 @@ class WhereItIsAskedTests(unittest.TestCase):
     """Every way of opening a case asks the same question first."""
 
     def test_the_main_window_s_search_results_do(self):
-        src = _source_of("CourtListenerGUI", "_fetch_scholar_text")
-        self.assertIn("self.reporter_open_case(self.root, item", src)
-        self.assertIn("fallback=ordinary", src)
+        app = mock.Mock()
+        opener, item = CaseOpener(app), {"citation": ["410 U.S. 113"]}
+        opener.courtlistener_result(item)
+        asked = app.reporter_open_case.call_args
+        self.assertEqual(asked.args, (app.root, item))
+        # Not found, it is opened by its text.
+        with mock.patch.object(opener, "best_text") as text, \
+                mock.patch("threading.Thread", _Threading.Thread):
+            asked.kwargs["fallback"]()
+        text.assert_called_once()
 
     def test_and_so_does_a_brief_s_citation(self):
-        src = next(app_source.segment(n) for n in TREE.body
-                   if isinstance(n, ast.FunctionDef)
-                   and n.name == "follow_citation")
-        self.assertIn("open_cited_case_pdf", src)
-        self.assertIn("_following_as_text", src)
+        app = mock.Mock()
+        action = ("cite", "410 U.S. 113")
+        citation_opener.follow_citation(app, "parent", action)
+        asked = app.open_cited_case_pdf.call_args
+        self.assertEqual(asked.args[:2], ("parent", action))
+        app.claim_text_load.assert_not_called()
+        # Not found, the citation is followed to its text.
+        with mock.patch("threading.Thread"):
+            asked.kwargs["fallback"]()
+        app.claim_text_load.assert_called_once()
+        app.open_cited_case_pdf.assert_called_once()
 
     def test_and_a_link_clicked_in_the_opinion_text(self):
         following = follower()
@@ -349,9 +365,9 @@ class _StubViewer:
 class _HostApp:
     def __init__(self):
         self.root = _Widget()
-        self._cited_pdf_windows: set = set()
+        self.cited_pdf_windows: set = set()
         self.secondary: list = []
-        self._load_watches: list = []
+        self.load_watches: list = []
         for name in ("new_case_view_host", "_reporter_text_host",
                      "_take_text_watch"):
             setattr(self, name, HOST_NS[name].__get__(self))
@@ -360,8 +376,8 @@ class _HostApp:
         self.secondary.append(parent)
         return "ordinary host"
 
-    def _cited_pdf_window_closed(self, window):
-        self._cited_pdf_windows.discard(window)
+    def cited_pdf_window_closed(self, window):
+        self.cited_pdf_windows.discard(window)
 
 
 class TextOnlyCaseTests(unittest.TestCase):
@@ -399,7 +415,7 @@ class TextOnlyCaseTests(unittest.TestCase):
     def test_something_has_to_hold_the_window(self):
         app = _HostApp()
         app.new_case_view_host(app.root)
-        self.assertIn(_StubViewer.made[0], app._cited_pdf_windows)
+        self.assertIn(_StubViewer.made[0], app.cited_pdf_windows)
 
     def test_it_is_a_window_in_its_own_right_not_an_inset(self):
         # standalone: it records itself in History and answers to Window ▸ …
@@ -889,7 +905,7 @@ class ScanHandoffTests(unittest.TestCase):
     def test_something_holds_the_viewer_open(self):
         win = _ScanWindow()
         win._show(b"%PDF-1.4")
-        self.assertIn(_HandoffViewer.made[0], win._app._cited_pdf_windows)
+        self.assertIn(_HandoffViewer.made[0], win._app.cited_pdf_windows)
 
     def test_closing_the_viewer_closes_the_courier_behind_it(self):
         win = _ScanWindow()
@@ -1035,7 +1051,7 @@ class SlowDocumentHandOffTests(unittest.TestCase):
         app = _HostApp()
         parent = _Widget()
         watch = _FakeWatch(TOPLEVEL_PATH(parent))
-        app._load_watches.append(watch)
+        app.load_watches.append(watch)
         app.new_case_view_host(parent)
         self.assertEqual(_StubViewer.made[0].kw["geometry"], watch.geometry)
         self.assertEqual(watch.handed, 1)
@@ -1043,7 +1059,7 @@ class SlowDocumentHandOffTests(unittest.TestCase):
     def test_but_not_a_load_from_another_window(self):
         app = _HostApp()
         watch = _FakeWatch(TOPLEVEL_PATH(_Widget()))
-        app._load_watches.append(watch)
+        app.load_watches.append(watch)
         app.new_case_view_host(_Widget())
         self.assertEqual(_StubViewer.made[0].kw["geometry"], "")
         self.assertEqual(watch.handed, 0)
@@ -1052,7 +1068,7 @@ class SlowDocumentHandOffTests(unittest.TestCase):
         app = _HostApp()
         parent = _Widget()
         watch = _FakeWatch(TOPLEVEL_PATH(parent), phase="scan")
-        app._load_watches.append(watch)
+        app.load_watches.append(watch)
         app.new_case_view_host(parent)
         self.assertEqual(watch.handed, 0)
 
@@ -1061,7 +1077,7 @@ class SlowDocumentHandOffTests(unittest.TestCase):
         parent = _Widget()
         first = _FakeWatch(TOPLEVEL_PATH(parent), geometry="1x1+1+1")
         second = _FakeWatch(TOPLEVEL_PATH(parent), geometry="2x2+2+2")
-        app._load_watches.extend([first, second])
+        app.load_watches.extend([first, second])
         app.new_case_view_host(parent)
         self.assertEqual((first.handed, second.handed), (1, 0))
 
