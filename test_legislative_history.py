@@ -14,6 +14,7 @@ from unittest.mock import Mock, patch
 
 import citations
 import app_source
+import citation_opener
 import courtlistener_gui
 import legislative_history as lh
 from saved_documents import SavedDocuments
@@ -490,8 +491,8 @@ class GuiWiringTests(unittest.TestCase):
     def test_every_dispatch_opens_legislative_history(self):
         # The text window, the statute viewer's cross-references, briefs and
         # scans.
-        with patch.object(courtlistener_gui, "open_leghist") as opened:
-            self.assertTrue(courtlistener_gui._open_authority(
+        with patch.object(citation_opener, "open_leghist") as opened:
+            self.assertTrue(citation_opener.open_authority(
                 "app", "parent", ("leghist", "spec"), "status"))
         opened.assert_called_once_with("parent", "spec", "status", app="app")
         # The browser fallback is browser_links', shared with the extension.

@@ -16,7 +16,7 @@ from unittest.mock import patch
 import pdf_fetch
 import pdf_pages
 import scotus_recent
-from courtlistener_gui import pdf_link_page_index
+from pdf_pages import pdf_link_page_index
 from panel_fakes import FakePanel, Now, window_around
 from panel_lines import recent_lines
 from panel_views import RecentScotusView

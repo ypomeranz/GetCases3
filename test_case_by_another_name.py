@@ -21,6 +21,7 @@ os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 try:  # the app itself needs tkinter, which a headless run may not have
     import tkinter as tk
 
+    import case_chooser
     import courtlistener_gui as gui
     import source_texts
     import us_reports_cites
@@ -168,7 +169,7 @@ class AskedTests(unittest.TestCase):
         app = self._app()
         app._try_open_citation = mock.Mock(return_value=True)
         with mock.patch.object(
-                gui, "_choose_cited_case",
+                case_chooser, "choose_cited_case",
                 side_effect=lambda host, cite, cases, **kw: cases[0]) \
                 as choose, \
                 mock.patch.object(gui.threading, "Thread", _NowThread):
@@ -211,7 +212,7 @@ class DialogTests(unittest.TestCase):
             dlg.event_generate(key)
 
         self.root.after(200, answer)
-        chosen = gui._choose_cited_case(self.root, CITE, cases, name=name)
+        chosen = case_chooser.choose_cited_case(self.root, CITE, cases, name=name)
         return chosen, seen
 
     def test_no_exact_match_and_the_cases_bearing_the_citation(self):

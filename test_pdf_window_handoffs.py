@@ -5,6 +5,7 @@ import unittest
 from unittest import mock
 
 try:
+    import citation_opener
     import courtlistener_gui as gui
     import pdf_window
 except ImportError:     # no tkinter
@@ -23,7 +24,7 @@ class CitationTests(unittest.TestCase):
     def test_a_click_is_followed_by_the_app(self):
         app = object.__new__(gui.CourtListenerGUI)
         win = self.window(app)
-        with mock.patch.object(gui, "_follow_brief_action") as follow:
+        with mock.patch.object(citation_opener, "follow_citation") as follow:
             win._open_cite(("cite", "410 U.S. 113"), "Roe v. Wade")
         follow.assert_called_once_with(
             app, "parent", ("cite", "410 U.S. 113"), win._say,

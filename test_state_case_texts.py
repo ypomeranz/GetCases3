@@ -12,6 +12,7 @@
 
 import unittest
 
+import citations
 import scholar_caption
 import case_law_parse
 from citation_fakes import cited_reader
@@ -105,7 +106,7 @@ class StateConstitutionTests(unittest.TestCase):
             "U.S. Const. art. I, § 8, cl. 3.  See Amendment XIV, § 1.")
 
     def test_only_the_united_states_constitution_named_is_linked(self):
-        links = gui.detect_brief_links(self.TEXT)
+        links = citations.detect_links(self.TEXT)
         kept = text_links.federal_constitution_only(links, self.TEXT)
         self.assertEqual(
             [self.TEXT[s:e] for s, e, a in kept if a[0] == "const"],

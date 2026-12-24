@@ -23,6 +23,7 @@ import app_source
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 
 import citations
+import brief_windows
 import courtlistener_gui as gui
 import text_links
 import pdf_text
@@ -114,9 +115,10 @@ class RoutingTests(unittest.TestCase):
                 scan_process.call("detect_links", "x")
 
     def test_the_whole_document_scans_go_through_it(self):
-        # Every caller of the GUI's detect_brief_links — the opinion text's
-        # scan, a PDF's text layer's — and of its short-cite index.
-        self.assertIs(gui.detect_brief_links, scan_process.detect_links)
+        # A brief's text, the opinion text's scan, a PDF's text layer's — and
+        # the short-cite index.
+        self.assertIs(brief_windows.detect_brief_links,
+                      scan_process.detect_links)
         self.assertIs(text_links.detect_links, scan_process.detect_links)
         self.assertIs(text_links.build_short_cite_index,
                       scan_process.build_short_cite_index)
@@ -133,7 +135,7 @@ class RoutingTests(unittest.TestCase):
             self.assertEqual(call.call_args.args, (scan, "410 U.S. 113"))
 
     def test_the_tk_thread_s_scan_is_this_process_s(self):
-        self.assertEqual(gui.detect_brief_links("See 410 U.S. 113, 152."),
+        self.assertEqual(scan_process.detect_links("See 410 U.S. 113, 152."),
                          citations.detect_links("See 410 U.S. 113, 152."))
 
 

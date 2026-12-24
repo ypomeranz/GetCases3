@@ -136,7 +136,7 @@ class BookmarksMenu:
     def new_folder(self, view=None, viewer=None) -> Optional[str]:
         """Ask for a name, make a folder of it, and put what *viewer* is
         showing in it.  Returns its id, or None if none was made."""
-        parent = self._app.window_of(view) or self._app.root
+        parent = self._app.windows.of(view) or self._app.root
         name = window_menus.ask_name(parent, "New Folder",
                                      "Name the new bookmark folder:")
         folder = self._bookmarks.add_folder(name or "")
@@ -150,7 +150,7 @@ class BookmarksMenu:
             self._organizer.surface()
             return
         self._organizer = BookmarkOrganizer(
-            self._app, self, self._app.window_of(view) or self._app.root)
+            self._app, self, self._app.windows.of(view) or self._app.root)
 
 
 def _noun(document: dict) -> str:

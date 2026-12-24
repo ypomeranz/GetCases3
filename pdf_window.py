@@ -13,7 +13,7 @@ import threading
 import tkinter as tk
 import webbrowser
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox
 from typing import Optional
 
 import case_law_files
@@ -22,7 +22,6 @@ import pdf_fetch
 import pdf_pane
 import pdf_printing
 import print_citation
-import widgets
 from bookmarks import toggle_bookmark
 from case_law_files import (
     case_law_json_for_pdf_url,
@@ -59,10 +58,10 @@ from widgets import (
     ensure_modern_ttk_styles,
     fit_toplevel_geometry,
     install_status_label,
-    UI,
     ui_button,
     ui_frame,
     ui_label,
+    ui_listbox,
     ui_toplevel,
 )
 from window_menus import install_history_menubar, install_window_menubar
@@ -109,21 +108,7 @@ def choose_case_law_page_opinion(
         f"{len(opinions)} cases begin at {title}. Pick the case to open:",
         size=13, weight="bold", anchor="w",
     ).pack(anchor="w", fill="x", padx=14, pady=(12, 0))
-    box = ui_frame(dlg, card=True)
-    box.pack(fill="both", expand=True, padx=12, pady=(8, 8))
-    lb_kw = dict(activestyle="dotbox", borderwidth=0, highlightthickness=0)
-    if widgets.CTK_AVAILABLE:
-        lb_kw.update(
-            bg=UI["window"], fg=UI["text"],
-            selectbackground=UI["selection"],
-            selectforeground=UI["text"], font=("TkDefaultFont", 11),
-        )
-    lb = tk.Listbox(box, **lb_kw)
-    sb = ttk.Scrollbar(box, orient="vertical", command=lb.yview)
-    lb.configure(yscrollcommand=sb.set)
-    pad = 8 if widgets.CTK_AVAILABLE else 0
-    sb.pack(side="right", fill="y", pady=pad, padx=(0, pad))
-    lb.pack(side="left", fill="both", expand=True, padx=(pad, 0), pady=pad)
+    lb = ui_listbox(dlg)
     for i, opinion in enumerate(opinions, 1):
         label = case_law_files.case_law_opinion_name(opinion) or f"Opinion {i}"
         # Cases in different books (see readings_to_ask): which book each

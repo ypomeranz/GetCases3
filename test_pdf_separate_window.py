@@ -23,6 +23,8 @@ from types import SimpleNamespace
 from unittest import mock
 
 import app_source
+import open_windows
+from open_windows import OpenWindows
 TREE = app_source.TREE
 
 
@@ -246,13 +248,6 @@ class _FakeFloatingWindow:
 # The Window menu
 # ---------------------------------------------------------------------------
 
-WINDOW_NAMES = ["populate_window_menu", "register_document_window",
-                "_open_windows", "window_of", "bring_window_forward"]
-APP_NS = _load("CourtListenerGUI", WINDOW_NAMES, _load_functions(
-    ["window_is_open", "window_menu_label", "menu_label"],
-    {"MENU_WIDTH": 72, "force_foreground": lambda window: False}))
-
-
 class _Window:
     """A top-level window, as far as the Window menu looks at one."""
 
@@ -300,10 +295,8 @@ class _App:
         self.root = root or _Window("CourtListener Case Law Search")
         self._root_hidden = False
         self._cited_pdf_windows: set = set()
-        self._document_windows: list = []
         self.shown_main = 0
-        for name in WINDOW_NAMES:
-            setattr(self, name, APP_NS[name].__get__(self))
+        self.windows = OpenWindows(self)
 
     def _show_main_window(self):
         self.shown_main += 1
@@ -313,33 +306,41 @@ def _radios(menu):
     return [kw for kind, kw in menu.items if kind == "radiobutton"]
 
 
-class WindowMenuTests(unittest.TestCase):
+class _WindowMenuCase(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.object(open_windows, "tk", _Tk)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+
+class WindowMenuTests(_WindowMenuCase):
     def test_the_close_item_names_what_it_closes(self):
         app, menu = _App(), _FakeMenu()
-        app.populate_window_menu(menu, _Window("A case"))
+        app.windows.fill(menu, _Window("A case"))
         self.assertIn("Close Window", menu.labels())
 
     def test_the_main_window_is_not_offered_a_close_item(self):
         app, menu = _App(), _FakeMenu()
-        app.populate_window_menu(menu, app.root)
+        app.windows.fill(menu, app.root)
         self.assertNotIn("Close Window", menu.labels())
 
 
-class WindowSwitchTests(unittest.TestCase):
+class WindowSwitchTests(_WindowMenuCase):
     """The Window menu goes to every window open — the search window while
     it is up, then each document's window in the order they opened — and
     marks the one it belongs to."""
 
     def setUp(self):
+        super().setUp()
         self.app = _App()
         self.case = _Window("Haaland v. Brackeen, 599 U.S. 255 (2023)")
         self.statute = _Window("18 U.S.C. § 922")
         for win in (self.case, self.statute):
-            self.app.register_document_window(win)
+            self.app.windows.add(win)
 
     def test_every_open_window_is_listed_after_the_window_s_own_items(self):
         menu = _FakeMenu()
-        self.app.populate_window_menu(menu, self.case)
+        self.app.windows.fill(menu, self.case)
         self.assertEqual(menu.labels(), [
             "Close Window", None,
             "CourtListener Case Law Search",
@@ -348,7 +349,7 @@ class WindowSwitchTests(unittest.TestCase):
 
     def test_the_window_it_belongs_to_is_marked(self):
         menu = _FakeMenu()
-        self.app.populate_window_menu(menu, self.statute)
+        self.app.windows.fill(menu, self.statute)
         marked = menu._window_choice.get()
         self.assertEqual(
             [kw["label"] for kw in _radios(menu) if kw["value"] == marked],
@@ -358,7 +359,7 @@ class WindowSwitchTests(unittest.TestCase):
         # On macOS the search window's menu bar is every window's.
         self.app.root._focus = self.statute
         menu = _FakeMenu()
-        self.app.populate_window_menu(menu, self.app.root)
+        self.app.windows.fill(menu, self.app.root)
         marked = menu._window_choice.get()
         self.assertEqual(
             [kw["label"] for kw in _radios(menu) if kw["value"] == marked],
@@ -366,52 +367,53 @@ class WindowSwitchTests(unittest.TestCase):
 
     def test_choosing_one_brings_it_forward(self):
         menu = _FakeMenu()
-        self.app.populate_window_menu(menu, self.case)
-        _radios(menu)[2]["command"]()
+        self.app.windows.fill(menu, self.case)
+        with mock.patch.object(open_windows, "force_foreground"):
+            _radios(menu)[2]["command"]()
         self.assertEqual(self.statute.raised, ["deiconify", "lift", "focus"])
 
     def test_a_hidden_search_window_is_left_off(self):
         self.app._root_hidden = True
-        self.assertEqual(self.app._open_windows(), [self.case, self.statute])
+        self.assertEqual(self.app.windows.all(), [self.case, self.statute])
 
     def test_withdrawn_and_closed_windows_are_left_off(self):
         self.case.state = "withdrawn"
         self.statute.alive = False
-        self.assertEqual(self.app._open_windows(), [self.app.root])
+        self.assertEqual(self.app.windows.all(), [self.app.root])
 
     def test_a_minimized_window_is_still_open(self):
         self.case.state = "iconic"
-        self.assertIn(self.case, self.app._open_windows())
+        self.assertIn(self.case, self.app.windows.all())
 
     def test_a_window_is_listed_once_and_the_search_window_never_twice(self):
-        self.app.register_document_window(self.case)
-        self.app.register_document_window(self.app.root)
-        self.assertEqual(self.app._document_windows,
+        self.app.windows.add(self.case)
+        self.app.windows.add(self.app.root)
+        self.assertEqual(self.app.windows._documents,
                          [self.case, self.statute])
 
     def test_a_window_leaves_the_list_when_it_closes(self):
         sequence, gone = self.case.bindings[0]
         self.assertEqual(sequence, "<Destroy>")
         gone(type("Event", (), {"widget": self.case})())
-        self.assertEqual(self.app._document_windows, [self.statute])
+        self.assertEqual(self.app.windows._documents, [self.statute])
 
     def test_a_child_widget_closing_is_not_the_window_closing(self):
         _sequence, gone = self.case.bindings[0]
         gone(type("Event", (), {"widget": object()})())
-        self.assertIn(self.case, self.app._document_windows)
+        self.assertIn(self.case, self.app.windows._documents)
 
     def test_a_long_title_is_cut_to_a_menu_s_width(self):
-        label = APP_NS["window_menu_label"](_Window("x" * 90))
+        label = open_windows.window_label(_Window("x" * 90))
         self.assertEqual(len(label), 70)
         self.assertTrue(label.endswith("…"))
 
     def test_an_untitled_window_still_has_a_name(self):
-        self.assertEqual(APP_NS["window_menu_label"](_Window("")),
+        self.assertEqual(open_windows.window_label(_Window("")),
                          "Untitled Window")
 
     def test_the_search_window_hidden_comes_back_through_its_own_door(self):
         self.app._root_hidden = True
-        self.app.bring_window_forward(self.app.root)
+        self.app.windows.bring_forward(self.app.root)
         self.assertEqual((self.app.shown_main, self.app.root.raised), (1, []))
 
 
@@ -785,10 +787,8 @@ class _StripApp:
                 ("bookmarks", menu, view, viewer)))
         self.history = SimpleNamespace(
             fill=lambda menu: self.calls.append(("history", menu)))
-
-    def populate_window_menu(self, menu, view):
-        self.calls.append(("window", menu, view))
-
+        self.windows = SimpleNamespace(
+            fill=lambda menu, view: self.calls.append(("window", menu, view)))
 
 
 class _StripMenuViewer:

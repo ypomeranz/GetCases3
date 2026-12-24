@@ -95,14 +95,15 @@ import bookmarks
 from bookmarks import Bookmarks
 from bookmarks_menu import BookmarksMenu
 from saved_documents import SavedDocuments
+import citation_opener
+from citation_opener import (
+    follow_citation, open_authority, open_statute_action,
+)
+from scan_process import detect_links as detect_brief_links
+from typed_citations import only_case_cited
 from courtlistener_gui import (
-    detect_brief_links,
     CourtListenerGUI,
     _ScholarTextWindow,
-    _open_authority,
-    _open_statute_action,
-    _spotlight_case_action,
-    _follow_brief_action,
 )
 from google_scholar import (
     Block, OpinionPart, ScholarResult, Span, bears_citation, educate_quotes,
@@ -3260,7 +3261,7 @@ class NominativeCitationSearchTests(unittest.TestCase):
         app = Mock()
         parent = Mock()
         client = object()
-        app._get_scholar.return_value = None
+        app.scholar_fetcher.return_value = None
         app._get_client.return_value = client
         app._token_var.get.return_value = "token"
         app._try_open_citation.return_value = True
@@ -3273,7 +3274,7 @@ class NominativeCitationSearchTests(unittest.TestCase):
                 self.target()
 
         with patch("courtlistener_gui.threading.Thread", ImmediateThread):
-            _follow_brief_action(
+            follow_citation(
                 app,
                 parent,
                 ("cite", "243 F. 797@799"),
@@ -3536,13 +3537,13 @@ class OpinionDatabaseSpotlightTests(unittest.TestCase):
 
 class SpotlightCitationDetectionTests(unittest.TestCase):
     def test_early_federal_reporter_uses_shared_normalization(self):
-        hit = _spotlight_case_action("The Nestor, 1 Sumner, 73")
+        hit = only_case_cited("The Nestor, 1 Sumner, 73")
 
         self.assertIsNotNone(hit)
         self.assertEqual(hit[2], ("cite", "1 Sumn. 73"))
 
     def test_federal_cases_number_routes_to_special_opener(self):
-        hit = _spotlight_case_action(
+        hit = only_case_cited(
             "Cole v. The Atlantic, Case No. 2,976"
         )
 
@@ -3552,14 +3553,14 @@ class SpotlightCitationDetectionTests(unittest.TestCase):
         self.assertEqual(json.loads(value)["no"], "2976")
 
     def test_federal_cases_reporter_is_a_direct_case_action(self):
-        hit = _spotlight_case_action("The Nestor, 18 F. Cas. 9")
+        hit = only_case_cited("The Nestor, 18 F. Cas. 9")
 
         self.assertIsNotNone(hit)
         self.assertEqual(hit[2], ("cite", "18 F. Cas. 9"))
 
     def test_multiple_case_citations_are_not_opened_arbitrarily(self):
         self.assertIsNone(
-            _spotlight_case_action("1 Sumner, 73; 35 Fed. Rep. 665")
+            only_case_cited("1 Sumner, 73; 35 Fed. Rep. 665")
         )
 
 
@@ -4644,8 +4645,8 @@ class CaseWindowTests(unittest.TestCase):
         app = object()
         parent = object()
         status = Mock()
-        with patch("courtlistener_gui._fetch_statute_window") as fetch:
-            _open_statute_action(
+        with patch("citation_opener.fetch_statute_window") as fetch:
+            open_statute_action(
                 parent, ("usc", "42:1983:"), status, app=app,
             )
         fetch.assert_called_once_with(
@@ -4653,7 +4654,7 @@ class CaseWindowTests(unittest.TestCase):
         )
 
         with patch("pdf_window.open_statute_pdf") as open_pdf:
-            _open_statute_action(
+            open_statute_action(
                 parent,
                 ("statpdf", "https://www.govinfo.gov/example.pdf"),
                 status, app=app,
@@ -4845,8 +4846,8 @@ class OpinionUnpublishedCaseLinkTests(unittest.TestCase):
         app, parent, status = Mock(), Mock(), Mock()
         spec = json.dumps({"docket": "23-1971", "court": "ca4"})
 
-        with patch("courtlistener_gui._open_recap_citation") as opener:
-            self.assertTrue(_open_authority(
+        with patch("citation_opener.open_recap_citation") as opener:
+            self.assertTrue(open_authority(
                 app, parent, ("recap", spec), status))
 
         opener.assert_called_once_with(app, parent, spec, status)

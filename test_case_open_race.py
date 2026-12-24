@@ -24,6 +24,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from link_fakes import links
+import gc_timer
 import courtlistener_gui as gui
 import pdf_pane
 import case_race
@@ -1104,7 +1105,7 @@ class UiFirstTests(unittest.TestCase):
         data = _pdf(TEXT_BLOCK, TEXT_BLOCK, TEXT_BLOCK)
         pages, italics = pdf_text.extract_pdf_text_and_style(data)
         calls = []
-        with mock.patch.object(gui, "detect_brief_links", return_value=[]):
+        with mock.patch.object(pdf_text, "detect_links", return_value=[]):
             pdf_text.citation_links_from_visible_pdf_text(
                 data, pages, italics, between_pages=lambda: calls.append(1))
         # A page at a time in the look for OCR scans, and in the reading.
@@ -1143,8 +1144,8 @@ class GcTimerTests(unittest.TestCase):
         self.clock = [1000.0]
         clock = SimpleNamespace(monotonic=lambda: self.clock[0])
         patches = [
-            mock.patch.object(gui, "time", clock),
-            mock.patch.object(gui, "gc"),
+            mock.patch.object(gc_timer, "time", clock),
+            mock.patch.object(gc_timer, "gc"),
             mock.patch.object(load_watch, "UI_FIRST", {"until": 0.0}),
         ]
         for p in patches:
@@ -1156,7 +1157,7 @@ class GcTimerTests(unittest.TestCase):
     def _collections(self) -> list:
         """The generations collected so far (2: the whole heap)."""
         return [c.args[0] if c.args else 2
-                for c in gui.gc.collect.call_args_list]
+                for c in gc_timer.gc.collect.call_args_list]
 
     def _next_tick_at(self) -> float:
         return self.clock[0] + self.root.queued[0][0] / 1000
@@ -1166,38 +1167,38 @@ class GcTimerTests(unittest.TestCase):
         load_watch.UI_FIRST["until"] = self._next_tick_at() + load_watch.SCROLL_HOLD_S
 
     def test_the_young_are_collected_each_second(self):
-        gui._start_gc_timer(self.root, (self.loading,))
+        gc_timer.start_gc_timer(self.root, (self.loading,))
         self.assertEqual(self.root.tick(), 1000)
         self.assertEqual(self.root.tick(), 1000)
         self.assertEqual(self._collections(), [1, 1])
-        gui.gc.freeze.assert_not_called()
+        gc_timer.gc.freeze.assert_not_called()
 
     def test_once_the_indexes_are_in_what_lives_is_frozen_out(self):
-        gui._start_gc_timer(self.root, (self.loading,))
+        gc_timer.start_gc_timer(self.root, (self.loading,))
         self.root.tick()
         self.loading.is_alive.return_value = False
         self.root.tick()
         self.root.tick()
         self.assertEqual(self._collections(), [1, 2, 1])
-        gui.gc.freeze.assert_called_once()
+        gc_timer.gc.freeze.assert_called_once()
 
     def test_but_not_while_a_window_is_open(self):
         # What lives in it dies with it — frozen, it never would.
         self.loading.is_alive.return_value = False
         self.root.children.append(object.__new__(gui.tk.Toplevel))
-        gui._start_gc_timer(self.root, (self.loading,))
+        gc_timer.start_gc_timer(self.root, (self.loading,))
         self.root.tick()
-        gui.gc.freeze.assert_not_called()
+        gc_timer.gc.freeze.assert_not_called()
         self.root.children.clear()
         self.root.tick()
-        gui.gc.freeze.assert_called_once()
+        gc_timer.gc.freeze.assert_called_once()
 
     def test_nothing_is_collected_while_the_reader_scrolls(self):
-        gui._start_gc_timer(self.root, (self.loading,))
+        gc_timer.start_gc_timer(self.root, (self.loading,))
         self.root.tick()
         self._scrolling()
         self.root.tick()
-        self.assertEqual(self.root.queued[0][0], gui._GC_RECHECK_MS)
+        self.assertEqual(self.root.queued[0][0], gc_timer.RECHECK_MS)
         self.assertEqual(self._collections(), [1])
         while len(self._collections()) == 1:
             self.root.tick()
@@ -1205,7 +1206,7 @@ class GcTimerTests(unittest.TestCase):
         self.assertGreaterEqual(self.clock[0], load_watch.UI_FIRST["until"])
 
     def test_nor_put_off_for_ever(self):
-        gui._start_gc_timer(self.root, (self.loading,))
+        gc_timer.start_gc_timer(self.root, (self.loading,))
         self.root.tick()
         for _ in range(200):
             self._scrolling()
@@ -1214,20 +1215,20 @@ class GcTimerTests(unittest.TestCase):
                 break
         self.assertEqual(self._collections(), [1, 1])
         self.assertLess(self.clock[0], load_watch.UI_FIRST["until"])
-        self.assertLess(self.clock[0] - 1002.0, gui._GC_PUT_OFF_MAX_S + 0.5)
+        self.assertLess(self.clock[0] - 1002.0, gc_timer.PUT_OFF_MAX_S + 0.5)
 
     def test_the_whole_heap_waits_for_the_reader_to_be_still(self):
         self.loading.is_alive.return_value = False
-        gui._start_gc_timer(self.root, (self.loading,))
+        gc_timer.start_gc_timer(self.root, (self.loading,))
         self.root.tick()                  # frozen, with the whole heap
-        self.clock[0] += gui._GC_FULL_EVERY_S
+        self.clock[0] += gc_timer.FULL_EVERY_S
         # The reader has only just stopped scrolling: the young alone.
         load_watch.UI_FIRST["until"] = self._next_tick_at()
         self.root.tick()
         self.assertEqual(self._collections(), [2, 1])
         # Still for a moment since: the whole heap.
         self.assertGreaterEqual(self._next_tick_at() - load_watch.UI_FIRST["until"],
-                                gui._GC_FULL_QUIET_S)
+                                gc_timer.FULL_QUIET_S)
         self.root.tick()
         self.assertEqual(self._collections(), [2, 1, 2])
 

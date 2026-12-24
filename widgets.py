@@ -344,6 +344,28 @@ def ui_button_enable(button, enabled: bool) -> None:
     button.configure(state="normal" if enabled else "disabled")
 
 
+def ui_listbox(parent, pady=(8, 8)) -> tk.Listbox:
+    """A list to choose from, with its scroll bar, filling the middle of
+    *parent*."""
+    card = ui_frame(parent, card=True)
+    card.pack(fill="both", expand=True, padx=12, pady=pady)
+    look = dict(activestyle="dotbox", borderwidth=0, highlightthickness=0)
+    if CTK_AVAILABLE:
+        look.update(bg=UI["window"], fg=UI["text"],
+                    selectbackground=UI["selection"],
+                    selectforeground=UI["text"], font=("TkDefaultFont", 11))
+    listing = tk.Listbox(card, **look)
+    bar = ttk.Scrollbar(card, orient="vertical", command=listing.yview,
+                        style=("Modern.Vertical.TScrollbar" if CTK_AVAILABLE
+                               else "Vertical.TScrollbar"))
+    listing.configure(yscrollcommand=bar.set)
+    pad = 8 if CTK_AVAILABLE else 0
+    bar.pack(side="right", fill="y", pady=pad, padx=(0, pad))
+    listing.pack(side="left", fill="both", expand=True, padx=(pad, 0),
+                 pady=pad)
+    return listing
+
+
 def ui_checkbox(parent, text: str, variable, command=None):
     if CTK_AVAILABLE:
         return ctk.CTkCheckBox(parent, text=text, variable=variable,

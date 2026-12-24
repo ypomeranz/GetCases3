@@ -25,6 +25,9 @@ import citations
 import courtlistener as cl
 
 try:
+    import case_chooser
+    import citation_opener
+    import courtlistener
     import courtlistener_gui as gui
     import scholar_cases
     import source_texts
@@ -153,19 +156,19 @@ class ScholarByNameTests(unittest.TestCase):
     def test_the_court_and_day_cited(self):
         page = _scholar_page("United States District Court, D. Maryland.",
                              "June 25, 2001.")
-        self.assertTrue(gui._recap_opinion_is_cited(page, "mdd",
+        self.assertTrue(citation_opener.recap_opinion_is_cited(page, "mdd",
                                                     "2001-06-25"))
 
     def test_another_court(self):
         page = _scholar_page("United States Court of Appeals, Fourth "
                              "Circuit.", "June 25, 2001.")
-        self.assertFalse(gui._recap_opinion_is_cited(page, "mdd",
+        self.assertFalse(citation_opener.recap_opinion_is_cited(page, "mdd",
                                                      "2001-06-25"))
 
     def test_another_day(self):
         page = _scholar_page("United States District Court, D. Maryland.",
                              "March 2, 2001.")
-        self.assertFalse(gui._recap_opinion_is_cited(page, "mdd",
+        self.assertFalse(citation_opener.recap_opinion_is_cited(page, "mdd",
                                                      "2001-06-25"))
 
 
@@ -187,17 +190,17 @@ class RecapClickTests(unittest.TestCase):
         app = mock.Mock()
         app._token_var.get.return_value = "token"
         app._post_root.side_effect = lambda fn, *args: fn(*args)
-        app._get_scholar.return_value.fetch_by_name.return_value = None
+        app.scholar_fetcher.return_value.fetch_by_name.return_value = None
         return app
 
     def _click(self, app, docket=None):
-        with mock.patch.object(gui.cl_api, "find_recap_document",
+        with mock.patch.object(courtlistener, "find_recap_document",
                                return_value=None), \
-                mock.patch.object(gui.cl_api, "find_recap_docket",
+                mock.patch.object(courtlistener, "find_recap_docket",
                                   return_value=docket) as lookup, \
                 mock.patch.object(gui.threading, "Thread", _NowThread), \
                 mock.patch.object(gui.webbrowser, "open") as browser:
-            gui._open_recap_citation(app, "parent", self.SPEC)
+            citation_opener.open_recap_citation(app, "parent", self.SPEC)
         return lookup, browser
 
     def test_the_docket_opens_when_the_opinion_is_not_in_recap(self):
@@ -212,7 +215,7 @@ class RecapClickTests(unittest.TestCase):
         browser.assert_called_once_with("https://www.courtlistener.com/?type=r")
         app._notify_lookup_miss.assert_not_called()
         # The name searched on Scholar was cleaned too.
-        app._get_scholar.return_value.fetch_by_name.assert_called_once_with(
+        app.scholar_fetcher.return_value.fetch_by_name.assert_called_once_with(
             "United States v. Braxton", "2001")
 
     def test_a_year_alone_opens_the_docket(self):
@@ -227,12 +230,12 @@ class RecapClickTests(unittest.TestCase):
         found = {"web_url": "https://www.courtlistener.com/docket/1/foxtons/",
                  "case_name": "Foxtons, Inc. v. Cirri Germain Realty",
                  "docket_number": "2:05-cv-01234", "count": 1}
-        with mock.patch.object(gui.cl_api, "find_recap_document") as document, \
-                mock.patch.object(gui.cl_api, "find_recap_docket",
+        with mock.patch.object(courtlistener, "find_recap_document") as document, \
+                mock.patch.object(courtlistener, "find_recap_docket",
                                   return_value=found) as docket, \
                 mock.patch.object(gui.threading, "Thread", _NowThread), \
                 mock.patch.object(gui.webbrowser, "open") as browser:
-            gui._open_recap_citation(app, "parent", spec)
+            citation_opener.open_recap_citation(app, "parent", spec)
         document.assert_not_called()
         self.assertEqual(docket.call_args.args[:3],
                          ("05-cv-1234", "njd",
@@ -339,7 +342,7 @@ class ScholarPageMatesTests(unittest.TestCase):
         app._notify_lookup_miss = mock.Mock()
         parent = mock.Mock()
         with mock.patch.object(
-                gui, "_choose_cited_case",
+                case_chooser, "choose_cited_case",
                 side_effect=lambda host, cite, cases, **kw: cases[1]) \
                 as choose, \
                 mock.patch.object(gui.threading, "Thread", _NowThread):
@@ -432,7 +435,7 @@ class CasesAtAPageTests(unittest.TestCase):
             app._post_case_law_pdf.reset_mock()
             app._post_root.reset_mock()
             with mock.patch.object(
-                    gui, "_choose_cited_case",
+                    case_chooser, "choose_cited_case",
                     side_effect=lambda host, cite, cs, **kw: cs[pick]), \
                     mock.patch.object(gui.threading, "Thread", _NowThread):
                 app._ask_which_case_at("parent", "1 Cranch 299", "", cases,

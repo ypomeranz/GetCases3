@@ -18,6 +18,7 @@ from unittest.mock import Mock, patch
 
 os.environ["GETCASES_SKIP_DEPENDENCY_PROMPT"] = "1"
 
+import slip_opinion_window
 import courtlistener_gui
 import pdf_window
 import floating_pdf
@@ -100,9 +101,7 @@ class _App:
         self.saved_documents = SavedDocuments(self)
         self.bookmarks = Bookmarks()
         self.bookmarks_menu = BookmarksMenu(self)
-
-    def window_of(self, _view):
-        return None
+        self.windows = SimpleNamespace(of=lambda view: None)
 
 
 class _Base(unittest.TestCase):
@@ -548,7 +547,7 @@ class EverySourceTests(_Base):
 
     def test_a_slip_opinion_s_text_is_bookmarked_as_the_slip_opinion(self):
         slip = _Owner(self.app, key="slip:u", label="Trump v. Anderson")
-        text = object.__new__(courtlistener_gui._SlipTextWindow)
+        text = object.__new__(slip_opinion_window.SlipTextWindow)
         text._bookmarks = slip
         self.assertEqual(text.bookmark_descriptor()["key"], "slip:u")
         text.toggle_bookmark()

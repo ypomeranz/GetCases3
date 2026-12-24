@@ -726,7 +726,7 @@ class SaveMatchesPrintTests(unittest.TestCase):
         self.assertIn("write_output_pdf(", src)
 
     def test_and_the_slip_opinion_viewer(self):
-        src = _source_of("_SlipOpinionWindow", "_download")
+        src = _source_of("SlipOpinionWindow", "_download")
         self.assertIn("write_output_pdf(", src)
         self.assertNotIn("the official file, unmodified", src)
 

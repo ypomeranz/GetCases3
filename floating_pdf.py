@@ -270,7 +270,7 @@ class FloatingPdfWindow:
         # whole strip squeezes the scale readout, not these.
         self._window_btn = self._strip_menu_button(
             bar, "windows", "Windows", self._post_window_menu,
-            "populate_window_menu", padx=(4, 8))
+            "windows", padx=(4, 8))
         self._bookmarks_btn = self._strip_menu_button(
             bar, "bookmarks", "Bookmarks", self._post_bookmarks_menu,
             "bookmarks_menu", padx=(4, 0))
@@ -359,7 +359,7 @@ class FloatingPdfWindow:
         carries on its menu bar."""
         self._post_strip_menu(
             self._window_btn, "window",
-            lambda menu: self._app.populate_window_menu(menu, self._win))
+            lambda menu: self._app.windows.fill(menu, self._win))
 
     def _post_history_menu(self) -> None:
         """The cases viewed last, most recent first — the History menu every

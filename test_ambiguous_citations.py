@@ -20,6 +20,7 @@ from key_fakes import press
 try:
     import tkinter as tk
 
+    import case_chooser
     import courtlistener_gui as gui
     import scholar_cases
     import source_texts
@@ -344,7 +345,7 @@ class WhichCaseTests(unittest.TestCase):
     def test_the_case_picked_opens_by_its_name_and_year(self):
         app = self._app()
         app._open_typed_case_citation = mock.Mock()
-        with mock.patch.object(gui, "_choose_cited_case",
+        with mock.patch.object(case_chooser, "choose_cited_case",
                                return_value=THREE[0]) as choose:
             app._ask_which_cited_case("2 Va 319", "2 Va 319", "", THREE,
                                       "fetcher", "client")
@@ -358,7 +359,7 @@ class WhichCaseTests(unittest.TestCase):
     def test_cancelling_opens_nothing(self):
         app = self._app()
         app._open_typed_case_citation = mock.Mock()
-        with mock.patch.object(gui, "_choose_cited_case", return_value=None):
+        with mock.patch.object(case_chooser, "choose_cited_case", return_value=None):
             app._ask_which_cited_case("2 Va 319", "2 Va 319", "", THREE,
                                       None, None)
         app._open_typed_case_citation.assert_not_called()
@@ -395,7 +396,7 @@ class WhichCaseTests(unittest.TestCase):
                 press(dlg, "Return")
 
             root.after(200, pick_second)
-            self.assertEqual(gui._choose_cited_case(root, "2 Va 319", THREE),
+            self.assertEqual(case_chooser.choose_cited_case(root, "2 Va 319", THREE),
                              THREE[1])
         finally:
             root.destroy()

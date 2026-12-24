@@ -183,47 +183,28 @@ def build_copy_menu(master: tk.Misc, reader) -> "Optional[tk.Menu]":
 
 def list_in_window_menu(app, win: tk.Misc) -> None:
     """Have every Window menu list the window *win* is in, until it closes
-    (see ``CourtListenerGUI.register_document_window``)."""
-    if app is None or not hasattr(app, "register_document_window"):
+    (see :mod:`open_windows`)."""
+    if app is None or not hasattr(app, "windows"):
         return
     try:
-        app.register_document_window(win)
+        app.windows.add(win)
     except Exception as exc:
         print(f"[window] could not list the window: {exc}")
-
-
-def window_is_open(win) -> bool:
-    """Whether *win* is a window the reader has open — still there, and not
-    withdrawn out of sight (a minimized one is open all the same)."""
-    try:
-        return bool(win.winfo_exists()) and win.wm_state() != "withdrawn"
-    except (AttributeError, tk.TclError):
-        return False
-
-
-def window_menu_label(win) -> str:
-    """What the Window menu calls *win*: its title, kept to a menu's width."""
-    try:
-        title = re.sub(r"\s+", " ", str(win.title() or "")).strip()
-    except (AttributeError, tk.TclError):
-        title = ""
-    return menu_label(title or "Untitled Window")
 
 
 def add_window_cascade(menubar: tk.Menu, app, win: tk.Misc) -> None:
     """Append the Window menu — the actions about the window itself, and the
     other windows open, to go to."""
-    if app is None or not hasattr(app, "populate_window_menu"):
+    if app is None or not hasattr(app, "windows"):
         return
     window_menu = tk.Menu(menubar, tearoff=0)
     try:
         window_menu.configure(
-            postcommand=lambda m=window_menu, w=win:
-                app.populate_window_menu(m, w)
+            postcommand=lambda: app.windows.fill(window_menu, win)
         )
     except tk.TclError:
         pass
-    app.populate_window_menu(window_menu, win)
+    app.windows.fill(window_menu, win)
     menubar.add_cascade(label="Window", menu=window_menu)
 
 
@@ -266,7 +247,7 @@ def install_history_menubar(app, win: tk.Misc, reader=None):
 def install_window_menubar(app, win: tk.Misc):
     """Attach the shared Window and Bookmarks menus to a non-case document
     view (a statute/rule reader), so it too can be bookmarked."""
-    if app is None or not hasattr(app, "populate_window_menu"):
+    if app is None or not hasattr(app, "windows"):
         return None
     menubar = tk.Menu(win)
     add_window_cascade(menubar, app, win)

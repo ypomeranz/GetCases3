@@ -24,6 +24,7 @@ from unittest import mock
 
 from link_fakes import follower
 import app_source
+import citation_opener
 import courtlistener_gui as gui
 import load_window
 import pdf_pane
@@ -553,7 +554,7 @@ class TextFallbackReportingTests(unittest.TestCase):
         with mock.patch.object(gui.threading, "Thread",
                                lambda target, daemon=None: SimpleNamespace(
                                    start=target)):
-            gui._follow_brief_action(app, parent, ("cite", "5 Johns. 37@40"),
+            citation_opener.follow_citation(app, parent, ("cite", "5 Johns. 37@40"),
                                      lambda _s: None, snippet="Kilburn")
         app.claim_text_load.assert_called_once_with(parent, "5 Johns. 37")
         app.end_text_load.assert_called_once_with(
@@ -569,7 +570,7 @@ class TextFallbackReportingTests(unittest.TestCase):
         with mock.patch.object(gui.threading, "Thread",
                                lambda target, daemon=None: SimpleNamespace(
                                    start=target)):
-            gui._follow_brief_action(app, parent, ("cite", "5 Johns. 37"),
+            citation_opener.follow_citation(app, parent, ("cite", "5 Johns. 37"),
                                      lambda _s: None)
         app.end_text_load.assert_called_once_with(
             app.claim_text_load.return_value, "")
@@ -578,7 +579,7 @@ class TextFallbackReportingTests(unittest.TestCase):
         app = mock.Mock()
         app._following_as_text = False
         app.open_cited_case_pdf.return_value = True
-        gui._follow_brief_action(app, mock.Mock(), ("cite", "5 Johns. 37"),
+        citation_opener.follow_citation(app, mock.Mock(), ("cite", "5 Johns. 37"),
                                  lambda _s: None)
         app.claim_text_load.assert_not_called()
 
@@ -617,7 +618,7 @@ class TextFallbackReportingTests(unittest.TestCase):
         with mock.patch.object(gui.threading, "Thread",
                                lambda target, daemon=None: SimpleNamespace(
                                    start=target)):
-            gui._follow_brief_action(app, parent, ("cite", "1 Wms. 663"),
+            citation_opener.follow_citation(app, parent, ("cite", "1 Wms. 663"),
                                      lambda _s: None,
                                      snippet="Forth v. Chapman, 1 Wms. 663")
         app._notify_lookup_miss.assert_called_once_with(

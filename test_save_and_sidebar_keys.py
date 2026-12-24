@@ -89,17 +89,17 @@ class QuickLookupGivesUpTheSaveKeyTests(unittest.TestCase):
         self.src = _method_source("CourtListenerGUI", "_build_ui")
 
     def test_the_key_no_longer_opens_the_lookup_box(self):
-        self.assertNotIn('("s", self._show_quick_lookup)', self.src)
+        self.assertNotIn('("s", ', self.src)
 
     def test_nor_does_the_menu_promise_it(self):
         # The entry is still there — only the accelerator is gone.
         self.assertIn("Quick Look Up (case or statute)…", self.src)
         quick = self.src[self.src.index("Quick Look Up (case or statute)"):]
-        entry = quick[:quick.index("command=self._show_quick_lookup")]
+        entry = quick[:quick.index("command=partial(lookup_dialogs.quick_lookup")]
         self.assertNotIn("accelerator", entry)
 
     def test_the_other_two_lookup_keys_are_untouched(self):
-        self.assertIn('("l", self._show_statute_lookup)', self.src)
+        self.assertIn('("l", partial(lookup_dialogs.statute_lookup, self))', self.src)
         self.assertIn('("b", self._open_brief)', self.src)
 
     def test_and_the_main_window_binds_no_save_key_of_its_own(self):

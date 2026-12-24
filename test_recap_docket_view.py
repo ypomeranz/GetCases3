@@ -82,9 +82,9 @@ class LookupTests(unittest.TestCase):
         client = SimpleNamespace(_session="session")
         with mock.patch.object(case_records, "cl_item_for_citation",
                                return_value=hit) as by_cite, \
-                mock.patch.object(gui.cl_api, "find_recap_docket",
+                mock.patch.object(courtlistener, "find_recap_docket",
                                   return_value=found) as find, \
-                mock.patch.object(gui.cl_api, "recap_docket_documents",
+                mock.patch.object(courtlistener, "recap_docket_documents",
                                   return_value=(1709, ["doc"])) as docs:
             got = case_records.recap_docket_for_case(
                 client, dockets, court, "959 F. Supp. 2d 540",
@@ -120,7 +120,7 @@ class LookupTests(unittest.TestCase):
         with mock.patch.object(case_records, "cl_item_for_citation",
                                return_value={"cluster_id": 4255,
                                              "court_id": "cadc"}), \
-                mock.patch.object(gui.cl_api, "find_recap_docket",
+                mock.patch.object(courtlistener, "find_recap_docket",
                                   return_value=None) as find:
             case_records.recap_docket_for_case(
                 client, [], "cadc", "872 F.3d 578", "Lorenzo v. SEC")

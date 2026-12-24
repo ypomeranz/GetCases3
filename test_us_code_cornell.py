@@ -21,6 +21,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import statute_window
 import courtlistener_gui
 import reading_cache
 import us_code
@@ -679,7 +680,7 @@ class ViewerTests(unittest.TestCase):
                              "2254",
                          paras=parse_lii_section(PAGE_2254), source="lii")
         olrc_key = "statute:" + VIEWER_2254
-        desc = courtlistener_gui._StatuteWindow.bookmark_descriptor(
+        desc = statute_window.StatuteWindow.bookmark_descriptor(
             self._window(doc))
         self.assertEqual(desc["key"], olrc_key)
         local = desc["payload"]["doc"]
@@ -691,11 +692,11 @@ class ViewerTests(unittest.TestCase):
         touched = []
         app = SimpleNamespace(
             bookmarks=SimpleNamespace(touch=touched.append))
-        courtlistener_gui._StatuteWindow._touch_bookmark(
+        statute_window.StatuteWindow._touch_bookmark(
             self._window(saved, app))
         self.assertEqual(touched, [olrc_key])
         self.assertEqual(
-            courtlistener_gui._StatuteWindow.bookmark_descriptor(
+            statute_window.StatuteWindow.bookmark_descriptor(
                 self._window(saved))["key"], olrc_key)
 
     def test_a_bookmark_from_the_viewers_day_stays_the_same_bookmark(self):
@@ -705,7 +706,7 @@ class ViewerTests(unittest.TestCase):
                 saved = reading_cache.SavedStatuteDoc(
                     {**data, "kind": "usc", "label": "28 U.S.C. § 2254"})
                 self.assertEqual(
-                    courtlistener_gui._StatuteWindow.bookmark_descriptor(
+                    statute_window.StatuteWindow.bookmark_descriptor(
                         self._window(saved))["key"],
                     f"statute:{VIEWER_2254}")
                 # and its link opens the page the section has now
@@ -717,7 +718,7 @@ class ViewerTests(unittest.TestCase):
             "url": "https://www.ecfr.gov/x", "kind": "cfr",
             "paras": [["sechead", 0, "§ 1614.105"]]})
         touched = []
-        courtlistener_gui._StatuteWindow._touch_bookmark(
+        statute_window.StatuteWindow._touch_bookmark(
             self._window(saved, SimpleNamespace(
                 bookmarks=SimpleNamespace(touch=touched.append))))
         self.assertEqual(touched, ["statute:https://www.ecfr.gov/x"])

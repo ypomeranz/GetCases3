@@ -35,6 +35,8 @@ import urllib.request
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import citation_opener
+import typed_citations
 import browser_bridge
 import browser_links
 import case_law_files
@@ -45,6 +47,7 @@ import eng_rep
 ROOT = Path(__file__).resolve().parent
 EXTENSION = ROOT / "browser_extension"
 import export_extension_patterns as export_patterns
+import us_code
 import us_reports_scans
 
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
@@ -1025,7 +1028,7 @@ class AppOpensWhatTheBrowserSendsTests(unittest.TestCase):
 
     def test_a_detected_link_opens_as_a_brief_link_does(self):
         win = self.app()
-        with patch.object(self.gui, "_follow_brief_action") as follow:
+        with patch.object(citation_opener, "follow_citation") as follow:
             win._open_from_browser({"kind": "cite", "value": "410 U.S. 113@153",
                                     "text": "Roe v. Wade,\n410 U.S. 113, 153"})
         follow.assert_called_once_with(
@@ -1035,7 +1038,7 @@ class AppOpensWhatTheBrowserSendsTests(unittest.TestCase):
 
     def test_only_the_kinds_of_link_the_app_has(self):
         win = self.app()
-        with patch.object(self.gui, "_follow_brief_action") as follow:
+        with patch.object(citation_opener, "follow_citation") as follow:
             win._open_from_browser({"kind": "shell", "value": "rm -rf"})
             # A link-out opens a web page, never a file or a program.
             win._open_from_browser({"kind": "browse",
@@ -1062,12 +1065,12 @@ class AppOpensWhatTheBrowserSendsTests(unittest.TestCase):
     def test_the_lookup_reads_statutes_and_leaves_names(self):
         win = self.app()
         before = Mock()
-        with patch.object(self.gui, "_open_statute_action") as opened:
+        with patch.object(citation_opener, "open_statute_action") as opened:
             self.assertTrue(win._open_lookup_query("42 USC 1983",
                                                    before_open=before))
         before.assert_called_once_with()
         self.assertEqual(opened.call_args[0][1], ("usc", "42:1983:"))
-        with patch.object(self.gui, "_spotlight_case_action",
+        with patch.object(typed_citations, "only_case_cited",
                           return_value=None), \
                 patch.object(self.gui, "parse_citation_line",
                              return_value=None):
@@ -1077,8 +1080,8 @@ class AppOpensWhatTheBrowserSendsTests(unittest.TestCase):
         # The main window is usually hidden: a statute GetCases can't open
         # used to fail without a word, so the click seemed to do nothing.
         win = self.app()
-        with patch.object(self.gui, "_open_statute_action") as opened, \
-                patch.object(self.gui, "_follow_brief_action") as follow:
+        with patch.object(citation_opener, "open_statute_action") as opened, \
+                patch.object(citation_opener, "follow_citation") as follow:
             win._open_from_browser({"kind": "usc", "value": "42:1983:",
                                     "text": "42 U.S.C. § 1983"})
         follow.assert_not_called()
@@ -1099,7 +1102,7 @@ class AppOpensWhatTheBrowserSendsTests(unittest.TestCase):
                          "instead.")
 
     def test_a_missing_section_is_told_and_a_dead_source_reported(self):
-        # _fetch_statute_window: "no such section" goes to on_missing; the
+        # fetch_statute_window: "no such section" goes to on_missing; the
         # source failing goes to on_unreachable when there is one.
         calls = []
 
@@ -1118,10 +1121,10 @@ class AppOpensWhatTheBrowserSendsTests(unittest.TestCase):
                           (RuntimeError("uscode.house.gov: timed out"),
                            "unreachable")):
             calls.clear()
-            with patch.object(self.gui.us_code, "load_section",
+            with patch.object(us_code, "load_section",
                               side_effect=exc), \
                     patch.object(self.gui.threading, "Thread", Sync):
-                self.gui._fetch_statute_window(
+                citation_opener.fetch_statute_window(
                     Parent(), "usc", "42:99999:",
                     on_missing=lambda m: calls.append(("missing", m)),
                     on_unreachable=lambda m: calls.append(("unreachable", m)))

@@ -15,10 +15,12 @@ import brief_compiler
 from citation_reader import CitationReader
 import citations
 import app_source
+import citation_opener
 import courtlistener_gui
 import open_links
 import pdf_pane
 from saved_documents import SavedDocuments
+from typed_citations import only_case_cited
 import sec_decisions as sec
 
 CHENERY = (
@@ -227,12 +229,12 @@ class GuiTests(unittest.TestCase):
 
     def test_briefs_and_scans_open_it_too(self):
         # A brief's link, a scan's link and Spotlight's all go this way.
-        courtlistener_gui._follow_brief_action(
+        citation_opener.follow_citation(
             self.app, None, ("sec", sec.make_spec(10, 200)), Mock())
         self.assertEqual(self.opened,
                          ["https://babel.hathitrust.org/cgi/pt?id=osu.32435056042609&seq=218"])
         self.assertEqual(pdf_pane.brief_action_category("sec"), "case")
-        self.assertIn("sec", courtlistener_gui._SPOTLIGHT_CASE_ACTIONS)
+        self.assertEqual(only_case_cited("10 S.E.C. 200 (1941)")[2][0], "sec")
 
     def test_right_click_opens_the_page_in_the_browser(self):
         open_links.open_citation_in_browser(("sec", sec.make_spec(10, 200)))
@@ -264,7 +266,7 @@ class GuiWiringTests(unittest.TestCase):
         # The text window, the statute viewer's cross-references, briefs and
         # scans.
         with patch.object(open_links, "open_sec") as opened:
-            self.assertTrue(courtlistener_gui._open_authority(
+            self.assertTrue(citation_opener.open_authority(
                 "app", "parent", ("sec", "spec"), "status"))
         opened.assert_called_once_with("parent", "spec", "status", app="app")
 

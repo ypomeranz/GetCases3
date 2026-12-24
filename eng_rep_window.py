@@ -14,7 +14,6 @@ import eng_rep
 import eng_rep_pdf
 import pdf_pane
 import pdf_window
-import widgets
 from app_settings import load_routes
 from case_matching import (
     match_tier,
@@ -25,10 +24,10 @@ from case_matching import (
 from load_watch import reporting_to
 from widgets import (
     ensure_modern_ttk_styles,
-    UI,
     ui_button,
     ui_frame,
     ui_label,
+    ui_listbox,
     ui_toplevel,
 )
 
@@ -524,20 +523,7 @@ def choose_eng_rep_case(parent: tk.Misc,
     ui_label(dlg, f"{len(cases)} cases are reported at {cases[0].er_cite}. "
                    "Pick one:", size=13, weight="bold", anchor="w").pack(
         anchor="w", fill="x", padx=14, pady=(12, 0))
-    box = ui_frame(dlg, card=True)
-    box.pack(fill="both", expand=True, padx=12, pady=(8, 8))
-    sb_style = "Modern.Vertical.TScrollbar" if widgets.CTK_AVAILABLE else "Vertical.TScrollbar"
-    lb_kw = dict(activestyle="dotbox", borderwidth=0, highlightthickness=0)
-    if widgets.CTK_AVAILABLE:
-        lb_kw.update(bg=UI["window"], fg=UI["text"],
-                     selectbackground=UI["selection"],
-                     selectforeground=UI["text"], font=("TkDefaultFont", 11))
-    lb = tk.Listbox(box, **lb_kw)
-    sb = ttk.Scrollbar(box, orient="vertical", command=lb.yview, style=sb_style)
-    lb.configure(yscrollcommand=sb.set)
-    pad = 8 if widgets.CTK_AVAILABLE else 0
-    sb.pack(side="right", fill="y", pady=pad, padx=(0, pad))
-    lb.pack(side="left", fill="both", expand=True, padx=(pad, 0), pady=pad)
+    lb = ui_listbox(dlg)
     for c in cases:
         tag = f"({c.letter}) " if c.letter else ""
         lb.insert("end", f"{tag}{c.name}  ·  {c.neutral}")

@@ -20,6 +20,7 @@ from google_scholar import (
 try:
     import tkinter as tk
 
+    import statute_window
     import courtlistener_gui as gui
     import text_find
     import latex_output
@@ -238,7 +239,7 @@ class StatuteCopyTests(unittest.TestCase):
         from types import SimpleNamespace
         from unittest import mock
 
-        win = object.__new__(gui._StatuteWindow)
+        win = object.__new__(statute_window.StatuteWindow)
         win._win = self.root
         win._text = tk.Text(self.root)
         win._text.insert("1.0", "Every person who, under color of any "

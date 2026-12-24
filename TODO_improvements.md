@@ -43,7 +43,7 @@ Supreme Court cases saved in `data/opinions.jsonl` that it lists singly:
 - A keystroke takes 16 ms in the median and under 40 ms nine times in ten.
   Drawing the rows is a small part of it, so they are not reused.
 
-## Stage 3: break up `courtlistener_gui.py` (begun: 48,700 lines, now 9,800)
+## Stage 3: break up `courtlistener_gui.py` (begun: 48,700 lines, now 5,800)
 
 About 30 of the 116 test files read this file's source, so each move changes
 tests as well: they read it through `app_source.py`, whose list of files a new
@@ -119,17 +119,25 @@ window module must be added to. Move code without changing it, one commit each, 
    scan may be, in order), `cited_scan.py` (the window it opens in) and
    `text_ahead.py` (the text fetched behind it).
 
-The GUI file went from 48,700 lines on `main` to 9,800. Its largest class is
-still the app itself, `CourtListenerGUI` (4,100 lines). Out of it so far, each
-a class the app owns: Spotlight's window (`spotlight_window.py`,
-`case_suggestions.py`, `window_front.py`) and its shortcut
-(`spotlight_hotkey.py`), the bookmarks (`bookmarks.py`, `bookmarks_menu.py`,
-`bookmark_organizer.py`), the history (`case_history.py`,
-`latest_opinions_menu.py`), the reopening of what either lists
-(`saved_documents.py`) and the settings dialogs (`settings_dialogs.py`). Next:
-the list of open windows, the lookup dialogs, the opinion database's menu, the
-main window's searches and Google Scholar's results. Then `_StatuteWindow`
-(1,000) and `_SlipOpinionWindow` (330).
+The GUI file went from 48,700 lines on `main` to 5,800. Two classes are left
+in it: the app itself, `CourtListenerGUI` (3,500 lines), and the reader's
+window, `_ScholarTextWindow` (1,800). Out of the app so far, each a class it
+owns or a module it calls:
+
+- Spotlight's window (`spotlight_window.py`, `case_suggestions.py`,
+  `window_front.py`) and its shortcut (`spotlight_hotkey.py`);
+- the bookmarks (`bookmarks.py`, `bookmarks_menu.py`, `bookmark_organizer.py`),
+  the history (`case_history.py`, `latest_opinions_menu.py`) and the reopening
+  of what either lists (`saved_documents.py`);
+- the menus' dialogs (`settings_dialogs.py`, `lookup_dialogs.py`,
+  `stored_opinions.py`) and the list of open windows (`open_windows.py`);
+- the opening of what a citation names (`citation_opener.py`,
+  `case_chooser.py`) and the windows it opens (`statute_window.py`,
+  `slip_opinion_window.py`, `brief_windows.py`, `cited_cases_download.py`).
+
+Next: the reader's window, then from the app the main window's searches,
+Google Scholar's results, what Spotlight and the browser ask to be opened, and
+the tray, the browser extension and the warming up.
 
 What the first moves taught:
 

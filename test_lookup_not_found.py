@@ -146,10 +146,11 @@ class StatuteFetchTests(unittest.TestCase):
             spec_label=lambda spec: "42 U.S.C. § 99999",
             load_section=Mock(side_effect=error))
         ns = {"tk": _Tk, "threading": SimpleNamespace(Thread=_Inline),
-              "_STATUTE_SOURCES": {"usc": source},
-              "_SOURCE_HOST": {"usc": "uscode.house.gov"},
-              "_StatuteWindow": Mock()}
-        return _module_function("_fetch_statute_window", ns)
+              "STATUTE_SOURCES": {"usc": source},
+              "SOURCE_HOST": {"usc": "uscode.house.gov"},
+              "statute_window": Mock()}
+        _module_function("_until_closed", ns)
+        return _module_function("fetch_statute_window", ns)
 
     def _fetch(self, error):
         status, missing = [], []
@@ -248,15 +249,9 @@ class WhereItIsAskedTests(unittest.TestCase):
         self.assertIn('f"No case found for {label}."',
                       self._source("_open_typed_case_citation"))
 
-    def test_quick_look_up_and_the_statute_dialog(self):
-        for name in ("_show_quick_lookup", "_show_statute_lookup"):
-            with self.subTest(name=name):
-                self.assertIn("self._notify_lookup_miss(m, dlg)",
-                              self._source(name))
-
 
 class WhereALinkIsClickedTests(unittest.TestCase):
-    """Every way of following a statute link reaches _fetch_statute_window
+    """Every way of following a statute link reaches fetch_statute_window
     with the app, so that its misses are told (see StatuteFetchTests)."""
 
     def _source(self, owner, name):
@@ -268,18 +263,18 @@ class WhereALinkIsClickedTests(unittest.TestCase):
         return app_source.segment(node)
 
     def test_a_link_in_a_case_a_scan_a_brief_or_a_statute(self):
-        src = self._source(None, "_open_authority")
-        self.assertIn("_open_statute_action(parent, action, status, app=app)",
+        src = self._source(None, "open_authority")
+        self.assertIn("open_statute_action(parent, action, status, app=app)",
                       src)
-        for window, method in ((None, "_follow_brief_action"),
-                               ("_StatuteWindow", "_follow_link"),
+        for window, method in ((None, "follow_citation"),
+                               ("StatuteWindow", "_follow_link"),
                                ("_ScholarTextWindow", "_build_ui")):
             with self.subTest(method=method):
-                self.assertIn("_open_authority(",
+                self.assertIn("open_authority(",
                               self._source(window, method))
 
     def test_none_of_them_silences_the_notice(self):
-        src = self._source(None, "_open_statute_action")
+        src = self._source(None, "open_statute_action")
         self.assertIn("on_missing=on_missing", src)
 
 

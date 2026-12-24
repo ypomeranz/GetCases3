@@ -89,6 +89,25 @@ def case_name_and_year(item: "Optional[dict]",
     return caption, (filed[:4] if re.match(r"\d{4}", filed) else "")
 
 
+#: What an action that names a case is called (see scan_process.detect_links).
+_CASES = frozenset(("cite", "engrep", "recap", "fedcas", "sec"))
+
+
+def only_case_cited(text: str) -> Optional[tuple[int, int, tuple[str, str]]]:
+    """The case *text* cites, as opinions and briefs are read for citations:
+    where it stands and the action that opens it.  None when it cites none,
+    or more than one."""
+    from scan_process import detect_links
+    try:
+        cases = [found for found in detect_links(text or "")
+                 if found[2][0] in _CASES]
+    except Exception as exc:
+        # What is typed can still be read less strictly, or searched as a name.
+        print(f"[lookup] reading {text!r} for citations failed: {exc}")
+        return None
+    return cases[0] if len(cases) == 1 else None
+
+
 def citation_line_year(line: str) -> str:
     """The decision year in a typed citation's parenthetical — the "2025" of
     "NetChoice, LLC v. Fitch, 145 S. Ct. 2658 (2025)", or of "(5th Cir.

@@ -23,10 +23,10 @@ from text_ahead import TextAhead
 from panel_lines import recent_lines
 from search_ranking import page_decided_on, supreme_court_writing_urls
 from source_texts import slip_text_source
+from citation_opener import open_scotus_citation
 from courtlistener_gui import (
     CourtListenerGUI,
     _ScholarTextWindow,
-    _open_scotus_citation,
 )
 from google_scholar import ScholarResult
 
@@ -606,7 +606,7 @@ class DocketCitationTests(unittest.TestCase):
                            "name": "Trump v. California"})
         with patch("threading.Thread", Now), \
                 patch("scotus_recent.find_slip_opinion", return_value=match):
-            _open_scotus_citation(app, "brief", spec)
+            open_scotus_citation(app, "brief", spec)
 
         self.assertEqual(app.opened, [(
             "brief", match.opinion_url, "Trump v. California",

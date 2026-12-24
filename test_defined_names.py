@@ -19,7 +19,10 @@ CLASSES = ("CourtListenerGUI", "_ScholarTextWindow", "CitationReader",
            "Bookmarks", "BookmarksMenu", "BookmarkOrganizer", "CaseHistory",
            "LatestOpinionsMenu", "SavedDocuments",
            "CitedScanBookmark", "SavedPages", "ScanFinder", "ScanPlaces",
-           "ScanReadings", "ScanView", "TextAhead", "TextPlaces")
+           "ScanReadings", "ScanView", "TextAhead", "TextPlaces",
+           "StatuteWindow", "SlipOpinionWindow", "SlipTextWindow",
+           "BriefTextWindow", "LinkedPdfWindow", "BriefCompileResolver",
+           "CompileProgressDialog", "OpenWindows", "LineBox", "FoundOpinions")
 
 
 def _self_attributes(tree, context):

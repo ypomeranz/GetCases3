@@ -296,7 +296,7 @@ class WhereItIsAskedTests(unittest.TestCase):
     def test_and_so_does_a_brief_s_citation(self):
         src = next(app_source.segment(n) for n in TREE.body
                    if isinstance(n, ast.FunctionDef)
-                   and n.name == "_follow_brief_action")
+                   and n.name == "follow_citation")
         self.assertIn("open_cited_case_pdf", src)
         self.assertIn("_following_as_text", src)
 

@@ -20,8 +20,11 @@ import re
 import unittest
 from unittest.mock import patch
 
+import citation_opener
 import brief_compiler
 import brief_reader
+import open_links
+import pdf_pane
 import pdf_text
 from citations import detect_links
 
@@ -414,26 +417,21 @@ class SupremeCourtDocketDispatchTests(unittest.TestCase):
     SPEC = json.dumps({"docket": "26A139", "date": "2026-08-24",
                        "name": "Trump v. California"})
 
-    @classmethod
-    def setUpClass(cls):
-        import courtlistener_gui
-        cls.gui = courtlistener_gui
-
     def test_the_brief_viewer_routes_it(self):
-        with patch.object(self.gui, "_open_scotus_citation") as opener:
-            self.gui._follow_brief_action("app", "parent",
+        with patch.object(citation_opener, "open_scotus_citation") as opener:
+            citation_opener.follow_citation("app", "parent",
                                           ("scotus", self.SPEC), print)
         opener.assert_called_once_with("app", "parent", self.SPEC, print)
 
     def test_right_click_opens_the_docket_page(self):
-        with patch.object(self.gui.webbrowser, "open") as browse:
-            self.gui.open_citation_in_browser(("scotus", self.SPEC))
+        with patch.object(open_links.webbrowser, "open") as browse:
+            open_links.open_citation_in_browser(("scotus", self.SPEC))
         browse.assert_called_once_with(
             "https://www.supremecourt.gov/docket/docketfiles/html/public/"
             "26A139.html")
 
     def test_it_is_tinted_as_a_case(self):
-        self.assertEqual(self.gui.brief_action_category("scotus"), "case")
+        self.assertEqual(pdf_pane.brief_action_category("scotus"), "case")
 
 
 if __name__ == "__main__":
