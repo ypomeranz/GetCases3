@@ -231,6 +231,23 @@ class TogetherTests(unittest.TestCase):
                             ts.Found([self.warned(SANDOVAL, sign)])])
         self.assertEqual(len(both.cases), 1)
 
+    def test_a_dissent_s_words_under_two_names(self):
+        sign = ct.Sign(ct.ABROGATED, "", "", False, 0, 1)
+        theirs = {"caseName": "City of Martinsville, Virginia v. Express "
+                              "Scripts, Inc.", "citation": ["128 F.4th 265"],
+                  "dateFiled": "2025-02-04", "court_id": "ca4"}
+        dissent = self.warned(theirs, sign, "abrogated Nken, 556 U.S. 418")
+        dissent.writing = "dissent"
+        slips = [self.warned(quoted(name, "Court of Appeals, 4th Circuit, "
+                                    "2025", ""), sign,
+                             "abrogated Nken, 556 US 418")
+                 for name in ("City of Martinsville v. Express Scripts, Inc.",
+                              "City of Martinsville, Virginia v. Express "
+                              "Scripts, Inc.")]
+        both = ts.together([ts.Found(slips), ts.Found([dissent])])
+        self.assertEqual([w.writing for w in both.cases], ["dissent"])
+        self.assertEqual(cw.exceptions(both), "Only a dissent says so.")
+
     def test_whose_words_they_are_is_kept(self):
         sign = ct.Sign(ct.OVERRULED, "", "", False, 0, 1)
         theirs = {"caseName": "Sandoval v. County of San Diego",

@@ -388,7 +388,11 @@ def _same(said: dict, warned: Warned):
         # Two printings of one reporter are two cases; a slip opinion and
         # its printed self are not.
         if not (keys and theirs) and words and warned.year == other.year and (
-                words == name_tokens(other.name)):
+                words == name_tokens(other.name)
+                or warned.court == other.court
+                and _words_that_say(warned) == _words_that_say(other)
+                and (set(words) <= set(name_tokens(other.name))
+                     or set(name_tokens(other.name)) <= set(words))):
             return key
     return len(said)
 
@@ -409,8 +413,9 @@ def _keep(said: dict, warned: Warned, court_id: str) -> None:
     said[key] = more
 
 
-def _words_that_say(warned: Warned) -> "list[str]":
-    return re.findall(r"\w+", "".join(
+def _words_that_say(warned: Warned) -> str:
+    """The words that say it, alike in "478 US 186" and "478 U.S. 186"."""
+    return re.sub(r"\W+", "", "".join(
         words for words, says in warned.passage if says).lower())
 
 
