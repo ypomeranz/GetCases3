@@ -7,10 +7,11 @@ import re
 import threading
 import tkinter as tk
 import webbrowser
-from tkinter import filedialog, messagebox, ttk
+from tkinter import messagebox, ttk
 from typing import Optional
 
 import citation_opener
+import output_jobs
 import pdf_fetch
 import pdf_printing
 import reader_font
@@ -20,14 +21,13 @@ from open_links import open_citation_in_browser
 from part_rail import PDF_PART_COLORS
 from pdf_pages import pdf_link_page_index
 from pdf_pane import PdfPane
-from print_dialog import print_pdf_file
+from print_dialog import print_pdf
 from reader_keys import (
     bind_reader_page_keys,
     bind_reader_scroll_keys,
     bind_text_scroll_keys,
 )
 from reading_cache import bookmark_pdf_read
-from scan_names import named_temp_pdf_path
 from scan_reading import read_scan
 from view_hosts import case_view_host, secondary_view_host
 from widgets import (
@@ -266,31 +266,25 @@ class SlipOpinionWindow:
             self._status_var.set(f"Zoom: {self._pane.zoom_percent()}%")
 
     def _download(self) -> None:
-        if not self._bytes:
-            return
-        safe = re.sub(r"[^\w.-]+", "_", self._title).strip("_") or "slip_opinion"
-        path = filedialog.asksaveasfilename(
-            defaultextension=".pdf",
-            filetypes=[("PDF files", "*.pdf"), ("All files", "*.*")],
-            initialfile=f"{safe}.pdf", title="Download PDF", parent=self._win,
-        )
-        if not path:
-            return
-        try:
-            # The pages as this window shows them — the same file Print makes.
-            pdf_printing.write_output_pdf(path, self._bytes, self._pane)
-            self._status_var.set(f"Saved PDF to {path}")
-        except Exception as exc:
-            messagebox.showerror("Download PDF", str(exc), parent=self._win)
+        if self._bytes:
+            output_jobs.save_pdf(self._win, self._file_name(), self._writer(),
+                                 self._status_var.set, title="Download PDF")
 
     def _print(self) -> None:
-        if not self._bytes:
-            return
-        # Same file name "Download PDF" would offer for this slip opinion.
-        stem = re.sub(r"[^\w.-]+", "_", self._title).strip("_") or "slip_opinion"
-        path = named_temp_pdf_path(stem)
-        pdf_printing.write_output_pdf(path, self._bytes, self._pane)
-        print_pdf_file(self._win, path, self._status_var.set)
+        if self._bytes:
+            print_pdf(self._win, self._file_name(),
+                      self._writer(), self._status_var.set)
+
+    def _file_name(self) -> str:
+        return (re.sub(r"[^\w.-]+", "_", self._title).strip("_")
+                or "slip_opinion")
+
+    def _writer(self):
+        """What writes the pages, as this window shows them, to a path, on any
+        thread."""
+        data = self._bytes
+        shown = self._pane.shown_pages() if self._pane is not None else None
+        return lambda path: pdf_printing.write_output_pdf(path, data, shown)
 
     # -- load / analyze ------------------------------------------------------
 

@@ -10,6 +10,7 @@ from tkinter import filedialog, font as tkfont, messagebox, ttk
 from typing import Optional
 
 import citation_opener
+import output_jobs
 import reader_font
 from citations import scan_text as _scan_text
 from cited_cases_download import BriefCompileResolver, CompileProgressDialog
@@ -407,21 +408,18 @@ class LinkedPdfWindow:
     def _download(self) -> None:
         if self._pane is None:
             return
-        safe = re.sub(r"[^\w.-]+", "_", self._win.title()).strip("_") or "document"
-        path = filedialog.asksaveasfilename(
-            defaultextension=".pdf",
-            filetypes=[("PDF files", "*.pdf"), ("All files", "*.*")],
-            initialfile=f"{safe}.pdf", title="Download PDF", parent=self._win,
-        )
-        if not path:
-            return
-        try:
-            self._pane.export_best(path)
-        except Exception:
+        data, shown = self._bytes, self._pane.shown_pages()
+
+        def write(path: str) -> None:
             try:
-                with open(path, "wb") as fh:
-                    fh.write(self._bytes)
+                shown.export_best(path)
             except Exception as exc:
-                messagebox.showerror("Download PDF", str(exc), parent=self._win)
-                return
-        self._status_var.set(f"Saved PDF to {path}")
+                print(f"[brief] saving the pages as shown failed: {exc}")
+                with open(path, "wb") as fh:
+                    fh.write(data)
+
+        output_jobs.save_pdf(
+            self._win,
+            re.sub(r"[^\w.-]+", "_", self._win.title()).strip("_")
+            or "document",
+            write, self._safe_status, title="Download PDF")

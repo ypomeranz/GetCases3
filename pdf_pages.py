@@ -109,6 +109,7 @@ def strip_page_proof_watermark(data: bytes) -> bytes:
 
             removed = 0
             for i in range(len(doc)):
+                PDFIUM_LOCK.give_way()
                 page = doc[i]
                 try:
                     tp = page.get_textpage()
@@ -421,9 +422,55 @@ def page_content_box_pts(page, visible: Optional[tuple] = None
     return (l, b, r, t)
 
 
+INK_THRESH = 185     # grayscale < this counts as "ink" (ignores scan bg)
+_PROFILE_MIN = 2     # min avg ink (0-255) for a row/col to count as content
+_PAD_FRAC = 0.006    # tiny expansion of the box so glyphs aren't clipped
+
+
+def content_frac(img) -> tuple:
+    """Fractional content box (l, t, r, b in 0..1) of `img` — the area
+    holding actual text/figures, found from row/column ink projections so
+    scanner speckle in the margins doesn't defeat the crop.  Returns the
+    full page when nothing plausible is found."""
+    from PIL import Image
+    full = (0.0, 0.0, 1.0, 1.0)
+    W, H = img.size
+    if W < 8 or H < 8:
+        return full
+    mask = img.convert("L").point(
+        lambda p: 255 if p < INK_THRESH else 0)
+    cols = mask.resize((W, 1), Image.BOX).tobytes()  # avg ink per column
+    rows = mask.resize((1, H), Image.BOX).tobytes()  # avg ink per row
+
+    def span(profile, n):
+        idx = [k for k, v in enumerate(profile) if v > _PROFILE_MIN]
+        return (idx[0], idx[-1] + 1) if idx else (0, n)
+
+    l, r = span(cols, W)
+    t, b = span(rows, H)
+    fl, ft = l / W - _PAD_FRAC, t / H - _PAD_FRAC
+    fr, fb = r / W + _PAD_FRAC, b / H + _PAD_FRAC
+    fl, ft = max(0.0, fl), max(0.0, ft)
+    fr, fb = min(1.0, fr), min(1.0, fb)
+    # Ignore implausible crops (blank page, or so tight it's likely noise).
+    if (fr - fl) < 0.15 or (fb - ft) < 0.15:
+        return full
+    # Redacted case.law scans can contain full-height/full-width black bars
+    # plus sparse text at the opposite edge.  Projection cropping may then
+    # look confident while cutting off edge characters. Treat those one-side
+    # crops as uncertain and leave the page whole.
+    if (ft <= _PAD_FRAC and fb >= 1.0 - _PAD_FRAC
+            and (fl > 0.03 or fr < 0.97)):
+        return full
+    if (fl <= _PAD_FRAC and fr >= 1.0 - _PAD_FRAC
+            and (ft > 0.03 or fb < 0.97)):
+        return full
+    return (fl, ft, fr, fb)
+
+
 def frac_box_to_points(frac: tuple, mb: tuple) -> Optional[tuple]:
     """Convert a viewer content fraction ``(l, t, r, b)`` (0..1, top-left
-    origin — what ``_PdfPane._content_frac`` detects from a low-res render) into
+    origin — what :func:`content_frac` detects from a low-res render) into
     a PDF-point box ``(left, bottom, right, top)`` within media box *mb*.
     Returns ``None`` for the whole-page fraction (nothing to crop)."""
     fl, ft, fr, fb = frac
@@ -502,6 +549,7 @@ def paint_out_pdf_redactions(pdf_bytes: bytes, plan: list,
                     scale = room if scale == 0.0 else min(scale, room)
             kept: list = []
             for i in range(len(doc)):
+                PDFIUM_LOCK.give_way()
                 entry = plan[i] if i < len(plan) else {}
                 if entry.get("drop"):
                     continue
@@ -806,8 +854,11 @@ def pdf_ink_on_white(pdf_bytes: bytes) -> bytes:
     pictures: dict = {}     # a picture's bytes in the file -> made over
     with PDFIUM_LOCK:
         doc = pdfium.PdfDocument(pdf_bytes)
-        try:
-            for i in range(len(doc)):
+        count = len(doc)
+    try:
+        for i in range(count):
+            found: dict = {}
+            with PDFIUM_LOCK:
                 page = doc[i]
                 try:
                     for image in page.get_objects(
@@ -819,12 +870,16 @@ def pdf_ink_on_white(pdf_bytes: bytes) -> bytes:
                             continue
                         source = image.get_bitmap(render=False)
                         try:
-                            pictures[stored] = ink_on_white(source.to_pil())
+                            # A copy: the picture is PDFium's own memory.
+                            found[stored] = source.to_pil().copy()
                         finally:
                             source.close()
                 finally:
                     page.close()
-        finally:
+            for stored, picture in found.items():
+                pictures[stored] = ink_on_white(picture)
+    finally:
+        with PDFIUM_LOCK:
             doc.close()
     return pdf_replace_images(pdf_bytes, pictures)
 
@@ -998,6 +1053,7 @@ def lay_out_scan_pages(pdf_bytes: bytes, blocks: list, heads: list = (),
         try:
             pts: list = []      # each page's block, then its head, in points
             for i in range(len(doc)):
+                PDFIUM_LOCK.give_way()
                 frac = blocks[i] if i < len(blocks) else None
                 head = heads[i] if i < len(heads) else None
                 if not frac:
@@ -1048,6 +1104,7 @@ def lay_out_scan_pages(pdf_bytes: bytes, blocks: list, heads: list = (),
                         wide = min(HEAD_CITE_PT, 0.96 * block_w / unit_w)
                         size = wide
                         for i, (block, head) in headed:
+                            PDFIUM_LOCK.give_way()
                             page = doc[i]
                             try:
                                 left, right = head_line_room(page, head,
@@ -1066,6 +1123,7 @@ def lay_out_scan_pages(pdf_bytes: bytes, blocks: list, heads: list = (),
             page_h = block_h + 2 * end + above
             pad = 1.5
             for i, entry in enumerate(pts):
+                PDFIUM_LOCK.give_way()
                 if not entry:
                     continue
                 (bl, bb, br, bt), head = entry
@@ -1165,6 +1223,7 @@ def crop_pdf_to_content(
             # Pass 1 — each page's content, and the frame the viewer put it in.
             pages: list = []   # [media box, content box, frame, digital]
             for i in range(len(doc)):
+                PDFIUM_LOCK.give_way()
                 page = doc[i]
                 try:
                     mb = tuple(page.get_mediabox())
@@ -1218,6 +1277,7 @@ def crop_pdf_to_content(
                             else shared[common])
             # Pass 3 — crop.
             for i, (mb, box, frame, _digital) in enumerate(pages):
+                PDFIUM_LOCK.give_way()
                 box = shared.get(frame, box)
                 if box is None:
                     continue  # leave this page at full size

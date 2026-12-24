@@ -548,7 +548,7 @@ class ReaderWindow:
         self._margins = ReaderMargins(
             text_frame, txt, narrow=self._chromeless, size=self._base_size,
             background=self._READ_BG,
-            pages=lambda: (self._places.pages, self.scan_places.pages),
+            pages=lambda: (self._places.pages, self.scan_places.numbered()),
             parts=self._parts_on_screen, on_width=self._fit_reading_column)
         self._justifier = Justifier(txt, base, self._justify_text,
                                     on_reflow=self._margins.redraw_soon)
@@ -1440,21 +1440,31 @@ class ReaderWindow:
         writer = ""
         if which is not None and which < len(parts):
             writer = self._writers.parenthetical(parts[which])
+        slip = passage is not None and isinstance(pages, pin_cites.SlipPages)
+        page = pages.page_at(passage[0]) if slip and not writer else None
+        if page is not None:
+            # Page 2 of the syllabus is not page 2 of the opinion; and a text
+            # in one piece does not say whose the opinion is.
+            writer = ("syllabus" if page.syllabus else "" if parts
+                      else self._writers.by_byline(page.byline))
         return self._case_citation(
-            pin, writer,
+            pin, writer, slip=slip,
             report=(pages.cite if isinstance(pages, pin_cites.ScanPages)
                     else ""), **wording)
 
     def _pages_on_screen(self):
         """The pages to cite the text on screen to, if it has any: the U.S.
         Reports' found from its scan, or else its own star pages — whichever
-        source the text came from, so long as it prints them."""
+        source the text came from, so long as it prints them — or else, for
+        an opinion that no report has numbered yet, its slip opinion's."""
         found = self.scan_places.cited_pages()
         if found is not None:
             return found
         copy = self.copies.shown
-        if not copy.is_scholar and not self._text.tag_ranges("pagenum"):
-            return None
+        if not self._text.tag_ranges("pagenum"):
+            found = self.scan_places.cited_slip_pages()
+            if found is not None or not copy.is_scholar:
+                return found
         begins_on = None
         if self._current_part is not None:
             begins_on = copy.page_at(self._current_part)

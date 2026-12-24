@@ -392,6 +392,10 @@ Copying from the text adds the citation for you, in the style chosen in the
   parenthetical after it: *Case*, 410 U.S. 113, 153 (1973) ("…").
 - **Copy without citation:** the passage alone.
 
+A passage of a Supreme Court opinion too recent for any report to have numbered
+is cited to the page of the slip opinion: `No. 25-459, slip op. at 6 (U.S. Dec.
+9, 2026)`.
+
 A citation's parentheticals come in the Bluebook's order (rule 1.5(b)): the
 date, then the writer of a separate opinion (Scalia, J., dissenting), then
 (footnote omitted) when a footnote marker was left out of the passage. In a

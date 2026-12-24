@@ -67,6 +67,12 @@ def short_label(label: str, kind: str) -> str:
     return name or fallback.get(kind, "Opinion")
 
 
+def _numbered(pages) -> list[tuple[int, str]]:
+    """Page numbers and where each begins, from a dict of them or a list: a
+    slip opinion's numbers start again with each opinion."""
+    return list(pages.items() if isinstance(pages, dict) else pages or ())
+
+
 class PageColumn:
     """The reporter's page numbers, beside the lines of *text* they begin on.
 
@@ -146,8 +152,8 @@ class PageColumn:
         or pushing the opinion aside."""
         font = self.font
         widest = max(
-            (len(str(page)) for page in
-             list(page_pos or {}) + list(us_page_pos or {})),
+            (len(str(page)) for page, _index in
+             _numbered(page_pos) + _numbered(us_page_pos)),
             default=0,
         )
         if not widest:
@@ -174,7 +180,7 @@ class PageColumn:
     def _rows(self, series: dict, prefer_later_page: bool = False):
         """{screen y: (page, line height)} for the pages currently on screen."""
         rows: dict[int, tuple[int, int]] = {}
-        ordered = sorted((series or {}).items(), key=lambda item: item[0],
+        ordered = sorted(_numbered(series), key=lambda item: item[0],
                          reverse=prefer_later_page)
         try:
             infos = self._text.dlineinfos(index for _page, index in ordered)
@@ -419,7 +425,7 @@ class PartMap:
         """The reporter page in force where a part begins, if the opinion
         carries star pagination at all."""
         best = None
-        for page, mark in self._pages()[0].items():
+        for page, mark in _numbered(self._pages()[0]):
             try:
                 if self._text.compare(mark, "<=", index):
                     if best is None or page > best:
@@ -563,10 +569,17 @@ class ReaderMargins:
         It measures a long opinion a little at a time, and until it is done
         where a part begins is only its guess."""
         try:
-            if not self._text.tk.call(self._text._w, "pendingsync"):
+            if (self._laid_out()
+                    and not self._text.tk.call(self._text._w, "pendingsync")):
                 self.parts.draw()
         except tk.TclError:
             pass                    # the window is closing
+
+    def _laid_out(self) -> bool:
+        """Whether the text has been given its width.  Until then it is one
+        pixel wide, and measuring it wraps an opinion at every letter, which
+        can hold the program up for half a minute."""
+        return self._text.winfo_width() > 1
 
     def set_size(self, size: int) -> None:
         """Keep both in step with body type of *size*."""
@@ -579,7 +592,8 @@ class ReaderMargins:
 
     def redraw_soon(self) -> None:
         """Redraw both once the text has settled (after a resize, font change,
-        or fresh render)."""
+        or fresh render).  Being given its width is a resize too, so there is
+        nothing to do before then."""
         if self._redraw_pending:
             return
         self._redraw_pending = True
@@ -587,8 +601,9 @@ class ReaderMargins:
         def run() -> None:
             self._redraw_pending = False
             try:
-                self.pages.draw()
-                self.parts.draw()
+                if self._laid_out():
+                    self.pages.draw()
+                    self.parts.draw()
             except tk.TclError:
                 pass                # the window closed before it settled
 

@@ -26,6 +26,8 @@ from unittest import mock
 
 import app_source
 import export_dialogs
+import output_fakes
+import output_jobs
 TREE = app_source.TREE
 
 TEX = "\\documentclass{article}\\begin{document}Opinion\\end{document}\n"
@@ -107,6 +109,11 @@ class _Reader:
             "filedialog": self.filedialog,
             "open_file": open_file,
         }
+        self.job_stubs = {
+            "start": output_fakes.at_once,
+            "messagebox": self.messagebox,
+            "still_open": lambda parent: parent,
+        }
         self.win = mock.Mock()
         self.status = _Var()
         self.exports = export_dialogs.OpinionExports(
@@ -122,9 +129,11 @@ class _Fixture(unittest.TestCase):
 
     def reader(self, **kw) -> _Reader:
         reader = _Reader(self.folder, **kw)
-        stubbed = mock.patch.multiple(export_dialogs, **reader.stubs)
-        stubbed.start()
-        self.addCleanup(stubbed.stop)
+        for module, stubs in ((export_dialogs, reader.stubs),
+                              (output_jobs, reader.job_stubs)):
+            stubbed = mock.patch.multiple(module, **stubs)
+            stubbed.start()
+            self.addCleanup(stubbed.stop)
         return reader
 
 

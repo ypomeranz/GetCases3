@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import tkinter as tk
 import webbrowser
-from tkinter import filedialog, messagebox
+from tkinter import messagebox
 from typing import Callable, Optional
 
 import case_citation
+import output_jobs
 import pdf_printing
 import print_citation
 from case_law_files import CaseLawPdfChoice
@@ -19,12 +20,11 @@ from open_links import open_citation_in_browser
 from opinion_citation import OpinionCitation
 from pdf_pane import PdfPane
 from pdf_window import client_for_window
-from print_dialog import print_pdf_file
+from print_dialog import print_pdf
 from scan_names import (
     build_default_filename,
     is_redacted_case_pdf,
     is_us_reports_pdf,
-    named_temp_pdf_path,
     scan_citation_item,
 )
 from scan_places import ScanPlaces
@@ -264,54 +264,56 @@ class ScanView:
     def save(self, pane: Optional[PdfPane] = None) -> None:
         """Save the pages as *pane* shows them, cropped and centred: the file
         that Print prints."""
-        if not self._scan.shown:
-            return
-        parent = self._parent()
-        path = filedialog.asksaveasfilename(
-            defaultextension=".pdf",
-            filetypes=[("PDF files", "*.pdf"), ("All files", "*.*")],
-            initialfile=f"{self._file_name()}.pdf",
-            title="Download Opinion PDF", parent=parent)
-        if not path:
-            return
-        try:
-            self._write(path, pane)
-        except Exception as exc:
-            messagebox.showerror("Download PDF", str(exc), parent=parent)
-            return
-        self._say(f"Saved PDF to {path}")
+        if self._scan.shown:
+            output_jobs.save_pdf(self._parent(), self._file_name(),
+                                 self._writer(pane), self._tell)
 
     def print_pages(self, pane: Optional[PdfPane] = None) -> None:
-        if not self._scan.shown:
-            return
-        # A printer that saves to a file offers this name.
-        path = named_temp_pdf_path(self._file_name())
-        self._write(path, pane)
-        print_pdf_file(self._parent(), path, self._say)
+        if self._scan.shown:
+            print_pdf(self._parent(), self._file_name(),
+                      self._writer(pane), self._tell)
+
+    def _tell(self, message: str) -> None:
+        """Say how saving or printing goes, where the pages are."""
+        self._say(message)
+        if self._viewer is not None and self._viewer.alive():
+            self._viewer.tell(message)
 
     def _file_name(self) -> str:
         return build_default_filename(self._named(self._scan.shown[1]))
 
-    def _write(self, path: str, pane) -> None:
+    def _writer(self, pane: Optional[PdfPane]) -> Callable[[str], None]:
+        """What writes the pages now on show to a path, on any thread."""
         data, url = self._scan.shown
+        shown = pane.shown_pages() if pane is not None else None
         # A redacted scan has black bars, a waste of ink, and one of them is
         # over the citation at the head of the page.
         redacted = is_redacted_case_pdf(url)
-        pdf_printing.write_output_pdf(
-            path, data, pane, whiten=redacted,
-            header=self._running_head(data, url) if redacted else "",
-            clean_borders=not is_us_reports_pdf(url))
+        head = self._running_head(data, url) if redacted else lambda: ""
 
-    def _running_head(self, data: bytes, url: str) -> str:
+        def write(path: str) -> None:
+            pdf_printing.write_output_pdf(
+                path, data, shown, whiten=redacted, header=head(),
+                clean_borders=not is_us_reports_pdf(url))
+
+        return write
+
+    def _running_head(self, data: bytes, url: str) -> Callable[[], str]:
+        """What looks up the citation to letter at the head of the pages."""
         chosen = next((choice.cite for choice in self._scan.choices
                        if choice.url == url), "")
-        try:
-            return print_citation.case_law_print_citation(
-                data, url, item=self._item, cite_hint=chosen,
-                client=client_for_window(self._app))
-        except Exception as exc:
-            print(f"[pdf] header citation failed: {exc}")
-            return ""
+        client = client_for_window(self._app)
+
+        def look_up() -> str:
+            try:
+                return print_citation.case_law_print_citation(
+                    data, url, item=self._item, cite_hint=chosen,
+                    client=client)
+            except Exception as exc:
+                print(f"[pdf] header citation failed: {exc}")
+                return ""
+
+        return look_up
 
     # -- the citations on its pages ---------------------------------------------
 

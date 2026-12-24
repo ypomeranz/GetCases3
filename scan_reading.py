@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import threading
 import urllib.parse
+from dataclasses import replace
 from typing import Callable, Optional
 
 import opinion_location
@@ -87,21 +88,28 @@ def bare_url(url: str) -> str:
             f"{parsed.path}")
 
 
-def align(sources: dict, pages: list, pdf_cite: str) -> dict:
+def align(sources: dict, reading: dict) -> dict:
     """Each of *sources*, the text of a copy of the opinion by its mode,
-    matched to the *pages* of the scan that *pdf_cite* cites."""
+    matched to the pages of the scan as *reading* has them, with the
+    ``pdf_cite`` that cites it."""
+    pages, pdf_cite = reading["pages"], reading["pdf_cite"]
     scanned = opinion_location.parse_reporter_cite(pdf_cite)
     is_us = scanned is not None and scanned.reporter_key == "us"
     maps = {}
+    # One the U.S. Reports have numbered is cited by their pages.
+    slip = () if is_us else slip_opinion.slip_pages(
+        pages, reading.get("sections") or [])
     for mode, source in sources.items():
         try:
-            maps[mode] = opinion_location.align_opinion_locations(
+            found = opinion_location.align_opinion_locations(
                 source, pages, pdf_cite=pdf_cite,
                 # The reporter this copy's own pages follow, read when the
                 # source was built.
                 native_cite=getattr(source, "native_cite", ""),
                 us_cite=pdf_cite if is_us else "",
                 between_pages=yield_to_ui)
+            maps[mode] = (replace(found, slip_pages=slip) if slip
+                          else found)
         except Exception as exc:
             print(f"[scan] matching the {mode} text failed: {exc}")
     return maps
@@ -186,7 +194,7 @@ class ScanReadings:
             pages = reading["pages"]
             reading["pdf_cite"] = cite or cite_printed_on(pages)
             yield_to_ui()
-            reading["maps"] = align(sources, pages, reading["pdf_cite"])
+            reading["maps"] = align(sources, reading)
             # Taking it in is Tk work too — a mark in the text for every
             # anchor found, some tens of milliseconds of a long opinion's —
             # so it waits for a scroll to finish, as a page does.
@@ -222,8 +230,7 @@ class ScanReadings:
                                  args=(job, source, reading)).start()
 
     def _align_one(self, job: tuple, source, reading: dict) -> None:
-        maps = align({job[1]: source}, reading["pages"],
-                     reading["pdf_cite"])
+        maps = align({job[1]: source}, reading)
         self._post(self._aligned_one, job, maps)
 
     def _aligned_one(self, job: tuple, maps: dict) -> None:

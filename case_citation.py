@@ -45,7 +45,8 @@ def case_citation(
     bb: dict, pin: Optional[str] = None, *, edited: str = "",
     en_banc: bool = False, writer: str = "",
     omissions: tuple[str, ...] = (), explanatory: tuple[str, str] = ("", ""),
-    report: str = "", text_name: Optional[str] = None, inline: bool = False,
+    report: str = "", slip: bool = False, text_name: Optional[str] = None,
+    inline: bool = False,
 ) -> tuple[str, str]:
     """The citation, as plain text and as RTF.
 
@@ -53,17 +54,20 @@ def case_citation(
     *writer*, then *omissions* such as "footnote omitted" (rule 5.2(d)), then
     the *explanatory* one, given as its contents in (plain, RTF) — and after
     them all any subsequent history an edited citation has.  *report* cites
-    another report than the case's own.  *text_name* is the name for a
+    another report than the case's own, and *slip* the slip opinion, whose
+    page *pin* is.  *text_name* is the name for a
     textual sentence, which goes on around the citation, so that no period
     closes it.  *inline* runs the RTF on from a quotation instead of giving
     it a paragraph of its own."""
+    if slip and pin:
+        pin = f"slip op. at {pin}"
     if edited:
         name, rest, history = edited_citation_parts(
             edited, pin, (writer, *omissions))
     else:
         name = bb["name"] if text_name is None else text_name
         history = ""
-        rest = _after_name(bb, pin, report) + join_parentheticals(
+        rest = _after_name(bb, pin, report, slip) + join_parentheticals(
             ("en banc" if en_banc else "", writer, *omissions))
     # Not the explanatory parenthetical's apostrophes: a quotation keeps its
     # own characters.
@@ -78,12 +82,14 @@ def case_citation(
             _citation_rtf(name, rest, rtf_note, history + end, inline))
 
 
-def _after_name(bb: dict, pin: Optional[str], report: str) -> str:
+def _after_name(bb: dict, pin: Optional[str], report: str,
+                slip: bool) -> str:
     """The citation from the comma after the name to the date."""
     cite = report or bb.get("display_cite") or bb["cite"]
     court, year = bb["court"], bb["year"]
-    if not cite and bb.get("docket_cite"):
-        # Not reported yet: docket number and exact date (rule 10.8.1(b)).
+    if (slip or not cite) and bb.get("docket_cite"):
+        # Not reported yet: docket number and exact date (rule 10.8.1(b)), "No.
+        # 25-459, slip op. at 5 (U.S. Dec. 9, 2026)".
         cite, court, year = bb["docket_cite"], bb["docket_paren"], ""
     out = ""
     if cite and pin and bb.get("pin_kind") == "paragraph" and ", " in cite:

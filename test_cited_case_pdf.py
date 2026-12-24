@@ -39,7 +39,10 @@ import case_records
 import cited_scan
 import courtlistener_gui
 import google_scholar
+import output_fakes
+import output_jobs
 import pdf_pane
+import print_dialog
 import print_citation
 import text_ahead
 from case_records import cited_case_item
@@ -306,14 +309,20 @@ STAND_INS = {
         "bluebook_display_name": bluebook_display_name,
         "build_default_filename": lambda item: (FILENAMES.append(item)
                                                 or "NAME"),
-        "named_temp_pdf_path": lambda stem: str(
-            pathlib.Path(tempfile.gettempdir()) / f"{stem}.pdf"),
-        "print_pdf_file": lambda parent, path, status: PRINTED.append(path),
-        "filedialog": mock.Mock(),
-        "messagebox": mock.Mock(),
         # None of these scans is a slip opinion with its own text.
         "slip_text_source": lambda data, url, item=None: None,
         "cl_text_record": CL_TEXT_RECORD,
+    },
+    output_jobs: {
+        "start": output_fakes.at_once,
+        "still_open": lambda parent: parent,
+        "filedialog": mock.Mock(),
+        "messagebox": mock.Mock(),
+    },
+    print_dialog: {
+        "named_temp_pdf_path": lambda stem: str(
+            pathlib.Path(tempfile.gettempdir()) / f"{stem}.pdf"),
+        "print_pdf_file": lambda parent, path, status: PRINTED.append(path),
     },
     bookmarks: {
         "bookmark_pdf_save": lambda url, data: BOOKMARKED_SCANS.__setitem__(
@@ -1358,20 +1367,21 @@ class CitedCaseFilenameTests(unittest.TestCase):
     def test_printing_uses_the_rendering_on_screen(self):
         pane = mock.Mock()
         self.scan.print_pages(pane)
-        pane.export_cropped_pdf.assert_called_once()
+        pane.shown_pages().export_cropped_pdf.assert_called_once()
 
     def test_a_redacted_scan_is_whitened_and_re_lettered_for_paper(self):
         self.scan.url = "https://static.case.law/f2d/500/case-pdfs/0123-01.pdf"
         pane = mock.Mock()
         self.scan.print_pages(pane)
-        kwargs = pane.export_cropped_pdf.call_args.kwargs
+        kwargs = pane.shown_pages().export_cropped_pdf.call_args.kwargs
         self.assertTrue(kwargs["whiten_redactions"])
         self.assertEqual(kwargs["header_cite"], "HEADER")
 
     def test_a_pane_that_will_not_export_still_prints_the_original(self):
         pane = mock.Mock()
-        pane.export_cropped_pdf.side_effect = RuntimeError("no")
-        pane.export_pdf.side_effect = RuntimeError("no")
+        shown = pane.shown_pages()
+        shown.export_cropped_pdf.side_effect = RuntimeError("no")
+        shown.export_pdf.side_effect = RuntimeError("no")
         self.scan.print_pages(pane)
         self.assertEqual(
             PRINTED,

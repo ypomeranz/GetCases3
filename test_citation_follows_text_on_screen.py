@@ -280,7 +280,8 @@ class AlignedAgainstEachCopysReporterTests(unittest.TestCase):
         source = SimpleNamespace(native_cite="519 A.2d 820")
         with patch.object(reader_window.opinion_location, "align_opinion_locations",
                           return_value="map") as align:
-            maps = scan_reading.align({"scholar": source}, [], "105 N.J. 95")
+            maps = scan_reading.align(
+                {"scholar": source}, {"pages": [], "pdf_cite": "105 N.J. 95"})
         self.assertEqual(maps, {"scholar": "map"})
         self.assertEqual(align.call_args.kwargs["native_cite"],
                          "519 A.2d 820")
@@ -315,7 +316,8 @@ class PinBeforeAnyStarPageTests(unittest.TestCase):
         win._text = txt
         win._current_part = None
         # No scan is matched to it.
-        win.scan_places = SimpleNamespace(cited_pages=lambda: None)
+        win.scan_places = SimpleNamespace(
+            cited_pages=lambda: None, cited_slip_pages=lambda: None)
         win._notes = OpinionNotes(txt, {})
         if note:
             win._notes.notes.append(Note(start, end, "1", None))

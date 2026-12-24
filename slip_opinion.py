@@ -35,7 +35,8 @@ import difflib
 import re
 import statistics
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from typing import NamedTuple
 
 
 # ---------------------------------------------------------------------------
@@ -51,6 +52,9 @@ class Line:
     height: float  # median glyph height, for spacing/paragraph gaps
 
 
+_DASHES = "-‐‑–—\u00ad\ufffe"
+
+
 def _build_line(glyphs: list) -> Line:
     """Assemble one visual line from its glyphs (each ``(char, box)``), left to
     right, inserting a space wherever the horizontal gap is wider than a glyph's
@@ -59,10 +63,12 @@ def _build_line(glyphs: list) -> Line:
     parts: list[str] = []
     heights: list[float] = []
     prev_r = None
-    prev_ch = ""
+    prev_ch, prev_h = "", 0.0
     for ch, (l, b, r, t) in glyphs:
         h = t - b
         heights.append(h)
+        if ch in _DASHES:
+            h = max(h, prev_h)      # a dash is next to no height itself
         # Insert a space for a wide gap — but never right before attaching
         # punctuation (".", ",", ")") or right after an opener ("("), so
         # "U. S." doesn't become "U . S .".
@@ -72,7 +78,7 @@ def _build_line(glyphs: list) -> Line:
             parts.append(" ")
         parts.append(ch)
         prev_r = r
-        prev_ch = ch
+        prev_ch, prev_h = ch, h
     return Line(
         text="".join(parts).strip(),
         x0=glyphs[0][1][0],
@@ -1174,6 +1180,116 @@ def detect_sections(pages: list, between_pages=None) -> list[SlipSection]:
 
 
 # ---------------------------------------------------------------------------
+# The pages' own numbers
+# ---------------------------------------------------------------------------
+
+# "Cite as: 609 U. S. ____ (2026)": the volume is known and the page is not.
+# Only a slip opinion says so; reissued as a preliminary print, it says
+# "Cite as: 609 U. S. 422 (2026)".
+_UNPAGED_HEAD_RE = re.compile(r"Cite\s+as:\s*\d+\s*U\.\s*S\.\s*_{2,}")
+# Where a head prints the page's number: after the citation, on an odd page;
+# before the case's name, on an even one; at the end of the banner, on the
+# first.
+_HEAD_NUMBER_RES = (
+    re.compile(r"Cite\s+as:.*\(\d{4}\)\s*(\d{1,3})$"),
+    re.compile(r"OCTOBER\s+TERM,\s*\d{4}\s*(\d{1,3})$"),
+    re.compile(r"^(\d{1,3})\s+[A-Z(“‘\"'].*"),
+)
+
+
+# The head of a page of a separate opinion ("THOMAS, J., dissenting",
+# "Statement of GORSUCH, J."), with the writer's name, or of a per curiam.
+_HEAD_WRITER_RE = re.compile(
+    r"(?:(?:Statement|Opinion)\s+of\s*)?([A-Z][A-Za-z'’]+),\s*"
+    r"(?:C\.\s*)?J\.(?:,.*)?$|Per\s+Curiam$")
+
+
+def _opening_line(lines: list[str], surname: str) -> str:
+    """The sentence among *lines* that opens the opinion of the Justice of
+    that name, "" if it is not there."""
+    opens = re.compile(
+        r"(?:Statement\s+of\s+)?(?:THE\s+)?(?:CHIEF\s+)?JUSTICE\s+"
+        + re.escape(surname) + r"\b", re.IGNORECASE)
+    for at, line in enumerate(lines):
+        if opens.match(line):
+            # A word broken at a line's end comes with its hyphen lost; a
+            # full stop, or a note's asterisk, can stand apart.
+            text = re.sub(r"\s*\ufffe\s*", "", " ".join(lines[at:at + 5]))
+            text = re.sub(r"\s*\*", "", re.sub(r"\s+([.,])", r"\1", text))
+            whole = re.match(r".{0,300}?(?:concurring|dissenting|respecting)"
+                             r"\b[^.]{0,120}\.", text)
+            if whole:
+                return whole.group()
+    return ""
+
+
+class SlipPage(NamedTuple):
+    """A page of a slip opinion, by the number it prints."""
+
+    number: int
+    #: Which of the document's numberings it is in, from 0: the syllabus and
+    #: each opinion have their own.
+    run: int
+    syllabus: bool = False
+    #: The line that opens the separate opinion the page is of, or the per
+    #: curiam's: "JUSTICE THOMAS, with whom JUSTICE ALITO joins, dissenting
+    #: from the denial of certiorari."
+    byline: str = ""
+
+
+def slip_pages(pages: list, sections: list) -> tuple[SlipPage, ...]:
+    """The pages of a slip opinion as they are cited, given the parts that
+    :func:`detect_sections` found; empty for any other document."""
+    found, run, byline = [], -1, ""
+    numbers = printed_page_numbers(pages)
+    for number, chars in zip(numbers, pages):
+        run += number == 1
+        lines = [line.text.strip() for line in group_lines(chars)]
+        # An order may come before the first opinion of the same numbering,
+        # so a page is an opinion's only where its head says so.
+        writer = next(filter(None, map(_HEAD_WRITER_RE.match, lines[1:5])),
+                      None)
+        if number == 1:
+            byline = ""
+        if writer and (writer.group(1) or "").upper() not in byline.upper():
+            byline = _opening_line(lines, writer.group(1)) or writer.group()
+        elif writer and not byline:
+            byline = writer.group()         # Per Curiam
+        found.append(SlipPage(number, run, byline=byline if writer else ""))
+    # The syllabus has pages of its own only where a numbering ends with it.
+    after = sections[1].start_page if len(sections) > 1 else 0
+    if (sections and sections[0].kind == "syllabus"
+            and 0 < after < len(found) and found[after].number == 1):
+        found[:after] = [page._replace(syllabus=True)
+                         for page in found[:after]]
+    return tuple(found)
+
+
+def printed_page_numbers(pages: list) -> list[int]:
+    """The number each page of a slip opinion prints, which it is cited by
+    ("slip op. at 4") until the U.S. Reports give it one: the syllabus, the
+    opinion of the Court and each separate opinion are numbered from 1.
+    *pages* is the per-page glyph data.  Empty for any other document."""
+    heads = [[line.text.strip() for line in group_lines(chars)[:5]]
+             for chars in pages]
+    if not any(_UNPAGED_HEAD_RE.search(line)
+               for head in heads for line in head):
+        return []
+    numbers: list[int] = []
+    for head in heads:
+        follows = numbers[-1] + 1 if numbers else 1
+        # A page with no head to read (a map, a photograph) follows the last,
+        # and so does one whose head cannot be right.
+        printed = {int(m.group(1)) for line in head
+                   for m in [next(filter(None, (
+                       number.search(line) for number in _HEAD_NUMBER_RES)),
+                       None)] if m}
+        numbers.append(1 if 1 in printed and follows not in printed
+                       else follows)
+    return numbers
+
+
+# ---------------------------------------------------------------------------
 # PDF -> clean, copyable text
 # ---------------------------------------------------------------------------
 
@@ -1239,12 +1355,18 @@ def _body_metrics(pages_lines: list[list[Line]]) -> tuple[float, float, float]:
 
 
 def _dehyphenate(text: str) -> str:
-    text = re.sub(r"[" + _SOFT_HYPHENS + r"]", "", text)  # soft hyphens
-    # A hyphen at a line break that joins a lowercase continuation is a wrap.
-    text = re.sub(r"(\w)-\n(\w)", lambda m: m.group(1) + "\x00" + m.group(2),
-                  text)
-    text = text.replace("-\x00", "").replace("\x00", "")
-    return text
+    """*text* with the words broken at a line's end put back together.  A
+    compound that the text also has unbroken, "implicit-bias", keeps its
+    hyphen, and so does one like "majority-Black"."""
+    def whole(m: re.Match) -> str:
+        before, after = m.groups()
+        compound = f"{before}-{after}"
+        kept = not after[0].islower() or re.search(
+            rf"\b{re.escape(compound)}\b", text, re.IGNORECASE)
+        return compound if kept else before + after
+
+    text = re.sub(rf"(\w+)[{_SOFT_HYPHENS}]\s*(\w+)", whole, text)
+    return re.sub(rf"[{_SOFT_HYPHENS}]", "", text)
 
 
 def _tidy(text: str) -> str:

@@ -219,6 +219,23 @@ of its own as the app warms up, 70 MB of memory, 5–50 ms a keystroke).
 - Checked against the 130 appeals cases among the saved opinions: all are in
   it, with the right court, and 129 with the same year.
 
+## After the stages (asked for on 2026-12-24) — done
+
+- **No window waits for a file.** Saving, cleaning up, printing and typesetting
+  run on a thread of their own (`output_jobs.py`), on a document of their own
+  (`pdf_output.ShownPages`), and `PDFIUM_LOCK` lets the windows go first. A
+  118-page scan held every window for 22 s; now the longest hold is 24 ms. The
+  files are the same as before in size, text and every pixel.
+- **A text is not measured before it has a width** (`ReaderMargins`). Tk
+  wrapped an opinion one letter to a line, and showing the text of a short
+  recent opinion froze the program for 11 to 44 s; it takes 0.4 s.
+- **Slip opinion pages.** A passage of a Supreme Court opinion no report has
+  numbered is cited "No. 25-459, slip op. at 6 (U.S. Dec. 9, 2026)", with the
+  writer or "(syllabus)". The numbers are read off the PDF's running heads
+  (`slip_opinion.slip_pages`), as each opinion in it starts again at 1. Once
+  the U.S. Reports have the case, their pages are used as before.
+- Text read off the Court's own PDF has its broken words whole ("defend ant").
+
 ## Upkeep
 
 - Each summer, delete `_scotus_build/raw/court-*.json`, then run

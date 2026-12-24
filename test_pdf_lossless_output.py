@@ -36,6 +36,9 @@ except ImportError:  # pragma: no cover - exercised on a bare checkout
 try:  # the saved-margin tests need only pdfium (and the app's tkinter)
     import pypdfium2 as pdfium
     import courtlistener_gui as g
+    import output_fakes
+    import output_jobs
+    import pdf_output
     import pdf_window
     import pdf_pane
     import pdf_printing
@@ -473,14 +476,10 @@ def _scan_of(picture: "Image.Image", in_form: bool = False) -> bytes:
     return buf.getvalue()
 
 
-def _stand_in_pane(data: bytes):
-    """A PDF pane's state as exporting reads it, without its window."""
-    pane = object.__new__(pdf_pane.PdfPane)
-    pane._pdf_bytes = data
-    pane._doc = pdfium.PdfDocument(io.BytesIO(data))
-    pane._meta = pdf_pane.PdfPane._measure(pane._doc)
-    pane._margin, pane._base_w = 12, 700
-    return pane
+def _shown(data: bytes) -> pdf_output.ShownPages:
+    """The document's pages as a viewer shows them."""
+    pages = pdf_pane.PdfPane._measure(pdfium.PdfDocument(io.BytesIO(data)))
+    return pdf_output.ShownPages(data, pages, 12 / (700 - 24))
 
 
 def _edge_darkness(data: bytes, page: int = 0) -> float:
@@ -549,7 +548,7 @@ class ScanBorderTests(unittest.TestCase):
         self.addCleanup(os.unlink, fh.name)
 
         def saved(**kw) -> bytes:
-            _stand_in_pane(data).export_cropped_pdf(fh.name, **kw)
+            _shown(data).export_cropped_pdf(fh.name, **kw)
             with open(fh.name, "rb") as saved_file:
                 return saved_file.read()
 
@@ -622,13 +621,15 @@ class BlackAndWhiteTests(unittest.TestCase):
 
         win = object.__new__(pdf_window.PdfWindow)
         win._bytes, win._url, win._title = b"%PDF-1.7", url, "79 Stat. 437"
-        win._pane, win._app = object(), None
+        win._pane, win._app = mock.Mock(), None
         win._dialog_parent = lambda: None
         win._say = lambda text: None
         written = []
         asked = mock.Mock(return_value=answer)
         with mock.patch.object(g.messagebox, "askyesnocancel", asked), \
-                mock.patch.object(pdf_window.filedialog, "asksaveasfilename",
+                mock.patch.object(output_jobs, "start",
+                                  output_fakes.at_once), \
+                mock.patch.object(output_jobs.filedialog, "asksaveasfilename",
                                   return_value="out.pdf"), \
                 mock.patch.object(print_citation, "case_law_print_citation",
                                   return_value=""), \
@@ -995,7 +996,7 @@ class RedactedScanLayoutTests(unittest.TestCase):
         fh = tempfile.NamedTemporaryFile(suffix=".pdf", delete=False)
         fh.close()
         self.addCleanup(os.unlink, fh.name)
-        _stand_in_pane(data).export_cropped_pdf(
+        _shown(data).export_cropped_pdf(
             fh.name, whiten_redactions=True, clean_borders=True)
         with open(fh.name, "rb") as saved:
             return saved.read()
@@ -1021,7 +1022,7 @@ class RedactedScanLayoutTests(unittest.TestCase):
         width = self._width()
         data, _width = self._page(None, 100, ocr=[
             (100 + width + 60, 792 - 158, "87),", 10)])
-        block = _stand_in_pane(data)._scan_plan()[0]["block"]
+        block = _shown(data)._scan_plan()[0]["block"]
         self.assertLess(block[2], (100 + width + 10) / 612)
 
     def test_a_blot_at_the_edge_is_no_running_head(self):
@@ -1151,8 +1152,8 @@ class OutputMarginTests(unittest.TestCase):
         fh = tempfile.NamedTemporaryFile(suffix=".pdf", delete=False)
         fh.close()
         self.addCleanup(os.unlink, fh.name)
-        pane = _stand_in_pane(_scan_of(_bordered_picture()))
-        with mock.patch.object(pdf_pane, "output_margins",
+        pane = _shown(_scan_of(_bordered_picture()))
+        with mock.patch.object(pdf_output, "output_margins",
                                return_value=margins):
             if raster:
                 pane.export_pdf(fh.name, clean_borders=True)

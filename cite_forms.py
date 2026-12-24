@@ -202,6 +202,12 @@ def pick_citation(citations) -> str:
     return pool[0] if pool else ""
 
 
+def is_unpaged_cite(cite: str) -> bool:
+    """Whether *cite* is of a volume whose pages are not out: "610 U.S. ___".
+    Any case that will be in the volume has it, so it finds none."""
+    return bool(re.search(r"_{2,}", cite or ""))
+
+
 def is_paginable_cite(c: str) -> bool:
     """True for a print reporter citation whose pages a star pagination can
     follow.  Excludes neutral/electronic cites — a year-volume cite (e.g.
@@ -658,13 +664,26 @@ T12_MONTHS = {
 }
 
 
+def _docket_lines(blocks: list) -> "list[str]":
+    """The lines at the head of an opinion that can give its docket number
+    and its date: the centered ones, and the one line of a slip opinion that
+    has both ("No. 25-459. Argued October 14, 2026—Decided December 9, 2026"),
+    which CourtListener's text sets as a paragraph."""
+    lines = []
+    for b in (blocks or [])[:16]:
+        line = re.sub(r"\s+", " ", b.text()).strip()
+        if getattr(b, "kind", "") in ("center", "heading") or (
+                len(line) < 200 and DOCKET_LINE_RE.match(line)
+                and DECIDED_LINE_RE.search(line)):
+            lines.append(line)
+    return lines
+
+
 def docket_cite(item: dict, blocks: list) -> str:
     """The "No. 25-52" a not-yet-reported opinion is cited by (rule
     10.8.1(b)), from the opinion's own docket line or the search result."""
-    for b in (blocks or [])[:16]:
-        if getattr(b, "kind", "") not in ("center", "heading"):
-            continue
-        m = DOCKET_LINE_RE.match(re.sub(r"\s+", " ", b.text()).strip())
+    for line in _docket_lines(blocks):
+        m = DOCKET_LINE_RE.match(line)
         if m:
             return f"No. {m.group(1).replace('‐', '-').replace('–', '-')}"
     raw = re.sub(r"\s+", " ", str(item.get("docketNumber")
@@ -678,10 +697,8 @@ def decision_date_paren(item: dict, blocks: list) -> str:
     "Nov. 24, 2025" — from the opinion's "Decided …" line, else the
     search result's filing date.  "" when only a year is known: a bare year
     belongs to a reported citation, not a docket one."""
-    for b in (blocks or [])[:16]:
-        if getattr(b, "kind", "") not in ("center", "heading"):
-            continue
-        m = DECIDED_LINE_RE.search(re.sub(r"\s+", " ", b.text()))
+    for line in _docket_lines(blocks):
+        m = DECIDED_LINE_RE.search(line)
         if m:
             month = T12_MONTHS.get(m.group(1).lower(), "")
             if month:

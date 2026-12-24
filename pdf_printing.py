@@ -29,7 +29,7 @@ except ImportError:          # not Windows
     winreg = None
 
 
-def write_output_pdf(path: str, data: bytes, pane, *,
+def write_output_pdf(path: str, data: bytes, shown, *,
                      whiten: bool = False, header: str = "",
                      clean_borders: bool = False,
                      black_and_white: bool = False) -> bool:
@@ -48,28 +48,30 @@ def write_output_pdf(path: str, data: bytes, pane, *,
     bars and re-lettering the running head they took the citation from.
 
     Both saving and printing come through here, so the file that comes off Save
-    is the file that would come off the printer.  Returns whether the document
-    was written from the pane at all; the original bytes are written when there
-    is no pane, or when both routes fail.
+    is the file that would come off the printer.  *shown* is what the viewer
+    shows (see pdf_output.ShownPages); *data*, the document as it was fetched,
+    is written when there is no viewer, or when both routes fail, and that is
+    answered False.  A long scan takes half a minute: not for the Tk thread
+    (see output_jobs).
 
     ``clean_borders``: a scan's black border painted out (see
     :func:`pdf_pages.scan_border_mask`) — every scan but the U.S. Reports',
     which are clean.  ``black_and_white``: its paper made white and its print
     black (see :func:`pdf_pages.ink_on_white`)."""
-    if pane is not None:
+    if shown is not None:
         try:
-            pane.export_cropped_pdf(path, whiten_redactions=whiten,
-                                    header_cite=header,
-                                    clean_borders=clean_borders,
-                                    black_and_white=black_and_white)
+            shown.export_cropped_pdf(path, whiten_redactions=whiten,
+                                     header_cite=header,
+                                     clean_borders=clean_borders,
+                                     black_and_white=black_and_white)
             return True
         except Exception as exc:
             print(f"[pdf] the lossless crop failed ({exc}); rendering instead")
     try:
-        if pane is not None:
-            pane.export_pdf(path, whiten_redactions=whiten,
-                            header_cite=header, clean_borders=clean_borders,
-                            black_and_white=black_and_white)
+        if shown is not None:
+            shown.export_pdf(path, whiten_redactions=whiten,
+                             header_cite=header, clean_borders=clean_borders,
+                             black_and_white=black_and_white)
             return True
     except Exception as exc:
         print(f"[pdf] rendering the page for output failed: {exc}")
@@ -386,6 +388,7 @@ def windows_print_pdf(path: str, printer: str, two_sided: bool = False,
             doc = pdfium.PdfDocument(path)
             try:
                 for i in range(len(doc)):
+                    PDFIUM_LOCK.give_way()
                     page = doc[i]
                     try:
                         w_pt, h_pt = page.get_size()

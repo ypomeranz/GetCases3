@@ -1,5 +1,5 @@
 """A PDF's pages on screen: drawn as they are scrolled to, zoomed, searched,
-their citations clickable, and written out cropped as they are shown."""
+their citations clickable."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ import tkinter as tk
 from tkinter import ttk
 from typing import Optional
 
-from app_settings import output_margins
 from bylines import AUTHORED_PART_KINDS, part_flash_name
 from load_watch import load_step, yield_to_ui
 from page_images import (
@@ -18,31 +17,11 @@ from page_images import (
     make_safe_photo,
 )
 from part_rail import PDF_PART_COLORS, PartNameFlash, rail_bands, wash_hex
-from pdf_pages import (
-    BORDER_SCAN_DPI,
-    crop_pdf_to_content,
-    ink_on_white,
-    lay_out_scan_pages,
-    mask_boxes,
-    ocr_text_block,
-    page_fully_redacted,
-    page_has_scan_background,
-    page_is_scan,
-    paint_out_pdf_redactions,
-    pdf_ink_on_white,
-    scan_border_mask,
-    whiten_pdf_redactions,
-)
+from pdf_output import ShownPages
+from pdf_pages import content_frac
 from pdf_text import union_line_runs
 from pdfium_lock import PDFIUM_LOCK
 from reader_keys import accel_sequences, bind_find_keys
-from running_head import (
-    box_at_edge,
-    draw_header_citation,
-    header_citation_fit,
-    header_redaction_box,
-    print_header_font,
-)
 
 
 class ProvisionalMeta(list):
@@ -92,9 +71,6 @@ class PdfPane(ttk.Frame):
     _PAGE_TOP_SLOP = 3
     _BBOX_SCALE = 0.6   # low-res render scale used to detect the content box
     _MEASURE_FIRST = 6  # pages whose crop is read before a scan is shown
-    _INK_THRESH = 185   # grayscale < this counts as "ink" (ignores scan bg)
-    _PROFILE_MIN = 2    # min avg ink (0-255) for a row/col to count as content
-    _PAD_FRAC = 0.006   # tiny expansion of the detected box so glyphs aren't clipped
     _ZOOM_STEP = 1.25   # render-width multiplier per zoom notch
     _ZOOM_MIN_W = 240   # narrowest page render width (px)
     _ZOOM_MAX_W = 3200  # widest page render width (px)
@@ -562,7 +538,7 @@ class PdfPane(ttk.Frame):
                 finally:
                     page.close()
             try:
-                frac = cls._content_frac(lo) if lo is not None else full
+                frac = content_frac(lo) if lo is not None else full
             except Exception:
                 frac = full
             meta.append((w_pt, h_pt, frac))
@@ -687,47 +663,6 @@ class PdfPane(ttk.Frame):
         y, slot_h = self._slots[i][0], self._slots[i][1]
         self._canvas.yview_moveto(
             max(0.0, (y + into * slot_h) / self._content_h))
-
-    @classmethod
-    def _content_frac(cls, img) -> tuple:
-        """Fractional content box (l, t, r, b in 0..1) of `img` — the area
-        holding actual text/figures, found from row/column ink projections so
-        scanner speckle in the margins doesn't defeat the crop.  Returns the
-        full page when nothing plausible is found."""
-        from PIL import Image
-        full = (0.0, 0.0, 1.0, 1.0)
-        W, H = img.size
-        if W < 8 or H < 8:
-            return full
-        mask = img.convert("L").point(
-            lambda p: 255 if p < cls._INK_THRESH else 0)
-        cols = mask.resize((W, 1), Image.BOX).tobytes()  # avg ink per column
-        rows = mask.resize((1, H), Image.BOX).tobytes()  # avg ink per row
-
-        def span(profile, n):
-            idx = [k for k, v in enumerate(profile) if v > cls._PROFILE_MIN]
-            return (idx[0], idx[-1] + 1) if idx else (0, n)
-
-        l, r = span(cols, W)
-        t, b = span(rows, H)
-        fl, ft = l / W - cls._PAD_FRAC, t / H - cls._PAD_FRAC
-        fr, fb = r / W + cls._PAD_FRAC, b / H + cls._PAD_FRAC
-        fl, ft = max(0.0, fl), max(0.0, ft)
-        fr, fb = min(1.0, fr), min(1.0, fb)
-        # Ignore implausible crops (blank page, or so tight it's likely noise).
-        if (fr - fl) < 0.15 or (fb - ft) < 0.15:
-            return full
-        # Redacted case.law scans can contain full-height/full-width black bars
-        # plus sparse text at the opposite edge.  Projection cropping may then
-        # look confident while cutting off edge characters. Treat those one-side
-        # crops as uncertain and leave the page whole.
-        if (ft <= cls._PAD_FRAC and fb >= 1.0 - cls._PAD_FRAC
-                and (fl > 0.03 or fr < 0.97)):
-            return full
-        if (fl <= cls._PAD_FRAC and fr >= 1.0 - cls._PAD_FRAC
-                and (ft > 0.03 or fb < 0.97)):
-            return full
-        return (fl, ft, fr, fb)
 
     def _apply_uniform_crop(self) -> None:
         """Use one shared crop box for confident same-template opinion pages."""
@@ -1681,330 +1616,6 @@ class PdfPane(ttk.Frame):
             return None
         return "break"
 
-    def export_pdf(self, path: str, dpi: int = 150,
-                   whiten_redactions: bool = False,
-                   header_cite: str = "", *, clean_borders: bool = False,
-                   black_and_white: bool = False) -> int:
-        """Write a PDF that matches what's shown — each page cropped to its
-        content box and re-centered on a clean white page with the viewer's
-        uniform margin — rather than the original scan with its wide, uneven
-        borders.  Rendered as images at `dpi` (text becomes raster).
-
-        ``whiten_redactions=True`` additionally erases the solid black
-        redaction rectangles the case.law scans carry (see
-        :func:`whiten_pdf_redactions`) — for printing, where they'd waste
-        ink.  ``header_cite`` is then drawn centered on each page's whitened
-        running-head line (whose redaction took the reporter citation with
-        it), at one size for the whole document: the erased bars vary a
-        little page to page, so each page's line is measured and every page
-        gets the largest fit any of them would choose.  A page the redaction
-        left with nothing but boxes and its page number (see
-        :func:`page_fully_redacted`) is omitted from the output altogether.
-        ``clean_borders`` paints out a scan's black border and crops to what
-        it framed (see :meth:`_scan_plan`); ``black_and_white`` makes its
-        paper white and its print black (see :func:`ink_on_white`).
-        Returns how many rectangles were erased (0 without the flag)."""
-        from PIL import Image, ImageDraw
-        scale = dpi / 72.0
-        # Keep the same margin-to-content proportion the viewer displays,
-        # widened as the reader chose (see output_margins).
-        margin_ratio = self._margin_ratio()
-        sides, ends = output_margins()
-        whitened = 0
-        omitted = 0
-        pages: list = []
-        borders = self._scan_plan() if clean_borders else []
-        try:
-            # Pass 1 — render and whiten, keeping each page's header line.
-            rendered: list = []   # [(full image, frac box, header box), …]
-            for i, (w_pt, h_pt, frac) in enumerate(self._meta):
-                with PDFIUM_LOCK:
-                    page = self._doc[i]
-                    try:
-                        full = page.render(scale=scale).to_pil().convert("RGB")
-                        page_text = ""
-                        if whiten_redactions:
-                            try:
-                                tp = page.get_textpage()
-                                try:
-                                    page_text = tp.get_text_range()
-                                finally:
-                                    tp.close()
-                            except Exception:
-                                page_text = ""
-                    finally:
-                        page.close()
-                if black_and_white:
-                    full = ink_on_white(full).convert("RGB")
-                border = borders[i] if i < len(borders) else None
-                if border and border["boxes"]:
-                    W, H = full.size
-                    draw = ImageDraw.Draw(full)
-                    for fl, ft, fr, fb in border["boxes"]:
-                        draw.rectangle((fl * W - 1, ft * H - 1,
-                                        fr * W + 1, fb * H + 1),
-                                       fill="white")
-                    frac = border["frac"] or frac
-                hbox = None
-                if whiten_redactions:
-                    boxes = whiten_pdf_redactions(full)
-                    whitened += len(boxes)
-                    if page_fully_redacted(page_text, boxes, full.size):
-                        omitted += 1
-                        continue
-                    if header_cite:
-                        hbox = header_redaction_box(boxes, full.size)
-                rendered.append((full, frac, hbox))
-            # One size fits all: the largest (fullest text on ties) any
-            # page's own line would choose.
-            if header_cite:
-                fits = [header_citation_fit(header_cite, hbox)
-                        for _full, _frac, hbox in rendered if hbox]
-                if fits:
-                    text, size = max(fits, key=lambda fs: (fs[1], len(fs[0])))
-                    font = print_header_font(size)
-                    for full, _frac, hbox in rendered:
-                        if hbox:
-                            draw_header_citation(full, hbox, text, font)
-            # Pass 2 — crop each page to its content box and mount it.
-            for idx in range(len(rendered)):
-                full, frac, _hbox = rendered[idx]
-                rendered[idx] = None   # free the full render as we go
-                fl, ft, fr, fb = frac
-                W, H = full.size
-                content = full.crop((int(fl * W), int(ft * H),
-                                     int(round(fr * W)), int(round(fb * H))))
-                m = max(1, content.width * margin_ratio)
-                side, end = int(round(m * sides)), int(round(m * ends))
-                sheet = Image.new(
-                    "RGB",
-                    (content.width + 2 * side, content.height + 2 * end),
-                    "white")
-                sheet.paste(content, (side, end))
-                pages.append(sheet)
-            if not pages:
-                raise ValueError("the PDF has no pages")
-            pages[0].save(path, "PDF", resolution=float(dpi),
-                          save_all=True, append_images=pages[1:])
-            if whitened:
-                print(f"[pdf] whitened {whitened} redaction boxes for printing")
-            if omitted:
-                print(f"[pdf] omitted {omitted} fully-redacted page(s)")
-            return whitened
-        finally:
-            for p in pages:
-                try:
-                    p.close()
-                except Exception:
-                    pass
-
-    def has_text_layer(self) -> bool:
-        """True when the PDF carries a real selectable text layer (born-digital,
-        not a bare scan) — the case where a lossless, text-preserving crop is
-        worth doing instead of the raster export."""
-        any_text = False
-        try:
-            with PDFIUM_LOCK:
-                for i in range(len(self._doc)):
-                    page = self._doc[i]
-                    try:
-                        if page_has_scan_background(page):
-                            return False
-                        tp = page.get_textpage()
-                        try:
-                            if tp.count_chars() > 0:
-                                any_text = True
-                        finally:
-                            tp.close()
-                    finally:
-                        page.close()
-        except Exception:
-            return False
-        return any_text
-
-    #: Resolution the redaction bars are looked for at.  The detector averages
-    #: the page down 4× anyway, so this only has to be enough to tell a solid
-    #: block from a line of type.
-    _REDACT_SCAN_DPI = 110
-
-    def _redaction_plan(self, header_cite: str = "") -> list:
-        """Where each page's redaction bars are, as fractions of the page.
-
-        The bars are part of the scan's own bitmap, so the only way to find
-        them is to look at a render — but recorded as fractions they can be
-        painted out on the page itself, which is what keeps the text layer
-        (see :func:`paint_out_pdf_redactions`)."""
-        plan: list = []
-        scale = self._REDACT_SCAN_DPI / 72.0
-        for i in range(len(self._meta)):
-            entry: dict = {"boxes": (), "head": None, "drop": False}
-            try:
-                with PDFIUM_LOCK:
-                    page = self._doc[i]
-                    try:
-                        img = page.render(scale=scale).to_pil().convert("RGB")
-                        try:
-                            tp = page.get_textpage()
-                            try:
-                                text = tp.get_text_range()
-                            finally:
-                                tp.close()
-                        except Exception:
-                            text = ""
-                    finally:
-                        page.close()
-                boxes = whiten_pdf_redactions(img)
-                size = img.size
-                img.close()
-            except Exception as exc:
-                print(f"[pdf] reading page {i + 1} for redactions: {exc}")
-                plan.append(entry)
-                continue
-            W, H = size
-            if page_fully_redacted(text, boxes, size):
-                entry["drop"] = True
-                plan.append(entry)
-                continue
-            head = header_redaction_box(boxes, size) if header_cite else None
-            entry["boxes"] = tuple(
-                (l / W, t / H, r / W, b / H) for l, t, r, b in boxes)
-            if head:
-                entry["head"] = (head[0] / W, head[1] / H,
-                                 head[2] / W, head[3] / H)
-            plan.append(entry)
-        return plan
-
-    #: How far past the OCR layer's block of print the ink may run and still
-    #: be the print's — a rule, an italic's overhang — as a share of the
-    #: page.  Farther out it is a reader's note, a mark, a leftover shadow.
-    _BLOCK_INK_REACH = 0.04
-
-    def _scan_plan(self) -> list:
-        """What saving makes of each scanned page: ``{"boxes": its black
-        border as fractions of the page (see :func:`scan_border_mask`) —
-        () where it has none, "frac": its content box without it, "block":
-        its block of print (see :func:`ocr_text_block`), or None}`` — and
-        None for a page typeset rather than scanned, which is left as it
-        is."""
-        from PIL import ImageChops
-
-        plan: list = []
-        scale = BORDER_SCAN_DPI / 72.0
-        reach = self._BLOCK_INK_REACH
-        for i in range(len(self._meta)):
-            try:
-                with PDFIUM_LOCK:
-                    page = self._doc[i]
-                    try:
-                        scan = page_is_scan(page)
-                        gray = (page.render(scale=scale).to_pil().convert("L")
-                                if scan else None)
-                        block = ocr_text_block(page) if scan else None
-                    finally:
-                        page.close()
-                mask = scan_border_mask(gray) if gray is not None else None
-            except Exception as exc:
-                print(f"[pdf] reading page {i + 1} as a scan: {exc}")
-                gray = None
-            if gray is None:
-                plan.append(None)
-                continue
-            # What the border framed — the thin lines of the paper's edge
-            # go with it.
-            frac = self._content_frac(
-                ImageChops.lighter(gray, mask) if mask is not None else gray)
-            full = frac == (0.0, 0.0, 1.0, 1.0)
-            if block is None and not full:
-                block = frac
-            elif block is not None and not full:
-                # The print's own ink a little past what the OCR read; and
-                # nothing past the ink, where the recognizer misplaced a
-                # word or two ("87)," beyond the column of K.H. ex rel.
-                # Murphy v. Morgan, 914 F.2d 846, 848).
-                block = (frac[0] if frac[0] >= block[0] - reach else block[0],
-                         frac[1] if frac[1] >= block[1] - reach else block[1],
-                         frac[2] if frac[2] <= block[2] + reach else block[2],
-                         frac[3] if frac[3] <= block[3] + reach else block[3])
-            plan.append({
-                "boxes": mask_boxes(mask) if mask is not None else (),
-                "frac": frac, "block": block})
-        found = sum(1 for p in plan if p and p["boxes"])
-        if found:
-            print(f"[pdf] a scan border on {found} of {len(plan)} pages")
-        return plan
-
-    def export_cropped_pdf(self, path: str, *, whiten_redactions: bool = False,
-                           header_cite: str = "", clean_borders: bool = False,
-                           black_and_white: bool = False) -> None:
-        """Write a PDF cropped to each page's content with the selectable text
-        layer preserved (see :func:`crop_pdf_to_content`).  The viewer's
-        ink-detected boxes are passed as the per-page fallback so scanned pages
-        still crop.
-
-        ``whiten_redactions`` paints out a case.law scan's black bars and
-        letters ``header_cite`` back on to the running head they took the
-        citation from — drawn on to the page, so the crop stays lossless and
-        the text survives.  ``clean_borders`` paints out a scan's black
-        border the same way, cuts each scanned page down to its block of
-        print and sets the blocks on pages of one size, with even margins
-        (see :meth:`_scan_plan`, :func:`lay_out_scan_pages`) — the
-        running head's citation lettered at a reading size where its box
-        would hold it only small.  ``black_and_white`` makes the scan's
-        paper white and its print black, its text layer kept (see
-        :func:`pdf_ink_on_white`).  The margins are the reader's choice
-        (see :func:`output_margins`)."""
-        data = self._pdf_bytes
-        frac_boxes = [m[2] for m in self._meta]
-        sides, ends = output_margins()
-        if black_and_white:
-            data = pdf_ink_on_white(data)
-        plan = (self._redaction_plan(header_cite) if whiten_redactions
-                else [{"boxes": (), "head": None, "drop": False}
-                      for _ in frac_boxes])
-        scans = self._scan_plan() if clean_borders else []
-        for i, scan in enumerate(scans):
-            if scan and i < len(plan):
-                # The redactions stand in for print, so the block reaches
-                # over them, as if cut down before they were painted out.
-                # Left to the print alone, a page whose headnotes beside
-                # the opinion were blacked out came out one column, set
-                # in the middle of its page and its page number cut off
-                # (K.H. ex rel. Murphy v. Morgan, 914 F.2d 846, 847).
-                fl, ft, fr, fb = (v + d for v, d in zip(
-                    scan["frac"], (-0.01, -0.01, 0.01, 0.01)))
-                for l, t, r, b in plan[i]["boxes"] if scan["block"] else ():
-                    if (fl <= l and ft <= t and r <= fr and b <= fb
-                            and not box_at_edge((l, t, r, b), (1, 1))):
-                        bl, bt, br, bb = scan["block"]
-                        scan["block"] = (min(bl, l), min(bt, t),
-                                         max(br, r), max(bb, b))
-                plan[i]["boxes"] = tuple(plan[i]["boxes"]) + scan["boxes"]
-                frac_boxes[i] = scan["frac"] or frac_boxes[i]
-        lay_out = any(scan and scan["block"] for scan in scans)
-        if whiten_redactions or any(entry["boxes"] for entry in plan):
-            data, frac_boxes = paint_out_pdf_redactions(
-                data, plan, frac_boxes,
-                header_text="" if lay_out else header_cite)
-        if lay_out:
-            # The pages the redaction left, as paint_out_pdf_redactions
-            # left them.
-            kept = [i for i, entry in enumerate(plan)
-                    if not entry.get("drop")]
-            blocks = [scans[i]["block"] if i < len(scans) and scans[i]
-                      else None for i in kept]
-            data = lay_out_scan_pages(
-                data, blocks, heads=[plan[i].get("head") for i in kept],
-                header_text=header_cite, margin_ratio=self._margin_ratio(),
-                side_scale=sides, end_scale=ends)
-            # A page laid out is boxed already; the rest crop as before.
-            frac_boxes = [None if block else frac
-                          for block, frac in zip(blocks, frac_boxes)]
-        out = crop_pdf_to_content(data, frac_boxes=frac_boxes,
-                                   margin_ratio=self._margin_ratio(),
-                                   side_scale=sides, end_scale=ends)
-        with open(path, "wb") as fh:
-            fh.write(out)
-
     def _margin_ratio(self) -> float:
         """The margin this viewer draws around a page, as a share of the
         page's content width — at its fit-to-window width, so the file saved
@@ -2013,18 +1624,11 @@ class PdfPane(ttk.Frame):
         shrink as the reader zooms in."""
         return self._margin / max(1, self._base_w - 2 * self._margin)
 
-    def export_best(self, path: str) -> None:
-        """Save the cropped PDF the user expects: a lossless crop that keeps the
-        text selectable when the source has a text layer, otherwise the raster
-        crop (which normalizes a scan's page sizes and margins).  Either way the
-        wide blank borders are removed."""
-        if self.has_text_layer():
-            try:
-                self.export_cropped_pdf(path)
-                return
-            except Exception as exc:
-                print(f"[pdf] lossless crop failed ({exc}); using raster export")
-        self.export_pdf(path)
+    def shown_pages(self) -> ShownPages:
+        """The pages as this pane shows them, for a file to be written from
+        on any thread, and whether the pane is still there or not."""
+        return ShownPages(self._pdf_bytes, list(self._meta),
+                          self._margin_ratio())
 
     def _dispose(self) -> None:
         """Free the page images and the PDFium document.  Idempotent; main

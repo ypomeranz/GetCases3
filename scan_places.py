@@ -13,6 +13,7 @@ from typing import Callable, Optional
 
 import opinion_location
 import pin_cites
+from citations import find_case_citation
 from cite_forms import US_CITE_RE
 from latex_output import tk_ix
 from opinion_citation import OpinionCitation
@@ -61,6 +62,9 @@ class ScanPlaces:
         self.pages: dict[int, str] = {}
         self._note_pages: dict[str, int] = {}
         self._cite = ""
+        #: A slip opinion's pages instead: where each begins, and the page
+        #: (see pin_cites.SlipPages).
+        self.slip_pages: list[tuple[str, object]] = []
         self._map = None        # what they came from
         # Going to the scan: whether the place has been taken down, and it.
         self._leaving = False
@@ -75,7 +79,7 @@ class ScanPlaces:
     def clear(self) -> None:
         self._marks.drop()
         self._anchors, self.pages, self._note_pages = [], {}, {}
-        self._cite, self._map = "", None
+        self._cite, self._map, self.slip_pages = "", None, []
 
     def install(self) -> None:
         """Mark the scan's places in the text as it now stands."""
@@ -98,6 +102,8 @@ class ScanPlaces:
                 pages = self._saved() or found
             if self._gives_us_pages(pages):
                 self._mark_pages(pages)
+            elif getattr(found, "pages_ready", False):
+                self._mark_slip_pages(found)
             self._map = pages
             self._justifier.schedule()
         self._margins.redraw_soon()
@@ -127,6 +133,14 @@ class ScanPlaces:
                                                 called)
             if page is not None:
                 self._note_pages[fid] = page
+
+    def _mark_slip_pages(self, found) -> None:
+        slip = getattr(found, "slip_pages", ())
+        for boundary in sorted(found.boundaries if slip else (),
+                               key=lambda each: each.pdf_page):
+            mark = self._mark(_address(boundary))
+            if mark:
+                self.slip_pages.append((mark, slip[boundary.pdf_page]))
 
     def _mark_first_page(self, found) -> None:
         """Note the page the one part on screen begins on: it can begin
@@ -172,6 +186,26 @@ class ScanPlaces:
             return None
         return pin_cites.ScanPages(self._text, self._cite, self.pages,
                                    self._note_pages)
+
+    def cited_slip_pages(self) -> Optional[pin_cites.SlipPages]:
+        """The slip opinion's pages, for a passage of a text that no report
+        has given any to be cited by.  Not where the U.S. Reports have the
+        case, or where the reader has written a report into the citation:
+        their pages are other ones."""
+        if (not self.slip_pages
+                or US_CITE_RE.search(self._citation.facts.get("cite") or "")
+                or find_case_citation(self._citation.edited,
+                                      permissive=True)):
+            return None
+        return pin_cites.SlipPages(
+            self._text, self.slip_pages,
+            lambda note: self._notes.marker("fnref", note.fid))
+
+    def numbered(self) -> list[tuple[int, str]]:
+        """The scan's page numbers and the marks they begin at, to be shown
+        beside the text."""
+        return list(self.pages.items()) or [
+            (page.number, mark) for mark, page in self.slip_pages]
 
     def tracks(self) -> PageTracks:
         """The reporter pages marked in the text, for a pin cite to go to."""

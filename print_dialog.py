@@ -11,8 +11,9 @@ import sys
 import threading
 import tkinter as tk
 from tkinter import messagebox, ttk
-from typing import Optional
+from typing import Callable, Optional
 
+import output_jobs
 import widgets
 from pdf_printing import (
     macos_print_dialog,
@@ -23,6 +24,7 @@ from pdf_printing import (
     system_printers,
     two_sided_supported,
 )
+from scan_names import named_temp_pdf_path
 from widgets import (
     ensure_modern_ttk_styles,
     ui_button,
@@ -197,6 +199,24 @@ class PrintDialog:
             pass
 
 
+def print_pdf(parent: tk.Misc, stem: str, write: Callable[[str], None],
+              say: Callable[[str], None]) -> None:
+    """Have ``write(path)``, on another thread, make the PDF to be printed,
+    and print it.  A printer that saves to a file offers the name *stem*."""
+    path = named_temp_pdf_path(stem)
+    open(path, "wb").close()        # the name is taken, if Print is pressed twice
+    output_jobs.tell(say, "Preparing the pages to print…")
+
+    def failed(exc: Exception) -> None:
+        output_jobs.tell(say, "The PDF could not be printed.")
+        output_jobs.show_error(parent, "Print", str(exc))
+
+    output_jobs.start(
+        parent, lambda: write(path),
+        lambda _none: print_pdf_file(output_jobs.still_open(parent), path,
+                                     say), failed)
+
+
 def print_pdf_file(parent: tk.Misc, path: str,
                    status=lambda _s: None) -> None:
     """Print *path*, letting the reader choose a printer.
@@ -205,19 +225,42 @@ def print_pdf_file(parent: tk.Misc, path: str,
     listed and offered in :class:`PrintDialog`, which also opens the chosen
     printer's settings.  When neither can be done the document opens in the
     system's PDF viewer — the reader can print from there, which is what this
-    always used to do."""
+    always used to do.
+
+    The system is asked on another thread: Windows takes two seconds to name
+    its printers, and longer when one is on a network that is not there."""
+    output_jobs.start(
+        parent, lambda: ways_to_print(path),
+        lambda ways: _offer_to_print(output_jobs.still_open(parent), path,
+                                     ways, status),
+        lambda exc: _offer_to_print(output_jobs.still_open(parent), path,
+                                    ([], ""), status))
+
+
+def ways_to_print(path: str) -> "Optional[tuple[list[str], str]]":
+    """The printers there are to choose from and the default one, or None when
+    the system has asked the reader itself."""
     if sys.platform == "darwin" and macos_print_dialog(path):
-        status("Choose your printer in the print dialog.")
+        return None
+    return system_printers()
+
+
+def _offer_to_print(parent: tk.Misc, path: str,
+                    ways: "Optional[tuple[list[str], str]]", status) -> None:
+    if ways is None:
+        output_jobs.tell(status, "Choose your printer in the print dialog.")
         return
-    printers, default = system_printers()
+    printers, default = ways
     if printers:
         try:
             PrintDialog(parent, path, printers, default, status)
+            output_jobs.tell(status, "Choose a printer.")
             return
         except tk.TclError as exc:
             print(f"[print] the print dialog could not open: {exc}")
     if open_pdf_externally(path):
-        status("Opened the PDF — print it (Ctrl/Cmd-P) and choose your printer.")
+        output_jobs.tell(status, "Opened the PDF — print it (Ctrl/Cmd-P) "
+                                 "and choose your printer.")
         return
     messagebox.showerror("Print", "Could not open the PDF for printing.",
                          parent=dialog_owner(parent) or parent)

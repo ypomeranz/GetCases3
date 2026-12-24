@@ -29,6 +29,9 @@ import unittest
 from unittest import mock
 
 import app_source
+import output_fakes
+import output_jobs
+import print_dialog
 SRC = app_source.SRC
 TREE = app_source.TREE
 
@@ -584,24 +587,51 @@ class PrintRoutingTests(unittest.TestCase):
     """Which of the three paths print_pdf_file takes."""
 
     def setUp(self):
-        self.src = _source_of.__globals__["SRC"]
-        self.body = next(
-            app_source.segment(n) for n in TREE.body
-            if isinstance(n, ast.FunctionDef) and n.name == "print_pdf_file")
+        self.said = []
+        for module, name, value in (
+                (output_jobs, "start", output_fakes.at_once),
+                (output_jobs, "still_open", lambda parent: parent),
+                (print_dialog, "macos_print_dialog", mock.Mock()),
+                (print_dialog, "system_printers",
+                 mock.Mock(return_value=(["Office", "Den"], "Den"))),
+                (print_dialog, "PrintDialog", mock.Mock()),
+                (print_dialog, "open_pdf_externally",
+                 mock.Mock(return_value=True))):
+            patcher = mock.patch.object(module, name, value)
+            setattr(self, name, patcher.start())
+            self.addCleanup(patcher.stop)
+
+    def print_on(self, platform):
+        with mock.patch.object(print_dialog.sys, "platform", platform):
+            print_dialog.print_pdf_file("a window", "a.pdf",
+                                        self.said.append)
 
     def test_macos_is_asked_for_its_own_dialog_first(self):
-        self.assertIn('sys.platform == "darwin" and macos_print_dialog(path)',
-                      self.body)
+        self.print_on("darwin")
+        self.system_printers.assert_not_called()
+        self.PrintDialog.assert_not_called()
+        self.assertIn("print dialog", self.said[-1])
+        self.macos_print_dialog.return_value = False
+        self.print_on("darwin")
+        self.PrintDialog.assert_called_once()
 
     def test_everywhere_else_lists_the_printers_and_asks(self):
-        self.assertIn("printers, default = system_printers()", self.body)
-        self.assertIn("PrintDialog(parent, path, printers, default, status)",
-                      self.body)
+        self.print_on("win32")
+        self.macos_print_dialog.assert_not_called()
+        self.PrintDialog.assert_called_once_with(
+            "a window", "a.pdf", ["Office", "Den"], "Den", self.said.append)
 
     def test_a_machine_with_no_printers_opens_the_viewer_as_before(self):
-        self.assertLess(self.body.index("if printers:"),
-                        self.body.index("open_pdf_externally(path)"))
-        self.assertIn("Ctrl/Cmd-P", self.body)
+        self.system_printers.return_value = ([], "")
+        self.print_on("linux")
+        self.PrintDialog.assert_not_called()
+        self.open_pdf_externally.assert_called_once_with("a.pdf")
+        self.assertIn("Ctrl/Cmd-P", self.said[-1])
+
+    def test_so_does_one_whose_printers_cannot_be_asked_for(self):
+        self.system_printers.side_effect = OSError("no spooler")
+        self.print_on("win32")
+        self.open_pdf_externally.assert_called_once_with("a.pdf")
 
     def test_the_dialog_offers_the_viewer_too(self):
         dialog = _source_of("PrintDialog", "_open_viewer")
@@ -722,11 +752,11 @@ class SaveMatchesPrintTests(unittest.TestCase):
                       _source_of("FloatingPdfWindow", "_save"))
 
     def test_the_statute_viewer_too(self):
-        src = _source_of("PdfWindow", "_download")
+        src = _source_of("PdfWindow", "_writer")
         self.assertIn("write_output_pdf(", src)
 
     def test_and_the_slip_opinion_viewer(self):
-        src = _source_of("SlipOpinionWindow", "_download")
+        src = _source_of("SlipOpinionWindow", "_writer")
         self.assertIn("write_output_pdf(", src)
         self.assertNotIn("the official file, unmodified", src)
 

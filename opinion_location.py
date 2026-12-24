@@ -194,6 +194,12 @@ class OpinionLocationMap:
     physical_edges_covered: bool = False
     direct_page_coverage: float = 0.0
     max_unmatched_pages: int = 0
+    #: Whether the pages are placed well enough to cite one by, whatever
+    #: numbers them; ``copy_ready`` where that is the U.S. Reports.
+    pages_ready: bool = False
+    #: The pages of a slip opinion, by their place in the PDF (see
+    #: slip_opinion.slip_pages).
+    slip_pages: tuple = ()
 
     def _source_offset(self, value: "int | TextAddress") -> Optional[int]:
         if isinstance(value, TextAddress):
@@ -1664,6 +1670,7 @@ def align_opinion_locations(
         physical_edges_covered=physical_edges_covered,
         direct_page_coverage=direct_page_coverage,
         max_unmatched_pages=max_unmatched_pages,
+        pages_ready=copy_alignment_ready,
     )
 
 

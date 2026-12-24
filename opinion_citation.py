@@ -140,12 +140,14 @@ class OpinionCitation:
         *printed* reporter cite — the chosen one first, then the copies' own
         and the record's — then the court and year: "Roe v. Wade, 410 U.S.
         113, 93 S. Ct. 705, 35 L. Ed. 2d 147 (1973)".  Lexis/Westlaw and
-        neutral (year-volume) cites are dropped."""
+        neutral (year-volume) cites are dropped.  One not reported yet has its
+        docket number."""
         if self.edited:
             return self.edited
-        title = ", ".join(
-            p for p in (self.facts.get("name", ""), *self._title_cites())
-            if p)
+        cites = self._title_cites()
+        if not cites:
+            return self.automatic()
+        title = ", ".join(p for p in (self.facts.get("name", ""), *cites) if p)
         date = self._date(self.facts.get("court", ""),
                           self.facts.get("year", ""))
         return f"{title} ({date})" if title and date else title

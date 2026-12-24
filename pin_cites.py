@@ -1,10 +1,11 @@
 """The pages a passage of the opinion on screen is cited to (Bluebook rule
 3.2).
 
-Two sets of pages may run through an opinion: the star pages its own text
-prints (:class:`StarPages`), and the U.S. Reports' pages worked out from the
-scan beside it (:class:`ScanPages`).  Each says what page a passage is on;
-:func:`pin_cite` puts the footnotes in a passage to that.
+Three sets of pages may run through an opinion: the star pages its own text
+prints (:class:`StarPages`), the U.S. Reports' pages worked out from the scan
+beside it (:class:`ScanPages`), and, before a report has given it any, those of
+the Supreme Court's slip opinion (:class:`SlipPages`).  Each says what page a
+passage is on; :func:`pin_cite` puts the footnotes in a passage to that.
 """
 
 from __future__ import annotations
@@ -166,6 +167,57 @@ class ScanPages:
         return page_range(page, begun[-1][1] if begun else page)
 
 
+class SlipPages:
+    """The pages of a slip opinion, which are cited until a report numbers it
+    ("slip op. at 5").  *starts* are the mark in *text* each page begins at
+    and the page (see slip_opinion.SlipPage), in the order they come: the
+    syllabus and every opinion are numbered from 1, so a number alone does not
+    say which page is meant.  ``called_at(note)`` answers where in the text a
+    note is called."""
+
+    #: The page a note is put on when the text does not say where it is called.
+    first = None
+
+    def __init__(self, text: tk.Text, starts: list, called_at) -> None:
+        self._text = text
+        self._starts = starts
+        self._called_at = called_at
+
+    def page_at(self, index: str):
+        """The page *index* is on: the last to begin by then, or the first of
+        all for what comes before any."""
+        found = self._starts[0][1] if self._starts else None
+        for mark, page in self._starts:
+            try:
+                if self._text.compare(mark, ">", index):
+                    break
+            except tk.TclError:
+                continue
+            found = page
+        return found
+
+    def note_page(self, note: Note) -> Optional[int]:
+        called = self._called_at(note)
+        page = called and self.page_at(called)
+        return page.number if page else None
+
+    def pin(self, start: str, end: str) -> Optional[str]:
+        """The pages from *start* to *end*, as far as the opinion that it
+        begins in goes."""
+        first = last = self.page_at(start)
+        if first is None:
+            return None
+        for mark, page in self._starts:
+            try:
+                begun = (self._text.compare(mark, ">", start)
+                         and self._text.compare(mark, "<", end))
+            except tk.TclError:
+                continue
+            if begun and page.run == first.run:
+                last = page
+        return page_range(first.number, last.number)
+
+
 def note_numbers(numbers: list[str]) -> str:
     """"n.4", "nn.4-5" for notes in a row, "nn.4 & 6"."""
     runs: list[list[str]] = []
@@ -181,8 +233,8 @@ def note_numbers(numbers: list[str]) -> str:
 
 def pin_cite(text: tk.Text, notes: OpinionNotes, pages,
              start: str, end: str) -> Optional[str]:
-    """The pin for the passage of *text* from *start* to *end*, by *pages*, a
-    :class:`StarPages` or :class:`ScanPages`: "12", or for what is in a
+    """The pin for the passage of *text* from *start* to *end*, by *pages*, one
+    of the classes above: "12", or for what is in a
     footnote "12 n.4", and "12 & n.4" for text and a note on the one page
     (rule 3.2(b))."""
     quoted = notes.within(start, end)

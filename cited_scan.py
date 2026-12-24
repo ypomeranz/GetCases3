@@ -14,10 +14,10 @@ from __future__ import annotations
 import re
 import threading
 import tkinter as tk
-from tkinter import filedialog, messagebox
 from typing import Callable, Optional
 
 import case_citation
+import output_jobs
 import pdf_printing
 import print_citation
 import source_texts
@@ -39,13 +39,12 @@ from load_watch import yield_to_ui
 from open_links import open_citation_in_browser
 from pdf_pane import PdfPane
 from pdf_window import client_for_window
-from print_dialog import print_pdf_file
+from print_dialog import print_pdf
 from scan_names import (
     build_default_filename,
     case_law_reporter_cite,
     is_redacted_case_pdf,
     is_us_reports_pdf,
-    named_temp_pdf_path,
     scan_citation_item,
     scan_page_for_pin,
 )
@@ -323,6 +322,13 @@ class CitedScan:
                 "dateFiled": (str(record.get("date_filed") or "")
                               or (f"{year}-01-01" if year else "")),
                 "court_id": court, "court": court}
+        docket = next(filter(None, (
+            str((known or {}).get("docketNumber") or "") for known in
+            (self.item, getattr(self.text, "item", None)))), "")
+        if docket and record.get("date_filed"):
+            # What it is cited by until a report has it (rule 10.8.1(b)),
+            # which takes the very day it was decided.
+            item["docketNumber"] = docket
         # The opinion open beside the scan may have learned more since: a
         # court that was looked up, the year it settled on.
         reader = getattr(self.window, "_reader", None)
@@ -404,58 +410,58 @@ class CitedScan:
 
     def save(self, pane: Optional[PdfPane] = None) -> None:
         """Save the pages as *pane* shows them: the file that Print prints."""
-        if not self.data:
-            return
-        host = self._host()
-        path = filedialog.asksaveasfilename(
-            defaultextension=".pdf",
-            filetypes=[("PDF files", "*.pdf"), ("All files", "*.*")],
-            initialfile=f"{self._file_name()}.pdf",
-            title="Download Opinion PDF", parent=host)
-        if not path:
-            return
-        try:
-            self._write(path, pane)
-        except Exception as exc:
-            messagebox.showerror("Download PDF", str(exc), parent=host)
-            return
-        try:
-            self._status(f"Saved PDF to {path}")
-        except tk.TclError:
-            pass
+        if self.data:
+            output_jobs.save_pdf(self._host(), self._file_name(),
+                                 self._writer(pane), self._tell)
 
     def print_pages(self, pane: Optional[PdfPane] = None) -> None:
-        if not self.data:
-            return
-        # A printer that saves to a file offers this name.
-        path = named_temp_pdf_path(self._file_name())
-        self._write(path, pane)
-        print_pdf_file(self._host(), path, self._status)
+        if self.data:
+            print_pdf(self._host(), self._file_name(),
+                      self._writer(pane), self._tell)
+
+    def _tell(self, message: str) -> None:
+        """Say how saving or printing goes, where the pages are."""
+        if self.window is not None and self.window.alive():
+            self.window.tell(message)
+        self._status(message)
 
     def _file_name(self) -> str:
         if self.is_orders_page:
             return self.cite or "orders"
         return build_default_filename(self.named_item())
 
-    def _write(self, path: str, pane) -> None:
+    def _writer(self, pane: Optional[PdfPane]) -> Callable[[str], None]:
+        """What writes the pages to a path, on any thread."""
+        data, url = self.data, self.url
+        shown = pane.shown_pages() if pane is not None else None
         # A redacted scan has black bars, a waste of ink, and one of them is
         # over the citation at the head of the page.
-        redacted = is_redacted_case_pdf(self.url)
-        pdf_printing.write_output_pdf(
-            path, self.data, pane, whiten=redacted,
-            header=self._running_head() if redacted else "",
-            clean_borders=not is_us_reports_pdf(self.url))
+        redacted = is_redacted_case_pdf(url)
+        head = self._running_head() if redacted else lambda: ""
 
-    def _running_head(self) -> str:
+        def write(path: str) -> None:
+            pdf_printing.write_output_pdf(
+                path, data, shown, whiten=redacted, header=head(),
+                clean_borders=not is_us_reports_pdf(url))
+
+        return write
+
+    def _running_head(self) -> Callable[[], str]:
+        """What looks up the citation to letter at the head of the pages."""
+        data, url, cite = self.data, self.url, self.cite
         if self.is_orders_page:
-            return self.cite
-        try:
-            return print_citation.case_law_print_citation(
-                self.data, self.url, item=self.named_item(),
-                cite_hint=self.cite, client=client_for_window(self._app))
-        except Exception as exc:
-            print(f"[cite-pdf] header citation failed: {exc}")
-            return ""
+            return lambda: cite
+        item, client = self.named_item(), client_for_window(self._app)
+
+        def look_up() -> str:
+            try:
+                return print_citation.case_law_print_citation(
+                    data, url, item=item, cite_hint=cite, client=client)
+            except Exception as exc:
+                print(f"[cite-pdf] header citation failed: {exc}")
+                return ""
+
+        return look_up
 
 
 class CitedScanBookmark:

@@ -4,6 +4,9 @@ import unittest
 from types import SimpleNamespace as NS
 from unittest import mock
 
+import output_fakes
+import output_jobs
+import print_dialog
 import scan_view
 from case_law_files import CaseLawPdfChoice
 from case_scan import CaseScan
@@ -31,6 +34,8 @@ class _Viewer:
         self.parent, self.url, self.given = parent, url, given
         self.data, self.titles = data, [title]
         self.surfaced, self.scrolled, self.readings = 0, [], []
+        self.told = []
+        self.tell = self.told.append
         self.open = True
         _Viewer.opened.append(self)
 
@@ -310,26 +315,38 @@ class SavingTests(_Case):
                 (scan_view.pdf_printing, "write_output_pdf", mock.Mock()),
                 (scan_view.print_citation, "case_law_print_citation",
                  mock.Mock(return_value="754 F.2d 898")),
-                (scan_view.filedialog, "asksaveasfilename",
+                (output_jobs.filedialog, "asksaveasfilename",
                  mock.Mock(return_value="C:/out.pdf")),
-                (scan_view, "print_pdf_file", mock.Mock())):
+                (output_jobs, "start", output_fakes.at_once),
+                (output_jobs, "show_error", mock.Mock()),
+                (print_dialog, "print_pdf_file", mock.Mock()),
+                (output_jobs, "still_open", lambda parent: parent)):
             patcher = mock.patch.object(module, name, value)
             setattr(self, name, patcher.start())
             self.addCleanup(patcher.stop)
 
     def test_saving_and_printing_write_the_same_pages(self):
         self.show(REDACTED)
-        self.view.save("pane")
-        self.view.print_pages("pane")
+        pane = mock.Mock()
+        self.view.save(pane)
+        self.view.print_pages(pane)
         saved, printed = self.write_output_pdf.call_args_list
-        self.assertEqual(saved.args, ("C:/out.pdf", b"%PDF-1", "pane"))
+        self.assertEqual(saved.args, (
+            "C:/out.pdf", b"%PDF-1", pane.shown_pages()))
         self.assertEqual(saved.args[1:], printed.args[1:])
         self.assertEqual(saved.kwargs, printed.kwargs)
         self.assertEqual(saved.kwargs, {
             "whiten": True, "header": "754 F.2d 898", "clean_borders": True})
         path = printed.args[0]
         self.print_pdf_file.assert_called_once_with(
-            "a window", path, self.said.append)
+            "a window", path, self.view._tell)
+
+    def test_the_reader_is_told_how_it_goes_where_the_pages_are(self):
+        self.show()
+        self.view.save()
+        said = ["Saving the PDF…", "Saved PDF to C:/out.pdf"]
+        self.assertEqual(self.said[-2:], said)
+        self.assertEqual(_Viewer.opened[0].told, said)
 
     def test_only_a_redacted_scan_is_whitened(self):
         self.show(US_SCAN)
@@ -369,7 +386,8 @@ class SavingTests(_Case):
         self.show()
         self.write_output_pdf.side_effect = OSError("disk full")
         self.view.save()
-        self.messagebox.showerror.assert_called_once()
+        self.show_error.assert_called_once_with(
+            "a window", "Download PDF", "disk full")
 
 
 class CitationTests(_Case):

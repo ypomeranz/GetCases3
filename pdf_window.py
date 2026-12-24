@@ -13,11 +13,12 @@ import threading
 import tkinter as tk
 import webbrowser
 from pathlib import Path
-from tkinter import filedialog, messagebox
+from tkinter import messagebox
 from typing import Optional
 
 import case_law_files
 import opinion_location
+import output_jobs
 import pdf_fetch
 import pdf_pane
 import pdf_printing
@@ -36,7 +37,7 @@ from load_watch import reporting_to, yield_to_ui
 from open_links import open_citation_in_browser
 from pdf_fetch import is_courtlistener_url
 from pdf_pane import PdfPane
-from print_dialog import print_pdf_file
+from print_dialog import print_pdf
 from reader_keys import (
     accel_sequences,
     bind_reader_page_keys,
@@ -47,7 +48,6 @@ from scan_names import (
     is_redacted_case_pdf,
     is_statutes_at_large_pdf,
     is_us_reports_pdf,
-    named_temp_pdf_path,
     scan_citation_item,
 )
 from scan_process import detect_links
@@ -715,7 +715,7 @@ class PdfWindow:
             pass
         if self._float is not None:
             try:
-                self._float._flash(message)
+                self._float.tell(message)
             except Exception:
                 pass
 
@@ -945,39 +945,48 @@ class PdfWindow:
         self._win.destroy()
 
     def _print(self, pane=None) -> None:
-        # A redacted case.law scan gets its black redaction boxes whitened
-        # for paper — and its running-head line re-lettered with the Bluebook
-        # citation the redaction took away; other sources print exactly
-        # what's shown.
-        data = self._bytes
-        if not data:
-            return
-        whiten = is_redacted_case_pdf(self._url)
-        header = ""
-        if whiten:
-            try:
-                header = print_citation.case_law_print_citation(
-                    data, self._url, title=self._title,
-                    client=client_for_window(self._app))
-            except Exception as exc:
-                print(f"[pdf] header citation failed: {exc}")
-        # Same file name "Download PDF" would offer, so a Save-As from the
-        # viewer already carries the proper name.
-        stem = re.sub(r"[^\w.-]+", "_", self._title).strip("_") or "statute"
-        path = named_temp_pdf_path(stem)
-        pdf_printing.write_output_pdf(
-            path, data, pane if pane is not None else self._pane,
-            whiten=whiten, header=header,
-            clean_borders=not is_us_reports_pdf(self._url))
-        print_pdf_file(self._dialog_parent(), path, self._say)
+        if self._bytes:
+            print_pdf(self._dialog_parent(), self._file_name(),
+                      self._writer(pane), self._say)
+
+    def _file_name(self) -> str:
+        return re.sub(r"[^\w.-]+", "_", self._title).strip("_") or "statute"
+
+    def _writer(self, pane, black_and_white: bool = False):
+        """What writes the pages, as *pane* or this window shows them, to a
+        path, on any thread.
+
+        A redacted case.law scan gets its black redaction boxes whitened for
+        paper — and its running-head line re-lettered with the Bluebook
+        citation the redaction took away; other sources are written exactly
+        as shown."""
+        data, url, title = self._bytes, self._url, self._title
+        pane = pane if pane is not None else self._pane
+        shown = pane.shown_pages() if pane is not None else None
+        whiten = is_redacted_case_pdf(url)
+        client = client_for_window(self._app) if whiten else None
+
+        def write(path: str) -> None:
+            header = ""
+            if whiten:
+                try:
+                    header = print_citation.case_law_print_citation(
+                        data, url, title=title, client=client)
+                except Exception as exc:
+                    print(f"[pdf] header citation failed: {exc}")
+            pdf_printing.write_output_pdf(
+                path, data, shown, whiten=whiten, header=header,
+                clean_borders=not is_us_reports_pdf(url),
+                black_and_white=black_and_white)
+
+        return write
 
     def _download(self, pane=None) -> None:
         """Save the pages as this window shows them — the same file Print
         produces, rather than the document as it was fetched.  A volume of
         the Statutes at Large may be saved in black and white: its yellowed
         paper white, its print black (see :func:`ink_on_white`)."""
-        data = self._bytes
-        if not data:
+        if not self._bytes:
             return
         black_and_white = False
         if is_statutes_at_large_pdf(self._url):
@@ -991,36 +1000,10 @@ class PdfWindow:
             if answer is None:
                 return
             black_and_white = answer
-        safe = re.sub(r"[^\w.-]+", "_", self._title).strip("_") or "statute"
-        path = filedialog.asksaveasfilename(
-            defaultextension=".pdf",
-            filetypes=[("PDF files", "*.pdf"), ("All files", "*.*")],
-            initialfile=f"{safe}.pdf",
-            title="Download PDF",
-            parent=self._dialog_parent(),
-        )
-        if not path:
-            return
-        whiten = is_redacted_case_pdf(self._url)
-        header = ""
-        if whiten:
-            try:
-                header = print_citation.case_law_print_citation(
-                    data, self._url, title=self._title,
-                    client=client_for_window(self._app))
-            except Exception as exc:
-                print(f"[pdf] header citation failed: {exc}")
-        try:
-            pdf_printing.write_output_pdf(
-                path, data, pane if pane is not None else self._pane,
-                whiten=whiten, header=header,
-                clean_borders=not is_us_reports_pdf(self._url),
-                black_and_white=black_and_white)
-        except Exception as exc:
-            messagebox.showerror("Download PDF", str(exc),
-                                 parent=self._dialog_parent())
-            return
-        self._say(f"Saved PDF to {path}")
+        output_jobs.save_pdf(
+            self._dialog_parent(), self._file_name(),
+            self._writer(pane, black_and_white), self._say,
+            title="Download PDF")
 
     def _open_cite(self, action: tuple, snippet: str) -> None:
         if self._app is not None:

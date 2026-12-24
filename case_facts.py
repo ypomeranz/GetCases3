@@ -37,6 +37,7 @@ from cite_forms import (
     court_for_paren,
     decision_date_paren,
     docket_cite,
+    is_unpaged_cite,
     is_paginable_cite,
     nominative_display_cite,
     pick_citation,
@@ -357,7 +358,9 @@ def read_facts(blocks: list, item: dict) -> dict:
     Besides what case_citation words a citation from, the facts carry what
     is still to be settled about it (see citation_lookup): ``_term_year``,
     ``_ejectment``, ``_caption_case_unresolved``."""
-    record_cites = item.get("citation") or []
+    # Not the "610 U.S. ___" a case is listed under until its page is known.
+    record_cites = [cite for cite in item.get("citation") or []
+                    if not is_unpaged_cite(str(cite))]
     printed = _printed_cites(blocks)
     first_star = first_star_page(blocks)
     cite = _reporter_cite(blocks, printed, record_cites, first_star)
@@ -397,9 +400,14 @@ def read_facts(blocks: list, item: dict) -> dict:
     paragraphs = (wisconsin_display_cite(known)
                   if court_id.startswith("wis") else "")
     number = docket_paren = ""
-    if not cite:
+    if not cite or is_scotus:
+        # The Supreme Court Reporter's citation comes before its pages do, and
+        # until then a passage is cited to the slip opinion.
         number, docket_paren = _unreported(
             item, blocks, "U.S." if is_scotus else court)
+    if not (cite or number):
+        shown = next((str(each) for each in item.get("citation") or []
+                      if is_unpaged_cite(str(each))), "")
     return {
         "name": name.cited,
         "cite": cite,

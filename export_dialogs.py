@@ -8,6 +8,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from typing import Callable, Optional
 
+import output_jobs
 from latex_output import compile_latex, find_latex_engine
 from open_links import open_file
 from widgets import ACCEL, ui_button, ui_frame, ui_toplevel
@@ -25,7 +26,7 @@ def ask_where(win: tk.Misc, stem: str, ending: str, kind: str,
 def offer_to_open(win: tk.Misc, path: str, kind: str) -> None:
     if messagebox.askyesno(
             "Export Complete", f"{kind} saved to:\n{path}\n\nOpen it now?",
-            parent=win):
+            parent=output_jobs.still_open(win)):
         open_file(path)
 
 
@@ -170,49 +171,58 @@ class OpinionExports:
         """Print, on the opinion's text (the scan window's print button, and
         its Ctrl/Cmd+P): typeset it with LaTeX, asking first whether to make
         the PDF now or to edit the source before."""
-        engine = find_latex_engine()
-        if engine is None:
-            self._no_latex()
-            return
-        choice = ask_print_text(self._win)
-        if choice == "pdf":
-            self.save_pdf(engine)
-        elif choice == "tex":
-            self._edit_then_typeset(engine)
+        def ask(engine: tuple[str, str]) -> None:
+            choice = ask_print_text(self._win)
+            if choice == "pdf":
+                self._save_pdf(engine)
+            elif choice == "tex":
+                self._edit_then_typeset(engine)
 
-    def save_pdf(self, engine: Optional[tuple[str, str]] = None) -> None:
+        self._with_latex(ask, self._no_latex)
+
+    def save_pdf(self) -> None:
         """Typeset the opinion into a PDF.  Should that fail, its LaTeX source
         is left beside where the PDF was to be."""
-        engine = engine or find_latex_engine()
-        if engine is None:
-            self._no_latex()
-            return
+        self._with_latex(self._save_pdf, self._no_latex)
+
+    def _with_latex(self, then: Callable[[tuple[str, str]], None],
+                    without: Callable[[], None]) -> None:
+        """Go on with the LaTeX there is here, or *without* any.  The look for
+        it can start a login shell for each engine it tries, so it is made on
+        another thread."""
+        def found(engine: Optional[tuple[str, str]]) -> None:
+            if engine is None:
+                without()
+            else:
+                then(engine)
+
+        output_jobs.start(self._win, find_latex_engine, found,
+                          lambda _exc: found(None))
+
+    def _save_pdf(self, engine: tuple[str, str]) -> None:
         tex = self._latex()
         path = ask_where(self._win, self._stem(), ".pdf", "PDF",
                          "Export Opinion as PDF (typeset with LaTeX)")
         if not path:
             return
-        error = self._typeset(tex, engine, path)
-        if error is None:
-            return
-        tex_path = os.path.splitext(path)[0] + ".tex"
-        try:
-            with open(tex_path, "w", encoding="utf-8") as f:
-                f.write(tex)
-            saved = f"\n\nThe LaTeX source was saved to:\n{tex_path}"
-        except OSError:
-            saved = ""
-        self._pdf_failed(f"{engine[0]} could not build the PDF.{saved}",
-                         error)
+
+        def failed(error: str) -> None:
+            tex_path = os.path.splitext(path)[0] + ".tex"
+            try:
+                with open(tex_path, "w", encoding="utf-8") as f:
+                    f.write(tex)
+                saved = f"\n\nThe LaTeX source was saved to:\n{tex_path}"
+            except OSError:
+                saved = ""
+            self._pdf_failed(f"{engine[0]} could not build the PDF.{saved}",
+                             error)
+
+        self._typeset(tex, engine, path, failed)
 
     def save_latex(self) -> None:
         """Save the LaTeX the PDF is typeset from — to edit and then make the
         PDF from, where LaTeX is installed."""
-        engine = find_latex_engine()
-        if engine is None:
-            self._save_source()
-        else:
-            self._edit_then_typeset(engine)
+        self._with_latex(self._edit_then_typeset, self._save_source)
 
     def _no_latex(self) -> None:
         """No LaTeX here to typeset with: say so, and offer the source."""
@@ -276,32 +286,31 @@ class OpinionExports:
                 f"The LaTeX source could not be read (it must be saved as "
                 f"UTF-8):\n{tex_path}\n\n{exc}", parent=self._win)
             return
-        error = self._typeset(tex, engine,
-                              os.path.splitext(tex_path)[0] + ".pdf")
-        if error is not None:
-            self._pdf_failed(
+        self._typeset(
+            tex, engine, os.path.splitext(tex_path)[0] + ".pdf",
+            lambda error: self._pdf_failed(
                 f"{engine[0]} could not build the PDF from:\n{tex_path}",
-                error)
+                error))
 
-    def _typeset(self, tex: str, engine: tuple[str, str],
-                 path: str) -> Optional[str]:
-        """Typeset *tex* into *path* and offer to open it; answers what LaTeX
-        said if it failed, else None."""
+    def _typeset(self, tex: str, engine: tuple[str, str], path: str,
+                 failed: Callable[[str], None]) -> None:
+        """Typeset *tex* into *path*, on another thread, and offer to open it;
+        or call ``failed(what LaTeX said)``."""
         self._status.set(f"Typesetting PDF with {engine[0]}…")
-        try:
-            self._win.update_idletasks()
-        except tk.TclError:
-            pass
-        made, error = compile_latex(tex, engine, path)
-        if not made:
-            return error
-        self._status.set(f"Exported PDF: {path}")
-        offer_to_open(self._win, path, "PDF")
-        return None
+
+        def over(result: tuple[bool, str]) -> None:
+            made, error = result
+            if not made:
+                failed(error)
+                return
+            self._status.set(f"Exported PDF: {path}")
+            offer_to_open(self._win, path, "PDF")
+
+        output_jobs.start(self._win, lambda: compile_latex(tex, engine, path),
+                          over, lambda exc: failed(str(exc)))
 
     def _pdf_failed(self, message: str, error: str) -> None:
         self._status.set("PDF export failed.")
         error = error.strip()
-        messagebox.showerror("PDF Export Failed",
-                             message + (f"\n\n{error}" if error else ""),
-                             parent=self._win)
+        output_jobs.show_error(self._win, "PDF Export Failed",
+                               message + (f"\n\n{error}" if error else ""))

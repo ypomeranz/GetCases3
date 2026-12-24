@@ -18,6 +18,8 @@ FILES = (
     "text_find.py",
     "page_images.py",
     "part_rail.py",
+    "output_jobs.py",
+    "pdf_output.py",
     "pdf_pane.py",
     "view_hosts.py",
     "print_dialog.py",

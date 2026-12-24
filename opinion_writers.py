@@ -484,6 +484,23 @@ class OpinionWriters:
             return self._byline_parenthetical(byline, role)
         return _vote(byline) or _from_label(part.label or "", part.kind)
 
+    def by_byline(self, byline: str) -> str:
+        """The same for an opinion known only by the line that opens it, or by
+        the head of its pages."""
+        if re.match(r"PER\s+CURIAM\b", byline, re.IGNORECASE):
+            return "per curiam"
+        role = _ROLE_RE.search(byline)
+        if role:
+            return self._byline_parenthetical(byline, role)
+        alone = re.fullmatch(r"(Statement|Opinion) of\s*([\w'’]+),\s*"
+                             r"((?:C\.\s*)?J\.)", byline)
+        if not alone:
+            return ""
+        kind, name, title = alone.groups()
+        name = f"{self._surname(fix_name_case(name))}, {title.replace(' ', '')}"
+        return (f"statement of {name}" if kind == "Statement"
+                else f"opinion of {name}")
+
     @staticmethod
     def _lead_parenthetical(part) -> str:
         for block in part.blocks[:3]:

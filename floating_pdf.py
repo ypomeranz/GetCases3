@@ -1293,9 +1293,16 @@ class FloatingPdfWindow:
             except tk.TclError:
                 pass
 
-    def _flash(self, message: str, ms: int = 2500) -> None:
-        """Say something on the strip where the scale is, then put it back.
-        The window has no status line, and does not want one for this."""
+    def tell(self, message: str) -> None:
+        """Say how something the reader asked for is going: for as long as it
+        goes on, where *message* ends in an ellipsis."""
+        if self.alive():
+            self._flash(message, None if message.endswith("…") else 5000)
+
+    def _flash(self, message: str, ms: Optional[int] = 2500) -> None:
+        """Say something on the strip where the scale is, then put it back —
+        or, with no *ms*, leave it until the next thing is said.  The window
+        has no status line, and does not want one for this."""
         self._zoom_var.set(message)
         if self._flash_after is not None:
             try:
@@ -1303,6 +1310,8 @@ class FloatingPdfWindow:
             except (tk.TclError, ValueError):
                 pass
             self._flash_after = None
+        if ms is None:
+            return
 
         def restore() -> None:
             self._flash_after = None
