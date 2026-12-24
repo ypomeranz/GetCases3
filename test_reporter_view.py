@@ -20,6 +20,7 @@ import sys
 import types
 import typing
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 from link_fakes import follower, one_link
@@ -27,6 +28,7 @@ from citation_fakes import copies
 import app_source
 import case_citation
 import panel_room
+from bookmarks_menu import BookmarksMenu
 from cite_forms import bluebook_display_name
 
 
@@ -1133,19 +1135,20 @@ class _BookmarkOwner:
         self.desc = desc
         self.toggled = 0
 
-    def _bookmark_descriptor(self):
+    def bookmark_descriptor(self):
         return self.desc
 
-    def _toggle_bookmark(self):
+    def toggle_bookmark(self):
         self.toggled += 1
 
 
 class _BookmarkApp:
     def __init__(self, marked=()):
         self.marked = set(marked)
-
-    def is_bookmarked(self, key):
-        return key in self.marked
+        self.bookmarks_menu = SimpleNamespace(
+            toggle_label=BookmarksMenu.toggle_label.__get__(
+                SimpleNamespace(_bookmarks=SimpleNamespace(
+                    has=lambda key: key in self.marked))))
 
 
 STRIP_NAMES = ["_sync_bar_menu", "_add_bar_menu_bookmark", "_bookmark_owner",
@@ -1228,10 +1231,9 @@ class StripMenuTests(unittest.TestCase):
 
     def test_the_submenu_is_made_once_and_re_attached(self):
         src = _source_of("FloatingPdfWindow", "_build_bar")
-        self.assertIn('self._recent_menu = self._bar_submenu('
-                      '"populate_history_menu")', src)
-        sub = _source_of("FloatingPdfWindow", "_bar_submenu")
-        self.assertIn("postcommand=lambda m=sub: fill(m, *args)", sub)
+        self.assertIn("self._recent_menu = self._recent_submenu()", src)
+        sub = _source_of("FloatingPdfWindow", "_recent_submenu")
+        self.assertIn("postcommand=lambda: history.fill(menu)", sub)
 
 
 class StripBookmarkTests(unittest.TestCase):
@@ -1306,7 +1308,7 @@ class ScanWindowSourceTests(unittest.TestCase):
     def test_the_hidden_courier_is_not_in_the_window_registry(self):
         src = _source_of("PdfWindow", "__init__")
         self.assertIn("self._win.withdraw()", src)
-        self.assertNotIn("register_secondary_window", src)
+        self.assertNotIn("list_in_window_menu", src)
 
     def test_saving_and_printing_use_the_rendering_on_screen(self):
         src = _source_of("PdfWindow", "_hand_to_viewer")

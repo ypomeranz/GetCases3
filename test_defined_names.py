@@ -15,7 +15,9 @@ CLASSES = ("CourtListenerGUI", "_ScholarTextWindow", "CitationReader",
            "CopyFinder", "LinkFollower", "OpinionCitation", "OpinionCopier",
            "OpinionExports", "OpinionLinks", "OpinionWriters", "PinJumps",
            "CaseLookup", "CaseOpenRace", "CaseScan", "CaseSuggestions",
-           "CitedScan", "SpotlightWindow",
+           "CitedScan", "SpotlightWindow", "SpotlightHotkey",
+           "Bookmarks", "BookmarksMenu", "BookmarkOrganizer", "CaseHistory",
+           "LatestOpinionsMenu", "SavedDocuments",
            "CitedScanBookmark", "SavedPages", "ScanFinder", "ScanPlaces",
            "ScanReadings", "ScanView", "TextAhead", "TextPlaces")
 

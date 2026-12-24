@@ -91,6 +91,10 @@ from source_texts import (
 from typed_citations import citation_link_name
 from pdf_window import PdfWindow
 from saved_opinion_search import opinion_db_spotlight_results
+import bookmarks
+from bookmarks import Bookmarks
+from bookmarks_menu import BookmarksMenu
+from saved_documents import SavedDocuments
 from courtlistener_gui import (
     detect_brief_links,
     CourtListenerGUI,
@@ -4572,7 +4576,8 @@ class CaseLawPdfTextTests(unittest.TestCase):
 
 
 class CaseWindowTests(unittest.TestCase):
-    def test_main_window_bookmarks_menu_lists_saved_documents(self):
+    @patch("bookmarks.load_config", return_value={})
+    def test_main_window_bookmarks_menu_lists_saved_documents(self, _config):
         # The root window is not a document view, so its Bookmarks cascade
         # lists the saved documents with no "Bookmark This …" toggle first.
         class Menu:
@@ -4588,30 +4593,32 @@ class CaseWindowTests(unittest.TestCase):
             def add_command(self, label="", command=None, state=None):
                 self.items.append(label)
 
-        app = object.__new__(CourtListenerGUI)
-        app.root = object()
-        app._open_case_views = {}
-        app._bookmarks = [
-            {"key": "scholar:1", "label": "Roe v. Wade", "last_accessed": 200,
-             "payload": {"type": "scholar", "url": "u", "html": "<p>x</p>",
-                         "item": {}}},
-            {"key": "statute:2", "label": "18 U.S.C. § 922",
-             "last_accessed": 300,
-             "payload": {"type": "statute",
-                         "doc": {"url": "u2", "label": "18 USC 922",
-                                 "paras": [], "kind": "usc"}}},
-        ]
+        app = SimpleNamespace(root=object(), bookmarks=Bookmarks())
+        app.saved_documents = SavedDocuments(app)
+        shown = BookmarksMenu(app)
+        with patch.object(bookmarks, "save_config"):
+            app.bookmarks.add({
+                "key": "scholar:1", "label": "Roe v. Wade",
+                "payload": {"type": "scholar", "url": "u",
+                            "html": "<p>x</p>", "item": {}}})
+            app.bookmarks.add({
+                "key": "statute:2", "label": "18 U.S.C. § 922",
+                "payload": {"type": "statute",
+                            "doc": {"url": "u2", "label": "18 USC 922",
+                                    "paras": [], "kind": "usc"}}})
 
         menu = Menu()
-        app.populate_bookmarks_menu(menu, app.root)
+        shown.fill(menu, app.root)
         # Most recently accessed first, and nothing to bookmark from here —
         # then what makes and arranges the folders they can be kept in.
         self.assertEqual(menu.items, [
             "18 U.S.C. § 922", "Roe v. Wade",
             "--", "New Folder…", "Organize Bookmarks…"])
 
-        app._bookmarks = []
-        app.populate_bookmarks_menu(menu, app.root)
+        with patch.object(bookmarks, "save_config"):
+            app.bookmarks.remove("scholar:1")
+            app.bookmarks.remove("statute:2")
+        shown.fill(menu, app.root)
         self.assertEqual(menu.items, [
             "No bookmarks yet", "--", "New Folder…", "Organize Bookmarks…"])
 

@@ -18,6 +18,7 @@ import app_source
 import courtlistener_gui
 import open_links
 import pdf_pane
+from saved_documents import SavedDocuments
 import sec_decisions as sec
 
 CHENERY = (
@@ -200,7 +201,7 @@ class GuiTests(unittest.TestCase):
                                side_effect=self.opened.append)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.app = SimpleNamespace(root=object(), record_case_view=Mock())
+        self.app = SimpleNamespace(root=object(), history=Mock())
 
     def test_a_citation_opens_the_cited_page_in_the_browser(self):
         status = Mock()
@@ -211,17 +212,15 @@ class GuiTests(unittest.TestCase):
 
     def test_history_keeps_one_entry_a_decision(self):
         open_links.open_sec(None, sec.make_spec(8, 893, 915), app=self.app)
-        key, label, reopen, payload = self.app.record_case_view.call_args[0]
+        key, label, payload = self.app.history.record.call_args[0]
         self.assertEqual(key, f"sec:{sec.make_spec(8, 893)}")
         self.assertEqual(label, "8 S.E.C. 893, 915 (1941)")
         self.assertEqual(payload, {"type": "sec", "spec": sec.make_spec(8, 893, 915)})
-        reopen()
-        self.assertEqual(len(self.opened), 2)
 
     def test_history_reopens_it_after_a_restart(self):
         fake = SimpleNamespace(root=object(), _status_var=Mock())
-        opener = courtlistener_gui.CourtListenerGUI._history_opener_from_payload(
-            fake, {"type": "sec", "spec": sec.make_spec(10, 200)}, "10 S.E.C. 200 (1941)")
+        opener = SavedDocuments(fake).opener(
+            {"type": "sec", "spec": sec.make_spec(10, 200)}, "10 S.E.C. 200 (1941)")
         with patch.object(open_links, "open_sec") as open_sec:
             opener()
         self.assertEqual(open_sec.call_args[0][1], sec.make_spec(10, 200))

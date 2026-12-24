@@ -15,7 +15,7 @@ import eng_rep_pdf
 import pdf_pane
 import pdf_window
 import widgets
-from app_settings import load_config
+from app_settings import load_routes
 from case_matching import (
     match_tier,
     name_match_score,
@@ -33,24 +33,10 @@ from widgets import (
 )
 
 
-def eng_rep_route_settings() -> tuple[list, set]:
-    """The reader's order of the browsers English Reports scans are fetched
-    through (Settings ▸ English Reports Browsers…), and those turned off."""
-    cfg = load_config()
-    saved = cfg.get("engrep_route_order")
-    order = [r for r in (saved if isinstance(saved, list) else ())
-             if r in eng_rep_pdf.ROUTES]
-    order += [r for r in eng_rep_pdf.ROUTES if r not in order]
-    off = cfg.get("engrep_routes_off")
-    off = ({r for r in off if r in eng_rep_pdf.ROUTES}
-           if isinstance(off, list) else set())
-    return order, off
-
-
 def eng_rep_routes() -> tuple:
     """The browsers an English Reports scan is fetched through, in the
     reader's order: those turned on (see eng_rep_pdf.fetch_pdf)."""
-    order, off = eng_rep_route_settings()
+    order, off = load_routes("engrep", eng_rep_pdf.ROUTES)
     return tuple(r for r in order if r not in off)
 
 
@@ -358,17 +344,7 @@ class EngRepPdfWindow(CloudflarePdfWindow):
         super().__init__(parent, case.pdf_url, f"{name} — {case.er_cite}",
                          status, app=app, is_case=True)
 
-    def _history_entry(self):  # overrides pdf_window.PdfWindow
-        app, case = self._app, self._case
-        if app is None:
-            return None
-        return (f"engrep:{case.year}:{case.num}",
-                f"{case.name} — {case.er_cite}",
-                lambda parent=None: EngRepPdfWindow(
-                    app.root if parent is None else parent, case, app=app,
-                ))
-
-    def _bookmark_descriptor(self):  # overrides pdf_window.PdfWindow
+    def bookmark_descriptor(self):  # overrides pdf_window.PdfWindow
         if self._app is None:
             return None
         c = self._case
@@ -384,21 +360,6 @@ class EngRepPdfWindow(CloudflarePdfWindow):
                 },
             },
         }
-
-    def _toggle_bookmark(self):  # overrides pdf_window.PdfWindow
-        # The English Reports scan is kept by eng_rep_pdf's own on-disk cache,
-        # so (unlike a generic case scan) there is no separate PDF copy to
-        # save or delete here.
-        app = self._app
-        if app is None or not hasattr(app, "is_bookmarked"):
-            return
-        desc = self._bookmark_descriptor()
-        if not desc:
-            return
-        if app.is_bookmarked(desc["key"]):
-            app.remove_bookmark(desc["key"])
-        else:
-            app.add_bookmark(desc)
 
     def _routes(self) -> tuple:  # overrides CloudflarePdfWindow
         return eng_rep_routes()

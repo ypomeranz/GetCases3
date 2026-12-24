@@ -8,7 +8,9 @@ gives the default; a failure to save is not worth stopping anyone for.
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -29,10 +31,26 @@ def load_config() -> dict:
 
 
 def save_config(data: dict) -> None:
-    """Persist the app config.  Failures are non-fatal."""
+    """Persist the app config.  Failures are non-fatal.
+
+    It is written beside the file and put in its place whole.  A file caught
+    half written — by a crash, or by another GetCases reading it — reads as
+    no settings at all, and the next save would then lose the bookmarks and
+    the token for good."""
     try:
-        CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
-        CONFIG_PATH.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        text = json.dumps(data, indent=2)
+        path = CONFIG_PATH.resolve()        # one kept elsewhere by a link
+        path.parent.mkdir(parents=True, exist_ok=True)
+        draft = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        try:
+            draft.write_text(text, encoding="utf-8")
+            if path.exists():
+                shutil.copymode(path, draft)
+            os.replace(draft, path)
+        except OSError:
+            # Held open by another program, or the folder takes no new file.
+            path.write_text(text, encoding="utf-8")
+            draft.unlink(missing_ok=True)
     except Exception:
         pass
 
@@ -150,6 +168,33 @@ def display_hotkey(hotkey: str) -> str:
         else:
             parts.append(names.get(token, token.replace("_", " ").title()))
     return "+".join(parts) or display_hotkey(default_spotlight_hotkey())
+
+
+def load_routes(source: str, routes) -> tuple[list, set]:
+    """The order in which the browsers a *source* is fetched through
+    ("scholar", "engrep") are tried, of the *routes* there are, and those
+    turned off.  One the saved order does not name goes last."""
+    config = load_config()
+    saved = config.get(f"{source}_route_order")
+    order = [r for r in (saved if isinstance(saved, list) else ())
+             if r in routes]
+    order += [r for r in routes if r not in order]
+    off = config.get(f"{source}_routes_off")
+    if isinstance(off, list):
+        return order, {r for r in off if r in routes}
+    # The one setting these replaced: the built-in browser on or off.
+    replaced = (source == "scholar"
+                and config.get("scholar_background_browser") is False)
+    return order, {"builtin"} if replaced else set()
+
+
+def save_routes(source: str, order, off) -> None:
+    config = load_config()
+    config[f"{source}_route_order"] = list(order)
+    config[f"{source}_routes_off"] = list(off)
+    if source == "scholar":
+        config.pop("scholar_background_browser", None)
+    save_config(config)
 
 
 #: The margins a page is saved and printed with, as multiples of the one the

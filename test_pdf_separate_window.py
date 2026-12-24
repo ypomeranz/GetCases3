@@ -19,6 +19,7 @@ import re
 import sys
 import typing
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 import app_source
@@ -246,10 +247,10 @@ class _FakeFloatingWindow:
 # ---------------------------------------------------------------------------
 
 WINDOW_NAMES = ["populate_window_menu", "register_document_window",
-                "_open_windows", "_current_window", "bring_window_forward"]
+                "_open_windows", "window_of", "bring_window_forward"]
 APP_NS = _load("CourtListenerGUI", WINDOW_NAMES, _load_functions(
-    ["window_is_open", "window_menu_label"],
-    {"force_foreground": lambda window: False}))
+    ["window_is_open", "window_menu_label", "menu_label"],
+    {"MENU_WIDTH": 72, "force_foreground": lambda window: False}))
 
 
 class _Window:
@@ -299,7 +300,6 @@ class _App:
         self.root = root or _Window("CourtListener Case Law Search")
         self._root_hidden = False
         self._cited_pdf_windows: set = set()
-        self._open_case_views: dict = {}
         self._document_windows: list = []
         self.shown_main = 0
         for name in WINDOW_NAMES:
@@ -780,15 +780,15 @@ STRIP_MENU_NS = _load("FloatingPdfWindow", STRIP_MENU_NAMES,
 class _StripApp:
     def __init__(self):
         self.calls = []
+        self.bookmarks_menu = SimpleNamespace(
+            fill=lambda menu, view, viewer: self.calls.append(
+                ("bookmarks", menu, view, viewer)))
+        self.history = SimpleNamespace(
+            fill=lambda menu: self.calls.append(("history", menu)))
 
     def populate_window_menu(self, menu, view):
         self.calls.append(("window", menu, view))
 
-    def populate_bookmarks_menu(self, menu, view, owner=None):
-        self.calls.append(("bookmarks", menu, view, owner))
-
-    def populate_history_menu(self, menu):
-        self.calls.append(("history", menu))
 
 
 class _StripMenuViewer:
@@ -800,7 +800,7 @@ class _StripMenuViewer:
         self._history_btn = _Button()
         self._strip_menus = {}
         self._mode = mode
-        self._reader = (type("Reader", (), {"_bookmark_descriptor":
+        self._reader = (type("Reader", (), {"bookmark_descriptor":
                                             lambda self: None})()
                         if mode == "text" else None)
         self._bookmarks = object()     # whoever can bookmark the scan

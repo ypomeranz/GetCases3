@@ -31,17 +31,10 @@ class LegHistPdfWindow(pdf_window.PdfWindow):
         super().__init__(parent, leghist_fetch.browser_url(spec) or "",
                          title, status, app=app)
 
-    def _history_entry(self):  # overrides pdf_window.PdfWindow
-        app, spec = self._app, self._spec
-        if app is None:
-            return None
-        label = legislative_history.spec_label(spec)
-        return (f"leghist:{spec}", label,
-                lambda parent=None: LegHistPdfWindow(
-                    app.root if parent is None else parent, spec, app=app),
-                {"type": "leghist", "spec": spec, "title": label})
+    def _belongs_in_history(self) -> bool:  # overrides pdf_window.PdfWindow
+        return True
 
-    def _bookmark_descriptor(self):  # overrides pdf_window.PdfWindow
+    def bookmark_descriptor(self):  # overrides pdf_window.PdfWindow
         if self._app is None:
             return None
         label = self._title or legislative_history.spec_label(self._spec)
@@ -49,20 +42,6 @@ class LegHistPdfWindow(pdf_window.PdfWindow):
                 "noun": "source",
                 "payload": {"type": "leghist", "spec": self._spec,
                             "title": label}}
-
-    def _toggle_bookmark(self):  # overrides pdf_window.PdfWindow
-        # Pages once fetched stay in leghist_fetch's own disk cache, so there
-        # is no separate copy to save alongside the bookmark.
-        app = self._app
-        if app is None or not hasattr(app, "is_bookmarked"):
-            return
-        desc = self._bookmark_descriptor()
-        if not desc:
-            return
-        if app.is_bookmarked(desc["key"]):
-            app.remove_bookmark(desc["key"])
-        else:
-            app.add_bookmark(desc)
 
     def _fetch(self) -> None:  # overrides pdf_window.PdfWindow._fetch
         try:

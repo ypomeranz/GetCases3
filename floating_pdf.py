@@ -273,10 +273,10 @@ class FloatingPdfWindow:
             "populate_window_menu", padx=(4, 8))
         self._bookmarks_btn = self._strip_menu_button(
             bar, "bookmarks", "Bookmarks", self._post_bookmarks_menu,
-            "populate_bookmarks_menu", padx=(4, 0))
+            "bookmarks_menu", padx=(4, 0))
         self._history_btn = self._strip_menu_button(
             bar, "history", "History", self._post_history_menu,
-            "populate_history_menu", padx=(4, 0))
+            "history", padx=(4, 0))
         # Save and print lead the strip, as icons: the two things a reader does
         # with a scan besides look at it.
         save_btn = ui_mini_button(bar, "", self._save, width=30,
@@ -337,7 +337,7 @@ class FloatingPdfWindow:
         # submenu is made once and re-attached, since deleting a cascade
         # entry leaves the menu it points at alone.
         self._bar_menu_fixed = menu.index("end")
-        self._recent_menu = self._bar_submenu("populate_history_menu")
+        self._recent_menu = self._recent_submenu()
         for seq in ("<Button-3>", "<Button-2>"):  # Button-2 is the Mac right-click
             bind_recursive(bar, seq, self._post_bar_menu)
 
@@ -367,7 +367,7 @@ class FloatingPdfWindow:
         keeps)."""
         self._post_strip_menu(
             self._history_btn, "history",
-            lambda menu: self._app.populate_history_menu(menu))
+            self._app.history.fill)
 
     def _post_bookmarks_menu(self) -> None:
         """The Bookmarks menu, its first entries for whatever is showing: the
@@ -375,8 +375,8 @@ class FloatingPdfWindow:
         is not (the same owner the strip's right-click menu asks)."""
         self._post_strip_menu(
             self._bookmarks_btn, "bookmarks",
-            lambda menu: self._app.populate_bookmarks_menu(
-                menu, self._win, owner=self._bookmark_owner()))
+            lambda menu: self._app.bookmarks_menu.fill(
+                menu, self._win, self._bookmark_owner()))
 
     def _post_strip_menu(self, button, name: str, fill) -> None:
         """Fill the menu *name* afresh and drop it under *button*, its right
@@ -408,24 +408,18 @@ class FloatingPdfWindow:
             except tk.TclError:
                 pass
 
-    def _bar_submenu(self, filler: str, *args):
-        """A submenu of the strip's menu that the app fills when it opens, or
-        None when this app cannot fill it."""
-        app = self._app
-        if app is None or not hasattr(app, filler):
+    def _recent_submenu(self):
+        """The History menu, as a submenu of the strip's; None with no app to
+        fill it."""
+        history = getattr(self._app, "history", None)
+        if history is None:
             return None
-        sub = tk.Menu(self._bar_menu, tearoff=0)
-        fill = getattr(app, filler)
+        menu = tk.Menu(self._bar_menu, tearoff=0)
         try:
-            sub.configure(postcommand=lambda m=sub: fill(m, *args))
+            menu.configure(postcommand=lambda: history.fill(menu))
         except tk.TclError:
             pass
-        try:
-            fill(sub, *args)
-        except Exception as exc:
-            print(f"[pdf-window] filling the {filler} menu failed: {exc}")
-            return None
-        return sub
+        return menu
 
     def _bookmark_owner(self):
         """Whatever can bookmark what this window is showing: the opinion when
@@ -434,22 +428,15 @@ class FloatingPdfWindow:
         the opinion a text-only window later found a scan for, or a document
         built into its text side that is not an opinion (a slip opinion)."""
         reader = (self._reader
-                  if hasattr(self._reader, "_bookmark_descriptor") else None)
+                  if hasattr(self._reader, "bookmark_descriptor") else None)
         if self.showing_text() and reader is not None:
             return reader
         if self._bookmarks is not None:
             return self._bookmarks
         if reader is not None:
             return reader
-        app, host = self._app, self._text_host
-        if host is not None and hasattr(app, "_viewer_for_host"):
-            try:
-                owner = app._viewer_for_host(host)
-            except Exception:
-                owner = None
-            if hasattr(owner, "_bookmark_descriptor"):
-                return owner
-        return None
+        built_in = getattr(self._text_host, "document_viewer", None)
+        return built_in if hasattr(built_in, "bookmark_descriptor") else None
 
     def _sync_bar_menu(self) -> None:
         """Rebuild the strip menu below Save and Print.
@@ -489,22 +476,19 @@ class FloatingPdfWindow:
         """The Bookmark entry, named for what the document is and reading
         *Remove* once it is already on the list."""
         owner, app = self._bookmark_owner(), self._app
-        if owner is None or app is None or not hasattr(app, "is_bookmarked"):
+        if owner is None or not hasattr(app, "bookmarks_menu"):
             return
         try:
-            desc = owner._bookmark_descriptor()
+            desc = owner.bookmark_descriptor()
         except Exception as exc:
             print(f"[pdf-window] describing the bookmark failed: {exc}")
             return
         if not desc:
             return
-        noun = str(desc.get("noun") or "case").title()
-        label = (f"Remove Bookmark for This {noun}"
-                 if app.is_bookmarked(desc.get("key"))
-                 else f"Bookmark This {noun}")
         try:
-            self._bar_menu.add_command(label=label,
-                                       command=owner._toggle_bookmark)
+            self._bar_menu.add_command(
+                label=app.bookmarks_menu.toggle_label(desc),
+                command=owner.toggle_bookmark)
         except tk.TclError:
             pass
 

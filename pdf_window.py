@@ -23,6 +23,7 @@ import pdf_pane
 import pdf_printing
 import print_citation
 import widgets
+from bookmarks import toggle_bookmark
 from case_law_files import (
     case_law_json_for_pdf_url,
     CASE_LAW_NUMBERED_PDF_RE,
@@ -42,7 +43,6 @@ from reader_keys import (
     bind_reader_page_keys,
     bind_reader_scroll_keys,
 )
-from reading_cache import bookmark_pdf_delete, bookmark_pdf_save
 from scan_names import (
     case_law_reporter_cite,
     is_redacted_case_pdf,
@@ -280,8 +280,8 @@ class PdfWindow:
                        if self._reporter and hasattr(app, "watch_load")
                        else None)
         # What the menu bar's Bookmarks cascade bookmarks, should this window
-        # show the pages itself (see CourtListenerGUI._viewer_for_host).
-        self._win._secondary_owner = self
+        # show the pages itself (see bookmarks_menu).
+        self._win.document_viewer = self
         self._history_menubar = (
             install_history_menubar(self._app, self._win)
             if self._is_case else
@@ -355,30 +355,21 @@ class PdfWindow:
         # This window is only a courier: the floating viewer is what the
         # reader sees, and floating viewers are not in the window registry.
         # The History entry still is.
-        entry = self._history_entry()
-        if entry is not None and self._app is not None and hasattr(
-                self._app, "record_case_view"):
-            self._app.record_case_view(*entry)
+        if self._belongs_in_history() and hasattr(self._app, "history"):
+            this = self.bookmark_descriptor()
+            self._app.history.record(this["key"], this["label"],
+                                     this["payload"])
 
         self._fetch()
         if self._can_discover_text:
             self._discover_text()
 
-    def _history_entry(self) -> "Optional[tuple[str, str, object]]":
-        """(key, label, reopen) for the History dropdown, or None when this
-        PDF isn't a case (a statute scan).  Subclasses override."""
-        if not (self._is_case and self._app is not None):
-            return None
-        app, url, title = self._app, self._url, self._title
-        payload = {"type": "pdf", "url": url, "title": title}
-        return (f"pdf:{url}", title,
-                lambda parent=None: open_case_law_pdf(
-                    app.root if parent is None else parent,
-                    url, title, app=app,
-                ),
-                payload)
+    def _belongs_in_history(self) -> bool:
+        """Whether what this window shows is listed on the History menu: a
+        case is, a page of a statute is not."""
+        return self._is_case
 
-    def _bookmark_descriptor(self) -> Optional[dict]:
+    def bookmark_descriptor(self) -> Optional[dict]:
         if self._app is None:
             return None
         payload = {"type": "pdf", "url": self._url, "title": self._title}
@@ -393,19 +384,8 @@ class PdfWindow:
             "payload": payload,
         }
 
-    def _toggle_bookmark(self) -> None:
-        app = self._app
-        if app is None or not hasattr(app, "is_bookmarked"):
-            return
-        desc = self._bookmark_descriptor()
-        if not desc:
-            return
-        if app.is_bookmarked(desc["key"]):
-            app.remove_bookmark(desc["key"])
-            bookmark_pdf_delete(self._url)   # drop the saved local copy
-        else:
-            bookmark_pdf_save(self._url, self._bytes)  # save a local copy
-            app.add_bookmark(desc)
+    def toggle_bookmark(self) -> None:
+        toggle_bookmark(self, self._bytes)
 
     def _post(self, fn, *args) -> None:
         try:

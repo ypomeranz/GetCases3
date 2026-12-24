@@ -11,14 +11,24 @@ from app_settings import COPY_MODE_LABELS
 from widgets import ACCEL, ui_button, ui_frame, ui_toplevel
 
 
+#: The most letters of a title a menu lists.
+MENU_WIDTH = 72
+
+
+def menu_label(title: str) -> str:
+    """*title* cut short to fit a menu."""
+    return (title if len(title) <= MENU_WIDTH
+            else title[:MENU_WIDTH - 3] + "…")
+
+
 def history_button(app, parent_frame):
     """The "History ▾" button case windows share: drops the app-wide list of
-    the last 15 viewed cases (see ``CourtListenerGUI.record_case_view``).
+    the last 15 viewed cases (see ``case_history.CaseHistory``).
     ``app`` may be None (a window opened without an app handle) — no button."""
-    if app is None or not hasattr(app, "post_history_menu"):
+    if not hasattr(app, "history"):
         return None
     btn = ui_button(parent_frame, "History ▾", width=100)
-    btn.configure(command=lambda: app.post_history_menu(btn))
+    btn.configure(command=lambda: app.history.drop_below(btn))
     return btn
 
 
@@ -38,17 +48,17 @@ def add_bookmarks_cascade(menubar: tk.Menu, app, win: tk.Misc) -> None:
     bookmark/unbookmark toggle first, then the saved bookmarks ordered by
     most-recent access.  ``win`` is the reader's host (page or window); the app
     resolves it to the reader to build the toggle."""
-    if app is None or not hasattr(app, "populate_bookmarks_menu"):
+    if not hasattr(app, "bookmarks_menu"):
         return
     bookmarks_menu = tk.Menu(menubar, tearoff=0)
     try:
         bookmarks_menu.configure(
             postcommand=lambda m=bookmarks_menu, w=win:
-                app.populate_bookmarks_menu(m, w)
+                app.bookmarks_menu.fill(m, w)
         )
     except tk.TclError:
         pass
-    app.populate_bookmarks_menu(bookmarks_menu, win)
+    app.bookmarks_menu.fill(bookmarks_menu, win)
     menubar.add_cascade(label="Bookmarks", menu=bookmarks_menu)
 
 
@@ -197,8 +207,7 @@ def window_menu_label(win) -> str:
         title = re.sub(r"\s+", " ", str(win.title() or "")).strip()
     except (AttributeError, tk.TclError):
         title = ""
-    title = title or "Untitled Window"
-    return title if len(title) <= 72 else title[:69] + "…"
+    return menu_label(title or "Untitled Window")
 
 
 def add_window_cascade(menubar: tk.Menu, app, win: tk.Misc) -> None:
@@ -228,17 +237,17 @@ def add_copy_cascade(menubar: tk.Menu, reader) -> None:
 def install_history_menubar(app, win: tk.Misc, reader=None):
     """Attach the shared History, Window and Bookmarks menus to case views —
     plus the Copy styles for a view that has them (an opinion reader)."""
-    if app is None or not hasattr(app, "populate_history_menu"):
+    if not hasattr(app, "history"):
         return None
     menubar = tk.Menu(win)
     history_menu = tk.Menu(menubar, tearoff=0)
     try:
         history_menu.configure(
-            postcommand=lambda m=history_menu: app.populate_history_menu(m)
+            postcommand=lambda m=history_menu: app.history.fill(m)
         )
     except tk.TclError:
         pass
-    app.populate_history_menu(history_menu)
+    app.history.fill(history_menu)
     menubar.add_cascade(label="History", menu=history_menu)
     add_bookmarks_cascade(menubar, app, win)
     add_copy_cascade(menubar, reader)

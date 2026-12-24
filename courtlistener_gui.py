@@ -45,9 +45,9 @@ import tempfile
 import threading
 import time
 import tkinter as tk
-import uuid
 import webbrowser
 
+from functools import partial
 from pathlib import Path
 from tkinter import filedialog, font as tkfont, messagebox, ttk
 from typing import Optional
@@ -134,17 +134,6 @@ if (__name__ != "__mp_main__" and not os.environ.get("GETCASES_SKIP_DEPENDENCY_P
     _ensure_dependencies()
 
 
-def _forget_bookmark_copy(entry: dict) -> None:
-    """Delete the local copy a bookmark reopened from, once it is no longer
-    bookmarked anywhere: the scan saved beside it (a case's PDF, a slip
-    opinion, a Statutes at Large page) — the only copy kept outside the
-    bookmark itself."""
-    payload = entry.get("payload") if isinstance(entry, dict) else None
-    if isinstance(payload, dict) and payload.get("type") in (
-            "pdf", "slip", "cited"):
-        bookmark_pdf_delete(str(payload.get("url") or ""))
-
-
 from bluebook_names import normal_case_caption
 import courtlistener as cl_api
 import scotus_index
@@ -163,6 +152,8 @@ import state_statutes
 import statutes_at_large
 import us_code
 import scan_finder
+import settings_dialogs
+import spotlight_hotkey
 import scan_process
 from scan_process import (
     detect_links as detect_brief_links,
@@ -191,15 +182,9 @@ from panel_views import (
 )
 from side_panel import SidePanel
 from spotlight_window import SpotlightWindow
-import eng_rep_window
 import open_links
 import pdf_window
-from eng_rep_window import (
-    eng_rep_name_search,
-    eng_rep_route_settings,
-    open_eng_rep,
-    open_eng_rep_case,
-)
+from eng_rep_window import eng_rep_name_search, open_eng_rep, open_eng_rep_case
 from citation_dialog import edit_citation
 from export_dialogs import OpinionExports, save_rtf
 from floating_pdf import (
@@ -207,10 +192,7 @@ from floating_pdf import (
     FloatingPdfWindow,
 )
 from link_follower import LinkFollower
-from leghist_window import (
-    LegHistPdfWindow,
-    open_leghist,
-)
+from leghist_window import open_leghist
 from load_window import (
     LoadWatch,
 )
@@ -248,7 +230,6 @@ from view_hosts import (
     secondary_view_host,
 )
 import widgets
-import window_menus
 from page_images import flush_tk_image_graveyard
 from part_rail import PartNameFlash, PDF_PART_COLORS
 from pdf_pane import (
@@ -265,7 +246,6 @@ from reader_keys import (
     forward_wheel,
     typing_in,
 )
-from strip_icons import folder_icon
 from text_find import (
     TextFinder,
 )
@@ -279,14 +259,12 @@ from widgets import (
     toplevel_path,
     UI,
     ui_button,
-    ui_button_enable,
     ui_checkbox,
     ui_entry,
     ui_frame,
     ui_label,
     ui_toplevel,
     screen_text_scale,
-    work_area,
 )
 from window_front import bring_to_front, force_foreground
 from window_menus import (
@@ -295,8 +273,6 @@ from window_menus import (
     history_button,
     install_history_menubar,
     install_window_menubar,
-    list_in_window_menu,
-    menu_window,
     window_is_open,
     window_menu_label,
 )
@@ -331,6 +307,10 @@ import rtf_output
 from latex_output import FN_BODY_MARK_RE
 from rtf_output import dump_statute_rtf, opinion_rtf_from_blocks, rtf_escape
 import recent_cases
+from bookmarks import Bookmarks, toggle_bookmark
+from bookmarks_menu import BookmarksMenu
+from case_history import CaseHistory
+from saved_documents import SavedDocuments
 import case_citation
 import case_text
 import us_reports_cites
@@ -375,22 +355,7 @@ from search_ranking import (
     main_view_scotus_order,
 )
 import app_settings
-from app_settings import (
-    default_spotlight_hotkey,
-    display_hotkey,
-    load_config,
-    load_saved_spotlight_hotkey,
-    load_saved_token,
-    OUTPUT_MARGIN_CHOICES,
-    output_margins,
-    OUTPUT_MARGINS_DEFAULT,
-    save_config,
-    save_output_margins,
-    save_spotlight_hotkey,
-    save_token,
-    save_token_prompt_suppressed,
-    token_prompt_suppressed,
-)
+from app_settings import load_config, load_saved_token, save_config, save_token
 from cite_forms import (
     citation_search_variants,
     court_result_label,
@@ -402,20 +367,13 @@ from cite_forms import (
     scholar_lacks,
 )
 from reading_cache import (
-    as_float,
-    blocks_from_json,
     blocks_to_json,
-    bookmark_pdf_delete,
-    bookmark_pdf_path,
     bookmark_pdf_read,
-    bookmark_pdf_save,
     brief_cache_entries,
     brief_cache_read,
     brief_cache_record,
     json_ready,
-    parts_from_json,
     parts_to_json,
-    SavedStatuteDoc,
 )
 import slip_opinion
 import opinion_location
@@ -431,42 +389,8 @@ from court_catalog import (
 )
 
 
-# ---------------------------------------------------------------------------
-# Brief cache: PDFs opened in the brief viewer are kept for 30 days from the
-# last time they were opened (each open restarts the clock) and listed in the
-# Brief ▸ Recent Briefs menu for one-click reopening.
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# Bookmarks: a persistent, most-recently-accessed-first list of saved
-# cases/statutes/rules, shown in the "Bookmarks" menu every reader carries and
-# offered on each tab's right-click menu.  Bookmarking also stores a *local
-# copy* of the document so the bookmark reopens offline (no refetch): opinion
-# HTML / serialized opinion blocks for cases, the parsed section stream for
-# statutes and rules, and the PDF bytes (in ``BOOKMARK_CACHE_DIR``) for
-# scanned-PDF cases.
-# ---------------------------------------------------------------------------
-
-
-def _verify_token(token: str) -> Optional[str]:
-    """Try *token* against the API.  Returns ``None`` when it works, otherwise
-    a one-line explanation fit for a dialog.  Called on a worker thread: the
-    courts endpoint is the cheapest authenticated call CourtListener has."""
-    try:
-        CourtListenerClient(api_token=token, timeout=15).list_courts(page_size=1)
-        return None
-    except CourtListenerError as exc:
-        if exc.status_code in (401, 403):
-            return "CourtListener rejected that token — check for a typo."
-        return f"CourtListener returned HTTP {exc.status_code}."
-    except Exception:
-        return "Couldn't reach CourtListener to check the token."
-
-
 try:
     from google_scholar import (
-        SCHOLAR_ROUTE_NAMES as _SCHOLAR_ROUTE_NAMES,
         SCHOLAR_ROUTES as _SCHOLAR_ROUTES,
         GoogleScholarFetcher,
         blocks_to_text,
@@ -495,24 +419,6 @@ except ImportError:
         return ""
 
     _SCHOLAR_ROUTES = ()
-    _SCHOLAR_ROUTE_NAMES = {}
-
-
-def _scholar_route_settings() -> tuple[list, set]:
-    """The reader's order of the browsers Google Scholar is fetched through
-    (Settings ▸ Google Scholar Browsers…), and those turned off."""
-    cfg = load_config()
-    order = [r for r in cfg.get("scholar_route_order") or ()
-             if r in _SCHOLAR_ROUTES]
-    order += [r for r in _SCHOLAR_ROUTES if r not in order]
-    off = cfg.get("scholar_routes_off")
-    if isinstance(off, list):
-        off = {r for r in off if r in _SCHOLAR_ROUTES}
-    else:
-        # The one setting this replaced: the built-in browser on or off.
-        off = ({"builtin"} if cfg.get("scholar_background_browser") is False
-               else set())
-    return order, off
 
 
 def _warm_spotlight_indexes() -> None:
@@ -533,14 +439,6 @@ def _warm_spotlight_indexes() -> None:
         print(f"[case text] warming the Census names failed: {exc}")
 
 
-try:
-    from pynput import keyboard as _pynput_keyboard
-
-    _HOTKEY_AVAILABLE = True
-except ImportError:
-    _HOTKEY_AVAILABLE = False
-
-
 def _stdin_is_tty() -> bool:
     """True when an interactive terminal is attached, so we can read the
     's' (show window) and 'q' (quit) commands the background process offers."""
@@ -548,48 +446,6 @@ def _stdin_is_tty() -> bool:
         return bool(sys.stdin) and sys.stdin.isatty()
     except Exception:
         return False
-
-
-def _recent_scotus_menu_rows(decisions, merits, orders, *,
-                             most_opinions: int = 10,
-                             most_orders: int = 5) -> "tuple[list, list]":
-    """What a History menu lists of *decisions*, *merits* and *orders* (see
-    scotus_recent.latest_opinions): ``(opinions, orders)``, newest first, each
-    row the case name, the date as printed ("June 30, 2026") and what
-    CourtListenerGUI.open_supreme_court_pdf needs to open it.  Only what the
-    Court has put a PDF up for can be opened, so only that is listed."""
-    import scotus_recent
-
-    def row(name, date, url, *, docket="", decided="", citation="",
-            writing="merits") -> dict:
-        return {"name": name, "date": date, "url": url, "docket": docket,
-                "decided": decided, "citation": citation, "writing": writing}
-
-    # The homepage's decisions, then the Term's opinions of the Court that
-    # fill the list out (all of it, when the homepage lists none).
-    opinions = [row(d.name, d.date, d.opinion_url, docket=d.docket,
-                    decided=scotus_recent.iso_date(d.date))
-                for d in decisions if d.opinion_url]
-    opinions += [row(m.name, scotus_recent.display_date(m.date),
-                     m.opinion_url, docket=m.docket, decided=m.date,
-                     citation=m.citation)
-                 for m in merits if m.opinion_url]
-    on_orders = [row(o.name, scotus_recent.display_date(o.date),
-                     o.opinion_url, docket=o.docket, decided=o.date,
-                     citation=o.citation, writing="order")
-                 for o in orders if o.opinion_url]
-    return opinions[:most_opinions], on_orders[:most_orders]
-
-
-def _recent_scotus_menu_label(name: str, date: str, width: int = 72) -> str:
-    """"Trump v. Slaughter — June 29, 2026": a History menu's line for one
-    of the Court's opinions, the name shortened, never the date, to keep it
-    within *width* — the width the menu's case history is cut to."""
-    tail = f" — {date}" if date else ""
-    room = max(12, width - len(tail))
-    if len(name) > room:
-        name = name[:room - 1].rstrip() + "…"
-    return name + tail
 
 
 class CourtListenerGUI:
@@ -627,25 +483,11 @@ class CourtListenerGUI:
         self._token_var = tk.StringVar(value=initial_token)
 
         self.spotlight = SpotlightWindow(self, has_scholar=_SCHOLAR_AVAILABLE)
-        # When the last spotlight toggle was done: a press from before then
-        # was made while it was still being carried out (see
-        # _drain_hotkey_presses).
-        self._spotlight_toggle_done = 0.0
-        # Hotkey presses as the listener thread hands them over — the time of
-        # each — for the Tk thread to take up (see _on_global_hotkey).
-        self._hotkey_presses: "queue.SimpleQueue[float]" = queue.SimpleQueue()
-        self._hotkey_poll_started = False
-        # Set once a newer GetCases has taken the hotkey over (see
-        # _newer_instance_started).
-        self._hotkey_yielded = False
-        self._step_back_requested = False
-        self._hotkey_listener = None
-        self._spotlight_hotkey = load_saved_spotlight_hotkey()
+        self.hotkey = spotlight_hotkey.SpotlightHotkey(
+            root, on_press=lambda at: self.spotlight.toggle(pressed_at=at),
+            on_give_up=self._step_back_for_newer_instance)
         self._root_hidden = False
 
-        # Open document views, so the Bookmarks menu can find the reader
-        # behind a window (see _viewer_for_host).
-        self._open_case_views: dict[int, dict] = {}
         # Viewers opened by following a citation inside a PDF; they belong to
         # no reader, so the app holds them until they are closed.
         self._cited_pdf_windows: set = set()
@@ -653,37 +495,18 @@ class CourtListenerGUI:
         # the Window menu to switch between (see register_document_window).
         self._document_windows: list = []
 
-        # Recently viewed cases, most recent first, for the "History ▾"
-        # dropdown every case window carries: {"key", "label", "reopen"}.
-        # Deduped by key (a re-view moves the case to the front), capped.
-        self._case_history: list[dict] = self._load_case_history()
+        self.saved_documents = SavedDocuments(self)
+        self.bookmarks = Bookmarks()
+        self.bookmarks_menu = BookmarksMenu(self)
+        self.history = CaseHistory(self)
         self.recent_cases = recent_cases.RecentCases(
             lambda: app_settings.CONFIG_PATH.with_name("recent_cases.json"))
-        # The Court's latest opinions and opinions relating to orders, listed
-        # at the foot of every History menu (see _add_recent_scotus_to_menu):
-        # (opinions, orders) once read, None before; read off the Tk thread.
-        self._recent_scotus_rows: "Optional[tuple[list, list]]" = None
-        self._recent_scotus_at = 0.0
-        self._recent_scotus_loading = False
         # Documents the reader asked for that are still on their way, oldest
         # first (see watch_load and LoadWatch).
         self._load_watches: list = []
 
-        # Bookmarked cases/statutes/rules, for the "Bookmarks" menu and the
-        # tab right-click menu.  Each entry keeps a local copy of the document
-        # (see _save_bookmarks) so it reopens offline; the menu lists them by
-        # most-recent access, not by when they were bookmarked.  The folders
-        # the user keeps them in load first: an entry names the folders it is
-        # in, and a folder that is gone is no place to be.
-        self._bookmark_folders: list[dict] = self._load_bookmark_folders()
-        self._bookmarks: list[dict] = self._load_bookmarks()
-        # Views of the bookmarks to refresh when they change, and the one
-        # Organize Bookmarks window (see show_bookmark_organizer).
-        self._bookmark_listeners: list = []
-        self._bookmark_organizer = None
-
         self._build_ui()
-        self._setup_global_hotkey()
+        self.hotkey.listen()
         if sys.platform == "darwin":
             self._macos_keepalive()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close_window)
@@ -702,896 +525,8 @@ class CourtListenerGUI:
         # No CourtListener token yet?  Offer to enter one.  Deferred past
         # main()'s withdraw() so the dialog can tell whether the root window is
         # actually on screen.
-        self.root.after(300, self._prompt_for_token_if_missing)
+        self.root.after(300, settings_dialogs.offer_token, self)
         self.root.after(2000, self._warm_name_indexes)
-
-    # ------------------------------------------------------------------
-    # Case-view history (the "History ▾" dropdown on case windows)
-    # ------------------------------------------------------------------
-
-    _CASE_HISTORY_MAX = 15
-
-    def _load_case_history(self) -> list[dict]:
-        saved = load_config().get("case_history", [])
-        if not isinstance(saved, list):
-            return []
-        entries: list[dict] = []
-        for raw in saved[:self._CASE_HISTORY_MAX]:
-            if not isinstance(raw, dict):
-                continue
-            key = str(raw.get("key") or "").strip()
-            label = re.sub(r"\s+", " ", str(raw.get("label") or "")).strip()
-            payload = raw.get("payload")
-            opener = self._history_opener_from_payload(payload, label)
-            if key and label and opener is not None:
-                entries.append({
-                    "key": key, "label": label, "reopen": opener,
-                    "payload": payload,
-                })
-        return entries
-
-    def _save_case_history(self) -> None:
-        data = load_config()
-        saved: list[dict] = []
-        for entry in self._case_history[:self._CASE_HISTORY_MAX]:
-            payload = entry.get("payload")
-            if not isinstance(payload, dict):
-                continue
-            saved.append({
-                "key": entry.get("key", ""),
-                "label": entry.get("label", ""),
-                "payload": json_ready(payload),
-            })
-        data["case_history"] = saved
-        save_config(data)
-
-    def _history_opener_from_payload(self, payload, label: str):
-        if not isinstance(payload, dict):
-            return None
-        kind = payload.get("type")
-        if kind == "cl":
-            item = dict(payload.get("item") or {})
-            prefetch = bool(payload.get("prefetch_pdf", True))
-            return lambda: self._open_history_cl(item, label, prefetch)
-        if kind == "scholar":
-            url = str(payload.get("url") or "").strip()
-            if not url:
-                return None
-            item = dict(payload.get("item") or {})
-            cite = str(payload.get("cite") or "").strip()
-            prefetch = bool(payload.get("prefetch_pdf", True))
-            return lambda: self._open_history_scholar(
-                url, item, cite, label, prefetch
-            )
-        if kind == "pdf":
-            url = str(payload.get("url") or "").strip()
-            title = str(payload.get("title") or label or url).strip()
-            if not url:
-                return None
-            return lambda: self._open_history_pdf(url, title)
-        if kind == "leghist":
-            spec = str(payload.get("spec") or "")
-            if not spec:
-                return None
-            return lambda: LegHistPdfWindow(self.root, spec, app=self)
-        if kind == "sec":
-            spec = str(payload.get("spec") or "")
-            if not spec:
-                return None
-            return lambda: open_links.open_sec(
-                self.root, spec, self._status_var.set,
-                app=self)
-        return None
-
-    def _open_history_cl(
-        self, item: dict, label: str, prefetch_pdf: bool = True,
-    ) -> None:
-        client = self._get_client() if self._token_var.get().strip() else None
-        # No token is only a dead end when static.case.law cannot answer
-        # either: the reopen below tries the case's citations there first.
-        if client is None and not (item or {}).get("citation"):
-            self._status_var.set(
-                "History needs a CourtListener API token for that case."
-            )
-            return
-        self._status_var.set(f"Opening {label} from history...")
-
-        def run() -> None:
-            target = dict(item)
-            if client is not None and not (
-                    target.get("cluster_id") or target.get("id")):
-                cite = pick_citation(target.get("citation", []))
-                if cite:
-                    found = cl_item_for_citation(client, cite)
-                    if found:
-                        target = found
-            if not (target.get("cluster_id") or target.get("id")
-                    or target.get("citation")):
-                self._post_root(
-                    self._status_var.set,
-                    "Could not reopen that history item from CourtListener.",
-                )
-                return
-            self._assemble_and_open_cl(
-                target, client, prefetch_pdf, lambda: None,
-                search=False,
-            )
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _open_history_scholar(
-        self, url: str, item: dict, cite: str, label: str,
-        prefetch_pdf: bool = True,
-    ) -> None:
-        fetcher = self._get_scholar()
-        if fetcher is None:
-            return
-        self._status_var.set(f"Opening {label} from history...")
-
-        def run() -> None:
-            absent = False
-            try:
-                result = fetcher.fetch_by_url(url)
-                absent = not result and fetcher.last_fetch_absent()
-            except Exception as exc:
-                print(f"[history] Scholar reopen failed for {url!r}: {exc}")
-                result = None
-            if result:
-                r_url, html = result
-                self._post_root(
-                    self._open_scholar_window, r_url, html, item or None,
-                    None, "opened from history", prefetch_pdf,
-                )
-            else:
-                item_name = re.sub(
-                    r"<[^>]+>", "",
-                    str((item or {}).get("caseName")
-                        or (item or {}).get("case_name") or ""),
-                ).strip()
-                self._post_root(
-                    self._scholar_case_fallback, url, cite, "", prefetch_pdf,
-                    item_name, absent,
-                )
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _open_history_pdf(self, url: str, title: str) -> None:
-        self._status_var.set(f"Opening {title} from history...")
-        open_case_law_pdf(
-            self.root, url, title, self._status_var.set, app=self,
-        )
-
-    def record_case_view(
-        self, key: str, label: str, reopen, payload: Optional[dict] = None,
-    ) -> None:
-        """Remember a viewed case for the History dropdowns.  ``key``
-        identifies the case (so a re-view moves it to the front instead of
-        duplicating it); ``reopen`` is a no-argument callable that shows the
-        case again the same way it was shown before."""
-        label = re.sub(r"\s+", " ", label or "").strip() or key
-        self._case_history = [e for e in self._case_history if e["key"] != key]
-        entry = {"key": key, "label": label, "reopen": reopen}
-        if payload is not None:
-            entry["payload"] = json_ready(payload)
-        self._case_history.insert(0, entry)
-        del self._case_history[self._CASE_HISTORY_MAX:]
-        self._save_case_history()
-        # A view is also an access — keep the case's bookmark (if any) at the
-        # top of the access-ordered Bookmarks menu.
-        self.touch_bookmark(key)
-
-    def retitle_case_view(self, key: str, label: str) -> None:
-        """Update a history entry's label in place (e.g. once the Bluebook
-        citation has been enriched with the court/year) without promoting it."""
-        label = re.sub(r"\s+", " ", label or "").strip()
-        if not label:
-            return
-        self.retitle_bookmark(key, label)
-        for e in self._case_history:
-            if e["key"] == key:
-                e["label"] = label
-                self._save_case_history()
-                break
-
-    def populate_history_menu(self, menu: tk.Menu) -> None:
-        """Fill *menu* with the current case-history entries, and under a
-        line at its foot the Court's latest opinions (see
-        _add_recent_scotus_to_menu)."""
-        try:
-            menu.delete(0, "end")
-        except tk.TclError:
-            return
-        if not self._case_history:
-            menu.add_command(label="No cases viewed yet", state="disabled")
-        for e in self._case_history:
-            label = e["label"]
-            if len(label) > 72:
-                label = label[:69] + "…"
-            menu.add_command(label=label, command=e["reopen"])
-        self._add_recent_scotus_to_menu(menu)
-
-    def post_history_menu(self, widget: tk.Misc) -> None:
-        """Drop the last-viewed-cases menu below *widget* (a History button)."""
-        menu = tk.Menu(widget, tearoff=0)
-        self.populate_history_menu(menu)
-        try:
-            menu.tk_popup(widget.winfo_rootx(),
-                          widget.winfo_rooty() + widget.winfo_height())
-        finally:
-            try:
-                menu.grab_release()
-            except tk.TclError:
-                pass
-
-    # ------------------------------------------------------------------
-    # The Court's latest opinions, at the foot of every History menu
-    # ------------------------------------------------------------------
-
-    #: How long the list stands before it is read again — from
-    #: scotus_recent's own cache, which goes back to supremecourt.gov only
-    #: every few hours, so a History menu opened days into a session still
-    #: lists the Court's latest.
-    _RECENT_SCOTUS_MENU_TTL = 30 * 60
-    #: How long after finding nothing (offline, say) it is tried again.
-    _RECENT_SCOTUS_MENU_RETRY = 5 * 60
-
-    def _refresh_recent_scotus_menu(self, force: bool = False) -> None:
-        """Read the Court's latest opinions for the History menus, off the
-        Tk thread, unless a read is under way or the last one is recent.
-        A menu never waits for it: it lists what was last read, and the
-        next menu opened lists what this finds."""
-        if self._recent_scotus_loading:
-            return
-        rows = self._recent_scotus_rows
-        wait = (self._RECENT_SCOTUS_MENU_TTL if rows and (rows[0] or rows[1])
-                else self._RECENT_SCOTUS_MENU_RETRY)
-        if (not force and self._recent_scotus_at
-                and time.time() - self._recent_scotus_at < wait):
-            return
-        self._recent_scotus_loading = True
-
-        def run() -> None:
-            import scotus_recent
-            try:
-                found = _recent_scotus_menu_rows(
-                    *scotus_recent.latest_opinions())
-            except Exception as exc:
-                print(f"[history] recent Supreme Court opinions: {exc}")
-                found = ([], [])
-            self._post_root(self._recent_scotus_menu_read, found)
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _recent_scotus_menu_read(self, found: "tuple[list, list]") -> None:
-        """Keep what a read found — unless it found nothing where the last
-        read found something: a failed fetch is better answered by the list
-        from an hour ago than by none."""
-        self._recent_scotus_loading = False
-        self._recent_scotus_at = time.time()
-        rows = self._recent_scotus_rows
-        if found[0] or found[1] or not (rows and (rows[0] or rows[1])):
-            self._recent_scotus_rows = found
-
-    def _add_recent_scotus_to_menu(self, menu: tk.Menu) -> None:
-        """The foot of a History menu: under a line, the Court's latest
-        opinions and then its latest opinions relating to orders — the
-        Recent SCOTUS side panel's two lists — each by case name and date,
-        opening in the viewer every Supreme Court opinion opens in, placed
-        beside the window the menu belongs to."""
-        # Once the event loop is running: the read posts its answer back
-        # through it, and the main window's menu is first filled before the
-        # loop has started.
-        try:
-            self.root.after_idle(self._refresh_recent_scotus_menu)
-        except tk.TclError:
-            pass
-        rows = self._recent_scotus_rows
-        try:
-            menu.add_separator()
-            if rows is None:
-                menu.add_command(label="Loading recent Supreme Court opinions…",
-                                 state="disabled")
-                return
-            opinions, orders = rows
-            if not (opinions or orders):
-                menu.add_command(
-                    label="No recent Supreme Court opinions could be loaded",
-                    state="disabled")
-                return
-            for heading, entries in (
-                    ("Recent Supreme Court opinions", opinions),
-                    ("Opinions relating to orders", orders)):
-                if not entries:
-                    continue
-                menu.add_command(label=heading, state="disabled")
-                for row in entries:
-                    menu.add_command(
-                        label=_recent_scotus_menu_label(row["name"], row["date"]),
-                        command=lambda r=row, m=menu:
-                            self._open_recent_scotus_row(r, m))
-        except tk.TclError:
-            pass
-
-    def _open_recent_scotus_row(self, row: dict, menu: tk.Misc) -> None:
-        """Open one of the History menu's Supreme Court opinions."""
-        parent = menu_window(menu)
-        try:
-            if parent is None or not parent.winfo_exists():
-                parent = self.root
-        except tk.TclError:
-            parent = self.root
-        self.open_supreme_court_pdf(
-            parent, row["url"], row["name"], citation=row["citation"],
-            docket=row["docket"], decided=row["decided"],
-            writing=row["writing"])
-
-    # ------------------------------------------------------------------
-    # Bookmarks (the "Bookmarks" menu and each tab's right-click toggle)
-    # ------------------------------------------------------------------
-
-    _BOOKMARK_MAX = 200
-    #: Where a bookmark in no folder is kept: loose at the top level of the
-    #: Bookmarks menu, under its folders.  A folder's own id is never empty.
-    _BOOKMARK_TOP = ""
-
-    def _load_bookmark_folders(self) -> list[dict]:
-        """The folders the bookmarks are kept in: [{"id", "name"}]."""
-        saved = load_config().get("bookmark_folders", [])
-        if not isinstance(saved, list):
-            return []
-        out: list[dict] = []
-        seen: set[str] = set()
-        for raw in saved:
-            if not isinstance(raw, dict):
-                continue
-            fid = str(raw.get("id") or "").strip()
-            name = re.sub(r"\s+", " ", str(raw.get("name") or "")).strip()
-            if not fid or not name or fid in seen:
-                continue
-            seen.add(fid)
-            out.append({"id": fid, "name": name})
-        return out
-
-    def _load_bookmarks(self) -> list[dict]:
-        saved = load_config().get("bookmarks", [])
-        if not isinstance(saved, list):
-            return []
-        folders = {f["id"] for f in getattr(self, "_bookmark_folders", [])}
-        out: list[dict] = []
-        seen: set[str] = set()
-        for raw in saved:
-            if not isinstance(raw, dict):
-                continue
-            key = str(raw.get("key") or "").strip()
-            payload = raw.get("payload")
-            if not key or key in seen or not isinstance(payload, dict):
-                continue
-            seen.add(key)
-            label = re.sub(r"\s+", " ", str(raw.get("label") or "")).strip()
-            marked = as_float(raw.get("bookmarked_at")) or time.time()
-            # Every folder it is bookmarked in, the top level included — one
-            # saved before there were folders is at the top level.
-            places = raw.get("folders")
-            if not isinstance(places, list):
-                places = [self._BOOKMARK_TOP]
-            places = [p for p in dict.fromkeys(str(p) for p in places)
-                      if p == self._BOOKMARK_TOP or p in folders]
-            out.append({
-                "key": key,
-                "label": label or key,
-                "noun": str(raw.get("noun") or "case"),
-                "payload": payload,
-                "bookmarked_at": marked,
-                "last_accessed": as_float(raw.get("last_accessed")) or marked,
-                "folders": places or [self._BOOKMARK_TOP],
-            })
-        return out[:self._BOOKMARK_MAX]
-
-    def _save_bookmarks(self) -> None:
-        data = load_config()
-        saved: list[dict] = []
-        for e in self._bookmarks[:self._BOOKMARK_MAX]:
-            payload = e.get("payload")
-            if not isinstance(payload, dict):
-                continue
-            saved.append({
-                "key": e.get("key", ""),
-                "label": e.get("label", ""),
-                "noun": e.get("noun", "case"),
-                "payload": json_ready(payload),
-                "bookmarked_at": e.get("bookmarked_at", time.time()),
-                "last_accessed": e.get("last_accessed", time.time()),
-                "folders": list(self._places_of(e)),
-            })
-        data["bookmarks"] = saved
-        data["bookmark_folders"] = [
-            {"id": f["id"], "name": f["name"]}
-            for f in getattr(self, "_bookmark_folders", [])]
-        save_config(data)
-        # Whatever is showing the bookmarks — the Organize Bookmarks window —
-        # shows them as they now are.
-        for listener in list(getattr(self, "_bookmark_listeners", [])):
-            try:
-                listener()
-            except Exception as exc:
-                print(f"[bookmarks] refreshing a view of them failed: {exc}")
-
-    def _places_of(self, entry: dict) -> list[str]:
-        """Every folder *entry* is bookmarked in — "" for the top level."""
-        places = entry.get("folders")
-        if not isinstance(places, list) or not places:
-            return [self._BOOKMARK_TOP]
-        return places
-
-    def _bookmark_entry(self, key: str) -> Optional[dict]:
-        return next((e for e in self._bookmarks if e.get("key") == key), None)
-
-    def is_bookmarked(self, key: str) -> bool:
-        return self._bookmark_entry(key) is not None
-
-    def bookmark_places(self, key: str) -> list[str]:
-        """Every folder the document *key* is bookmarked in ("" for the top
-        level), or [] when it is not bookmarked at all."""
-        entry = self._bookmark_entry(key)
-        return list(self._places_of(entry)) if entry is not None else []
-
-    def add_bookmark(self, descriptor: Optional[dict],
-                     folder: str = "") -> None:
-        """Store *descriptor* ({key, label, noun, payload}) as a bookmark in
-        *folder* — the top level unless a folder is named — stamped
-        accessed-now.  A document already bookmarked goes into that folder as
-        well: it can sit in any number of folders, all one bookmark, with one
-        stored copy of the document."""
-        if not descriptor:
-            return
-        key = str(descriptor.get("key") or "").strip()
-        payload = descriptor.get("payload")
-        if not key or not isinstance(payload, dict):
-            return
-        if folder != self._BOOKMARK_TOP and self._bookmark_folder(folder) is None:
-            folder = self._BOOKMARK_TOP
-        now = time.time()
-        label = re.sub(r"\s+", " ", str(descriptor.get("label") or "")).strip()
-        entry = self._bookmark_entry(key)
-        if entry is not None:
-            places = self._places_of(entry)
-            entry["folders"] = places if folder in places else places + [folder]
-            entry["label"] = label or entry.get("label") or key
-            entry["payload"] = json_ready(payload)
-            entry["last_accessed"] = now
-            self._save_bookmarks()
-            return
-        self._bookmarks.insert(0, {
-            "key": key,
-            "label": label or key,
-            "noun": str(descriptor.get("noun") or "case"),
-            "payload": json_ready(payload),
-            "bookmarked_at": now,
-            "last_accessed": now,
-            "folders": [folder],
-        })
-        del self._bookmarks[self._BOOKMARK_MAX:]
-        self._save_bookmarks()
-
-    def add_bookmark_place(self, key: str, folder: str) -> None:
-        """Put the bookmark *key* in *folder* as well as wherever it is."""
-        entry = self._bookmark_entry(key)
-        if entry is None or (folder != self._BOOKMARK_TOP
-                             and self._bookmark_folder(folder) is None):
-            return
-        places = self._places_of(entry)
-        if folder not in places:
-            entry["folders"] = places + [folder]
-            self._save_bookmarks()
-
-    def remove_bookmark(self, key: str) -> Optional[dict]:
-        """Drop the bookmark with *key* from every folder it is in; return the
-        removed entry (or None)."""
-        removed = self._bookmark_entry(key)
-        if removed is None:
-            return None
-        self._bookmarks = [e for e in self._bookmarks if e.get("key") != key]
-        self._save_bookmarks()
-        return removed
-
-    def remove_bookmark_from_folder(self, key: str,
-                                    folder: str) -> Optional[dict]:
-        """Take the bookmark *key* out of *folder* alone.  Out of the last
-        folder it was in, it is no longer bookmarked at all — and then the
-        removed entry is returned, so its stored copy can go as well."""
-        entry = self._bookmark_entry(key)
-        if entry is None:
-            return None
-        places = self._places_of(entry)
-        rest = [p for p in places if p != folder]
-        if not rest:
-            return self.remove_bookmark(key)
-        if rest != places:
-            entry["folders"] = rest
-            self._save_bookmarks()
-        return None
-
-    def discard_bookmark_place(self, key: str, folder: str) -> None:
-        """Take the bookmark *key* out of *folder* for a window that is not
-        showing the document: the stored copy the document reopens from goes
-        with the last place it was in, as its own bookmark toggle drops it."""
-        removed = self.remove_bookmark_from_folder(key, folder)
-        if removed is not None:
-            _forget_bookmark_copy(removed)
-
-    def move_bookmark(self, key: str, source: str, target: str) -> None:
-        """Move the bookmark *key* out of *source* into *target* (either one
-        "" for the top level)."""
-        entry = self._bookmark_entry(key)
-        if entry is None or source == target:
-            return
-        if target != self._BOOKMARK_TOP and self._bookmark_folder(target) is None:
-            return
-        moved: list[str] = []
-        for place in self._places_of(entry) + [target]:
-            place = target if place == source else place
-            if place not in moved:
-                moved.append(place)
-        if moved != self._places_of(entry):
-            entry["folders"] = moved
-            self._save_bookmarks()
-
-    def set_bookmark_in_folder(self, owner, folder: str, on: bool) -> None:
-        """Put the document *owner* is showing in *folder*, or take it out —
-        the "Bookmark This Case In" checkboxes.  The first place a document
-        is bookmarked goes through the owner's own bookmark toggle, which
-        keeps the copy it reopens from, and so does the last place it is
-        taken out of, which drops that copy."""
-        try:
-            desc = owner._bookmark_descriptor()
-        except Exception as exc:
-            print(f"[bookmarks] describing the document failed: {exc}")
-            return
-        if not desc:
-            return
-        key = desc.get("key")
-        places = self.bookmark_places(key)
-        if on:
-            if folder in places:
-                return
-            if places:
-                self.add_bookmark(desc, folder)
-                return
-            owner._toggle_bookmark()
-            if self.is_bookmarked(key) and folder != self._BOOKMARK_TOP:
-                self.move_bookmark(key, self._BOOKMARK_TOP, folder)
-            return
-        if folder not in places:
-            return
-        if places == [folder]:
-            owner._toggle_bookmark()
-        else:
-            self.remove_bookmark_from_folder(key, folder)
-
-    def touch_bookmark(self, key: str) -> None:
-        """Mark a bookmark accessed-now (so it rises in the Bookmarks menu,
-        which is ordered by access, not by when it was bookmarked)."""
-        for e in self._bookmarks:
-            if e.get("key") == key:
-                e["last_accessed"] = time.time()
-                self._save_bookmarks()
-                return
-
-    def retitle_bookmark(self, key: str, label: str) -> None:
-        label = re.sub(r"\s+", " ", label or "").strip()
-        if not label:
-            return
-        for e in self._bookmarks:
-            if e.get("key") == key and e.get("label") != label:
-                e["label"] = label
-                self._save_bookmarks()
-                return
-
-    def _bookmarks_by_access(self) -> list[dict]:
-        return sorted(self._bookmarks,
-                      key=lambda e: e.get("last_accessed") or 0, reverse=True)
-
-    def bookmarks_in(self, folder: str) -> list[dict]:
-        """The bookmarks in *folder* ("" for the top level), the most
-        recently used first."""
-        return [e for e in self._bookmarks_by_access()
-                if folder in self._places_of(e)]
-
-    # -- folders -----------------------------------------------------------
-
-    def bookmark_folders(self) -> list[dict]:
-        """The bookmark folders, by name."""
-        return sorted(getattr(self, "_bookmark_folders", []),
-                      key=lambda f: (f["name"].casefold(), f["name"]))
-
-    def _bookmark_folder(self, folder_id: str) -> Optional[dict]:
-        return next((f for f in getattr(self, "_bookmark_folders", [])
-                     if f["id"] == folder_id), None)
-
-    def _bookmark_folder_named(self, name: str) -> Optional[dict]:
-        wanted = name.casefold()
-        return next((f for f in getattr(self, "_bookmark_folders", [])
-                     if f["name"].casefold() == wanted), None)
-
-    def create_bookmark_folder(self, name: str) -> Optional[str]:
-        """Make a bookmark folder called *name* and return its id — the id of
-        the folder already called that, if there is one, since two folders of
-        one name could not be told apart on the menu.  None for no name."""
-        name = re.sub(r"\s+", " ", name or "").strip()
-        if not name:
-            return None
-        existing = self._bookmark_folder_named(name)
-        if existing is not None:
-            return existing["id"]
-        folder = {"id": "f" + uuid.uuid4().hex[:12], "name": name}
-        self._bookmark_folders.append(folder)
-        self._save_bookmarks()
-        return folder["id"]
-
-    def rename_bookmark_folder(self, folder_id: str, name: str) -> bool:
-        """Rename a folder — False, and nothing changed, when *name* is blank
-        or is another folder's."""
-        name = re.sub(r"\s+", " ", name or "").strip()
-        folder = self._bookmark_folder(folder_id)
-        if folder is None or not name:
-            return False
-        other = self._bookmark_folder_named(name)
-        if other is not None and other is not folder:
-            return False
-        if folder["name"] != name:
-            folder["name"] = name
-            self._save_bookmarks()
-        return True
-
-    def delete_bookmark_folder(self, folder_id: str) -> None:
-        """Delete a folder.  A folder is only where bookmarks are kept, so its
-        bookmarks do not go with it: one in no other folder moves to the top
-        level."""
-        if self._bookmark_folder(folder_id) is None:
-            return
-        self._bookmark_folders = [
-            f for f in self._bookmark_folders if f["id"] != folder_id]
-        for e in self._bookmarks:
-            places = self._places_of(e)
-            if folder_id in places:
-                e["folders"] = ([p for p in places if p != folder_id]
-                                or [self._BOOKMARK_TOP])
-        self._save_bookmarks()
-
-    def new_bookmark_folder(self, view=None, owner=None) -> Optional[str]:
-        """Ask for a name and make a folder of it — with the document *owner*
-        is showing put straight into it, when there is one.  Returns the new
-        folder's id, or None when the question was put away."""
-        parent = self._current_window(view) or getattr(self, "root", None)
-        name = window_menus.ask_name(parent, "New Folder", "Name the new bookmark folder:")
-        folder = self.create_bookmark_folder(name or "")
-        if folder is not None and owner is not None:
-            self.set_bookmark_in_folder(owner, folder, True)
-        return folder
-
-    def show_bookmark_organizer(self, view=None) -> None:
-        """Open the Organize Bookmarks window — or bring it forward, when it
-        is already open."""
-        organizer = getattr(self, "_bookmark_organizer", None)
-        if organizer is not None and organizer.alive():
-            organizer.surface()
-            return
-        parent = self._current_window(view) or self.root
-        self._bookmark_organizer = _BookmarkOrganizer(self, parent)
-
-    def _viewer_for_host(self, host):
-        """The reader object (the ``owner``) behind a tab page or window, so
-        its bookmark descriptor/toggle can be reached from the tab menu and the
-        Bookmarks cascade."""
-        owner = getattr(host, "_secondary_owner", None)
-        if owner is not None:
-            return owner
-        entry = self._secondary_entry_for_view(host)
-        return entry.get("owner") if entry else None
-
-    def _bookmark_opener_from_entry(self, entry: dict):
-        """A no-argument callable that reopens a bookmarked document from its
-        stored local copy (no network), falling back to a refetch only when the
-        local copy is missing."""
-        payload = entry.get("payload")
-        if not isinstance(payload, dict):
-            return None
-        kind = payload.get("type")
-        label = entry.get("label", "")
-        if kind == "scholar":
-            url = str(payload.get("url") or "")
-            html = str(payload.get("html") or "")
-            item = dict(payload.get("item") or {})
-            prefetch = bool(payload.get("prefetch_pdf", True))
-            if html:
-                return lambda: _ScholarTextWindow(
-                    self.root, self, url, html, item=item,
-                    prefetch_pdf=prefetch)
-            cite = str(payload.get("cite") or "")
-            return lambda: self._open_history_scholar(
-                url, item, cite, label, prefetch)
-        if kind == "cl":
-            item = dict(payload.get("item") or {})
-            prefetch = bool(payload.get("prefetch_pdf", True))
-            parts = parts_from_json(payload.get("parts"))
-            if parts:
-                blocks = blocks_from_json(payload.get("blocks"))
-                text = str(payload.get("cl_text") or "")
-                # Bookmarks saved before the app read static.case.law's text
-                # carry no source at all, and CourtListener is what they were.
-                source_label = str(payload.get("source_label") or "")
-                source_url = str(payload.get("source_url") or "")
-                source_kind = str(payload.get("source_kind") or "courtlistener")
-                return lambda: _ScholarTextWindow(
-                    self.root, self, "", "", item=item, cl_text=text,
-                    cl_parts=parts, cl_blocks=blocks, prefetch_pdf=prefetch,
-                    primary_source_label=source_label,
-                    primary_source_url=source_url,
-                    primary_source_kind=source_kind)
-            return lambda: self._open_history_cl(item, label, prefetch)
-        if kind == "pdf":
-            url = str(payload.get("url") or "")
-            title = str(payload.get("title") or label or url)
-            is_case = payload.get("is_case", True) is not False
-            return lambda: pdf_window.PdfWindow(
-                self.root, url, title, self._status_var.set, app=self,
-                is_case=is_case, local_pdf=str(bookmark_pdf_path(url)))
-        if kind == "cited":
-            if not str(payload.get("url") or ""):
-                return None
-            saved = dict(payload)
-            return lambda: self._reopen_cited_scan(saved, label)
-        if kind == "statute":
-            doc = payload.get("doc")
-            if not isinstance(doc, dict):
-                return None
-            return lambda: _StatuteWindow(
-                self.root, SavedStatuteDoc(doc), app=self)
-        if kind == "engrep":
-            fields = payload.get("case")
-            if not isinstance(fields, dict):
-                return None
-            try:
-                case = eng_rep.ERCase(
-                    vol=int(fields["vol"]), page=int(fields["page"]),
-                    letter=str(fields.get("letter", "")),
-                    year=int(fields["year"]), num=int(fields["num"]),
-                    name=str(fields.get("name", "")),
-                )
-            except Exception:
-                return None
-            # Reopens through eng_rep_pdf's own on-disk scan cache (offline).
-            return lambda: eng_rep_window.EngRepPdfWindow(self.root, case, app=self)
-        if kind == "leghist":
-            spec = str(payload.get("spec") or "")
-            if not spec:
-                return None
-            # Reopens through leghist_fetch's own on-disk cache (offline).
-            return lambda: LegHistPdfWindow(self.root, spec, app=self)
-        if kind == "slip":
-            url = str(payload.get("url") or "")
-            title = str(payload.get("title") or label or url)
-            desc = str(payload.get("description") or "")
-            return lambda: _SlipOpinionWindow(
-                self.root, url, title, app=self, description=desc)
-        return None
-
-    def _reopen_cited_scan(self, payload: dict, label: str = "") -> None:
-        """Reopen a case bookmarked with its scan on show."""
-        self.touch_bookmark(f"pdf:{payload.get('url') or ''}")
-        case_lookup.reopen_scan(self, payload, label, self._safe_root_status)
-
-    def populate_bookmarks_menu(self, menu: tk.Menu, view=None,
-                                owner=None) -> None:
-        """Fill the Bookmarks dropdown.
-
-        A window showing a document leads with that document: its
-        bookmark/unbookmark toggle, then the folders it is in, to change.
-        Then the folders, each a submenu, and the bookmarks in no folder —
-        each list most recently used first — and last the entries that make
-        and arrange folders.  *owner* is whatever can bookmark the document
-        on screen, for a window that knows it better than the app can tell
-        from *view* (the floating viewer, showing a scan or an opinion)."""
-        try:
-            menu.delete(0, "end")
-        except tk.TclError:
-            return
-        window_menus.drop_menu_children(menu)
-        viewer = owner
-        if viewer is None and view is not None:
-            viewer = self._viewer_for_host(view)
-        desc = None
-        if viewer is not None and hasattr(viewer, "_bookmark_descriptor"):
-            try:
-                desc = viewer._bookmark_descriptor()
-            except Exception:
-                desc = None
-        current_key = None
-        if desc:
-            current_key = desc.get("key")
-            noun = str(desc.get("noun") or "case").title()
-            if self.is_bookmarked(current_key):
-                menu.add_command(label=f"Remove Bookmark for This {noun}",
-                                 command=viewer._toggle_bookmark)
-            else:
-                menu.add_command(label=f"Bookmark This {noun}",
-                                 command=viewer._toggle_bookmark)
-            places = window_menus.menu_child(menu)
-            self._fill_bookmark_places_menu(places, viewer, current_key, view)
-            menu.add_cascade(label=f"Bookmark This {noun} In", menu=places)
-            menu.add_separator()
-        folders = self.bookmark_folders()
-        icon = self._bookmark_folder_icon()
-        for folder in folders:
-            sub = window_menus.menu_child(menu)
-            if not self._add_bookmark_entries(
-                    sub, self.bookmarks_in(folder["id"]), current_key):
-                sub.add_command(label="Empty", state="disabled")
-            extra = {"image": icon, "compound": "left"} if icon else {}
-            menu.add_cascade(label=folder["name"], menu=sub, **extra)
-        loose = self.bookmarks_in(self._BOOKMARK_TOP)
-        if folders and loose:
-            menu.add_separator()
-        if (not self._add_bookmark_entries(menu, loose, current_key)
-                and not folders):
-            menu.add_command(label="No bookmarks yet", state="disabled")
-        menu.add_separator()
-        menu.add_command(label="New Folder…",
-                         command=lambda: self.new_bookmark_folder(view))
-        menu.add_command(label="Organize Bookmarks…",
-                         command=lambda: self.show_bookmark_organizer(view))
-
-    def _add_bookmark_entries(self, menu, entries: list,
-                              current_key=None) -> int:
-        """One entry per bookmark, each reopening it; the document the menu's
-        window is showing is marked.  Returns how many went in."""
-        added = 0
-        for e in entries:
-            opener = self._bookmark_opener_from_entry(e)
-            if opener is None:
-                continue
-            label = e.get("label", "")
-            if len(label) > 72:
-                label = label[:69] + "…"
-            if e.get("key") == current_key:
-                label = "• " + label  # the document this view is showing
-            menu.add_command(label=label, command=opener)
-            added += 1
-        return added
-
-    def _fill_bookmark_places_menu(self, menu, owner, key, view=None) -> None:
-        """Where the document on screen is bookmarked, as checkboxes — the top
-        level ("No Folder") and every folder — each putting it in that place
-        or taking it out; a document can be in any number of them.  Then a
-        folder to make and put it in, in one step."""
-        places = self.bookmark_places(key)
-        choices = [(self._BOOKMARK_TOP, "No Folder")] + [
-            (f["id"], f["name"]) for f in self.bookmark_folders()]
-        marks = []
-        for folder, name in choices:
-            mark = tk.BooleanVar(master=menu, value=folder in places)
-            marks.append(mark)
-            menu.add_checkbutton(
-                label=name, variable=mark, onvalue=True, offvalue=False,
-                command=lambda f=folder, m=mark: self.set_bookmark_in_folder(
-                    owner, f, bool(m.get())))
-        # A check mark shows only while its variable lives: the menu keeps
-        # them for as long as it is up.
-        menu._place_marks = marks
-        menu.add_separator()
-        menu.add_command(
-            label="New Folder…",
-            command=lambda: self.new_bookmark_folder(view, owner=owner))
-
-    def _bookmark_folder_icon(self):
-        """The small folder drawn beside a folder's name, made once — or None
-        where it cannot be drawn."""
-        icon = getattr(self, "_folder_icon_image", None)
-        if icon is None:
-            # False, once it has failed: it is not tried again.
-            icon = folder_icon(getattr(self, "root", None)) or False
-            self._folder_icon_image = icon
-        return icon or None
 
     # ------------------------------------------------------------------
     # Windows: every document opens in the reporter interface
@@ -1621,7 +556,7 @@ class CourtListenerGUI:
         if source_owner is not None or (
                 view is not None and view is not getattr(self, "root", None)):
             menu.add_separator()
-        current = self._current_window(view)
+        current = self.window_of(view)
         # One choice among the windows, so the one in front carries the
         # menu's own mark.  The variable must outlive this call, or Tk
         # forgets which entry is marked: the menu keeps it.
@@ -1670,7 +605,7 @@ class CourtListenerGUI:
         windows.extend(getattr(self, "_document_windows", []))
         return [w for w in windows if window_is_open(w)]
 
-    def _current_window(self, view):
+    def window_of(self, view):
         """The window a Window menu belongs to — or, for the search window's
         own menu bar (every window's menu bar on macOS), the window in front,
         which is the one with the keyboard."""
@@ -1707,6 +642,15 @@ class CourtListenerGUI:
         """Open the reader, on *host*, for a case's text already in hand:
         Google Scholar's page, or another *source*'s text."""
         return _ScholarTextWindow(host, self, url, html, **source)
+
+    def open_slip_opinion(self, url: str, title: str,
+                          description: str = "") -> None:
+        _SlipOpinionWindow(self.root, url, title, app=self,
+                           description=description)
+
+    def open_statute(self, doc) -> None:
+        """Open the statute, regulation or rule *doc*, already read."""
+        _StatuteWindow(self.root, doc, app=self)
 
     def follow_citation(self, parent: tk.Misc, action: tuple,
                         status=lambda _s: None, snippet: str = "") -> None:
@@ -1820,31 +764,6 @@ class CourtListenerGUI:
         """Host a new non-modal view: a window of its own, owned by the app."""
         return ui_toplevel(self.window_master(parent))
 
-    def register_secondary_window(
-        self, owner, view, key: str, label: str, reopen,
-    ) -> None:
-        """Track a view so an already-open case can be surfaced by key."""
-        ident = id(view)
-        self._open_case_views[ident] = {
-            "owner": owner, "view": view, "key": key,
-            "label": label, "reopen": reopen,
-        }
-
-        def gone(event, ident=ident, view=view) -> None:
-            if event.widget is view:
-                self._open_case_views.pop(ident, None)
-
-        try:
-            view.bind("<Destroy>", gone, add="+")
-        except tk.TclError:
-            pass
-
-    def _secondary_entry_for_view(self, view):
-        return next((
-            entry for entry in self._open_case_views.values()
-            if entry.get("view") is view
-        ), None)
-
     # ------------------------------------------------------------------
     # UI construction
     # ------------------------------------------------------------------
@@ -1862,22 +781,23 @@ class CourtListenerGUI:
         menubar.add_cascade(label="History", menu=history_menu)
         try:
             history_menu.configure(
-                postcommand=lambda m=history_menu: self.populate_history_menu(m)
+                postcommand=lambda m=history_menu: self.history.fill(m)
             )
         except tk.TclError:
             pass
-        self.populate_history_menu(history_menu)
+        self.history.fill(history_menu)
         settings_menu = tk.Menu(menubar, tearoff=0)
         menubar.add_cascade(label="Settings", menu=settings_menu)
-        settings_menu.add_command(label="API Token…", command=self._show_settings_dialog)
+        settings_menu.add_command(
+            label="API Token…", command=partial(settings_dialogs.edit_token, self))
         settings_menu.add_command(
             label="Google Scholar Browsers…",
-            command=self._show_scholar_routes_dialog,
+            command=partial(settings_dialogs.choose_scholar_browsers, self),
             state="normal" if _SCHOLAR_AVAILABLE else "disabled",
         )
         settings_menu.add_command(
             label="English Reports Browsers…",
-            command=self._show_eng_rep_routes_dialog,
+            command=partial(settings_dialogs.choose_eng_rep_browsers, self),
         )
         # Whether Google Scholar is searched once as the app starts, to find
         # a browser that gets its pages (see _scholar_at_startup).
@@ -1891,11 +811,11 @@ class CourtListenerGUI:
         )
         settings_menu.add_command(
             label="Spotlight Shortcut…",
-            command=self._show_spotlight_shortcut_dialog,
+            command=partial(settings_dialogs.choose_shortcut, self),
         )
         settings_menu.add_command(
             label="Print & Download Margins…",
-            command=self._show_output_margins_dialog,
+            command=partial(settings_dialogs.choose_margins, self),
         )
         # Whether a citation clicked in Chrome, through the GetCases browser
         # extension, opens here (see browser_bridge).
@@ -2182,7 +1102,7 @@ class CourtListenerGUI:
         a terminal to read 's'/'q' from."""
         if _stdin_is_tty() or self._tray is not None:
             return True
-        return _HOTKEY_AVAILABLE and self._hotkey_listener is not None
+        return self.hotkey.live
 
     def _on_close_window(self) -> None:
         """Hide the main window instead of destroying it so the process keeps
@@ -2219,17 +1139,14 @@ class CourtListenerGUI:
     def _print_background_help(self, closed: bool = False) -> None:
         """Tell the user how to drive the background process — Ctrl+Space to
         search, 's' to open the full window, 'q' to quit."""
-        hotkey = display_hotkey(getattr(
-            self, "_spotlight_hotkey", default_spotlight_hotkey()
-        ))
         intro = (
             "Window closed — GetCases is still running in the background."
             if closed
             else "GetCases is running in the background."
         )
         tips = []
-        if _HOTKEY_AVAILABLE and self._hotkey_listener is not None:
-            tips.append(f"Press {hotkey} anywhere to search.")
+        if self.hotkey.live:
+            tips.append(f"Press {self.hotkey.label} anywhere to search.")
         if self._tray is not None:
             tips.append(
                 "Click the scales at the right of the taskbar to search; "
@@ -2282,15 +1199,8 @@ class CourtListenerGUI:
         if tray is not None:
             tray.close()
 
-    def _tray_hotkey_label(self) -> str:
-        """The Spotlight shortcut as menus spell it, or "" with none live."""
-        if not _HOTKEY_AVAILABLE or self._hotkey_listener is None:
-            return ""
-        return display_hotkey(getattr(
-            self, "_spotlight_hotkey", default_spotlight_hotkey()))
-
     def _tray_tooltip(self) -> str:
-        hotkey = self._tray_hotkey_label()
+        hotkey = self.hotkey.label if self.hotkey.live else ""
         how = f"click or press {hotkey}" if hotkey else "click"
         return f"GetCases \N{EM DASH} {how} to search"
 
@@ -2299,7 +1209,7 @@ class CourtListenerGUI:
         right-click, so it names the shortcut as it is now; every choice
         only queues a request for the Tk thread."""
         import tray_icon
-        hotkey = self._tray_hotkey_label()
+        hotkey = self.hotkey.label if self.hotkey.live else ""
 
         def ask(request: str):
             return lambda: self._tray_requests.put((request, time.monotonic()))
@@ -2315,8 +1225,8 @@ class CourtListenerGUI:
 
     def _drain_tray_requests(self) -> None:
         """The Tk thread's half of a click on the icon or a choice from its
-        menu.  (The icon's thread only queues them — see _on_global_hotkey
-        for why nothing but the Tk thread touches Tk.)  A click toggles
+        menu.  (The icon's thread only queues them — see
+        SpotlightHotkey._heard for why nothing but the Tk thread touches Tk.)  A click toggles
         Spotlight the way the hotkey does; the menu's Open Spotlight opens
         it, or brings forward the one already open."""
         while True:
@@ -2340,10 +1250,6 @@ class CourtListenerGUI:
             self.root.after(50, self._drain_tray_requests)
         except tk.TclError:
             pass                    # shutting down
-
-    # ------------------------------------------------------------------
-    # Global hotkey (Ctrl+Space / Cmd+Space) → quick search popup
-    # ------------------------------------------------------------------
 
     def _macos_keepalive(self) -> None:
         """macOS: keep background work flowing when no window is visible.
@@ -2388,104 +1294,24 @@ class CourtListenerGUI:
 
         tick()
 
-    def _setup_global_hotkey(self) -> None:
-        if not _HOTKEY_AVAILABLE:
-            return
-        if self._hotkey_listener is not None:
-            if sys.platform == "darwin":
-                return
-            try:
-                self._hotkey_listener.stop()
-            except Exception:
-                pass
-            self._hotkey_listener = None
-        hotkey = getattr(
-            self, "_spotlight_hotkey", default_spotlight_hotkey()
-        )
-        try:
-            self._hotkey_listener = _pynput_keyboard.GlobalHotKeys(
-                {hotkey: self._on_global_hotkey}
-            )
-            self._hotkey_listener.daemon = True
-            self._hotkey_listener.start()
-        except Exception:
-            self._hotkey_listener = None
-            return
-        self._start_hotkey_poll()
-
-    def _on_global_hotkey(self) -> None:
-        """The listener thread's half of a hotkey press: note when it came,
-        and return at once.
-
-        Nothing here calls into Tk.  A Tk call from this thread waits until
-        the Tk thread is free — for as long as it is busy building results or
-        a window — and while it waits, Windows holds back every keystroke the
-        keyboard hook has not yet seen, from every application, and after a
-        second or so may drop the hook for good.  The Tk thread takes the
-        press up at its next look (see :meth:`_drain_hotkey_presses`)."""
-        if self._hotkey_yielded:
-            return                  # a newer GetCases answers the hotkey now
-        self._hotkey_presses.put(time.monotonic())
-
-    def _start_hotkey_poll(self) -> None:
-        """Begin looking for hotkey presses on the Tk thread (idempotent)."""
-        if self._hotkey_poll_started:
-            return
-        self._hotkey_poll_started = True
-        try:
-            self.root.after(40, self._drain_hotkey_presses)
-        except tk.TclError:
-            self._hotkey_poll_started = False
-
-    def _drain_hotkey_presses(self) -> None:
-        """The Tk thread's half of a hotkey press: toggle the spotlight once
-        for the presses that have come in since the last look.
-
-        A press counts only if it came after the last toggle was done.  One
-        made while the app was still busy closing or opening the popup was
-        the reader asking again for what had not visibly happened yet — taken
-        as a toggle of its own, it undid the first: the popup closed, and
-        then reopened by itself.  Presses that arrive together are likewise
-        one request, and a second delivery of the same press is ignored by
-        the toggle itself."""
-        pressed: list[float] = []
-        while True:
-            try:
-                pressed.append(self._hotkey_presses.get_nowait())
-            except queue.Empty:
-                break
-        if self._step_back_requested:
-            self._step_back_requested = False
-            self._step_back_for_newer_instance()
-            if self._quit_for_newer:
-                return
-        fresh = [t for t in pressed if t > self._spotlight_toggle_done]
-        if fresh and not self._hotkey_yielded:
-            try:
-                self.spotlight.toggle(pressed_at=fresh[0])
-            except Exception as exc:
-                print(f"[spotlight] hotkey toggle failed: {exc}")
-            self._spotlight_toggle_done = time.monotonic()
-        try:
-            self.root.after(40, self._drain_hotkey_presses)
-        except tk.TclError:
-            pass                    # shutting down
+    def shortcut_changed(self) -> None:
+        """Spotlight answers other keys: the scales' tip names them."""
+        if self._tray is not None:
+            self._tray.set_tooltip(self._tray_tooltip())
 
     # ------------------------------------------------------------------
     # One GetCases answering the hotkey at a time (see single_instance)
     # ------------------------------------------------------------------
 
-    _quit_for_newer = False
-
     def _claim_instance(self):
         """Take the hotkey over from any GetCases already running — only
         when this one has a hotkey to take it with.  Returns the channel,
         for :func:`main` to close on the way out, or None."""
-        if self._hotkey_listener is None:
+        if not self.hotkey.live:
             return None
         import single_instance
         channel = single_instance.InstanceChannel(
-            app_settings.INSTANCE_PATH, self._newer_instance_started)
+            app_settings.INSTANCE_PATH, self.hotkey.give_up)
         try:
             if channel.claim():
                 print("[instance] an older GetCases was running; it has "
@@ -2494,28 +1320,13 @@ class CourtListenerGUI:
             print(f"[instance] could not check for another GetCases: {exc}")
         return channel
 
-    def _newer_instance_started(self) -> None:
-        """Called on the instance channel's thread when a newer GetCases has
-        started.  Its presses stop being this one's at once; the rest of
-        stepping back is the Tk thread's, at its next look for presses."""
-        self._hotkey_yielded = True
-        self._step_back_requested = True
-
-    def _step_back_for_newer_instance(self) -> None:
+    def _step_back_for_newer_instance(self) -> bool:
         """A newer GetCases answers the hotkey now: give it up here.  With
         nothing of this one on screen — the usual case, a copy left running
         in the background — quit too, rather than linger out of reach; with
-        windows open, keep them, and go when the last of them is closed."""
-        self._hotkey_yielded = True
-        listener, self._hotkey_listener = self._hotkey_listener, None
-        # Stopping pynput's event tap is not safe on macOS (see
-        # _setup_global_hotkey); there it keeps running, and _on_global_hotkey
-        # ignores what it hears.
-        if listener is not None and sys.platform != "darwin":
-            try:
-                listener.stop()
-            except Exception:
-                pass
+        windows open, keep them, and go when the last of them is closed.
+        Returns whether it quits."""
+        self.hotkey.let_go()
         # The browser extension's clicks are the newer one's too: it takes
         # the port as soon as this one lets it go.
         self._stop_browser_bridge()
@@ -2525,13 +1336,13 @@ class CourtListenerGUI:
         if self._anything_on_screen():
             print("\nA newer GetCases has started and taken over the "
                   "hotkey; this one closes with its last window.")
-            return
+            return False
         print("\nA newer GetCases has started; this one is closing.")
-        self._quit_for_newer = True
         try:
             self.root.destroy()
         except tk.TclError:
             pass
+        return True
 
     def _anything_on_screen(self) -> bool:
         """Whether any window of this app is showing (or minimized)."""
@@ -2574,7 +1385,7 @@ class CourtListenerGUI:
         (Settings ▸ Open Citations Clicked in Chrome Here)."""
         if self._browser_bridge is not None:
             return self._browser_bridge
-        if getattr(self, "_hotkey_yielded", False):
+        if self.hotkey.given_up:
             return None             # a newer GetCases has the port
         cfg = load_config()
         if cfg.get("browser_extension") is False:
@@ -2639,147 +1450,18 @@ class CourtListenerGUI:
     def _scholar_routes(self) -> tuple:
         """The browsers Google Scholar is fetched through, in the reader's
         order: those turned on, the built-in one only with its runtime."""
-        order, off = _scholar_route_settings()
+        order, off = app_settings.load_routes("scholar", _SCHOLAR_ROUTES)
         return tuple(r for r in order if r not in off and (
             r != "builtin" or self._background_browser_available))
 
-    def _show_scholar_routes_dialog(self) -> None:
-        """Settings ▸ Google Scholar Browsers…: the browsers Google Scholar is
-        fetched through, the order they are tried in, and which are used at
-        all (see GoogleScholarFetcher._get_serialized)."""
-        order, off = _scholar_route_settings()
-
-        def saved(order: list, off: list) -> None:
-            cfg = load_config()
-            cfg["scholar_route_order"] = list(order)
-            cfg["scholar_routes_off"] = list(off)
-            cfg.pop("scholar_background_browser", None)
-            save_config(cfg)
-            routes = self._scholar_routes()
-            with self._scholar_init_lock:
-                if self._scholar is not None:
-                    self._scholar.routes = routes
-            self._status_var.set(
-                "Google Scholar: " + ", then ".join(
-                    _SCHOLAR_ROUTE_NAMES[r] for r in routes))
-
-        self._show_route_order_dialog(
-            "Google Scholar Browsers", "Browsers for Google Scholar",
-            "Tried from the top.  Each shows you Google's CAPTCHA when it asks "
-            "for one;\nif a browser can't get the page, or the CAPTCHA is "
-            "closed unanswered,\nthe next one is tried.",
-            _SCHOLAR_ROUTES, _SCHOLAR_ROUTE_NAMES, order, off,
-            missing={"builtin": not self._background_browser_available},
-            on_save=saved)
-
-    def _show_eng_rep_routes_dialog(self) -> None:
-        """Settings ▸ English Reports Browsers…: the browsers an English
-        Reports scan is fetched through from CommonLII, the order they are
-        tried in, and which are used at all (see eng_rep_pdf.fetch_pdf)."""
-        order, off = eng_rep_route_settings()
-
-        def saved(order: list, off: list) -> None:
-            cfg = load_config()
-            cfg["engrep_route_order"] = list(order)
-            cfg["engrep_routes_off"] = list(off)
-            save_config(cfg)
-            self._status_var.set(
-                "English Reports: " + ", then ".join(
-                    eng_rep_pdf.ROUTE_NAMES[r] for r in eng_rep_window.eng_rep_routes()))
-
-        self._show_route_order_dialog(
-            "English Reports Browsers", "Browsers for English Reports scans",
-            "Tried from the top for a scan not already saved.  The GetCases "
-            "browser\nfetches it itself, and comes forward when CommonLII's "
-            "check wants you;\nChrome, Edge and Firefox lend the check you "
-            "passed in them.\nIf one can't get the scan, or its check is "
-            "closed unanswered, the next is tried.",
-            eng_rep_pdf.ROUTES, eng_rep_pdf.ROUTE_NAMES, order, off,
-            missing={"builtin": not eng_rep_pdf.builtin_available()},
-            on_save=saved)
-
-    def _show_route_order_dialog(self, title: str, heading: str, blurb: str,
-                                 routes, names: dict, order: list, off: set,
-                                 *, missing: dict, on_save) -> None:
-        """A Settings dialog ordering *routes* (the browsers a source is
-        fetched through, *names* naming them) and turning each on or off:
-        *order* and *off* as saved, *missing* the routes not installed here.
-        Save hands ``(order, routes turned off)`` to *on_save*."""
-        dlg = ui_toplevel(self.root)
-        dlg.title(title)
-        dlg.resizable(False, False)
-        dlg.transient(self.root)
-        ensure_modern_ttk_styles(dlg)
-
-        outer = ui_frame(dlg)
-        outer.pack(fill="both", expand=True, padx=16, pady=14)
-        ui_label(outer, heading, size=14,
-                 weight="bold", anchor="w").pack(fill="x")
-        ui_label(
-            outer, blurb, size=11, muted=True, anchor="w",
-        ).pack(fill="x", pady=(2, 10))
-
-        order = list(order)
-        on = {r: tk.BooleanVar(master=dlg, value=r not in off)
-              for r in routes}
-        rows = ui_frame(outer)
-        rows.pack(fill="x")
-
-        def draw() -> None:
-            for child in rows.winfo_children():
-                child.destroy()
-            for i, route in enumerate(order):
-                row = ui_frame(rows)
-                row.pack(fill="x", pady=(0, 6))
-                absent = bool(missing.get(route))
-                box = ui_checkbox(
-                    row, f"{i + 1}.  {names[route]}"
-                    + ("  (not installed)" if absent else ""), on[route])
-                box.pack(side="left")
-                if absent:
-                    box.configure(state="disabled")
-                down = ui_button(row, "▼", width=34,
-                                 command=lambda i=i: move(i, 1))
-                down.pack(side="right")
-                up = ui_button(row, "▲", width=34,
-                               command=lambda i=i: move(i, -1))
-                up.pack(side="right", padx=(0, 4))
-                ui_button_enable(up, i > 0)
-                ui_button_enable(down, i < len(order) - 1)
-
-        def move(i: int, step: int) -> None:
-            j = i + step
-            if 0 <= j < len(order):
-                order[i], order[j] = order[j], order[i]
-                draw()
-
-        def save() -> None:
-            if not any(var.get() for var in on.values()):
-                messagebox.showwarning(
-                    title, "Leave at least one browser turned on.",
-                    parent=dlg)
-                return
-            on_save(list(order), [r for r in routes if not on[r].get()])
-            dlg.destroy()
-
-        def reset() -> None:
-            order[:] = routes
-            for var in on.values():
-                var.set(True)
-            draw()
-
-        draw()
-        btns = ui_frame(dlg)
-        btns.pack(fill="x", padx=16, pady=(0, 14))
-        ui_button(btns, "Save", command=save, primary=True,
-                  width=88).pack(side="right")
-        ui_button(btns, "Cancel", command=dlg.destroy, width=88).pack(
-            side="right", padx=(0, 8))
-        ui_button(btns, "Reset to Default", command=reset,
-                  width=132).pack(side="left")
-        dlg.bind("<Return>", lambda _e: save())
-        dlg.bind("<Escape>", lambda _e: dlg.destroy())
-        dlg.after(50, dlg.focus_force)
+    def scholar_routes_changed(self) -> tuple:
+        """The browsers were chosen anew: tell the fetcher, if there is one
+        yet.  Returns those there are to be."""
+        routes = self._scholar_routes()
+        with self._scholar_init_lock:
+            if self._scholar is not None:
+                self._scholar.routes = routes
+        return routes
 
     def _toggle_browser_bridge(self) -> None:
         """Settings ▸ Open Citations Clicked in Chrome Here."""
@@ -2795,7 +1477,7 @@ class CourtListenerGUI:
     def _drain_browser_requests(self) -> None:
         """The Tk thread's half of a click in Chrome: open what has come in
         since the last look.  (The bridge's threads only queue them — see
-        _on_global_hotkey for why nothing but the Tk thread touches Tk.)"""
+        SpotlightHotkey._heard for why nothing but the Tk thread touches Tk.)"""
         while True:
             try:
                 request = self._browser_requests.get_nowait()
@@ -4366,434 +3048,6 @@ class CourtListenerGUI:
             return
         _BriefTextWindow(self.root, self, name, text)
 
-    _HOTKEY_MODIFIERS = {
-        "Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R",
-        "Meta_L", "Meta_R", "Command", "Command_L", "Command_R", "Win_L",
-        "Win_R",
-    }
-    _HOTKEY_SPECIAL_KEYS = {
-        "space": "space", "Return": "enter", "Escape": "esc",
-        "BackSpace": "backspace", "Tab": "tab", "Delete": "delete",
-        "Up": "up", "Down": "down", "Left": "left", "Right": "right",
-        "Home": "home", "End": "end", "Prior": "page_up",
-        "Next": "page_down", "Insert": "insert",
-    }
-
-    def _stop_global_hotkey(self) -> None:
-        if self._hotkey_listener is None:
-            return
-        if sys.platform == "darwin":
-            return
-        try:
-            self._hotkey_listener.stop()
-        except Exception:
-            pass
-        self._hotkey_listener = None
-
-    def _hotkey_from_event(self, event) -> Optional[str]:
-        keysym = getattr(event, "keysym", "") or ""
-        if keysym in self._HOTKEY_MODIFIERS:
-            return None
-        state = int(getattr(event, "state", 0) or 0)
-        mods: list[str] = []
-        if state & 0x0004:
-            mods.append("<ctrl>")
-        if state & 0x0008:
-            mods.append("<alt>")
-        # Tk reports Command/Windows as Mod2/Mod4 depending on platform/theme.
-        if state & (0x0010 if sys.platform == "darwin" else 0x0040):
-            mods.append("<cmd>")
-        if state & 0x0001:
-            mods.append("<shift>")
-
-        if re.fullmatch(r"F\d{1,2}", keysym):
-            key = f"<{keysym.lower()}>"
-        elif keysym in self._HOTKEY_SPECIAL_KEYS:
-            key = f"<{self._HOTKEY_SPECIAL_KEYS[keysym]}>"
-        elif len(keysym) == 1 and keysym.isalnum():
-            key = keysym.lower()
-        else:
-            ch = getattr(event, "char", "") or ""
-            key = ch.lower() if len(ch) == 1 and ch.isprintable() else ""
-        if not key:
-            return ""
-        if not mods and not re.fullmatch(r"<f\d{1,2}>", key):
-            return ""
-        return "+".join(mods + [key])
-
-    def _apply_spotlight_hotkey(self, hotkey: str) -> bool:
-        old = getattr(self, "_spotlight_hotkey", default_spotlight_hotkey())
-        self._spotlight_hotkey = hotkey
-        if sys.platform == "darwin" and self._hotkey_listener is not None:
-            save_spotlight_hotkey(hotkey)
-            return True
-        self._setup_global_hotkey()
-        if _HOTKEY_AVAILABLE and self._hotkey_listener is None:
-            self._spotlight_hotkey = old
-            self._setup_global_hotkey()
-            return False
-        save_spotlight_hotkey(hotkey)
-        if self._tray is not None:
-            self._tray.set_tooltip(self._tray_tooltip())
-        return True
-
-    def _show_spotlight_shortcut_dialog(self) -> None:
-        if not _HOTKEY_AVAILABLE:
-            messagebox.showinfo(
-                "Spotlight Shortcut",
-                "Global shortcuts need the pynput package.",
-                parent=self.root,
-            )
-            return
-
-        if sys.platform != "darwin":
-            self._stop_global_hotkey()
-        dlg = ui_toplevel(self.root)
-        dlg.title("Spotlight Shortcut")
-        dlg.geometry("500x190" if widgets.CTK_AVAILABLE else "480x170")
-        dlg.resizable(False, False)
-        dlg.grab_set()
-        dlg.transient(self.root)
-
-        outer = ui_frame(dlg)
-        outer.pack(fill="both", expand=True, padx=16, pady=14)
-        ui_label(outer, "Press the new shortcut", size=14, weight="bold",
-                 anchor="w").pack(fill="x")
-        ui_label(
-            outer,
-            "Use a modifier combo such as Ctrl+Alt+K, or a function key.",
-            size=11, muted=True, anchor="w",
-        ).pack(fill="x", pady=(2, 10))
-        current_var = tk.StringVar(
-            value=f"Current: {display_hotkey(self._spotlight_hotkey)}"
-        )
-        ui_label(outer, size=12, anchor="w", textvariable=current_var).pack(
-            fill="x", pady=(0, 6)
-        )
-        status_var = tk.StringVar(
-            value=(
-                "Waiting for keys... On macOS, changes apply after relaunch."
-                if sys.platform == "darwin" else "Waiting for keys..."
-            )
-        )
-        ui_label(outer, size=11, muted=True, anchor="w",
-                 textvariable=status_var).pack(fill="x")
-
-        def close(restart: bool = True) -> None:
-            try:
-                dlg.grab_release()
-            except tk.TclError:
-                pass
-            try:
-                dlg.destroy()
-            except tk.TclError:
-                pass
-            if restart:
-                self._setup_global_hotkey()
-
-        def on_key(event) -> str:
-            modifier_bits = 0x0001 | 0x0004 | 0x0008 | 0x0010 | 0x0040
-            if event.keysym == "Escape" and not (event.state & modifier_bits):
-                close()
-                return "break"
-            hotkey = self._hotkey_from_event(event)
-            if hotkey is None:
-                return "break"
-            if not hotkey:
-                status_var.set("Use Ctrl, Alt, Shift, Cmd, or a function key.")
-                return "break"
-            if self._apply_spotlight_hotkey(hotkey):
-                msg = f"Spotlight shortcut: {display_hotkey(hotkey)}"
-                if sys.platform == "darwin":
-                    msg += " (after relaunch)"
-                self._status_var.set(msg)
-                close(restart=False)
-            else:
-                status_var.set("That shortcut could not be registered.")
-            return "break"
-
-        btn_frame = ui_frame(dlg)
-        btn_frame.pack(fill="x", padx=16, pady=(0, 14))
-        ui_button(
-            btn_frame, "Reset to Default", width=132,
-            command=lambda: (
-                self._apply_spotlight_hotkey(default_spotlight_hotkey()),
-                close(restart=False),
-            ),
-        ).pack(side="left")
-        ui_button(btn_frame, "Cancel", command=close, width=88).pack(
-            side="right"
-        )
-
-        dlg.bind("<KeyPress>", on_key, add="+")
-        dlg.protocol("WM_DELETE_WINDOW", close)
-        dlg.after(50, dlg.focus_force)
-
-    @staticmethod
-    def _margin_choice_label(scale: float) -> str:
-        """How a margin multiple reads in the margins dialog: "2×", the
-        on-screen one marked."""
-        text = f"{scale:g}×"
-        if scale == 1.0:
-            text += " (as on screen)"
-        return text
-
-    def _show_output_margins_dialog(self) -> None:
-        """Settings ▸ Print & Download Margins…: how wide the margins of a
-        cropped PDF are when it is saved or printed — the sides, and the top
-        and foot — as multiples of the margin the viewer shows on screen
-        (see :func:`output_margins`)."""
-        dlg = ui_toplevel(self.root)
-        dlg.title("Print & Download Margins")
-        dlg.resizable(False, False)
-        dlg.transient(self.root)
-        ensure_modern_ttk_styles(dlg)
-
-        outer = ui_frame(dlg)
-        outer.pack(fill="both", expand=True, padx=16, pady=14)
-        ui_label(outer, "Margins of saved and printed pages", size=14,
-                 weight="bold", anchor="w").pack(fill="x")
-        ui_label(
-            outer,
-            "For PDFs cropped to their text: opinions, the U.S. Reports, "
-            "the Statutes at Large.\nEach is a multiple of the margin the "
-            "viewer shows on screen.",
-            size=11, muted=True, anchor="w",
-        ).pack(fill="x", pady=(2, 10))
-
-        labels = [self._margin_choice_label(s) for s in OUTPUT_MARGIN_CHOICES]
-        by_label = dict(zip(labels, OUTPUT_MARGIN_CHOICES))
-        sides, ends = output_margins()
-        variables = []
-        for title, value in (("Side margins", sides),
-                             ("Top and bottom margins", ends)):
-            row = ui_frame(outer)
-            row.pack(fill="x", pady=(0, 8))
-            ui_label(row, title, anchor="w").pack(side="left")
-            var = tk.StringVar(master=dlg,
-                               value=self._margin_choice_label(value))
-            ttk.Combobox(
-                row, textvariable=var, values=labels, state="readonly",
-                width=18,
-                style="Modern.TCombobox" if widgets.CTK_AVAILABLE else "TCombobox",
-            ).pack(side="right")
-            variables.append(var)
-
-        def chosen(var, fallback: float) -> float:
-            return by_label.get(var.get(), fallback)
-
-        def save() -> None:
-            new = (chosen(variables[0], sides), chosen(variables[1], ends))
-            save_output_margins(*new)
-            self._status_var.set(
-                "Print and download margins: sides "
-                f"{new[0]:g}×, top and bottom {new[1]:g}×")
-            dlg.destroy()
-
-        def reset() -> None:
-            for var, value in zip(variables, OUTPUT_MARGINS_DEFAULT):
-                var.set(self._margin_choice_label(value))
-
-        btns = ui_frame(dlg)
-        btns.pack(fill="x", padx=16, pady=(0, 14))
-        ui_button(btns, "Save", command=save, primary=True,
-                  width=88).pack(side="right")
-        ui_button(btns, "Cancel", command=dlg.destroy, width=88).pack(
-            side="right", padx=(0, 8))
-        ui_button(btns, "Reset to Default", command=reset,
-                  width=132).pack(side="left")
-        dlg.bind("<Return>", lambda _e: save())
-        dlg.bind("<Escape>", lambda _e: dlg.destroy())
-        dlg.after(50, dlg.focus_force)
-
-    # ------------------------------------------------------------------
-    # CourtListener API token
-    # ------------------------------------------------------------------
-
-    _TOKEN_SIGNUP_URL = "https://www.courtlistener.com/sign-in/"
-
-    def _prompt_for_token_if_missing(self) -> None:
-        """First run: no token is saved anywhere, so offer to enter one now.
-
-        Without a token every CourtListener search and text fetch is dead, and
-        since the app starts hidden in the background there is nothing on
-        screen to hint at what is missing — the user would otherwise meet the
-        gap at their first search.  Skipped when a token is already in hand
-        (config file or COURTLISTENER_TOKEN) and once the user has ticked
-        "Don't ask again"."""
-        if self._token_var.get().strip() or token_prompt_suppressed():
-            return
-        try:
-            self._show_token_dialog(first_run=True)
-        except tk.TclError:
-            pass
-
-    def _show_settings_dialog(self) -> None:
-        self._show_token_dialog()
-
-    def _show_token_dialog(
-        self, first_run: bool = False, wait: bool = False,
-    ) -> None:
-        """The API-token editor, reached from Settings → API Token… and from
-        startup.  ``first_run`` turns it into a welcome pane: where to get a
-        token, a "Don't ask again" opt-out, and Skip in place of Cancel.
-        ``wait`` blocks until the dialog closes, for callers that want to go on
-        to use the token (main thread only).
-
-        The entry edits a dialog-local variable, so the app's live token
-        changes only once a token has been saved."""
-        dlg = ui_toplevel(self.root)
-        dlg.title("CourtListener API Token" if first_run else "Settings")
-        if first_run:
-            dw, dh = (540, 400) if widgets.CTK_AVAILABLE else (520, 350)
-        else:
-            dw, dh = (480, 240) if widgets.CTK_AVAILABLE else (460, 205)
-        # Centre it ourselves: on the first run the root window is usually
-        # still withdrawn, so there is no parent for the WM to centre over.
-        _ax, _ay, _aw, _ah = work_area(dlg)
-        dlg.geometry(
-            f"{dw}x{dh}+{_ax + max(0, (_aw - dw) // 2)}"
-            f"+{_ay + max(0, (_ah - dh) // 3)}"
-        )
-        dlg.resizable(False, False)
-        # A withdrawn root — the default background start — must not become
-        # this dialog's master: window managers hide a transient whose master
-        # is hidden, which would leave the prompt invisible.
-        if not self._root_hidden:
-            dlg.transient(self.root)
-        dlg.grab_set()
-
-        token_var = tk.StringVar(master=dlg, value=self._token_var.get())
-        status_var = tk.StringVar(master=dlg, value="")
-        suppress_var = tk.BooleanVar(master=dlg, value=False)
-        show_var = tk.BooleanVar(master=dlg, value=False)
-        checking = {"busy": False}
-
-        outer = ui_frame(dlg)
-        outer.pack(fill="both", expand=True, padx=16, pady=14)
-        ui_label(outer, "CourtListener API Token", size=14, weight="bold",
-                 anchor="w").pack(fill="x")
-        ui_label(
-            outer,
-            "GetCases reads case law through CourtListener, which needs a\n"
-            "free API token.  Create an account, copy the token from your\n"
-            "profile's API page, and paste it below.\n\n"
-            "Skipping is fine — Google Scholar, the U.S. Code, the CFR, the\n"
-            "Constitution, and state statutes all work without a token."
-            if first_run else
-            "Used for CourtListener search and text retrieval.",
-            size=11, muted=True, anchor="w",
-        ).pack(fill="x", pady=(2, 10))
-
-        entry = ui_entry(outer, textvariable=token_var, show="*")
-        entry.pack(fill="x")
-
-        def _toggle() -> None:
-            entry.configure(show="" if show_var.get() else "*")
-
-        row = ui_frame(outer)
-        row.pack(fill="x", pady=(8, 0))
-        ui_checkbox(row, "Show token", show_var, _toggle).pack(side="left")
-        ui_button(
-            row, "Get a token…", width=120,
-            command=lambda: webbrowser.open(self._TOKEN_SIGNUP_URL),
-        ).pack(side="right")
-
-        ui_label(outer, textvariable=status_var, size=11, muted=True,
-                 anchor="w").pack(fill="x", pady=(8, 0))
-
-        if first_run:
-            ui_checkbox(outer, "Don't ask again", suppress_var).pack(
-                anchor="w", pady=(6, 0))
-
-        def close() -> None:
-            if first_run and suppress_var.get():
-                save_token_prompt_suppressed(True)
-            try:
-                dlg.grab_release()
-                dlg.destroy()
-            except tk.TclError:
-                pass
-
-        def commit(token: str) -> None:
-            self._token_var.set(token)
-            save_token(token)
-            close()
-
-        def checked(token: str, error: Optional[str]) -> None:
-            checking["busy"] = False
-            try:
-                ui_button_enable(save_btn, True)
-                entry.configure(state="normal")
-            except Exception:
-                return  # dialog closed under us
-            if error is None:
-                commit(token)
-                return
-            status_var.set(error)
-            # A token that didn't answer isn't necessarily wrong — the network
-            # may just be down — so offer to keep it rather than discard it.
-            if messagebox.askyesno(
-                "Token Not Verified", f"{error}\n\nSave it anyway?",
-                parent=dlg,
-            ):
-                commit(token)
-
-        def save() -> None:
-            if checking["busy"]:
-                return
-            token = token_var.get().strip()
-            if not token:
-                # An empty box is a skip, unless it clears a saved token —
-                # that is a deliberate "forget my token".
-                if self._token_var.get().strip():
-                    commit("")
-                else:
-                    close()
-                return
-            checking["busy"] = True
-            status_var.set("Checking the token with CourtListener…")
-            ui_button_enable(save_btn, False)
-            entry.configure(state="disabled")  # commit what was checked
-
-            def run() -> None:
-                error = _verify_token(token)
-                try:
-                    self.root.after(0, lambda: checked(token, error))
-                except tk.TclError:
-                    pass
-
-            threading.Thread(target=run, daemon=True).start()
-
-        btn_frame = ui_frame(dlg)
-        btn_frame.pack(fill="x", padx=16, pady=(0, 14))
-        save_btn = ui_button(
-            btn_frame, "Save & Close", primary=True, width=120, command=save,
-        )
-        save_btn.pack(side="right")
-        ui_button(
-            btn_frame, "Skip for now" if first_run else "Cancel",
-            command=close, width=110 if first_run else 88,
-        ).pack(side="right", padx=8)
-
-        dlg.bind("<Return>", lambda _e: save())
-        dlg.bind("<Escape>", lambda _e: close())
-        dlg.protocol("WM_DELETE_WINDOW", close)
-
-        def _raise() -> None:
-            try:
-                dlg.lift()
-                force_foreground(dlg)
-                dlg.focus_force()
-                entry.focus_set()
-            except tk.TclError:
-                pass
-
-        dlg.after(50, _raise)
-
-        if wait:
-            self.root.wait_window(dlg)
-
     # ------------------------------------------------------------------
     # Court picker
     # ------------------------------------------------------------------
@@ -4928,7 +3182,7 @@ class CourtListenerGUI:
                 "Enter one now?",
             ):
                 try:
-                    self.root.after(0, self._show_token_dialog)
+                    self.root.after(0, settings_dialogs.edit_token, self)
                 except tk.TclError:
                     pass
             return None
@@ -4969,7 +3223,7 @@ class CourtListenerGUI:
                 "will be skipped.\n\nGoogle Scholar will still search.  "
                 "Enter a token now to include CourtListener?",
             ):
-                self._show_token_dialog(wait=True)
+                settings_dialogs.edit_token(self, wait=True)
                 token = self._token_var.get().strip()
                 if token:
                     client = self._get_client()
@@ -6291,459 +4545,6 @@ class CourtListenerGUI:
             open_links.open_file(path)
 
 
-class _BookmarkOrganizer:
-    """The Organize Bookmarks window: every folder and bookmark in one tree.
-
-    A folder is a row with its bookmarks under it, and the bookmarks in no
-    folder follow the folders, at the top level — the Bookmarks menu, laid
-    out to be rearranged.  Drag a bookmark onto a folder (or onto a bookmark
-    in it) to move it there, or onto the top level to take it out of its
-    folder; hold Ctrl (Option on a Mac) as you drop it to put it there as
-    well, rather than move it — a case can be in any number of folders.  The
-    buttons and the right-click menu do the same, and make, rename and delete
-    the folders.  Double-click a bookmark, or press Return, to open it.
-
-    The tree is rebuilt from the app's bookmarks whenever they change, here
-    or anywhere else, so it never shows a folder as it was.
-    """
-
-    _W, _H = 660, 480
-    #: How far the pointer travels before a press on a row becomes a drag.
-    _DRAG_SLOP = 6
-
-    def __init__(self, app, parent: tk.Misc) -> None:
-        self._app = app
-        # Placed before it is made: measuring *parent* brings Tk's pending
-        # work up to date, which put a window already made on screen, empty,
-        # at the system's default spot until it was moved here.
-        spec = f"{self._W}x{self._H}"
-        try:
-            parent.update_idletasks()
-            x = parent.winfo_rootx() + 40
-            y = parent.winfo_rooty() + 40
-            spec = f"{self._W}x{self._H}+{x}+{y}"
-        except (AttributeError, tk.TclError):
-            pass
-        self._win = ui_toplevel(app.window_master(parent))
-        ensure_modern_ttk_styles(self._win)
-        self._win.title("Organize Bookmarks")
-        self._win.minsize(460, 300)
-        try:
-            self._win.geometry(spec)
-        except tk.TclError:
-            self._win.geometry(f"{self._W}x{self._H}")
-        # tree row -> ("folder", folder id, None), ("bookmark", folder id,
-        # key) or ("empty", folder id, None); rebuilt with the tree.
-        self._rows: dict = {}
-        self._closed: set = set()     # folders the reader has collapsed
-        self._drag: Optional[dict] = None
-        self._drop_row = ""
-        self._icon = app._bookmark_folder_icon()
-        self._build()
-        app._bookmark_listeners.append(self._refresh)
-        self._win.bind("<Destroy>", self._on_destroy, add="+")
-        list_in_window_menu(app, self._win)
-        self._refresh()
-
-    # -- building ----------------------------------------------------------
-
-    def _build(self) -> None:
-        outer = ui_frame(self._win)
-        outer.pack(fill="both", expand=True, padx=14, pady=12)
-        copy_key = "Option" if sys.platform == "darwin" else "Ctrl"
-        hint = ui_label(
-            outer, size=12, muted=True, anchor="w",
-            text=("Drag a bookmark onto a folder to move it there — hold "
-                  f"{copy_key} as you drop it to add it there as well. A "
-                  "case can be in any number of folders."))
-        try:
-            hint.configure(wraplength=self._W - 40, justify="left")
-        except (tk.TclError, ValueError):
-            pass
-        hint.pack(fill="x", pady=(0, 8))
-        body = ui_frame(outer)
-        body.pack(fill="both", expand=True)
-        side = ui_frame(body)
-        side.pack(side="right", fill="y", padx=(12, 0))
-        tree_box = ui_frame(body)
-        tree_box.pack(side="left", fill="both", expand=True)
-        style = "Modern.Treeview" if widgets.CTK_AVAILABLE else "Treeview"
-        tree = ttk.Treeview(tree_box, show="tree", selectmode="browse",
-                            style=style)
-        bar = ttk.Scrollbar(tree_box, orient="vertical", command=tree.yview)
-        tree.configure(yscrollcommand=bar.set)
-        bar.pack(side="right", fill="y")
-        tree.pack(side="left", fill="both", expand=True)
-        tree.tag_configure("empty", foreground=UI["muted"])
-        tree.tag_configure("drop", background=UI["selection"])
-        self._tree = tree
-
-        def button(text, command):
-            btn = ui_button(side, text, command=command, width=128)
-            btn.pack(fill="x", pady=(0, 6))
-            return btn
-
-        self._open_btn = button("Open", self._open)
-        self._new_btn = button("New Folder…", self._new_folder)
-        self._rename_btn = button("Rename…", self._rename)
-        self._move_btn = button("Move To ▾", lambda: self._post_places(
-            self._move_btn, move=True))
-        self._add_btn = button("Also Add To ▾", lambda: self._post_places(
-            self._add_btn, move=False))
-        self._remove_btn = button("Remove", self._remove)
-        ui_button(side, "Close", command=self._win.destroy, width=128).pack(
-            side="bottom", fill="x")
-
-        tree.bind("<<TreeviewSelect>>", lambda _e: self._sync_buttons())
-        tree.bind("<Double-1>", self._double_click)
-        tree.bind("<Return>", lambda _e: self._open() or "break")
-        for key in ("<Delete>", "<BackSpace>"):
-            tree.bind(key, lambda _e: self._remove() or "break")
-        tree.bind("<F2>", lambda _e: self._rename() or "break")
-        tree.bind("<ButtonPress-1>", self._press, add="+")
-        tree.bind("<B1-Motion>", self._motion, add="+")
-        tree.bind("<ButtonRelease-1>", self._release, add="+")
-        for seq in ("<Button-3>", "<Button-2>"):   # Button-2: a Mac's right
-            tree.bind(seq, self._context_menu)
-        tree.bind("<<TreeviewOpen>>", lambda _e: self._folded(False))
-        tree.bind("<<TreeviewClose>>", lambda _e: self._folded(True))
-        for seq in ("<Escape>",) + accel_sequences("w"):
-            try:
-                self._win.bind(seq, lambda _e: self._win.destroy())
-            except tk.TclError:
-                pass    # modifier not supported on this platform
-
-    def _refresh(self) -> None:
-        """Rebuild the tree from the bookmarks as they now are, keeping the
-        selection, what is folded and where the list is scrolled."""
-        if not self.alive():
-            return
-        tree, app = self._tree, self._app
-        chosen = self._rows.get(self._selected())
-        top = tree.yview()[0] if tree.get_children() else 0.0
-        tree.delete(*tree.get_children())
-        self._rows = {}
-        again = ""
-        for folder in app.bookmark_folders():
-            kw = {"image": self._icon} if self._icon else {}
-            row = tree.insert("", "end", text=folder["name"],
-                              open=folder["id"] not in self._closed, **kw)
-            self._rows[row] = ("folder", folder["id"], None)
-            if chosen == self._rows[row]:
-                again = row
-            inside = app.bookmarks_in(folder["id"])
-            for entry in inside:
-                again = self._insert_bookmark(row, folder["id"], entry,
-                                              chosen) or again
-            if not inside:
-                empty = tree.insert(row, "end", text="Empty",
-                                    tags=("empty",))
-                self._rows[empty] = ("empty", folder["id"], None)
-        for entry in app.bookmarks_in(app._BOOKMARK_TOP):
-            again = self._insert_bookmark("", app._BOOKMARK_TOP, entry,
-                                          chosen) or again
-        if not tree.get_children():
-            empty = tree.insert("", "end", text="No bookmarks yet",
-                                tags=("empty",))
-            self._rows[empty] = ("empty", None, None)
-        if again:
-            tree.selection_set(again)
-            tree.see(again)
-        else:
-            tree.yview_moveto(top)
-        self._sync_buttons()
-
-    def _insert_bookmark(self, parent: str, folder: str, entry: dict,
-                         chosen) -> str:
-        """One bookmark's row; its id when it is the one to select again."""
-        label = entry.get("label") or entry.get("key", "")
-        row = self._tree.insert(parent, "end", text=label)
-        self._rows[row] = ("bookmark", folder, entry.get("key"))
-        return row if self._rows[row] == chosen else ""
-
-    # -- what is selected, and what can be done with it --------------------
-
-    def _selected(self) -> str:
-        chosen = self._tree.selection()
-        return chosen[0] if chosen else ""
-
-    def _selected_row(self):
-        return self._rows.get(self._selected(), (None, None, None))
-
-    def _sync_buttons(self) -> None:
-        kind, _folder, _key = self._selected_row()
-        is_mark, is_folder = kind == "bookmark", kind == "folder"
-        for btn, on in ((self._open_btn, is_mark),
-                        (self._rename_btn, is_folder),
-                        (self._move_btn, is_mark),
-                        (self._add_btn, is_mark),
-                        (self._remove_btn, is_mark or is_folder)):
-            ui_button_enable(btn, on)
-        try:
-            self._remove_btn.configure(
-                text="Delete Folder" if is_folder else "Remove")
-        except tk.TclError:
-            pass
-
-    def _folded(self, closed: bool) -> None:
-        kind, folder, _key = self._rows.get(self._tree.focus(),
-                                            (None, None, None))
-        if kind == "folder":
-            (self._closed.add if closed else self._closed.discard)(folder)
-
-    # -- the actions ---------------------------------------------------------
-
-    def _open(self) -> None:
-        kind, _folder, key = self._selected_row()
-        if kind != "bookmark":
-            return
-        entry = self._app._bookmark_entry(key)
-        opener = (self._app._bookmark_opener_from_entry(entry)
-                  if entry is not None else None)
-        if opener is None:
-            return
-        try:
-            opener()
-        except Exception as exc:
-            messagebox.showerror("Open Bookmark", str(exc), parent=self._win)
-
-    def _double_click(self, event) -> Optional[str]:
-        row = self._tree.identify_row(event.y)
-        if self._rows.get(row, (None,))[0] == "bookmark":
-            self._tree.selection_set(row)
-            self._open()
-            return "break"   # not the folder-toggle a double-click also is
-        return None
-
-    def _new_folder(self) -> None:
-        folder = self._app.new_bookmark_folder(self._win)
-        if folder is not None:
-            self._select(("folder", folder, None))
-
-    def _rename(self) -> None:
-        kind, folder, _key = self._selected_row()
-        found = (self._app._bookmark_folder(folder)
-                 if kind == "folder" else None)
-        if found is None:
-            return
-
-        def taken(name: str) -> Optional[str]:
-            other = self._app._bookmark_folder_named(name)
-            if other is not None and other["id"] != folder:
-                return f"There is already a folder called “{other['name']}”."
-            return None
-
-        name = window_menus.ask_name(
-            self._win, "Rename Folder", "Rename the folder:",
-            found["name"], check=taken)
-        if name:
-            self._app.rename_bookmark_folder(folder, name)
-
-    def _remove(self) -> None:
-        kind, folder, key = self._selected_row()
-        app = self._app
-        if kind == "folder":
-            found = app._bookmark_folder(folder)
-            if found is None:
-                return
-            if not messagebox.askyesno(
-                    "Delete Folder",
-                    f"Delete the folder “{found['name']}”?\n\nIts bookmarks "
-                    "are kept: any that are in no other folder move to the "
-                    "top level.", parent=self._win):
-                return
-            app.delete_bookmark_folder(folder)
-            return
-        if kind != "bookmark":
-            return
-        entry = app._bookmark_entry(key)
-        if entry is None:
-            return
-        if app.bookmark_places(key) == [folder] and not messagebox.askyesno(
-                "Remove Bookmark",
-                f"Remove “{entry.get('label') or key}” from your bookmarks?"
-                "\n\nIt is in no other folder.", parent=self._win):
-            return
-        app.discard_bookmark_place(key, folder)
-
-    def _put(self, key: str, source: str, target: str, move: bool) -> None:
-        """Move the bookmark *key* from *source* to *target*, or add it
-        there as well — and keep it selected where it went."""
-        if move:
-            self._app.move_bookmark(key, source, target)
-        else:
-            self._app.add_bookmark_place(key, target)
-        self._select(("bookmark", target, key))
-
-    def _select(self, wanted) -> None:
-        row = next((r for r, v in self._rows.items() if v == wanted), "")
-        if row:
-            self._tree.selection_set(row)
-            self._tree.see(row)
-            self._tree.focus(row)
-
-    def _places_menu(self, key: str, source: str, move: bool) -> tk.Menu:
-        """The places a bookmark could go: the top level ("No Folder") and
-        every folder, those it is already in greyed out — then a new folder,
-        made and filled in one step."""
-        app = self._app
-        menu = tk.Menu(self._win, tearoff=0)
-        here = app.bookmark_places(key)
-        for folder, name in [(app._BOOKMARK_TOP, "No Folder")] + [
-                (f["id"], f["name"]) for f in app.bookmark_folders()]:
-            menu.add_command(
-                label=name, state="disabled" if folder in here else "normal",
-                command=lambda f=folder: self._put(key, source, f, move))
-        menu.add_separator()
-
-        def into_new() -> None:
-            folder = app.new_bookmark_folder(self._win)
-            if folder is not None:
-                self._put(key, source, folder, move)
-
-        menu.add_command(label="New Folder…", command=into_new)
-        return menu
-
-    def _post_places(self, button, move: bool) -> None:
-        kind, folder, key = self._selected_row()
-        if kind != "bookmark":
-            return
-        menu = self._places_menu(key, folder, move)
-        try:
-            menu.tk_popup(button.winfo_rootx(),
-                          button.winfo_rooty() + button.winfo_height())
-        finally:
-            menu.grab_release()
-
-    def _context_menu(self, event) -> None:
-        row = self._tree.identify_row(event.y)
-        if row:
-            self._tree.selection_set(row)
-        kind, folder, key = self._rows.get(row, (None, None, None))
-        menu = tk.Menu(self._win, tearoff=0)
-        if kind == "bookmark":
-            menu.add_command(label="Open", command=self._open)
-            menu.add_cascade(label="Move To",
-                             menu=self._places_menu(key, folder, True))
-            menu.add_cascade(label="Also Add To",
-                             menu=self._places_menu(key, folder, False))
-            menu.add_separator()
-            menu.add_command(label="Remove", command=self._remove)
-        elif kind == "folder":
-            menu.add_command(label="Rename…", command=self._rename)
-            menu.add_command(label="Delete Folder", command=self._remove)
-        menu.add_separator()
-        menu.add_command(label="New Folder…", command=self._new_folder)
-        try:
-            menu.tk_popup(event.x_root, event.y_root)
-        finally:
-            menu.grab_release()
-
-    # -- dragging a bookmark to another place --------------------------------
-
-    def _press(self, event) -> None:
-        row = self._tree.identify_row(event.y)
-        kind, folder, key = self._rows.get(row, (None, None, None))
-        self._drag = ({"key": key, "source": folder, "x": event.x,
-                       "y": event.y, "active": False}
-                      if kind == "bookmark" else None)
-
-    def _motion(self, event) -> Optional[str]:
-        drag = self._drag
-        if drag is None:
-            return None
-        if not drag["active"]:
-            if (abs(event.x - drag["x"]) < self._DRAG_SLOP
-                    and abs(event.y - drag["y"]) < self._DRAG_SLOP):
-                return None
-            drag["active"] = True
-            try:
-                self._tree.configure(cursor="hand2")
-            except tk.TclError:
-                pass
-        target = self._drop_target(event.y)
-        self._mark_drop(self._folder_row(target))
-        return "break"   # a drag is no rubber-band selection
-
-    def _release(self, event) -> None:
-        drag, self._drag = self._drag, None
-        self._mark_drop("")
-        try:
-            self._tree.configure(cursor="")
-        except tk.TclError:
-            pass
-        if drag is None or not drag["active"]:
-            return
-        target = self._drop_target(event.y)
-        if target is None or target == drag["source"]:
-            return
-        self._put(drag["key"], drag["source"], target,
-                  move=not self._copy_modifier(event.state))
-
-    def _drop_target(self, y: int) -> Optional[str]:
-        """The place a bookmark dropped at *y* goes: the folder under the
-        pointer, or the folder of the bookmark there — or the top level, for
-        a loose bookmark or the empty space below them all."""
-        row = self._tree.identify_row(y)
-        if not row:
-            return self._app._BOOKMARK_TOP
-        kind, folder, _key = self._rows.get(row, (None, None, None))
-        if folder is None:
-            return self._app._BOOKMARK_TOP
-        return folder
-
-    def _folder_row(self, folder: Optional[str]) -> str:
-        return next((r for r, v in self._rows.items()
-                     if v[0] == "folder" and v[1] == folder), "")
-
-    def _mark_drop(self, row: str) -> None:
-        """Tint the folder a dragged bookmark would land in."""
-        if row == self._drop_row:
-            return
-        for old, tags in ((self._drop_row, ()), (row, ("drop",))):
-            if old:
-                try:
-                    self._tree.item(old, tags=tags)
-                except tk.TclError:
-                    pass
-        self._drop_row = row
-
-    @staticmethod
-    def _copy_modifier(state: int) -> bool:
-        """Whether the drop was made holding the key that copies instead of
-        moving: Ctrl, or Option on a Mac.  (Tk's Windows port raises Mod1 for
-        Num Lock, so no other bit is trusted.)"""
-        copy = 0x0004                       # Control
-        if sys.platform == "darwin":
-            copy |= 0x0010                  # Option
-        return bool(int(state or 0) & copy)
-
-    # -- the window ------------------------------------------------------------
-
-    def alive(self) -> bool:
-        try:
-            return bool(self._win.winfo_exists())
-        except tk.TclError:
-            return False
-
-    def surface(self) -> None:
-        try:
-            self._win.deiconify()
-            self._win.lift()
-            self._win.focus_force()
-        except tk.TclError:
-            pass
-
-    def _on_destroy(self, event) -> None:
-        if event.widget is not self._win:
-            return
-        listeners = getattr(self._app, "_bookmark_listeners", [])
-        if self._refresh in listeners:
-            listeners.remove(self._refresh)
-        if getattr(self._app, "_bookmark_organizer", None) is self:
-            self._app._bookmark_organizer = None
-
-
 class _DbMatchDialog:
     """Pick a stored opinion from a database search and act on it: Open it,
     Refresh it (replace the stored copy with the latest Google Scholar
@@ -7340,7 +5141,7 @@ class _ScholarTextWindow:
         callable replays this constructor with the stored ingredients, so a
         pick from the menu is instant (no refetch)."""
         app = self._app
-        if app is None or not hasattr(app, "record_case_view"):
+        if app is None or not hasattr(app, "history"):
             return
         if self._chromeless and not self._standalone_embed:
             # A second rendering of a case the viewer is already showing — not
@@ -7354,18 +5155,13 @@ class _ScholarTextWindow:
         if self.copies.best.is_case_law_scan:
             given["initial_pdf"] = self.scan.ready
 
-        def reopen(parent=None) -> None:
-            _ScholarTextWindow(app.root if parent is None else parent, app,
-                               url, html, **given)
-
-        payload = self._saved_case()
-        key = self._history_key()
-        label = self._history_label()
-        app.record_case_view(key, label, reopen, payload=payload)
+        app.history.record(
+            self._history_key(), self._history_label(), self._saved_case(),
+            reopen=lambda: _ScholarTextWindow(app.root, app, url, html,
+                                              **given))
         if hasattr(app, "recent_cases"):
             app.recent_cases.opened(self.citation.as_item())
-        if hasattr(app, "register_secondary_window"):
-            app.register_secondary_window(self, self._win, key, label, reopen)
+        self._win.document_viewer = self
 
     def _saved_case(self) -> dict:
         """What History and a bookmark keep to open this case again."""
@@ -7384,7 +5180,7 @@ class _ScholarTextWindow:
         return {"type": "cl", "source_label": copy.label,
                 "source_url": copy.url, "source_kind": copy.kind, **saved}
 
-    def _bookmark_descriptor(self) -> Optional[dict]:
+    def bookmark_descriptor(self) -> Optional[dict]:
         """This case's bookmark record, with a local copy that reopens offline:
         the opinion HTML for a Scholar case, the serialized opinion blocks for a
         CourtListener-primary one, or the official PDF for a case-law scan."""
@@ -7405,23 +5201,9 @@ class _ScholarTextWindow:
             "payload": payload,
         }
 
-    def _toggle_bookmark(self) -> None:
-        app = self._app
-        if app is None or not hasattr(app, "is_bookmarked"):
-            return
-        desc = self._bookmark_descriptor()
-        if not desc:
-            return
-        key, payload = desc["key"], desc["payload"]
-        if app.is_bookmarked(key):
-            app.remove_bookmark(key)
-            if payload.get("type") == "pdf":
-                bookmark_pdf_delete(payload.get("url", ""))
-        else:
-            if payload.get("type") == "pdf" and self.scan.ready:
-                # The scan too, to reopen offline.
-                bookmark_pdf_save(payload.get("url", ""), self.scan.ready[0])
-            app.add_bookmark(desc)
+    def toggle_bookmark(self) -> None:
+        scan = self.scan.ready
+        toggle_bookmark(self, scan[0] if scan else None)
 
     # ------------------------------------------------------------------
     # UI
@@ -8309,8 +6091,8 @@ class _ScholarTextWindow:
                 # Keep the History dropdown's label in step with the
                 # citation (court/year, reporter), without re-promoting it.
                 app = self._app
-                if app is not None and hasattr(app, "retitle_case_view"):
-                    app.retitle_case_view(old_history_key, title)
+                if hasattr(app, "history"):
+                    app.history.retitle(old_history_key, title)
                 if hasattr(app, "recent_cases"):
                     app.recent_cases.learned(self.citation.as_item())
         except tk.TclError:
@@ -9220,25 +7002,15 @@ class _SlipTextWindow:
         self._status_var = tk.StringVar(value=f"{len(text):,} characters")
         install_status_label(btns, self._status_var, padx=(0, 0))
         win.bind("<Control-a>", self._select_all)
-        if app is not None and hasattr(app, "register_secondary_window"):
-            def reopen(parent=None, app=app, source=self) -> None:
-                _SlipTextWindow(
-                    app.root if parent is None else parent,
-                    source._title, source._source_text, app=app,
-                    bookmarks=source._bookmarks,
-                )
-            app.register_secondary_window(
-                self, win, f"slip-text:{id(self)}", f"{title} — Text",
-                reopen,
-            )
+        win.document_viewer = self
 
-    def _bookmark_descriptor(self) -> Optional[dict]:
+    def bookmark_descriptor(self) -> Optional[dict]:
         owner = self._bookmarks
-        return owner._bookmark_descriptor() if owner is not None else None
+        return owner.bookmark_descriptor() if owner is not None else None
 
-    def _toggle_bookmark(self) -> None:
+    def toggle_bookmark(self) -> None:
         if self._bookmarks is not None:
-            self._bookmarks._toggle_bookmark()
+            self._bookmarks.toggle_bookmark()
 
     def _select_all(self, _e=None) -> str:
         self._text.tag_add("sel", "1.0", "end-1c")
@@ -9368,24 +7140,14 @@ class _SlipOpinionWindow:
             ),
         )
 
-        if app is not None and hasattr(app, "record_case_view"):
-            def reopen(
-                parent=None, app=app, url=url, title=title,
-                description=description,
-            ):
-                _SlipOpinionWindow(
-                    app.root if parent is None else parent,
-                    url, title, app=app, description=description,
-                )
-            key, label = f"slip:{url}", f"{title} (slip op.)"
-            app.record_case_view(key, label, reopen)
-            if hasattr(app, "register_secondary_window"):
-                app.register_secondary_window(self, self._win, key, label,
-                                              reopen)
+        self._win.document_viewer = self
+        if hasattr(app, "history"):
+            this = self.bookmark_descriptor()
+            app.history.record(this["key"], this["label"], this["payload"])
 
         self._fetch()
 
-    def _bookmark_descriptor(self) -> Optional[dict]:
+    def bookmark_descriptor(self) -> Optional[dict]:
         if self._app is None:
             return None
         return {
@@ -9398,19 +7160,8 @@ class _SlipOpinionWindow:
             },
         }
 
-    def _toggle_bookmark(self) -> None:
-        app = self._app
-        if app is None or not hasattr(app, "is_bookmarked"):
-            return
-        desc = self._bookmark_descriptor()
-        if not desc:
-            return
-        if app.is_bookmarked(desc["key"]):
-            app.remove_bookmark(desc["key"])
-            bookmark_pdf_delete(self._url)   # drop the saved local copy
-        else:
-            bookmark_pdf_save(self._url, self._bytes)  # save a local copy
-            app.add_bookmark(desc)
+    def toggle_bookmark(self) -> None:
+        toggle_bookmark(self, self._bytes)
 
     # -- shell plumbing ------------------------------------------------------
 
@@ -9472,8 +7223,8 @@ class _SlipOpinionWindow:
 
         def run() -> None:
             # Bookmarked slip opinions keep a local copy — reopen from it.
-            if (self._app is not None and hasattr(self._app, "is_bookmarked")
-                    and self._app.is_bookmarked(f"slip:{self._url}")):
+            if (hasattr(self._app, "bookmarks")
+                    and self._app.bookmarks.has(f"slip:{self._url}")):
                 cached = bookmark_pdf_read(self._url)
                 if cached is not None:
                     self._post(self._show, cached)
@@ -10075,16 +7826,6 @@ class _BriefTextWindow:
         self._window_menubar = install_window_menubar(app, self._win)
         self._build_ui()
         self._render()
-        if hasattr(app, "register_secondary_window"):
-            def reopen(parent=None, app=app, source=self) -> None:
-                _BriefTextWindow(
-                    app.root if parent is None else parent,
-                    app, source._name, source._src,
-                )
-            app.register_secondary_window(
-                self, self._win, f"brief-text:{id(self)}",
-                f"Brief — {name}", reopen,
-            )
 
     def _build_ui(self) -> None:
         win = self._win
@@ -10698,16 +8439,6 @@ class _LinkedPdfWindow:
             ),
         )
 
-        if hasattr(app, "register_secondary_window"):
-            def reopen(parent=None, app=app, source=self) -> None:
-                _LinkedPdfWindow(
-                    app.root if parent is None else parent,
-                    app, source._bytes, source._name,
-                )
-            app.register_secondary_window(
-                self, self._win, f"linked-pdf:{id(self)}",
-                f"PDF citations — {name}", reopen,
-            )
         self._show()
 
     def _post(self, fn, *args) -> None:
@@ -10939,16 +8670,7 @@ class _StatuteWindow:
         self._build_ui()
         self._render()
         self._refresh_neighbors()
-        if app is not None and hasattr(app, "register_secondary_window"):
-            def reopen(parent=None, app=app, source=self) -> None:
-                _StatuteWindow(
-                    app.root if parent is None else parent,
-                    source._doc, source._highlight, app=app,
-                )
-            app.register_secondary_window(
-                self, self._win, f"statute:{id(self)}",
-                f"{doc.label} — {doc.source_name}", reopen,
-            )
+        self._win.document_viewer = self
         self._touch_bookmark()
 
     # ------------------------------------------------------------------
@@ -10963,7 +8685,7 @@ class _StatuteWindow:
             return "provision"
         return "statute"
 
-    def _bookmark_descriptor(self) -> Optional[dict]:
+    def bookmark_descriptor(self) -> Optional[dict]:
         """This section's bookmark record, with a local copy of the parsed
         text so it reopens offline (section navigation is disabled there)."""
         if self._app is None:
@@ -11001,27 +8723,14 @@ class _StatuteWindow:
             "payload": {"type": "statute", "doc": local},
         }
 
-    def _toggle_bookmark(self) -> None:
-        app = self._app
-        if app is None or not hasattr(app, "is_bookmarked"):
-            return
-        desc = self._bookmark_descriptor()
-        if not desc:
-            return
-        if app.is_bookmarked(desc["key"]):
-            app.remove_bookmark(desc["key"])
-        else:
-            app.add_bookmark(desc)
+    def toggle_bookmark(self) -> None:
+        toggle_bookmark(self)
 
     def _touch_bookmark(self) -> None:
-        app = self._app
-        if app is not None and hasattr(app, "touch_bookmark"):
-            try:
-                doc = self._doc
-                app.touch_bookmark(
-                    f"statute:{getattr(doc, 'key_url', '') or doc.url}")
-            except Exception:
-                pass
+        if hasattr(self._app, "bookmarks"):
+            doc = self._doc
+            self._app.bookmarks.touch(
+                f"statute:{getattr(doc, 'key_url', '') or doc.url}")
 
     def _toggle_source_bar_from_menu(self) -> None:
         """Apply the Window menu's "Show Source Bar" checkbutton, which Tk has

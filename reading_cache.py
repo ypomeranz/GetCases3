@@ -255,7 +255,7 @@ class SavedStatuteDoc:
         # there; its bookmark stays filed under that, its link goes to today's.
         self.url = us_code.live_url(str(data.get("url", "")))
         # the address its bookmark is filed under, when not its url (see
-        # _StatuteWindow._bookmark_descriptor)
+        # _StatuteWindow.bookmark_descriptor)
         self.key_url = str(data.get("key_url", "") or data.get("url", "") or "")
         self.title = str(data.get("title", ""))
         self.set_key = data.get("set_key")

@@ -137,7 +137,7 @@ class ReloadedWithScholarTests(unittest.TestCase):
         win.scan_view = Mock()
         scholar_arrives(win)
         show(win, "scholar")
-        win._app.retitle_case_view.assert_called_once_with(
+        win._app.history.retitle.assert_called_once_with(
             "history-key",
             "State v. Novembrino, 519 A.2d 820, 105 N.J. 95 (N.J. 1987)")
         win.scan_view.retitle.assert_called_once()

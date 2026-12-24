@@ -43,6 +43,7 @@ try:  # the saved-margin tests need only pdfium (and the app's tkinter)
     import scan_names
     import app_settings
     import pdf_pages
+    import settings_dialogs
     _HAVE_PDFIUM = True
 except ImportError:  # pragma: no cover - exercised on a bare checkout
     _HAVE_PDFIUM = False
@@ -1111,10 +1112,10 @@ class OutputMarginTests(unittest.TestCase):
                 self.assertEqual(app_settings.load_config()["token"], "abc")
 
     def test_the_choices_read_plainly(self):
-        self.assertEqual(g.CourtListenerGUI._margin_choice_label(2.0), "2×")
-        self.assertEqual(g.CourtListenerGUI._margin_choice_label(0.5),
+        self.assertEqual(settings_dialogs.margin_label(2.0), "2×")
+        self.assertEqual(settings_dialogs.margin_label(0.5),
                          "0.5×")
-        self.assertEqual(g.CourtListenerGUI._margin_choice_label(1.0),
+        self.assertEqual(settings_dialogs.margin_label(1.0),
                          "1× (as on screen)")
 
     def test_a_crop_widens_only_the_sides(self):

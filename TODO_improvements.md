@@ -43,7 +43,7 @@ Supreme Court cases saved in `data/opinions.jsonl` that it lists singly:
 - A keystroke takes 16 ms in the median and under 40 ms nine times in ten.
   Drawing the rows is a small part of it, so they are not reused.
 
-## Stage 3: break up `courtlistener_gui.py` (begun: 48,200 lines, now 17,500)
+## Stage 3: break up `courtlistener_gui.py` (begun: 48,700 lines, now 9,800)
 
 About 30 of the 116 test files read this file's source, so each move changes
 tests as well: they read it through `app_source.py`, whose list of files a new
@@ -119,13 +119,17 @@ window module must be added to. Move code without changing it, one commit each, 
    scan may be, in order), `cited_scan.py` (the window it opens in) and
    `text_ahead.py` (the text fetched behind it).
 
-The GUI file went from 48,700 lines on `main` to 12,100. Its largest class is still the
-app itself, `CourtListenerGUI` (5,600 lines). Spotlight's window is out of it
-(`spotlight_window.py`, `case_suggestions.py`, `window_front.py`); the
-bookmarks and history, the settings dialogs, the main window's searches and
-Google Scholar's results are next, each as a class the app owns. Then
-`_StatuteWindow` (1,150), `_SlipOpinionWindow` (770) and
-`_BookmarkOrganizer` (450).
+The GUI file went from 48,700 lines on `main` to 9,800. Its largest class is
+still the app itself, `CourtListenerGUI` (4,100 lines). Out of it so far, each
+a class the app owns: Spotlight's window (`spotlight_window.py`,
+`case_suggestions.py`, `window_front.py`) and its shortcut
+(`spotlight_hotkey.py`), the bookmarks (`bookmarks.py`, `bookmarks_menu.py`,
+`bookmark_organizer.py`), the history (`case_history.py`,
+`latest_opinions_menu.py`), the reopening of what either lists
+(`saved_documents.py`) and the settings dialogs (`settings_dialogs.py`). Next:
+the list of open windows, the lookup dialogs, the opinion database's menu, the
+main window's searches and Google Scholar's results. Then `_StatuteWindow`
+(1,000) and `_SlipOpinionWindow` (330).
 
 What the first moves taught:
 

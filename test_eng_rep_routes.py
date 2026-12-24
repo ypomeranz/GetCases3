@@ -21,8 +21,10 @@ try:  # the app itself needs tkinter, which a headless run may not have
     import tkinter as tk
     from tkinter import ttk
     import courtlistener_gui as gui
+    import app_settings
     import eng_rep_window
     import load_watch
+    import settings_dialogs
 except Exception:  # pragma: no cover - depends on the machine
     gui = None
 
@@ -314,9 +316,10 @@ class BrowserProcessTests(unittest.TestCase):
 class SettingsTests(unittest.TestCase):
 
     def _settings(self, cfg):
-        with mock.patch.object(eng_rep_window, "load_config",
+        with mock.patch.object(app_settings, "load_config",
                                return_value=cfg):
-            return eng_rep_window.eng_rep_route_settings(), eng_rep_window.eng_rep_routes()
+            return (app_settings.load_routes("engrep", eng_rep_pdf.ROUTES),
+                    eng_rep_window.eng_rep_routes())
 
     def test_by_default_every_browser_in_the_default_order(self):
         (order, off), routes = self._settings({})
@@ -340,29 +343,42 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(order, ["builtin", "extension", "firefox"])
 
     def test_the_dialog_saves_them(self):
-        app = object.__new__(gui.CourtListenerGUI)
-        app._status_var = mock.Mock()
-        app._show_route_order_dialog = mock.Mock()
-        cfg = {"theme": "kept"}
-        with mock.patch.object(gui, "load_config", side_effect=lambda: cfg), \
-                mock.patch.object(eng_rep_window, "load_config",
-                                  side_effect=lambda: cfg), \
-                mock.patch.object(gui, "save_config") as save, \
+        app = mock.Mock()
+        config = {"theme": "kept"}
+        with mock.patch.object(app_settings, "load_config",
+                               side_effect=lambda: config), \
+                mock.patch.object(app_settings, "save_config",
+                                  side_effect=config.update), \
                 mock.patch.object(eng_rep_pdf, "builtin_available",
-                                  return_value=True):
-            app._show_eng_rep_routes_dialog()
-            args, kwargs = app._show_route_order_dialog.call_args
-            self.assertEqual(args[0], "English Reports Browsers")
-            self.assertEqual(args[3], eng_rep_pdf.ROUTES)
-            self.assertEqual(kwargs["missing"], {"builtin": False})
-            kwargs["on_save"](["extension", "builtin", "firefox"], ["firefox"])
-        save.assert_called_once_with({
+                                  return_value=True), \
+                mock.patch.object(settings_dialogs,
+                                  "_order_browsers") as dialog:
+            settings_dialogs.choose_eng_rep_browsers(app)
+            (_app, source, routes, _names), given = dialog.call_args
+            self.assertEqual((source, routes), ("engrep", eng_rep_pdf.ROUTES))
+            self.assertTrue(given["builtin"])
+            app_settings.save_routes(
+                source, ["extension", "builtin", "firefox"], ["firefox"])
+            given["saved"]()
+        self.assertEqual(config, {
             "theme": "kept",
             "engrep_route_order": ["extension", "builtin", "firefox"],
             "engrep_routes_off": ["firefox"]})
         app._status_var.set.assert_called_with(
             "English Reports: Chrome or Edge (GetCases extension), then "
             "GetCases built-in browser")
+
+    def test_scholar_s_old_setting_still_turns_its_browser_off(self):
+        old = {"scholar_background_browser": False}
+        with mock.patch.object(app_settings, "load_config",
+                               side_effect=lambda: dict(old)), \
+                mock.patch.object(app_settings, "save_config") as save:
+            routes = ("builtin", "extension", "firefox")
+            self.assertEqual(app_settings.load_routes("scholar", routes),
+                             (list(routes), {"builtin"}))
+            app_settings.save_routes("scholar", routes, [])
+        save.assert_called_once_with({"scholar_route_order": list(routes),
+                                      "scholar_routes_off": []})
 
     def test_the_load_watch_hears_the_built_in_browser(self):
         self.assertIs(eng_rep_pdf.on_step, load_watch.load_step)

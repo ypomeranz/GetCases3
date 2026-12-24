@@ -259,7 +259,7 @@ These menus are on every window: in the main window's menu bar, and as icons at
 the right end of a viewer's toolbar. Right-clicking the toolbar also offers
 History and bookmarking.
 
-- **History:** the last 15 documents you opened. At the bottom, below a line,
+- **History:** the last 15 documents you opened, as text or as a scan. At the bottom, below a line,
   the Supreme Court's latest opinions and opinions relating to orders, listed by
   case name and date.
 - **Bookmarks:** bookmark what you are looking at — a case, statute, rule or

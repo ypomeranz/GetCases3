@@ -327,10 +327,10 @@ class WatchWindowTests(unittest.TestCase):
 
     def test_the_document_opens_where_it_stood(self):
         w = self.shown()
-        w._win.geometry("700x800+123+45")
+        w._win.geometry("500x400+123+45")
         self.root.update_idletasks()
         spec = w.hand_off()
-        self.assertTrue(spec.startswith("700x800"), spec)
+        self.assertTrue(spec.startswith("500x400"), spec)
         self.assertIsNone(w._win)
 
     def test_waiting_on_text_it_changes_its_words(self):

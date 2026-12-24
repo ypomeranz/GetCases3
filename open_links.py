@@ -40,12 +40,9 @@ def open_sec(parent: tk.Misc, spec: str,
         status(f"Opened {label} at HathiTrust, in your web browser.")
     except tk.TclError:
         pass
-    if app is not None and hasattr(app, "record_case_view"):
-        root = getattr(app, "root", parent)
-        app.record_case_view(
-            f"sec:{sec_decisions.base_spec(spec)}", label,
-            lambda: open_sec(root, spec, app=app),
-            {"type": "sec", "spec": spec})
+    if hasattr(app, "history"):
+        app.history.record(f"sec:{sec_decisions.base_spec(spec)}", label,
+                           {"type": "sec", "spec": spec})
 
 
 def open_citation_in_browser(action: tuple[str, str], text: str = "") -> None:

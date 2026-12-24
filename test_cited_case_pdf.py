@@ -47,6 +47,9 @@ from cited_scan import CitedScan
 from courtlistener_gui import CourtListenerGUI
 from text_ahead import page_record
 
+import bookmarks
+from bookmarks import Bookmarks
+from saved_documents import SavedDocuments
 from scan_names import pin_page_number, printed_page_numbers, scan_page_for_pin
 from source_texts import CasePdfTextSource
 from citation_overrides import citation_identity_keys, update_overrides
@@ -311,6 +314,8 @@ STAND_INS = {
         # None of these scans is a slip opinion with its own text.
         "slip_text_source": lambda data, url, item=None: None,
         "cl_text_record": CL_TEXT_RECORD,
+    },
+    bookmarks: {
         "bookmark_pdf_save": lambda url, data: BOOKMARKED_SCANS.__setitem__(
             url, data) or True,
         "bookmark_pdf_delete": lambda url: BOOKMARKED_SCANS.pop(url, None),
@@ -442,13 +447,27 @@ class _FakeHost:
         return self
 
 
+class _Bookmarks(Bookmarks):
+    """The bookmarks, with the config file left alone."""
+
+    def __init__(self):
+        with mock.patch.object(bookmarks, "load_config", return_value={}):
+            super().__init__()
+        self.touched: list = []          # keys marked accessed-now
+
+    def _changed(self):
+        pass
+
+    def touch(self, key):
+        self.touched.append(key)
+
+
 class _App:
     """The app: its own way of opening a case, over a network of tables."""
 
     open_cited_case_pdf = CourtListenerGUI.open_cited_case_pdf
     show_cited_case = CourtListenerGUI.show_cited_case
     _cited_pdf_window_closed = CourtListenerGUI._cited_pdf_window_closed
-    _reopen_cited_scan = CourtListenerGUI._reopen_cited_scan
 
     def __init__(self, token="tok", resolves=True, scholar=True):
         self.root = _FakeHost()
@@ -461,22 +480,9 @@ class _App:
         self.scholar_calls = []
         self.scholar_names = []          # (case_name, year) each call had
         self.recent_cases = mock.Mock()
-        self.bookmarks: dict = {}        # key -> descriptor
-        self.touched: list = []          # keys marked accessed-now
+        self.bookmarks = _Bookmarks()
+        self.history = mock.Mock()
         self.root_status: list = []
-
-    # --- the bookmarks list ---
-    def is_bookmarked(self, key):
-        return key in self.bookmarks
-
-    def add_bookmark(self, desc):
-        self.bookmarks[desc["key"]] = desc
-
-    def remove_bookmark(self, key):
-        return self.bookmarks.pop(key, None)
-
-    def touch_bookmark(self, key):
-        self.touched.append(key)
 
     def _safe_root_status(self, text):
         self.root_status.append(text)
@@ -1099,7 +1105,7 @@ class CitedScanBookmarkTests(unittest.TestCase):
         self.owner = self.viewer.kw["bookmarks"]
 
     def test_the_window_can_bookmark_the_scan_it_shows(self):
-        desc = self.owner._bookmark_descriptor()
+        desc = self.owner.bookmark_descriptor()
         self.assertEqual(desc["key"], f"pdf:{self.URL}")
         self.assertEqual(desc["noun"], "case")
         payload = desc["payload"]
@@ -1109,43 +1115,49 @@ class CitedScanBookmarkTests(unittest.TestCase):
         self.assertEqual(payload["name"], "Roe v. Wade")
         self.assertEqual(payload["cl_item"]["cluster_id"], 108713)
 
+    def test_the_case_is_in_history_by_what_would_bookmark_it(self):
+        document = self.owner.bookmark_descriptor()
+        self.app.history.record.assert_called_once_with(
+            document["key"], "Roe v. Wade — 410 U.S. 113",
+            document["payload"])
+
     def test_it_is_named_as_the_window_is_now(self):
         self.viewer.set_title("Roe v. Wade, 410 U.S. 113 (1973)")
-        self.assertEqual(self.owner._bookmark_descriptor()["label"],
+        self.assertEqual(self.owner.bookmark_descriptor()["label"],
                          "Roe v. Wade, 410 U.S. 113 (1973)")
 
     def test_bookmarking_keeps_the_scan_and_unbookmarking_lets_it_go(self):
-        self.owner._toggle_bookmark()
-        self.assertIn(f"pdf:{self.URL}", self.app.bookmarks)
+        self.owner.toggle_bookmark()
+        self.assertTrue(self.app.bookmarks.has(f"pdf:{self.URL}"))
         self.assertEqual(BOOKMARKED_SCANS[self.URL], b"%PDF-1")
-        self.owner._toggle_bookmark()
-        self.assertEqual(self.app.bookmarks, {})
+        self.owner.toggle_bookmark()
+        self.assertFalse(self.app.bookmarks.has(f"pdf:{self.URL}"))
         self.assertNotIn(self.URL, BOOKMARKED_SCANS)
 
     def test_the_bookmark_reopens_the_saved_scan_in_the_same_window(self):
-        self.owner._toggle_bookmark()
-        payload = self.app.bookmarks[f"pdf:{self.URL}"]["payload"]
+        self.owner.toggle_bookmark()
+        payload = self.app.bookmarks.entry(f"pdf:{self.URL}")["payload"]
         FETCHED.clear()          # offline: only the saved copy is to hand
         _FakeViewer.opened.clear()
-        self.app._reopen_cited_scan(payload, "Roe v. Wade")
+        SavedDocuments(self.app).opener(payload, "Roe v. Wade")()
         self.assertEqual(len(_FakeViewer.opened), 1)
         reopened = _FakeViewer.opened[0]
         self.assertEqual(reopened.data, b"%PDF-1")
         self.assertEqual(reopened.url, self.URL)
         self.assertIn("bookmarks", reopened.kw)
-        self.assertEqual(self.app.touched, [f"pdf:{self.URL}"])
+        self.assertEqual(self.app.bookmarks.touched, [f"pdf:{self.URL}"])
 
     def test_without_the_saved_copy_the_scan_is_fetched_again(self):
-        payload = self.owner._bookmark_descriptor()["payload"]
+        payload = self.owner.bookmark_descriptor()["payload"]
         _FakeViewer.opened.clear()
-        self.app._reopen_cited_scan(payload, "Roe v. Wade")
+        SavedDocuments(self.app).opener(payload, "Roe v. Wade")()
         self.assertEqual([v.data for v in _FakeViewer.opened], [b"%PDF-1"])
 
     def test_and_failing_that_the_citation_is_looked_up_again(self):
-        payload = self.owner._bookmark_descriptor()["payload"]
+        payload = self.owner.bookmark_descriptor()["payload"]
         payload["url"] = "https://gone.test/scan.pdf"
         _FakeViewer.opened.clear()
-        self.app._reopen_cited_scan(payload, "Roe v. Wade")
+        SavedDocuments(self.app).opener(payload, "Roe v. Wade")()
         self.assertEqual([v.url for v in _FakeViewer.opened], [self.URL])
 
 

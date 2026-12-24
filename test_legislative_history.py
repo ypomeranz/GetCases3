@@ -9,12 +9,14 @@ The citations below are taken from opinions in the database.
 import pathlib
 import unittest
 import urllib.parse
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import citations
 import app_source
 import courtlistener_gui
 import legislative_history as lh
+from saved_documents import SavedDocuments
 from citation_reader import CitationReader
 import leghist_fetch
 import pdf_range
@@ -499,7 +501,12 @@ class GuiWiringTests(unittest.TestCase):
         self.assertIn("legislative_history.parse_query(query)", SRC)
 
     def test_history_and_bookmarks_reopen_it(self):
-        self.assertEqual(SRC.count('if kind == "leghist":\n            spec = str(payload.get("spec") or "")'), 2)
+        app = SimpleNamespace(root=object())
+        opener = SavedDocuments(app).opener(
+            {"type": "leghist", "spec": "116 Cong. Rec. 1"}, "116 Cong. Rec. 1")
+        with patch("saved_documents.LegHistPdfWindow") as window:
+            opener()
+        window.assert_called_once_with(app.root, "116 Cong. Rec. 1", app=app)
 
     def test_an_id_after_a_record_cite_in_the_text_window(self):
         text = "See 116 Cong. Rec. 36481 (1970). Id., at 36482."

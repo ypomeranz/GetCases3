@@ -22,6 +22,7 @@ import pdf_printing
 import print_citation
 import source_texts
 from app_settings import load_config
+from bookmarks import toggle_bookmark
 from case_law_files import static_case_law_url
 from case_matching import state_court_cite
 from citation_overrides import citation_identity_keys, find_override
@@ -39,7 +40,6 @@ from open_links import open_citation_in_browser
 from pdf_pane import PdfPane
 from pdf_window import client_for_window
 from print_dialog import print_pdf_file
-from reading_cache import bookmark_pdf_delete, bookmark_pdf_save
 from scan_names import (
     build_default_filename,
     case_law_reporter_cite,
@@ -108,6 +108,7 @@ class CitedScan:
         # The text is sent for before the pages are drawn, which takes a while.
         if not self.is_orders_page:
             self._send_for_text(race)
+        bookmark = CitedScanBookmark(self._app, self)
         try:
             # The app owns the window.  The one it was opened from only says
             # where to put it: closing that must leave this on screen.
@@ -123,13 +124,17 @@ class CitedScan:
                                else self.build_text),
                 on_close=self._app._cited_pdf_window_closed,
                 on_citation_edited=self.retitle,
-                bookmarks=CitedScanBookmark(self._app, self),
+                bookmarks=bookmark,
                 geometry=geometry, page_meta=page_meta)
         except Exception as exc:
             self._status(f"Could not show the PDF of {self.cite}: {exc}")
             return
         self.window = window
         self._app._cited_pdf_windows.add(window)
+        if not self.is_orders_page:
+            entry = bookmark.bookmark_descriptor()
+            self._app.history.record(entry["key"], entry["label"],
+                                     entry["payload"])
         self._app.recent_cases.opened(self._opened_item())
         if self.record:         # the text came first
             self.retitle()
@@ -357,6 +362,7 @@ class CitedScan:
                      or bluebook_display_name(self.named_item()))
             if title:
                 self.window.set_title(title)
+                self._app.history.retitle(f"pdf:{self.url}", title)
             self._app.recent_cases.learned(self._opened_item())
 
     def _ask_for_court(self) -> None:
@@ -472,7 +478,7 @@ class CitedScanBookmark:
         title = title or " — ".join(filter(None, (scan.name, scan.cite)))
         return re.sub(r"\s+", " ", title).strip()
 
-    def _bookmark_descriptor(self) -> Optional[dict]:
+    def bookmark_descriptor(self) -> Optional[dict]:
         scan = self._scan
         if self._app is None or not scan.url:
             return None
@@ -487,13 +493,5 @@ class CitedScanBookmark:
             },
         }
 
-    def _toggle_bookmark(self) -> None:
-        bookmark = self._bookmark_descriptor()
-        if bookmark is None or not hasattr(self._app, "is_bookmarked"):
-            return
-        if self._app.is_bookmarked(bookmark["key"]):
-            self._app.remove_bookmark(bookmark["key"])
-            bookmark_pdf_delete(self._scan.url)
-        else:
-            bookmark_pdf_save(self._scan.url, self._scan.data)
-            self._app.add_bookmark(bookmark)
+    def toggle_bookmark(self) -> None:
+        toggle_bookmark(self, self._scan.data)

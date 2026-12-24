@@ -148,8 +148,7 @@ def app():
     win = object.__new__(CourtListenerGUI)
     win.root = Mock()
     win.spotlight = SpotlightWindow(win, has_scholar=False)
-    win._hotkey_listener = Mock()
-    win._spotlight_hotkey = "<ctrl>+<space>"
+    win.hotkey = Mock(live=True, label="Ctrl+Space")
     win._tray_requests = queue.SimpleQueue()
     return win
 
@@ -197,7 +196,7 @@ class AppTests(unittest.TestCase):
         self.assertEqual(items[0].label, "Open Spotlight\tCtrl+Space")
         self.assertTrue(items[0].default)
         self.assertIn("Ctrl+Space", win._tray_tooltip())
-        win._hotkey_listener = None                 # no hotkey to name
+        win.hotkey.live = False                 # no hotkey to name
         self.assertEqual(win._tray_menu()[0].label, "Open Spotlight")
         self.assertNotIn("Ctrl", win._tray_tooltip())
 
@@ -212,7 +211,7 @@ class AppTests(unittest.TestCase):
 
     def test_with_the_icon_up_closing_the_window_only_hides_it(self):
         win = app()
-        win._hotkey_listener = None
+        win.hotkey.live = False
         win._tray = Mock()
         with patch("courtlistener_gui._stdin_is_tty", return_value=False), \
                 patch.object(CourtListenerGUI, "_print_background_help"):
@@ -223,7 +222,6 @@ class AppTests(unittest.TestCase):
 
     def test_a_copy_that_steps_back_takes_its_icon_down(self):
         win = app()
-        win._hotkey_yielded = False
         win._tray = tray = Mock()
         with patch.object(CourtListenerGUI, "_anything_on_screen",
                           return_value=True), \

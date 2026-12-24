@@ -21,10 +21,10 @@ from unittest import mock
 
 os.environ["GETCASES_SKIP_DEPENDENCY_PROMPT"] = "1"
 
-import courtlistener_gui as gui
 import floating_pdf
 import load_window
-from courtlistener_gui import CourtListenerGUI
+from bookmark_organizer import BookmarkOrganizer
+from bookmarks import Bookmarks
 
 
 def _display_available() -> bool:
@@ -103,17 +103,11 @@ class WindowsOpenInPlaceTests(unittest.TestCase):
         patcher = mock.patch("app_settings.CONFIG_PATH", config)
         patcher.start()
         self.addCleanup(patcher.stop)
-        app = object.__new__(CourtListenerGUI)
-        app.root = self.root
-        app._root_hidden = False
-        app._open_case_views = {}
-        app._document_windows = []
-        app._bookmark_listeners = []
-        app._bookmark_organizer = None
-        app._folder_icon_image = False      # no artwork to draw here
-        app._bookmark_folders = app._load_bookmark_folders()
-        app._bookmarks = app._load_bookmarks()
-        organizer = gui._BookmarkOrganizer(app, self.reader)
+        app = SimpleNamespace(
+            root=self.root, bookmarks=Bookmarks(),
+            window_master=lambda parent: self.root)
+        menu = mock.Mock(folder_icon=lambda: None)
+        organizer = BookmarkOrganizer(app, menu, self.reader)
         self.assertOpensInPlace(organizer._win)
         organizer._win.destroy()
 

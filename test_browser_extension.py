@@ -1214,7 +1214,7 @@ class BridgeLifetimeTests(unittest.TestCase):
     def app(self):
         win = object.__new__(self.gui.CourtListenerGUI)
         win.root = Mock()
-        win._hotkey_yielded = False
+        win.hotkey = Mock(given_up=False)
         return win
 
     def test_turned_off_in_settings(self):
@@ -1270,7 +1270,7 @@ class BridgeLifetimeTests(unittest.TestCase):
         self.assertTrue(closing.wait(5))
         self.assertIsNone(win._browser_bridge)
         # And, having stepped back, it does not take the port again.
-        win._hotkey_yielded = True
+        win.hotkey.given_up = True
         with patch.object(browser_bridge, "BrowserBridge") as made:
             self.assertIsNone(win._start_browser_bridge())
         made.assert_not_called()
