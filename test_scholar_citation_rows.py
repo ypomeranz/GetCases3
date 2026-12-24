@@ -304,15 +304,6 @@ class OpenTests(unittest.TestCase):
             "name": "Palsgraf v. Long Island Railroad",
             "year": "1928", "scholar": False}])
 
-    def test_the_race_is_not_given_scholar(self):
-        cls = next(n for n in TREE.body if isinstance(n, ast.ClassDef)
-                   and n.name == "CourtListenerGUI")
-        method = next(n for n in cls.body if isinstance(n, ast.FunctionDef)
-                      and n.name == "open_cited_case_pdf")
-        src = ast.get_source_segment(SRC, method)
-        self.assertIn("if _SCHOLAR_AVAILABLE and scholar else None", src)
-        self.assertIn("scholar=scholar)", src)   # …and the lookup goes on
-
     def test_the_main_windows_column_lists_them_too(self):
         inserted = []
         renamed = []

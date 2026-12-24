@@ -716,11 +716,6 @@ class ScanTitleTests(unittest.TestCase):
     """The window takes the case's Bluebook citation once the text says what
     it is — cited to the reporter the pages on screen actually print."""
 
-    def test_a_cited_scan_is_renamed_from_the_text_found_for_it(self):
-        src = _source_of("CourtListenerGUI", "_cited_filename_item")
-        self.assertIn("scan_citation_item(item, named.get(\"url\") or \"\")",
-                      src)
-
     def test_and_so_is_one_the_courier_went_looking_for(self):
         src = _source_of("PdfWindow", "_retitle_from_text")
         self.assertIn("scan_citation_item(item, self._url)", src)
@@ -738,8 +733,6 @@ class ScanTitleTests(unittest.TestCase):
                       _source_of("PdfWindow", "_retitle_from_text"))
 
     def test_the_reporter_the_scan_names_beats_the_usual_order(self):
-        src = _source_of("CourtListenerGUI", "_show_cited_case_pdf")
-        self.assertIn("self._jump_to_pin(named)", src)
         self.assertIn("143 S. Ct. 1", bluebook_display_name({
             "caseName": "Roe v. Wade", "citation": ["598 U.S. 1"],
             "_scan_cite": "143 S. Ct. 1", "court_id": "scotus"}))
@@ -1101,22 +1094,6 @@ class WindowIndependenceTests(unittest.TestCase):
         app = self._app()
         self.assertEqual(app.new_secondary_view_host(_Widget()),
                          ("window on", app.root))
-
-    def test_a_cited_scan_is_owned_by_the_app_not_by_the_case_it_came_from(self):
-        src = _source_of("CourtListenerGUI", "_show_cited_case_pdf")
-        self.assertIn("self.root, data, url, title, margin=margin, app=self",
-                      src)
-        self.assertIn("anchor = host if host is not self.root else None", src)
-        self.assertIn("anchor=anchor", src)
-
-    def test_and_a_citation_followed_out_of_it_starts_from_it(self):
-        src = _source_of("CourtListenerGUI", "_show_cited_case_pdf")
-        self.assertIn("on_cite=cite_clicked", src)
-        self.assertIn(
-            "if not self.open_cited_case_pdf(onward(), act, snip, status,",
-            src)
-        self.assertIn(
-            "_follow_brief_action(self, onward(), a, status, snippet=s)", src)
 
     def test_the_hidden_courier_is_owned_by_the_app_too(self):
         src = _source_of("PdfWindow", "__init__")

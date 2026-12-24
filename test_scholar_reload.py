@@ -17,6 +17,7 @@ from citation_fakes import copies
 from opinion_copies import OpinionCopy
 from text_places import find_reading_place, reading_place
 import courtlistener_gui as gui
+from cited_scan import CitedScan
 
 
 FILLER = [f"Filler paragraph number {n} of the opinion text." for n in range(80)]
@@ -161,10 +162,16 @@ class CitedScanTests(unittest.TestCase):
         window = SimpleNamespace(_reader=reader, alive=lambda: True)
         return window, attached
 
+    @staticmethod
+    def page_comes(window):
+        scan = CitedScan(SimpleNamespace(_post_root=lambda fn: fn()), b"",
+                         "", "1 X 1", "")
+        scan.window = window
+        scan._page_came("https://s/1", "<html/>")
+
     def test_the_page_is_handed_to_the_text_on_another_source(self):
         window, attached = self.window()
-        named = {"window": window, "page": ("https://s/1", "<html/>")}
-        gui.CourtListenerGUI._offer_cited_scholar_text(None, named)
+        self.page_comes(window)
         self.assertEqual(attached, [("https://s/1", "<html/>",
                                      "Google Scholar's text has arrived")])
 
@@ -172,14 +179,11 @@ class CitedScanTests(unittest.TestCase):
         for kw in ({"showing_scholar": True}, {"scholar_waits": True}):
             with self.subTest(**kw):
                 window, attached = self.window(**kw)
-                named = {"window": window, "page": ("https://s/1", "<html/>")}
-                gui.CourtListenerGUI._offer_cited_scholar_text(None, named)
+                self.page_comes(window)
                 self.assertEqual(attached, [])
 
     def test_nor_before_the_text_is_built(self):
-        named = {"window": SimpleNamespace(_reader=None, alive=lambda: True),
-                 "page": ("https://s/1", "<html/>")}
-        gui.CourtListenerGUI._offer_cited_scholar_text(None, named)
+        self.page_comes(SimpleNamespace(_reader=None, alive=lambda: True))
 
 
 if __name__ == "__main__":

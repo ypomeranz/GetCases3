@@ -3,7 +3,7 @@
 The scan and Google Scholar's text race, and whichever comes first is what
 the case opens on; the other is handed to that window when it arrives.
 static.case.law's and CourtListener's texts open only once Scholar has failed
-or had its head start and no scan has come either (see _CaseOpenRace).
+or had its head start and no scan has come either (see CaseOpenRace).
 
 Google Scholar's side: the one-second hop from a search to the opinion page
 it found, once per case opened; the record of the cases Scholar has no copy
@@ -26,6 +26,7 @@ from unittest import mock
 from link_fakes import links
 import courtlistener_gui as gui
 import pdf_pane
+import case_race
 import case_records
 import scan_finder
 import source_texts
@@ -38,6 +39,8 @@ import pdf_fetch
 import load_watch
 import pdf_text
 import google_scholar as gs
+from text_ahead import TextAhead
+from case_race import CaseOpenRace
 from google_scholar import GoogleScholarFetcher, ScholarResult
 
 
@@ -56,7 +59,10 @@ class _App:
     def _post_root(self, fn, *args):
         fn(*args)
 
-    def _show_cited_case_pdf(self, *args, **kw):
+    def open_text_reader(self, host, url="", html="", **kw):
+        return _Reader(host, self, url, html, **kw)
+
+    def show_cited_case(self, *args, **kw):
         self.scans.append((args, kw))
 
     def _ask_which_scholar_case(self, *args):
@@ -126,13 +132,10 @@ class RaceDecisionTests(unittest.TestCase):
         self.watch = _Watch()
         self.nothing: list = []
         self.status: list = []
-        self.race = gui._CaseOpenRace(
+        self.race = CaseOpenRace(
             self.app, "parent", cite="365 U.S. 167", name="Monroe v. Pape",
             watch=self.watch, status=self.status.append,
             on_nothing=lambda: self.nothing.append(1))
-        patcher = mock.patch.object(gui, "_ScholarTextWindow", _Reader)
-        patcher.start()
-        self.addCleanup(patcher.stop)
 
     def _after(self, seconds: float) -> None:
         """As if *seconds* had passed since the case was asked for."""
@@ -263,7 +266,7 @@ class RaceDecisionTests(unittest.TestCase):
         self.assertTrue(self.race.may_ask())
         self.race._settle("scholar", True, PAGE)
         self.assertEqual(_Reader.opened, [])     # the reader is choosing
-        other = gui._CaseOpenRace(self.app, "parent", cite="365 U.S. 167",
+        other = CaseOpenRace(self.app, "parent", cite="365 U.S. 167",
                                   watch=_Watch())
         other._settle("scholar", True, PAGE)
         self.assertFalse(other.may_ask())
@@ -346,7 +349,7 @@ class RaceLaneTests(unittest.TestCase):
     """What the lanes ask for."""
 
     def _race(self, cite, name="", year="", fetcher=None, **kw):
-        race = gui._CaseOpenRace(_App(), "parent", cite=cite, name=name,
+        race = CaseOpenRace(_App(), "parent", cite=cite, name=name,
                                  year=year, fetcher=fetcher, watch=_Watch(),
                                  **kw)
         race.lesser = []
@@ -403,7 +406,7 @@ class RaceLaneTests(unittest.TestCase):
         fetcher = self._fetcher(missed="1842")
         race = self._race("45 Mass. 111", "Commonwealth v. Hunt",
                           fetcher=fetcher)
-        with mock.patch.object(gui, "citation_search_variants",
+        with mock.patch.object(case_race, "citation_search_variants",
                                return_value=("45 Mass. 111",
                                              "45 Mass 111")):
             race._run_scholar()
@@ -415,7 +418,7 @@ class RaceLaneTests(unittest.TestCase):
         fetcher = self._fetcher(missed="1986")
         race = self._race("253 F.3d 34", "United States v. Microsoft Corp.",
                           fetcher=fetcher)
-        with mock.patch.object(gui, "citation_search_variants",
+        with mock.patch.object(case_race, "citation_search_variants",
                                return_value=("253 F.3d 34", "253 F. 3d 34")):
             race._settled["scan"].set()          # a scan was found
             race._state["scan"] = "ok"
@@ -454,7 +457,7 @@ class RaceLaneTests(unittest.TestCase):
         seen = []
         app.find_scan = lambda client, item: (
             seen.append(dict(item)) or "https://loc.test/x.pdf")
-        race = gui._CaseOpenRace(app, "p", cite="1 Cranch 137",
+        race = CaseOpenRace(app, "p", cite="1 Cranch 137",
                                  name="Marbury v. Madison", watch=_Watch())
         item, url = race.official_scan()
         self.assertEqual(url, "https://loc.test/x.pdf")
@@ -465,36 +468,35 @@ class RaceLaneTests(unittest.TestCase):
     def test_but_not_without_the_case_s_name(self):
         app = _App()
         app.find_scan = mock.Mock()
-        race = gui._CaseOpenRace(app, "p", cite="410 U.S. 113",
+        race = CaseOpenRace(app, "p", cite="410 U.S. 113",
                                  watch=_Watch())
         self.assertIsNone(race.official_scan())
         app.find_scan.assert_not_called()
 
     def test_courtlistener_is_asked_once_for_every_lane(self):
         app = _App()
-        app._cited_case_pdf_item = mock.Mock(
+        lookup = mock.Mock(
             return_value={"cluster_id": 7, "citation": ["365 U.S. 167"]})
-        race = gui._CaseOpenRace(app, "p", cite="365 U.S. 167",
-                                 watch=_Watch())
+        race = CaseOpenRace(app, "p", cite="365 U.S. 167", watch=_Watch())
         results = []
         threads = [threading.Thread(target=lambda: results.append(
             race.cl_item())) for _ in range(4)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join(5)
-        app._cited_case_pdf_item.assert_called_once()
+        with mock.patch.object(case_records, "cited_case_item", lookup):
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(5)
+        lookup.assert_called_once()
         self.assertEqual([r["cluster_id"] for r in results], [7] * 4)
         results[0]["citation"].append("mutated")     # each its own copy
         self.assertEqual(race.cl_item()["citation"], ["365 U.S. 167"])
 
     def test_a_result_s_cluster_is_not_looked_up_again(self):
-        app = SimpleNamespace()
         item = {"cluster_id": 9, "caseName": "Roe v. Wade",
                 "citation": ["410 U.S. 113"]}
-        with mock.patch.object(gui, "cl_item_for_citation") as lookup:
-            got = gui.CourtListenerGUI._cited_case_pdf_item(
-                app, "client", "410 U.S. 113", "Roe v. Wade", known=item)
+        with mock.patch.object(case_records, "cl_item_for_citation") as lookup:
+            got = case_records.cited_case_item(
+                "client", "410 U.S. 113", "Roe v. Wade", known=item)
         lookup.assert_not_called()
         self.assertEqual(got["cluster_id"], 9)
 
@@ -509,39 +511,40 @@ class WarmedFromTheRaceTests(unittest.TestCase):
         def start(self):
             self._target()
 
-    def _app(self, fetcher):
-        return SimpleNamespace(
-            _get_scholar=lambda: fetcher,
-            _token_var=SimpleNamespace(get=lambda: "tok"),
-            _get_client=lambda: "client")
+    @staticmethod
+    def _ahead(fetcher, **given):
+        given = {"on_page": lambda *_page: None, "client": "client",
+                 "on_record": lambda _record: None,
+                 "on_source": lambda _source: None, **given}
+        TextAhead("365 U.S. 167", "Monroe v. Pape", fetcher=fetcher,
+                  **given).start()
 
     def test_scholar_s_page_is_the_race_s(self):
         fetcher = mock.Mock()
-        race = SimpleNamespace(wait=lambda lane, timeout=None:
+        race = SimpleNamespace(t0=0, wait=lambda lane, timeout=None:
                                PAGE if lane == "scholar" else None)
         pages = []
-        with mock.patch.object(gui.threading, "Thread", self._Inline):
-            gui.CourtListenerGUI._warm_case_text(
-                self._app(fetcher), "365 U.S. 167", "Monroe v. Pape",
-                on_page=lambda *page: pages.append(page), race=race)
+        with mock.patch.object(threading, "Thread", self._Inline), \
+                mock.patch.object(threading, "Timer"):
+            self._ahead(fetcher, race=race,
+                        on_page=lambda *page: pages.append(page))
         self.assertEqual(pages, [PAGE])
         fetcher.fetch_by_citation.assert_not_called()
 
     def test_without_it_the_lanes_texts_follow(self):
         source = _text("courtlistener")
         race = SimpleNamespace(
+            t0=0,
             wait=lambda lane, timeout=None: source if lane == "cl" else None,
             case_law_for_scan=lambda url: None)
         got = []
-        with mock.patch.object(gui.threading, "Thread", self._Inline), \
-                mock.patch.object(gui.threading, "Timer"), \
+        with mock.patch.object(threading, "Thread", self._Inline), \
+                mock.patch.object(threading, "Timer"), \
                 mock.patch.object(source_texts, "case_law_text_for_scan",
                                   return_value=None), \
                 mock.patch.object(source_texts, "courtlistener_text_source") as cl:
-            gui.CourtListenerGUI._warm_case_text(
-                self._app(mock.Mock()), "365 U.S. 167", "Monroe v. Pape",
-                on_text_source=got.append, race=race,
-                scan_url="https://loc.test/x.pdf")
+            self._ahead(mock.Mock(), on_source=got.append, race=race,
+                        scan_url="https://loc.test/x.pdf")
         self.assertEqual(got, [source])
         cl.assert_not_called()
 
@@ -554,10 +557,9 @@ class WarmedFromTheRaceTests(unittest.TestCase):
         with mock.patch.object(source_texts, "courtlistener_text_source",
                                return_value=_text("courtlistener")) as read:
             try:
-                gui.CourtListenerGUI._warm_case_text(
-                    self._app(fetcher), "365 U.S. 167", "Monroe v. Pape",
-                    on_page=lambda *page: page_ready.set(),
-                    on_text_source=lambda source: fallback_ready.set())
+                self._ahead(
+                    fetcher, on_page=lambda *page: page_ready.set(),
+                    on_source=lambda source: fallback_ready.set())
                 self.assertFalse(fallback_ready.wait(0.2))
                 self.assertTrue(fallback_ready.wait(4))
                 self.assertFalse(page_ready.is_set())
@@ -1375,7 +1377,7 @@ class CaseLawScanTests(unittest.TestCase):
     URL = "https://static.case.law/ny/248/case-pdfs/0339-01.pdf"
 
     def _race(self, cite="248 N.Y. 339", name="Palsgraf v. Long Island R.R."):
-        return gui._CaseOpenRace(_App(), "p", cite=cite, name=name,
+        return CaseOpenRace(_App(), "p", cite=cite, name=name,
                                  watch=_Watch())
 
     def _choices(self, *choices):

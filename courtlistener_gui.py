@@ -145,12 +145,7 @@ def _forget_bookmark_copy(entry: dict) -> None:
         bookmark_pdf_delete(str(payload.get("url") or ""))
 
 
-from bluebook_names import abbreviate_case_name, normal_case_caption
-from scholar_caption import (
-    scholar_body_text as _scholar_body_text,
-    scholar_caption_name as _scholar_caption_name,
-)
-from citation_overrides import citation_identity_keys, find_override
+from bluebook_names import normal_case_caption
 import courtlistener as cl_api
 import saved_cases
 import scotus_index
@@ -239,7 +234,7 @@ from opinion_copies import (
 from saved_pages import SavedPages, scholar_id_of
 from case_scan import CaseScan
 from scan_places import ScanPlaces
-from scan_reading import ScanReadings, cite_printed_on, read_scan
+from scan_reading import ScanReadings, read_scan
 from scan_view import ScanView
 from text_places import TextPlaces, find_reading_place, reading_place
 from opinion_citation import OpinionCitation
@@ -248,11 +243,7 @@ from opinion_export import OpinionDocument
 from opinion_links import OpinionLinks
 from opinion_notes import OpinionNotes
 from opinion_writers import OpinionWriters
-from pdf_window import (
-    choose_case_law_page_opinion,
-    open_case_law_pdf,
-    stat_cite_from_url,
-)
+from pdf_window import open_case_law_pdf, stat_cite_from_url
 from pin_jumps import PinJumps
 from print_dialog import (
     print_pdf_file,
@@ -262,7 +253,6 @@ from view_hosts import (
     EmbeddedCaseHost,
     secondary_view_host,
 )
-import pdf_pane
 import widgets
 import window_menus
 from page_images import flush_tk_image_graveyard
@@ -321,23 +311,16 @@ from window_menus import (
 )
 import pdf_printing
 import pin_cites
-import print_citation
 import source_texts
 from scan_names import (
     build_default_filename,
     case_law_reporter_cite,
-    is_redacted_case_pdf,
-    is_us_reports_pdf,
     named_temp_pdf_path,
-    scan_citation_item,
-    scan_page_for_pin,
 )
 from scholar_cases import (
     case_law_row_details,
-    choices_to_ask,
     find_scholar_for_item,
     new_scholar_request,
-    readings_to_ask,
     scholar_citation_case_law_cite,
     scholar_item_from_blocks,
     SCHOLAR_MATCH_THRESHOLD,
@@ -345,15 +328,7 @@ from scholar_cases import (
     scholar_result_cite,
     take_page_mates,
 )
-from source_texts import (
-    CasePdfTextSource,
-    cl_text_record,
-    decided_before_1900,
-    download_scan_ahead,
-    fallback_decision_year,
-    item_case_law_key,
-    slip_text_source,
-)
+from source_texts import CasePdfTextSource, item_case_law_key
 from typed_citations import (
     case_name_and_year,
     citation_line_year,
@@ -368,21 +343,15 @@ import case_citation
 import case_text
 import us_reports_cites
 from case_text import assemble_case_text
-from text_links import scan_opinion_links_ahead
 import case_law_files
 import load_watch
 import pdf_fetch
 import web_session
 from case_law_files import (
-    case_law_case_containing_page,
     case_law_json_case,
-    case_law_json_for_pdf_url,
     case_law_pdf_for_json_url,
-    CaseLawPdfChoice,
     cites_led_by,
     orders_only,
-    PAGE_INSIDE_CASE_BEFORE,
-    settled_choice,
     static_case_law_url,
 )
 from load_watch import (
@@ -390,36 +359,32 @@ from load_watch import (
     load_bytes,
     load_given_up,
     load_step,
-    reporting_to,
     ui_first,
-    yield_to_ui,
 )
-from pdf_fetch import normalize_pdf_bytes, shared_pdf_bytes
+from pdf_fetch import normalize_pdf_bytes
+import case_lookup
+from case_lookup import CaseLookup, CaseWanted
 from case_matching import (
     cite_state,
     is_the_named_case,
     NAME_MATCH_MIN,
     name_match_score,
-    state_court_cite,
 )
 from case_search import (
     answers_to_name,
     cases_by_another_name,
     cl_item_for_citation,
-    cl_name_search,
 )
+from cited_scan import CitedScan
 from court_hints import (
     scholar_header_court,
     scholar_source_year,
     SCOTUS_COURT_ID,
 )
 from search_ranking import (
-    courtlistener_main_opinion,
     courtlistener_result_snippet,
     courtlistener_search_pages,
     main_view_scotus_order,
-    page_decided_on,
-    supreme_court_writing_urls,
 )
 import app_settings
 from app_settings import (
@@ -439,20 +404,15 @@ from app_settings import (
     token_prompt_suppressed,
 )
 from cite_forms import (
-    bluebook_display_name,
     citation_search_variants,
-    CITE_PARSE_RE,
-    cluster_citations_to_strings,
     court_result_label,
     fed_appx_cite,
     FED_APPX_RE,
     item_is_fed_appx,
     normalized_us_cite,
-    official_series_cites,
     pick_citation,
     respace_reporter_in_cite,
     scholar_lacks,
-    SCOTUS_REPORTERS,
 )
 from reading_cache import (
     as_float,
@@ -472,24 +432,15 @@ from reading_cache import (
 )
 import slip_opinion
 import opinion_location
-from pdf_pages import (
-    pdf_link_page_index,
-    pdf_page_total,
-    strip_preliminary_print_cover,
-)
+from pdf_pages import pdf_link_page_index
 from pdf_text import (
     citation_links_from_visible_pdf_text,
     extract_pdf_text_and_style,
 )
-from citations import (
-    pin_display as _pin_display,
-    reporter_key as _canonical_reporter_key,
-    scan_text as _scan_text,
-)
+from citations import pin_display as _pin_display, scan_text as _scan_text
 from court_catalog import (
     COURT_BLUEBOOK as _COURT_BLUEBOOK,
     all_court_ids as _all_court_ids,
-    state_of_court as _state_of_court,
 )
 
 
@@ -509,69 +460,6 @@ from court_catalog import (
 # statutes and rules, and the PDF bytes (in ``BOOKMARK_CACHE_DIR``) for
 # scanned-PDF cases.
 # ---------------------------------------------------------------------------
-
-
-class _CitedScanBookmark:
-    """What bookmarks a case's scan in the window a citation opened it in
-    (see CourtListenerGUI._show_cited_case_pdf) while the pages are showing —
-    the text side has the opinion's own bookmark.  The scan is saved beside
-    the bookmark, so it reopens offline, in the same kind of window, with
-    its text looked for behind it again."""
-
-    def __init__(self, app, named: dict) -> None:
-        self._app = app
-        self._named = named
-
-    def _label(self) -> str:
-        """What the window is called now — the case in Bluebook form, once
-        its text has said what that is."""
-        named = self._named
-        window = named.get("window")
-        try:
-            title = window.current_title() if window is not None else ""
-        except (AttributeError, tk.TclError):
-            title = ""
-        name, cite = str(named.get("name") or ""), str(named.get("cite") or "")
-        fallback = f"{name} — {cite}" if name and cite else (cite or name)
-        return re.sub(r"\s+", " ", title or fallback).strip()
-
-    def _bookmark_descriptor(self) -> Optional[dict]:
-        named = self._named
-        url = str(named.get("url") or "")
-        if self._app is None or not url:
-            return None
-        label = self._label() or url
-        start = named.get("start_page")
-        cl_item = named.get("cl_item")
-        return {
-            "key": f"pdf:{url}",
-            "label": label,
-            "noun": "case",
-            "payload": {
-                "type": "cited", "url": url, "title": label,
-                "cite": str(named.get("cite") or ""),
-                "name": str(named.get("name") or ""),
-                "cl_item": dict(cl_item) if isinstance(cl_item, dict) else {},
-                "decided": str(named.get("decided") or ""),
-                "writing": str(named.get("writing") or "merits"),
-                "start_page": start if isinstance(start, int) else None,
-            },
-        }
-
-    def _toggle_bookmark(self) -> None:
-        app = self._app
-        if app is None or not hasattr(app, "is_bookmarked"):
-            return
-        desc = self._bookmark_descriptor()
-        if not desc:
-            return
-        url = desc["payload"]["url"]
-        if app.is_bookmarked(desc["key"]):
-            app.remove_bookmark(desc["key"])
-            bookmark_pdf_delete(url)   # drop the saved local copy
-        else:
-            bookmark_pdf_save(url, self._named.get("data"))  # a local copy
-            app.add_bookmark(desc)
 
 
 def _verify_token(token: str) -> Optional[str]:
@@ -656,672 +544,6 @@ def _warm_spotlight_indexes() -> None:
         _census_names()
     except Exception as exc:
         print(f"[case text] warming the Census names failed: {exc}")
-
-
-#: How long Google Scholar's text is waited for before a lesser text —
-#: static.case.law's report, CourtListener's transcription — opens in its
-#: place, when no scan has come either (see _CaseOpenRace).
-_SCHOLAR_GRACE_S = 10.0
-#: …and for a case decided before 1900 that Scholar has failed before: one
-#: try, and this long.
-_SCHOLAR_QUICK_GRACE_S = 3.0
-#: How long before Scholar's head start runs out the lesser texts are sent
-#: for.  Not at once: they are wanted only when Scholar fails or is slow, and
-#: reading them is work enough to slow the scan and the window opening.
-_LESSER_TEXT_LEAD_S = 4.0
-
-
-class _CaseOpenRace:
-    """Every source of one case asked at once, and the first good answer
-    opened — how a case opens from Spotlight (a typed citation, a result
-    clicked) and from the main window's results.
-
-    Four lanes set out together the moment the case is asked for:
-
-      * ``scan``    — the printed report: open_cited_case_pdf's own lookup,
-        reporting here (official U.S. Reports, static.case.law, CourtListener's
-        stored copy);
-      * ``scholar`` — Google Scholar's text;
-      * ``caselaw`` — static.case.law's text of the printed report;
-      * ``cl``      — CourtListener's text.
-
-    The scan and Scholar's text are equals: whichever arrives first is what
-    the case opens on, and the other is handed to that window when it comes —
-    the text behind a scan's T, the pages behind a text's P.  The lesser texts
-    are usually worse than Scholar's, so one opens only once Scholar has come
-    back empty or had its head start (``GRACE_S``), and no scan has come
-    either: static.case.law's before CourtListener's.  They are sent for only
-    then, or ``LESSER_LEAD_S`` before the head start runs out — reading them
-    would only slow the rest.  A case decided before 1900 that Scholar has
-    missed before gets one try and a short head start (``QUICK_GRACE_S``).
-    When nothing comes of any of it, ``on_nothing`` runs — the caller's own
-    further tries, which end in a question or a "not found".
-
-    ``prefer_scan``: a citation followed out of a document — read as printed,
-    so its scan is what opens wherever there is one, and a text only once the
-    scan lookup has come to nothing.  The text lanes still set out at the
-    click, so the text behind T is ready sooner, and a case with no scan
-    opens on its text without waiting for the scan lookup and then for the
-    text in turn.
-
-    CourtListener's record of the case is looked up once, for every lane that
-    wants it (``cl_item``); a citation that names its U.S. Reports volume and
-    comes with the case's name finds its official scan without waiting for it
-    (``official_scan``).  Lanes run on worker threads and report here; every
-    decision is made on the Tk thread, so no two can cross."""
-
-    LANES = ("scan", "scholar", "caselaw", "cl")
-    GRACE_S = _SCHOLAR_GRACE_S
-    QUICK_GRACE_S = _SCHOLAR_QUICK_GRACE_S
-    LESSER_LEAD_S = _LESSER_TEXT_LEAD_S
-
-    def __init__(self, app, parent, *, cite: str, name: str = "",
-                 pin: str = "", year: str = "", client=None, fetcher=None,
-                 watch=None, status=None, action=("cite", ""),
-                 snippet: str = "", scholar_url: str = "",
-                 item: "Optional[dict]" = None, on_nothing=None,
-                 prefer_scan: bool = False) -> None:
-        self.app = app
-        self.prefer_scan = prefer_scan
-        self.parent = parent
-        self.cite = cite
-        self.name = name
-        self.pin = pin
-        self.year = str(year or "").strip()[:4]
-        self.client = client
-        self.fetcher = fetcher
-        self.watch = watch
-        self.status = status or (lambda _text: None)
-        self.action = action
-        self.snippet = snippet
-        self.scholar_url = scholar_url
-        self.known_item = dict(item) if item else None
-        self.on_nothing = on_nothing
-        self.t0 = time.monotonic()
-        self._lock = threading.Lock()
-        self._state = {lane: "pending" for lane in self.LANES}
-        self._value: dict = {lane: None for lane in self.LANES}
-        self._settled = {lane: threading.Event() for lane in self.LANES}
-        # What the case opened on, once it has: a lane's name; or "asked"
-        # (the reader is choosing among a page's cases), "refused",
-        # "nothing", "cancelled".
-        self.view: Optional[str] = None
-        # The text window, when a text opened first; what of the other lanes
-        # has been handed to it.
-        self.reader = None
-        self._scan_handed = False
-        self._scholar_handed = False
-        # An old case Scholar has missed before (see _run_scholar).
-        self.quick = False
-        # The scan lookup's word that several cases begin at the citation and
-        # nothing says which: nothing lesser opens in its place.
-        self.refusal = ""
-        self.scholar_mates: list = []
-        self.scholar_retry_url = ""
-        self._cl_lock = threading.Lock()
-        self._cl_started = False
-        self._cl_ready = threading.Event()
-        self._cl_value: Optional[dict] = None
-        self._cl_text_started = False
-        self._lesser_started = False
-        # What Scholar's lane leaves for the record of its misses (see
-        # _remember_miss): the citations asked by, whether it had missed them
-        # before, and whether it answered it has no copy.
-        self._scholar_asked: list = []
-        self._missed_before: Optional[str] = None
-        self._scholar_absent = False
-
-    # --- starting -------------------------------------------------------------
-
-    def start(self) -> None:
-        """Set Scholar's lane going beside the scan lookup the caller runs,
-        and the scan the citation names downloading; the lesser texts follow
-        when they may be wanted (Tk thread)."""
-        self._log("asked for " + ", ".join(p for p in (self.name, self.cite)
-                                           if p))
-        # The reader asked for the case: a new request of Scholar's browsers.
-        new_scholar_request(self.fetcher)
-        threading.Thread(target=self._speculate, daemon=True).start()
-        threading.Thread(target=self._lane,
-                         args=("scholar", self._run_scholar),
-                         daemon=True).start()
-        try:
-            root = self.app.root
-            root.after(1000, self._cl_text_due)
-            root.after(int(max(0.0, self.GRACE_S - self.LESSER_LEAD_S)
-                           * 1000), self._lesser_due)
-            for seconds in (self.QUICK_GRACE_S, self.GRACE_S):
-                root.after(int(seconds * 1000) + 20, self._decide)
-        except (AttributeError, RuntimeError, tk.TclError):
-            pass
-
-    def _cl_text_due(self) -> None:
-        if self.view in (None, "scan") and not (self.watch and self.watch.cancelled):
-            with self._lock:
-                waiting = self._state["scholar"] == "pending"
-            if waiting:
-                self._start_cl_text()
-
-    def _start_cl_text(self) -> None:
-        with self._lock:
-            if self._cl_text_started:
-                return
-            self._cl_text_started = True
-        threading.Thread(target=self._lane, args=("cl", self._run_cl),
-                         daemon=True).start()
-
-    def _lesser_due(self) -> None:
-        """Scholar's head start is nearly over: send for the lesser texts,
-        if there is still a case to open (Tk thread)."""
-        with self._lock:
-            waiting = self._state["scholar"] == "pending"
-        if waiting and self.view is None:
-            self._start_lesser()
-
-    def _start_lesser(self) -> None:
-        """Send for static.case.law's text and CourtListener's — once."""
-        with self._lock:
-            if self._lesser_started:
-                return
-            self._lesser_started = True
-        self._log("sending for the lesser texts")
-        self._start_cl_text()
-        threading.Thread(target=self._lane, args=("caselaw", self._run_caselaw),
-                         daemon=True).start()
-
-    def _log(self, text: str) -> None:
-        print(f"[race] {time.monotonic() - self.t0:5.2f}s {self.cite}: {text}")
-
-    def _us_cite(self) -> str:
-        """The case's U.S. Reports cite, read off the citation itself — an
-        early reporter's by its U.S. volume ("1 Cranch 137" is 5 U.S. 137)."""
-        for cite in (self.cite,
-                     *case_law_files.official_series_for(self.cite, self.name, self.year)):
-            us = normalized_us_cite(cite)
-            if us:
-                return us
-        return ""
-
-    def _speculate(self) -> None:
-        """Download the scan the citation itself names, ahead of the lookup
-        that will ask for it (see shared_pdf_bytes): the lookup's check that
-        the file is there, and its download of it, then wait on this one
-        instead of starting their own.  Only the source that would be chosen
-        — the Library of Congress's copy through LOC_PREFERRED_MAX, GovInfo's
-        after — and, for any other reporter, static.case.law's."""
-        with reporting_to(self.watch):
-            url = download_scan_ahead(
-                self.cite, self.name, self.year, client=self.client,
-                stop=lambda: (self.watch is not None
-                              and self.watch.cancelled))
-            if url:
-                self._log(f"downloaded ahead: {url}")
-
-    # --- lanes ------------------------------------------------------------------
-
-    def _lane(self, lane: str, run) -> None:
-        with reporting_to(self.watch):
-            try:
-                ok, value = run()
-            except Exception as exc:
-                print(f"[race] the {lane} lane failed: {exc}")
-                ok, value = False, None
-            if lane == "scholar" and not ok:
-                self._start_lesser()        # wanted now, if anything is
-            self._settle(lane, ok, value)
-            if lane == "scholar":
-                self._remember_miss(ok)
-
-    def _settle(self, lane: str, ok: bool, value=None) -> None:
-        with self._lock:
-            if self._state[lane] != "pending":
-                return
-            self._state[lane] = "ok" if ok else "failed"
-            self._value[lane] = value if ok else None
-        self._settled[lane].set()
-        self._log(f"{lane} {'arrived' if ok else 'came to nothing'}")
-        try:
-            self.app._post_root(self._decide)
-        except (AttributeError, RuntimeError, tk.TclError):
-            pass
-
-    def wait(self, lane: str, timeout: "Optional[float]" = None):
-        """What *lane* brought, once it has answered — None if nothing
-        (any worker thread; never the Tk thread)."""
-        self._settled[lane].wait(timeout)
-        with self._lock:
-            return self._value[lane] if self._state[lane] == "ok" else None
-
-    def cl_item(self) -> dict:
-        """CourtListener's record of the case — looked up once, by whichever
-        lane asks first, and waited for by the rest (any worker thread).  A
-        search result already in hand is used as it is."""
-        with self._cl_lock:
-            mine = not self._cl_started
-            self._cl_started = True
-        if mine:
-            try:
-                item = self.app._cited_case_pdf_item(
-                    self.client, self.cite, self.name, known=self.known_item,
-                    year=self.year)
-            except Exception as exc:
-                print(f"[race] looking the case up on CourtListener "
-                      f"failed: {exc}")
-                item = {"citation": [self.cite], "caseName": self.name}
-            self._cl_value = item
-            self._cl_ready.set()
-        else:
-            self._cl_ready.wait(60)
-        return self._copy(self._cl_value)
-
-    def _cl_item_now(self) -> "Optional[dict]":
-        """CourtListener's record if it has come, without waiting."""
-        return self._copy(self._cl_value) if self._cl_ready.is_set() else None
-
-    @staticmethod
-    def _copy(item: "Optional[dict]") -> dict:
-        item = dict(item or {})
-        item["citation"] = list(item.get("citation") or [])
-        return item
-
-    def official_scan(self) -> "Optional[tuple[dict, str]]":
-        """The official scan, found by the U.S. Reports cite in hand before
-        CourtListener has been asked anything: ``(item, url)``, or None.
-        Only for a citation that came with the case's name, which is what
-        picks the opinion when two begin on the page (scan lane)."""
-        us = self._us_cite()
-        if not (us and self.name):
-            return None
-        item = {"citation": list(dict.fromkeys([self.cite, us])),
-                "caseName": self.name, "court_id": SCOTUS_COURT_ID,
-                "_us_reports_cite": us, "_official_only": True}
-        url = self.app.find_scan(self.client, item)
-        item.pop("_official_only", None)
-        if not url:
-            return None
-        self._log(f"the official scan, CourtListener unasked: {url}")
-        return item, url
-
-    def case_law_scan(self) -> "Optional[tuple[dict, str]]":
-        """static.case.law's scan of the reporter the citation names, found
-        before CourtListener has been asked anything — its record and the
-        case's parallel citations took one to three seconds, and the scan of
-        the very pages cited needs neither: ``(item, url)``, or None.
-
-        A state or federal reporter's only (the Supreme Court's are the
-        official reports, see official_scan), only with the case's name, and
-        only a scan that settles which case it is: several beginning on the
-        page go the long way, which knows whether to ask.  The case's other
-        reporters' scans are not looked for here; a text window shown first
-        fills its PDF menu with them afterwards (receive_race_scan)."""
-        m = CITE_PARSE_RE.match(self.cite or "")
-        if (not self.name or not m or self._us_cite()
-                or m.group(2).strip() in SCOTUS_REPORTERS
-                or FED_APPX_RE.search(self.cite)):
-            return None
-        cites = list(dict.fromkeys(
-            [self.cite, *case_law_files.official_series_for(self.cite, self.name,
-                                              self.year)]))
-        choices = case_law_files.case_law_pdf_choices_for_cites(cites,
-                                                  expected_name=self.name)
-        if not choices:
-            return None
-        choice = settled_choice(choices)
-        if choice.pick:
-            return None
-        self._log(f"static.case.law's scan, CourtListener unasked: "
-                  f"{choice.url}")
-        return ({"citation": cites, "caseName": self.name,
-                 "_case_law_pdf_choices": choices,
-                 "_other_reporters_unasked": True}, choice.url)
-
-    def use_us_cite(self, item: dict) -> None:
-        """Have the scan lookup try the U.S. Reports cite it already holds
-        before gathering more from CourtListener (see scan_finder.find_scan)."""
-        us = self._us_cite() or next(
-            (u for u in map(normalized_us_cite,
-                            map(str, item.get("citation") or ())) if u), "")
-        if us:
-            item.setdefault("_us_reports_cite", us)
-
-    def _scholar_cites(self) -> list:
-        """The forms of the citation Scholar is asked by — none for a volume
-        or a docket number, and none for a lower federal court's decision
-        older than Scholar's copies of them (see scholar_lacks; as
-        _warm_case_text)."""
-        paged = bool(re.match(r"\d+\s+\D.*?\s\d+\s*$", self.cite or ""))
-        if not paged or scholar_lacks(self.cite, self.year):
-            return []
-        return list(citation_search_variants(self.cite))
-
-    def _case_facts(self) -> tuple:
-        """The case's citations, year and state — what a Scholar hit found by
-        its name alone must agree with (see scholar_named_hit)."""
-        target = self.cl_item()
-        cites = [self.cite, *case_law_files.official_series_for(self.cite, self.name,
-                                                  self.year),
-                 *[str(c) for c in target.get("citation") or []]]
-        year = self.year or str(target.get("dateFiled")
-                                or target.get("date_filed") or "")[:4]
-        state = next((s for s in map(cite_state, cites) if s), "")
-        return cites, year, state
-
-    def _known_year(self) -> str:
-        """The year the case was decided, from whatever has said so."""
-        if self.year:
-            return self.year
-        _name, year = case_name_and_year(self.cl_item(), "")
-        if year:
-            return year
-        source = self.wait("caselaw", timeout=10)
-        filed = str(((source.item if source is not None else None) or {})
-                    .get("dateFiled") or "")
-        return filed[:4] if filed[:4].isdigit() else ""
-
-    def _run_scholar(self) -> tuple:
-        fetcher = self.fetcher
-        if fetcher is None:
-            return False, None
-        cites = self._scholar_cites()
-        missed = None
-        if cites and hasattr(fetcher, "missed_before"):
-            missed = fetcher.missed_before(cites)
-        self._scholar_asked = cites
-        self._missed_before = missed
-        if missed is not None and decided_before_1900(
-                self.year or missed,
-                [*cites, *case_law_files.official_series_for(self.cite, self.name,
-                                               self.year)]):
-            self.quick = True
-            self._log(f"decided before 1900 and missed by Scholar before: "
-                      f"one try, {self.QUICK_GRACE_S:g}s")
-            self._start_lesser()
-        # The opinion page may follow the search that finds it after a
-        # second, not the usual three or more — once (see grant_quick_hop).
-        grant = getattr(fetcher, "grant_quick_hop", None)
-        if callable(grant):
-            grant()
-        result = None
-        absent = False
-        if self.scholar_url:
-            result = fetcher.fetch_by_url(self.scholar_url)
-            absent = not result and fetcher.last_fetch_absent()
-        elif cites:
-            name, year = self.name, self.year
-            if not name:
-                # Several cases can begin on a page; with no name typed,
-                # CourtListener's record says which one is meant.
-                name, year = case_name_and_year(self.cl_item(), "")
-                year = self.year or year
-            lookups = cites[:1] if self.quick else cites
-            for lookup in lookups:
-                result = fetcher.fetch_by_citation(
-                    lookup, case_name=name, year=year)
-                self.scholar_mates = take_page_mates(fetcher)
-                if result or self.scholar_mates:
-                    break
-                absent = absent or fetcher.last_fetch_absent()
-            if not (result or self.scholar_mates):
-                try:
-                    self.scholar_retry_url = (
-                        fetcher.take_post_search_failure() or "")
-                except Exception:
-                    self.scholar_retry_url = ""
-            if (not (result or self.scholar_mates or self.scholar_retry_url
-                     or self.quick) and self.name):
-                # The search by name and citation together that a typed
-                # citation with no scan anywhere has always gone on to — two
-                # more requests, so only once the scan has come to nothing.
-                # The lesser texts may be wanted by then.
-                self._start_lesser()
-                self._settled["scan"].wait(self.GRACE_S * 3)
-                with self._lock:
-                    no_scan = self._state["scan"] == "failed"
-                for lookup in lookups if no_scan else ():
-                    result = scholar_named_hit(
-                        fetcher, self.name, lookup, self.year,
-                        self._case_facts)
-                    if result:
-                        break
-        self._scholar_absent = absent and not result
-        return bool(result), result
-
-    def _remember_miss(self, found: bool) -> None:
-        """Keep Scholar's record of the cases it has no copy of up to date
-        (see GoogleScholarFetcher.note_miss) — after the lane has reported,
-        as the year the miss is kept with may take a moment to learn."""
-        fetcher, cites = self.fetcher, self._scholar_asked
-        if fetcher is None or not cites:
-            return
-        try:
-            if found and self._missed_before is not None:
-                fetcher.forget_miss(cites)
-            elif not found and self._scholar_absent:
-                fetcher.note_miss(cites, self._known_year())
-        except Exception as exc:
-            print(f"[race] keeping Scholar's misses failed: {exc}")
-
-    def _run_caselaw(self) -> tuple:
-        if not self.cite or FED_APPX_RE.search(self.cite):
-            return False, None
-        source = source_texts.case_law_text_source(
-            [self.cite], self.name, self.year,
-            prefer=self.cite)
-        return source is not None, source
-
-    def _run_cl(self) -> tuple:
-        if self.client is None:
-            return False, None
-        item = self.cl_item()
-        if not (item.get("cluster_id") or item.get("id")):
-            return False, None
-        source = source_texts.courtlistener_text_source(
-            self.client, [], self.name,
-            item=item)
-        return source is not None, source
-
-    def case_law_for_scan(self, scan_url: str) -> "Optional[CasePdfTextSource]":
-        """static.case.law's text as its lane read it, if that is the text of
-        the very file the scan on screen is — so it is not read twice; None
-        otherwise (see source_texts.case_law_text_for_scan).  Waits for the
-        lane, when it is under way and the scan is static.case.law's own
-        (worker thread)."""
-        json_url = case_law_json_for_pdf_url(scan_url or "")
-        if json_url and self._lesser_started:
-            self._settled["caselaw"].wait(15)
-        with self._lock:
-            source = (self._value["caselaw"]
-                      if self._state["caselaw"] == "ok" else None)
-        if json_url and source is not None and source.source_url == json_url:
-            return source
-        return None
-
-    # --- the scan lookup's reports ---------------------------------------------
-
-    def scan_found(self, data: bytes, url: str, meta, item: dict,
-                   shown_name: str) -> None:
-        """The scan is in hand (scan lane)."""
-        self._settle("scan", True, (data, url, meta, item, shown_name))
-
-    def scan_missing(self, reason: str = "") -> None:
-        """No scan could be found (any thread)."""
-        if reason:
-            self._log(f"no scan: {reason}")
-        self._settle("scan", False)
-
-    def scan_refused(self, message: str) -> None:
-        """Several cases begin at the citation and nothing says which: the
-        scan lookup will not guess, and no lesser text may either (Tk)."""
-        self.refusal = message
-        self._settle("scan", False)
-
-    def may_ask(self) -> bool:
-        """Whether the scan lookup may ask the reader which of a page's cases
-        is meant — only while nothing has opened; the case is then theirs to
-        choose, and nothing else opens (Tk thread)."""
-        if self.view is not None:
-            return False
-        self.view = "asked"
-        self._log("the reader is asked which of the page's cases")
-        return True
-
-    # --- deciding, on the Tk thread --------------------------------------------
-
-    def _decide(self) -> None:
-        """Open what there is to open, now that a lane has answered or a head
-        start has run out — or hand it to what has opened already."""
-        if self.view is not None:
-            if self.view in ("scholar", "caselaw", "cl"):
-                self._hand_over()
-            return
-        if self.watch is not None and self.watch.cancelled:
-            self.view = "cancelled"
-            return
-        with self._lock:
-            state = dict(self._state)
-        if state["scan"] == "ok":
-            self._open_scan()
-            return
-        if self.prefer_scan and state["scan"] == "pending":
-            return                  # the scan, wherever there is one
-        if state["scholar"] == "ok":
-            self._open_text("scholar")
-            return
-        if self.refusal:
-            if state["scholar"] == "failed":
-                self._refuse()
-            return
-        grace = self.QUICK_GRACE_S if self.quick else self.GRACE_S
-        late = time.monotonic() - self.t0 >= grace
-        if not ((late or state["scholar"] == "failed")
-                and (late or state["scan"] == "failed")):
-            return
-        for lane in ("caselaw", "cl"):
-            if state[lane] == "ok":
-                self._open_text(lane)
-                return
-            if state[lane] == "pending":
-                return
-        if "pending" in (state["scan"], state["scholar"]):
-            return
-        self._open_nothing()
-
-    def _open_scan(self) -> None:
-        self.view = "scan"
-        data, url, meta, item, shown_name = self._value["scan"]
-        self._log("opens on the scan")
-        self.app._show_cited_case_pdf(
-            self.parent, data, url, self.cite, self.pin, shown_name,
-            self.action, self.snippet, self.status, cl_item=item,
-            watch=self.watch, page_meta=meta, race=self)
-
-    def _open_text(self, lane: str) -> None:
-        """Open the case on *lane*'s text, in the window the load's status
-        window stood in (see LoadWatch.to_text) — the scan, if it is still
-        coming, to follow behind its P."""
-        self.view = lane
-        value = self._value[lane]
-        with self._lock:
-            scan_pending = self._state["scan"] == "pending"
-        if self.watch is not None:
-            self.watch.to_text("Opening the text…")
-        win = None
-        try:
-            if lane == "scholar":
-                url, html = value
-                item = self._cl_item_now()
-                win = _ScholarTextWindow(
-                    self.parent, self.app, url, html,
-                    item=item if item and (item.get("cluster_id")
-                                           or item.get("id")) else None,
-                    scan_pending=scan_pending)
-            else:
-                win = _ScholarTextWindow(
-                    self.parent, self.app, "", "", item=dict(value.item),
-                    cl_text=value.text, cl_parts=list(value.parts),
-                    cl_blocks=list(value.blocks),
-                    primary_source_label=value.source_label,
-                    primary_source_url=value.source_url,
-                    primary_source_kind=value.kind,
-                    scan_pending=scan_pending)
-        except tk.TclError:
-            win = None
-        finally:
-            if self.watch is not None:
-                self.watch.finish()
-        self.reader = win
-        # A scan lookup over before the window opened left it to look for
-        # the pages itself, as a text window always has.
-        self._scan_handed = not scan_pending
-        self._log(f"opens on the {lane} text")
-        if win is None:
-            return
-        if self.pin:
-            try:
-                win.jump_to_cite_page(self.cite, self.pin)
-            except tk.TclError:
-                pass
-        self._hand_over()
-
-    def _hand_over(self) -> None:
-        """Give the text window what has come since it opened: the scan (or
-        word that there is none), and Scholar's text behind a lesser one."""
-        win = self.reader
-        if win is None:
-            return
-        with self._lock:
-            state = dict(self._state)
-        try:
-            if not self._scan_handed and state["scan"] != "pending":
-                self._scan_handed = True
-                if state["scan"] == "ok":
-                    data, url, meta, item, _shown = self._value["scan"]
-                    win.receive_race_scan(data, url, meta, item)
-                else:
-                    win.race_scan_missing()
-            if (self.view != "scholar" and not self._scholar_handed
-                    and state["scholar"] != "pending"):
-                self._scholar_handed = True
-                if state["scholar"] == "ok":
-                    url, html = self._value["scholar"]
-                    win.attach_scholar(
-                        url, html, "Google Scholar's text has arrived")
-                elif self.scholar_retry_url:
-                    win.retry_scholar(self.cite, self.scholar_retry_url)
-        except tk.TclError:
-            pass
-
-    def _refuse(self) -> None:
-        self.view = "refused"
-        self.status(self.refusal)
-        if self.watch is not None:
-            self.watch.fail(self.refusal)
-
-    def _open_nothing(self) -> None:
-        """No lane found anything: Scholar's question which case is meant,
-        or the caller's own further tries."""
-        self.view = "nothing"
-        self._log("nothing from any source")
-        watch = self.watch
-        if self.scholar_mates and self.fetcher is not None:
-            if watch is not None:
-                watch.finish()
-            self.app._ask_which_scholar_case(
-                self.parent, self.cite, self.pin, self.scholar_mates,
-                self.fetcher, self.client)
-            return
-        if self.on_nothing is None:
-            if watch is not None:
-                watch.fail("No scan or text of it could be found.")
-            return
-        if watch is not None:
-            watch.to_text("Nothing found yet — looking further…")
-        try:
-            self.on_nothing()
-        except tk.TclError:
-            pass
-        if watch is not None and not watch.claimed:
-            watch.finish()
 
 
 try:
@@ -2303,68 +1525,9 @@ class CourtListenerGUI:
         return None
 
     def _reopen_cited_scan(self, payload: dict, label: str = "") -> None:
-        """Reopen a case's scan bookmarked in the window a citation opened it
-        in (see _CitedScanBookmark): from the copy saved with the bookmark, in
-        the same kind of window, its text looked for behind it again.  Where
-        that copy has gone the scan is fetched again from where it came, and
-        failing that the case is looked up afresh by its citation."""
-        url = str(payload.get("url") or "")
-        cite = str(payload.get("cite") or "")
-        name = str(payload.get("name") or "")
-        cl_item = payload.get("cl_item")
-        cl_item = dict(cl_item) if isinstance(cl_item, dict) and cl_item else None
-        start = payload.get("start_page")
-        start = start if isinstance(start, int) and start >= 0 else None
-        decided = str(payload.get("decided") or "")
-        writing = str(payload.get("writing") or "merits")
-        label = label or str(payload.get("title") or "") or cite or name
-        status = self._safe_root_status
-        self.touch_bookmark(f"pdf:{url}")
-        watch = self.watch_load(self.root, label, cite=cite)
-
-        def look_up() -> None:
-            watch.finish()
-            if cite:
-                self.open_cited_case_pdf(self.root, ("cite", cite), name,
-                                         status, name=name)
-            else:
-                status(f"Could not reopen {label}.")
-
-        def find() -> None:
-            data = bookmark_pdf_read(url)
-            if data is None:
-                try:
-                    fetched = shared_pdf_bytes(url, timeout=30)
-                except Exception as exc:
-                    print(f"[bookmark] fetching {url} again failed: {exc}")
-                    fetched = None
-                data = fetched[0] if fetched else None
-            if watch.cancelled:
-                return
-            if data is None:
-                self._post_root(look_up)
-                return
-            # Measured here, off the Tk thread (see pdf_pane.measure_pdf_pages).
-            meta = pdf_pane.measure_pdf_pages(data)
-            if watch.cancelled:
-                return
-            self._post_root(lambda: self._show_cited_case_pdf(
-                self.root, data, url, cite, "", name, ("cite", cite), name,
-                status, cl_item=cl_item, decided=decided, writing=writing,
-                start_page=start, watch=watch, page_meta=meta))
-
-        def run() -> None:
-            with reporting_to(watch):
-                try:
-                    find()
-                except Exception as exc:     # never leave a window waiting
-                    print(f"[bookmark] reopening {label!r} failed: {exc}")
-                    problem = str(exc) or type(exc).__name__
-                    self._post_root(lambda: (
-                        status(f"Could not reopen {label}: {problem}"),
-                        watch.fail(f"Something went wrong: {problem}")))
-
-        threading.Thread(target=run, daemon=True).start()
+        """Reopen a case bookmarked with its scan on show."""
+        self.touch_bookmark(f"pdf:{payload.get('url') or ''}")
+        case_lookup.reopen_scan(self, payload, label, self._safe_root_status)
 
     def populate_bookmarks_menu(self, menu: tk.Menu, view=None,
                                 owner=None) -> None:
@@ -2588,10 +1751,11 @@ class CourtListenerGUI:
         if sys.platform == "win32":
             self._win_force_foreground(win)
 
-    def open_text_reader(self, host: tk.Misc, **source) -> "_ScholarTextWindow":
-        """Open the reader, on *host*, for a case's text already in hand —
-        what a window showing the case's scan found (see pdf_window)."""
-        return _ScholarTextWindow(host, self, "", "", **source)
+    def open_text_reader(self, host: tk.Misc, url: str = "", html: str = "",
+                         **source) -> "_ScholarTextWindow":
+        """Open the reader, on *host*, for a case's text already in hand:
+        Google Scholar's page, or another *source*'s text."""
+        return _ScholarTextWindow(host, self, url, html, **source)
 
     def follow_citation(self, parent: tk.Misc, action: tuple,
                         status=lambda _s: None, snippet: str = "") -> None:
@@ -4019,7 +3183,7 @@ class CourtListenerGUI:
     def _open_saved_opinion(self, db, scholar_id: str, cite: str,
                             item: dict) -> None:
         """Open an opinion the database holds, raced like any other case (see
-        _CaseOpenRace): the saved text is at hand at once, by its own Scholar
+        CaseOpenRace): the saved text is at hand at once, by its own Scholar
         page.  *item* is the case as a search result describes it."""
         url = (f"https://scholar.google.com/scholar_case?case={scholar_id}"
                if scholar_id else "")
@@ -4465,7 +3629,7 @@ class CourtListenerGUI:
             threading.Thread(target=run, daemon=True).start()
 
         def after_the_race() -> None:
-            # Every source came back empty at once (see _CaseOpenRace): the
+            # Every source came back empty at once (see CaseOpenRace): the
             # rest of the text path's tries — a scan by the citation alone, a
             # page of orders, which of several cases — with Google Scholar,
             # asked already, left out.
@@ -4814,366 +3978,31 @@ class CourtListenerGUI:
                             race_fallback=None,
                             prefer_scan: bool = False,
                             context_year: str = "",
-                            inside_checked: bool = False,
                             scholar: bool = True) -> bool:
-        """Follow a citation clicked *inside a PDF* to the cited case's own
-        PDF, in a viewer window of its own.
+        """Open the case a citation names on its scan, or at once on whichever
+        of its scan and its text comes first (see case_lookup, whose
+        CaseWanted says what each of these means).
 
-        The case's name is read off ``snippet`` — the highlighted citation,
-        "NetChoice, LLC v. Fitch, 145 S. Ct. 2658" — unless the caller already
-        has it on its own (a search result's caption, the name a Google
-        Scholar link carries), in which case it comes as ``name``.  It is what
-        picks the case when more than one begins on the cited page.
-
-        Reading a scan and clicking through it, the reader is after the cited
-        opinion as it was printed — so the scan is looked for first, by the
-        routes the PDF button already uses (see ``scan_finder.find_scan``): the
-        official U.S. Reports scan whenever a U.S. cite is known — including
-        one recovered through CourtListener's parallel citations from a
-        Supreme Court Reporter or nominative cite — the Harvard
-        static.case.law scan for everything else, supremecourt.gov's
-        slip-opinion archive for a decision too recent to be in any reporter
-        (matched on its docket), and CourtListener's own stored copy last.
-
-        ``fallback`` runs when none of them has a scan, so a citation with no
-        PDF anywhere opens as text exactly as clicking it always did.  Returns
-        whether the lookup was started; it finishes on a worker thread.
-
-        A U.S. Reports page of orders is the exception.  Every case on it bears
-        its citation, so the case a name picks out opens, named for itself;
-        where the link names no case, ``context_name`` (the case the reader is
-        in) may — "We granted certiorari, 498 U. S. 807", in California v.
-        Acevedo, is Acevedo's own grant, one of eleven on that page.  It is
-        used for nothing else.  With neither, the page itself opens named for
-        no case, since any text behind it would be one order's — unless
-        *ask_orders*: a citation typed into Spotlight on its own has no case
-        it was read in to say which, and the reader picks the order instead.
-        A page that is not all orders asks which of its cases is meant.
-
-        ``race``: the way Spotlight and the search results open a case — the
-        scan and every text looked for at once, and whichever of the scan and
-        Google Scholar's text arrives first opened (see _CaseOpenRace).  The
-        lookup below is then its scan lane.  ``year`` (from the citation's
-        parenthetical), ``scholar_url`` (a Scholar result's own page) and
-        ``known_item`` (a CourtListener result's cluster) are what the click
-        already knows; ``race_fallback``, when given, runs instead of
-        ``fallback`` if nothing anywhere has the case.  ``prefer_scan``: the
-        scan opens wherever there is one, the text only when there is none
-        (a citation followed out of a document; see _CaseOpenRace).
-        ``scholar=False``: the race does not ask Google Scholar, which has
-        said it has no copy of the case (see reporter_open_case).
-
-        ``context_year``: the year of the opinion the citation was read in.
-        One older than :data:`PAGE_INSIDE_CASE_BEFORE` may cite a case by a
-        page inside it — Corfield v. Coryell's "8 Johns. 435" is Putnam v.
-        Wyley, 8 Johns. 432 — so where no case begins at the page, the one
-        static.case.law's volume says runs over it opens, at that page (see
-        case_law_case_containing_page).  So does a citation by a reporter's
-        own name, read anywhere: "9 Wheaton 204" is Gibbons v. Ogden, 22 U.S.
-        1, at 204.  The volume's list is read first, on
-        a thread of its own, and the lookup begins again by the case's own
-        citation (``inside_checked``).
-        """
+        *action* is a citation link's, ``("cite", "410 U.S. 113@115")``; the
+        name is read from *snippet*, the words of the link, unless it is
+        given.  *fallback* runs where there is no scan, and *race_fallback*
+        in its place where a race finds no text either.  Returns whether it
+        is a case that can be looked for; the rest comes later."""
         kind, value = action if isinstance(action, tuple) else ("", "")
-        if kind != "cite":
-            return False
         cite, _, pin = str(value).partition("@")
         cite = cite.strip()
-        if not cite:
+        if kind != "cite" or not cite:
             return False
-        # A search result's caption can carry the search's <mark> highlights.
+        # A search result's caption has the words searched for marked in it.
         name = (re.sub(r"<[^>]+>", "", name or "").strip()
                 or citation_link_name(snippet, cite))
-        client = self._get_client() if self._token_var.get().strip() else None
-
-        def safe_status(text: str) -> None:
-            try:
-                status(text)
-            except tk.TclError:
-                pass
-
-        year_read = str(context_year or "").strip()[:4]
-        # A reporter cited by its own name rather than the official series it
-        # became ("9 Wheat. 204", "19 Pick. 234") is an old citation wherever
-        # it is read, Spotlight included.
-        if not inside_checked and (
-                (year_read.isdigit()
-                 and int(year_read) < PAGE_INSIDE_CASE_BEFORE)
-                or official_series_cites(cite)):
-            def check_page() -> None:
-                onward, onward_name = action, name
-                try:
-                    inside = case_law_case_containing_page(cite, name)
-                except Exception as exc:
-                    print(f"[cite-pdf] reading {cite!r}'s volume failed: "
-                          f"{exc}")
-                    inside = None
-                if inside:
-                    first, held = inside
-                    page = CITE_PARSE_RE.match(cite).group(3)
-                    onward = ("cite", f"{first}@{pin or page}")
-                    onward_name = name or held
-
-                def go_on() -> None:
-                    self.open_cited_case_pdf(
-                        parent, onward, snippet, status, fallback,
-                        name=onward_name, context_name=context_name,
-                        ask_orders=ask_orders, race=race, year=year,
-                        scholar_url=scholar_url, known_item=known_item,
-                        race_fallback=race_fallback, prefer_scan=prefer_scan,
-                        context_year=context_year, inside_checked=True,
-                        scholar=scholar)
-
-                self._post_root(go_on)
-
-            safe_status(f"Opening {name or cite}…")
-            threading.Thread(target=check_page, daemon=True).start()
-            return True
-
-        label = name or cite
-        # Slow to come, the case gets a window of its own saying what is
-        # being tried, where it will open (see LoadWatch); the lookup runs on
-        # a thread of its own, so the window it was clicked in goes on
-        # answering meanwhile.
-        watch = self.watch_load(
-            parent, f"{name}, {cite}" if name and cite not in name
-            else label, cite=cite)
-        # The race this lookup is the scan lane of, if any — let go of when
-        # the reader is asked which case is meant, whose pick opens as a scan
-        # always has.
-        lanes = {"race": None}
-        if race:
-            lanes["race"] = _CaseOpenRace(
-                self, parent, cite=cite, name=name, pin=pin, year=year,
-                client=client,
-                fetcher=(self._get_scholar()
-                         if _SCHOLAR_AVAILABLE and scholar else None),
-                watch=watch, status=safe_status, action=action,
-                snippet=snippet, scholar_url=scholar_url, item=known_item,
-                on_nothing=race_fallback or fallback,
-                prefer_scan=prefer_scan)
-
-        def give_up(reason: str) -> None:
-            if lanes["race"] is not None:
-                lanes["race"].scan_missing(reason)
-                return
-            safe_status(reason)
-            if watch.cancelled:
-                return          # the reader stopped waiting for it
-            if fallback is None:
-                watch.fail("No scan of it could be found.")
-                return
-            watch.to_text("No scan of it could be found — looking for its "
-                          "text instead…")
-            try:
-                fallback()
-            except tk.TclError:
-                pass
-            if not watch.claimed:
-                # Opened some way that will not say how it ends: this watch
-                # has nothing more it can tell.
-                watch.finish()
-
-        safe_status(f"Opening {label}…" if race
-                    else f"Looking for a PDF of {label}…")
-
-        def find() -> None:
-            url = ""
-            item: dict = {}
-            racing = lanes["race"]
-            # A reporter named by a name two books share — "1 Charlton 13",
-            # "1 Dud. 7" — with a case at the page in more than one, and
-            # nothing to say which: the reader picks.  The first used to
-            # open, whichever case was meant.
-            try:
-                readings = readings_to_ask(cite, name, year, year_read)
-            except Exception as exc:
-                print(f"[cite-pdf] reading {cite!r}'s books failed: {exc}")
-                readings = []
-            if watch.cancelled:
-                return
-            if readings:
-                mates = [CaseLawPdfChoice(cite=o.cite, url=o.url, pick=True,
-                                           opinion=o) for o in readings]
-                self._post_root(lambda: ask(mates, {"citation": [cite]}))
-                return
-            try:
-                # Racing, a U.S. cite that came with its case's name has its
-                # official scan looked for before CourtListener answers; the
-                # record CourtListener does give is shared with the text lanes.
-                found = (racing.official_scan() or racing.case_law_scan()
-                         if racing is not None else None)
-                if found is not None:
-                    item, url = found
-                else:
-                    item = (racing.cl_item() if racing is not None
-                            else self._cited_case_pdf_item(
-                                client, cite, name,
-                                year=str(year or "").strip()[:4]))
-                    if racing is not None:
-                        racing.use_us_cite(item)
-                    if context_name and not name:
-                        item["_context_name"] = context_name
-                    if ask_orders:
-                        item["_ask_orders"] = True
-                    url = self.find_scan(client, item) or ""
-            except Exception as exc:
-                print(f"[cite-pdf] resolving {cite!r} failed: {exc}")
-            if watch.cancelled:
-                return
-            # Several cases begin on the U.S. Reports page, none an order the
-            # name picks out: the reader picks, as on any other shared page —
-            # nothing opened before.
-            opinions = list(item.get("_page_mate_opinions") or [])
-            if not url and len(opinions) > 1:
-                mates = [CaseLawPdfChoice(cite=cite, url=o.url, pick=True,
-                                           opinion=o) for o in opinions]
-                self._post_root(lambda: ask(mates, item))
-                return
-            if not url and item.get("_page_mates"):
-                message = (f"{item['_page_mates']} cases begin at {cite} — "
-                           "can't tell which, so nothing opened")
-
-                def refuse() -> None:
-                    if lanes["race"] is not None:
-                        lanes["race"].scan_refused(message)
-                        return
-                    # The load's window says it, or the reader is told
-                    # (see LoadWatch.fail).
-                    safe_status(message)
-                    watch.fail(message)
-
-                self._post_root(refuse)
-                return
-            # Several cases begin on the page, and nothing said which is meant
-            # — the citation came bare ("18 F. App'x 81"), or with a name none
-            # of them answers to: the reader picks.  The first used to open,
-            # whichever case it was.
-            mates = choices_to_ask(item.get("_case_law_pdf_choices"), url)
-            if mates:
-                self._post_root(lambda: ask(mates, item))
-                return
-            open_scan(url, item)
-
-        def open_scan(url: str, item: dict, picked: str = "",
-                      picked_cite: str = "") -> None:
-            racing = lanes["race"]
-            fetched = None
-            if url:
-                try:
-                    # The download sent ahead may be this very one, and a
-                    # scan opened before may be kept on disk.
-                    fetched = shared_pdf_bytes(url, client=client,
-                                                timeout=30)
-                except Exception as exc:
-                    print(f"[cite-pdf] fetching {url} failed: {exc}")
-            if watch.cancelled:
-                return
-            if fetched is None:
-                self._post_root(
-                    lambda: give_up(f"No PDF found for {label} — "
-                                    "opening the text instead."))
-                return
-            data, final_url = fetched
-            # Measured here rather than as the viewer opens on the Tk thread,
-            # where a long scan would hold up every window for seconds.
-            meta = pdf_pane.measure_pdf_pages(data)
-            if watch.cancelled:
-                return
-            # An order picked off a page of them is named for its own case;
-            # the page shown for no one order in it, for none.
-            shown_name = picked or (
-                "" if item.get("_orders_page")
-                else name or str(item.get("_order_name") or ""))
-            if racing is not None:
-                racing.scan_found(data, final_url, meta, item, shown_name)
-                return
-            # A case picked from the books a shared reporter name may mean is
-            # shown by its own book's citation (see readings_to_ask).
-            shown_cite = picked_cite or cite
-            shown_action = (("cite", f"{picked_cite}@{pin}" if pin
-                             else picked_cite) if picked_cite else action)
-            # The cluster this scan was found through is worth keeping: it is
-            # what the T button falls back to when Google Scholar has no copy
-            # of the case, and it saves looking the citation up a second time.
-            self._post_root(
-                lambda: self._show_cited_case_pdf(
-                    parent, data, final_url, shown_cite, pin, shown_name,
-                    shown_action, snippet, safe_status, cl_item=item,
-                    watch=watch, page_meta=meta,
-                )
-            )
-
-        def ask(mates: list, item: dict) -> None:
-            """Which of the page's cases, asked on the Tk thread; the one
-            picked is fetched and opened as a found scan would be."""
-            if watch.cancelled:
-                return
-            racing = lanes["race"]
-            if racing is not None:
-                if not racing.may_ask():
-                    # A text has opened already: its P finds the pages.
-                    racing.scan_missing("several cases begin there")
-                    return
-                lanes["race"] = None
-            try:
-                host = parent if parent.winfo_exists() else self.root
-            except (AttributeError, tk.TclError):
-                host = self.root
-            chosen = choose_case_law_page_opinion(
-                host, [c.opinion for c in mates], cite,
-                bring_to_front=self._bring_to_front)
-            if chosen is None:
-                safe_status("Case selection cancelled.")
-                watch.finish()
-                return
-            picked = (case_law_files.case_law_opinion_name(chosen)
-                      or str(getattr(chosen, "name", "") or ""))
-            # What the scan's T button looks the text up by: the case picked,
-            # not whatever the bare citation could not tell apart — nor a
-            # CourtListener record of another case at the citation.
-            if picked:
-                known = str(item.get("caseName") or item.get("case_name")
-                            or "")
-                item = (dict(item, caseName=picked)
-                        if not known or is_the_named_case(picked, known)
-                        else {"citation": list(item.get("citation") or []),
-                              "caseName": picked})
-            # One of the books a shared name may mean: by its own citation
-            # ("1 T.U.P. Charlt. 13"), not the name it shares ("1 Charlton").
-            picked_cite = str(getattr(chosen, "cite", "") or "")
-            if picked_cite:
-                item = dict(item, citation=[picked_cite])
-
-            def go() -> None:
-                with reporting_to(watch):
-                    try:
-                        open_scan(chosen.url, item, picked, picked_cite)
-                    except Exception as exc:
-                        print(f"[cite-pdf] opening {chosen.url} failed: {exc}")
-                        problem = str(exc) or type(exc).__name__
-                        self._post_root(lambda: watch.fail(
-                            f"Something went wrong: {problem}"))
-
-            threading.Thread(target=go, daemon=True).start()
-
-        def run() -> None:
-            with reporting_to(watch):
-                try:
-                    find()
-                except Exception as exc:     # never leave a window waiting
-                    print(f"[cite-pdf] looking for {cite!r} failed: {exc}")
-                    problem = str(exc) or type(exc).__name__
-                    if lanes["race"] is not None:
-                        lanes["race"].scan_missing(problem)
-                        return
-                    self._post_root(lambda: (
-                        safe_status(f"Could not open {label}: {problem}"),
-                        watch.fail(f"Something went wrong: {problem}")))
-
-        threading.Thread(target=run, daemon=True).start()
-        if lanes["race"] is not None:
-            lanes["race"].start()
+        CaseLookup(
+            self, parent, CaseWanted(
+                cite, pin, name, year, context_name=context_name,
+                context_year=context_year, ask_orders=ask_orders, race=race,
+                prefer_scan=prefer_scan, scholar_url=scholar_url,
+                known_item=known_item, scholar=scholar),
+            status, fallback, race_fallback).start()
         return True
 
     def reporter_open_case(self, parent, item: Optional[dict] = None,
@@ -5182,7 +4011,7 @@ class CourtListenerGUI:
                            year: str = "", scholar: bool = True) -> bool:
         """Open a case clicked in a list of search results: its scan and its
         text looked for at once, and whichever of the scan and Google
-        Scholar's text comes first opened (see _CaseOpenRace).
+        Scholar's text comes first opened (see CaseOpenRace).
 
         The one place search results — the main window's and Spotlight's —
         ask, so all of them mean the same thing by Reporter View.  What the
@@ -5217,946 +4046,33 @@ class CourtListenerGUI:
                                citation: str = "", docket: str = "",
                                decided: str = "", writing: str = "merits",
                                status=None) -> None:
-        """Open a Supreme Court opinion straight from supremecourt.gov — a
-        slip opinion, or the separate writings on an order — in the viewer
-        every other Supreme Court opinion opens in: the pages with their
-        strip, the text a press of T away, the case's details a press of s.
+        """Open an opinion from the Supreme Court's own site (see
+        case_lookup.open_from_court)."""
+        case_lookup.open_from_court(
+            self, parent, url, name, citation=citation, docket=docket,
+            decided=decided, writing=writing,
+            status=status or self._safe_root_status)
 
-        ``citation`` is the Court's own: "609 U.S. 422" once the page is
-        fixed, before that "609/2" (the preliminary print it will be in),
-        shown as "609 U.S. ___".  The text is found by name and ``decided``
-        (see _warm_case_text), ``writing`` "order" for an order's separate
-        writings.  A link to a page of its PDF — a writing partway into an
-        order's file ("26a305_4g15.pdf#page=2"), or into a preliminary
-        print's whole orders section ("606US2PP_Ord.pdf#page=143") — opens at
-        that page."""
-        status = status or self._safe_root_status
-        paged = re.fullmatch(r"(\d+)\s*U\.\s?S\.\s*(\d+)", citation.strip())
-        volume = re.fullmatch(r"(\d+)/\d+", citation.strip())
-        if paged:
-            cite = f"{paged.group(1)} U.S. {paged.group(2)}"
-        elif volume:
-            cite = f"{volume.group(1)} U.S. ___"
-        else:
-            cite = f"No. {docket}" if docket else ""
-        pdf_url = url.partition("#")[0]
-        start = pdf_link_page_index(url)
-        item = {"caseName": name, "court_id": SCOTUS_COURT_ID,
-                "dateFiled": decided, "docketNumber": docket,
-                "citation": [cite] if paged else []}
-        status(f"Opening {name}…")
-        watch = self.watch_load(parent, name or cite, cite=cite)
-
-        def fetch() -> None:
-            try:
-                # The page is numbered in the PDF as published, cover and
-                # all: the cover comes out once the page it moves is known.
-                fetched = pdf_fetch.fetch_pdf_bytes(pdf_url, timeout=45,
-                                           keep_cover=bool(start))
-            except Exception as exc:
-                print(f"[scotus] fetching {pdf_url} failed: {exc}")
-                fetched = None
-            if watch.cancelled:
-                return
-            if fetched is None:
-                failure = f"Could not load {name} from supremecourt.gov."
-                self._post_root(lambda: (status(failure),
-                                         watch.fail(failure)))
-                return
-            data, final_url = fetched
-            first = start
-            if first:
-                clean = strip_preliminary_print_cover(data)
-                first = max(0, first - (pdf_page_total(data)
-                                        - pdf_page_total(clean)))
-                data = clean
-            # Measured here, off the Tk thread (see pdf_pane.measure_pdf_pages).
-            meta = pdf_pane.measure_pdf_pages(data)
-            self._post_root(lambda: self._show_cited_case_pdf(
-                parent, data, final_url, cite, "", name, ("cite", cite),
-                name, status, cl_item=item, decided=decided,
-                writing=writing, start_page=first or None, watch=watch,
-                page_meta=meta))
-
-        def run() -> None:
-            with reporting_to(watch):
-                fetch()
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def _cited_case_pdf_item(self, client, cite: str, name: str,
-                             known: "Optional[dict]" = None,
-                             year: str = "") -> dict:
-        """A search-result-shaped record for a cited case, good enough for the
-        PDF resolver.  CourtListener's own cluster at this citation when it has
-        one — it carries the court, the decision date, the docket number and
-        the parallel U.S. Reports cite the official scan is keyed on — else the
-        citation and the case name alone.  ``known``: the cluster already in
-        hand (a CourtListener search result clicked), not looked up again.
-        ``year``: the decision's, from the citation's parenthetical, which
-        tells a recent decision from the one below it by name (see
-        cl_unreported_case)."""
-        item: dict = {}
-        official = case_law_files.official_series_for(cite, name, year)
-        if known and (known.get("cluster_id") or known.get("id")):
-            item = dict(known)
-        elif client is not None:
-            load_step(f"Looking {cite} up on CourtListener…")
-            # The cite as printed, then — an old nominative it files under
-            # another — its official form: "2 Met. 329" is 43 Mass. 329.
-            for lookup in (cite, *official):
-                try:
-                    item = dict(cl_item_for_citation(client, lookup,
-                                                      name=name,
-                                                      year=year) or {})
-                except Exception as exc:
-                    print(f"[cite-pdf] CourtListener lookup for "
-                          f"{lookup!r}: {exc}")
-                if item:
-                    break
-        cites = [str(c) for c in (item.get("citation") or [])]
-
-        def volume_of(c: str) -> tuple:
-            m = CITE_PARSE_RE.match(c)
-            return ((m.group(1), _canonical_reporter_key(m.group(2)))
-                    if m else ())
-
-        # A page inside a case the record already cites in that volume
-        # (see cl_case_containing_page) is no citation of its own.
-        held = {volume_of(c) for c in cites} - {()}
-        # The cite as printed, and — for an old nominative cite — its modern
-        # U.S. or Mass. Reports form, which is what the scans are filed under:
-        # where the reporter's name could mean two states', the one whose
-        # case the name names first (see case_law_files.official_series_for).
-        for extra in (cite, *official):
-            if extra and extra not in cites and volume_of(extra) not in held:
-                cites.append(extra)
-        item["citation"] = cites
-        if name and not (item.get("caseName") or item.get("case_name")):
-            item["caseName"] = name
-        return item
-
-    def _show_cited_case_pdf(self, parent, data: bytes, url: str, cite: str,
-                             pin: str, name: str, action: tuple,
-                             snippet: str, status, *,
-                             cl_item: "Optional[dict]" = None,
-                             decided: str = "",
-                             writing: str = "merits",
-                             start_page: "Optional[int]" = None,
-                             watch: "Optional[LoadWatch]" = None,
-                             page_meta: "Optional[list]" = None,
-                             race: "Optional[_CaseOpenRace]" = None) -> None:
-        """Put a cited case's scan on screen, with its text warming behind it.
-
-        ``cl_item`` is the CourtListener cluster the scan was found through,
-        when there was one: what the T button shows if Google Scholar has no
-        copy of the case.  ``decided`` and ``writing`` find the text of a
-        Supreme Court opinion opened straight from the Court by its date
-        rather than its citation (see _warm_case_text).  ``start_page`` is a
-        page of the file to open at, 0-based, where the link named one
-        itself rather than a pin cite.  ``watch`` is the load that brought
-        the scan (see LoadWatch): a case the reader stopped waiting for is
-        let go, and one slow enough to have had a status window opens in its
-        place.  ``page_meta``, the pages' measurements taken on the worker
-        thread (see pdf_pane.measure_pdf_pages).  ``race``: the opening the scan won
-        (see _CaseOpenRace), whose text lanes are already under way — the
-        text behind T is theirs, not fetched a second time."""
+    def show_cited_case(self, parent, data: bytes, url: str, cite: str,
+                        name: str, *, status, watch=None, page_meta=None,
+                        race=None, **known) -> None:
+        """Show a case's scan, its text on the way behind it (see
+        cited_scan.CitedScan, which takes what else is *known*).  *watch* is
+        the load that brought it: a case the reader has stopped waiting for is
+        let go, and one slow enough to have had a status window opens in that
+        window's place."""
         if watch is not None and watch.cancelled:
             return
-        geometry = (watch.hand_off() if watch is not None else None) or ""
-        title = f"{name} — {cite}" if name and cite else (cite or name or "PDF")
-        margin = PdfPane._MARGIN * 3 if is_us_reports_pdf(url) else None
-        host = self.root if parent is None else parent
-        try:
-            host = host.winfo_toplevel()
-        except (AttributeError, tk.TclError):
-            host = self.root
-        # The window this one was opened from is where to *put* it, not what
-        # owns it: closing the case you followed the citation out of must
-        # leave the case you followed it to on screen.
-        anchor = host if host is not self.root else None
-        # What this case is called, for saving and printing.  The clicked
-        # citation and the link's own caption to begin with; the opinion text
-        # fetched below replaces them with the real caption, the parallel
-        # citations and the decision date a Bluebook filename is built from.
-        named = {"data": data, "url": url, "cite": cite, "name": name,
-                 "pin": pin, "start_page": start_page, "cl_item": cl_item,
-                 "record": None, "page": None, "pin_page": None,
-                 "text_source": None,
-                 # A page of orders opened for none of them in particular:
-                 # it is the page, called by its citation alone, and has no
-                 # text to show — any would be one order's, and name it.
-                 "orders_page": bool((cl_item or {}).get("_orders_page")),
-                 # How its text is found, kept for a bookmark to reopen by.
-                 "decided": decided, "writing": writing}
+        geometry = watch.hand_off() if watch is not None else None
+        CitedScan(self, data, url, cite, name, status=status, **known).show(
+            parent, geometry=geometry or "", page_meta=page_meta, race=race)
 
-        def described(record: dict) -> None:
-            """The text has loaded: name the window properly."""
-            named["record"] = record
-            self._post_root(lambda: (self._retitle_cited_pdf(named),
-                                     self._learn_cited_court(named)))
-
-        def page_ready(page_url: str, html: str) -> None:
-            """Keep the opinion page itself: the viewer's T button renders it
-            in place of the scan, with nothing left to fetch — or, where T
-            has shown another source's text already, its reload button."""
-            named["page"] = (page_url, html)
-            self._post_root(self._offer_cited_scholar_text, named)
-
-        def text_source_ready(source: "CasePdfTextSource") -> None:
-            """Google Scholar has no copy of this case, so the best other text
-            is what the T button shows — static.case.law's report, or
-            CourtListener's — held here already assembled, so pressing T
-            renders it with nothing left to fetch.  It names the case as well:
-            what it carries is the caption, the parallel citations, the court
-            and the decision date a Bluebook title is made of, which the
-            clicked citation cannot supply on its own."""
-            named["text_source"] = source
-            named["record"] = cl_text_record(source)
-            self._post_root(lambda: (self._retitle_cited_pdf(named),
-                                     self._learn_cited_court(named)))
-
-        def onward() -> tk.Misc:
-            """Where a citation followed *out of this window* starts from —
-            this window itself, so the chain does not depend on the one it was
-            opened from still being on screen."""
-            window = named.get("window")
-            try:
-                if window is not None and window.alive():
-                    return window._win
-            except (AttributeError, tk.TclError):
-                pass
-            return self.root
-
-        def cite_clicked(act: tuple, snip: str) -> None:
-            """Follow a citation clicked on these pages.
-
-            A *case* goes to its own scan, the reports being what this
-            interface is for, and falls back to its text when no scan can be
-            found.  Everything else on the page — a statute, a rule, a
-            regulation, a Statutes at Large or Federal Register scan, an
-            English report — is not the scan lookup's to open (it answers only
-            for cases, and says so by returning False), so it opens the way it
-            does everywhere else in the app.  Without that last step those
-            links would click into nothing here, though the same citation in
-            the text side of the very same window opens.
-            """
-            def as_text(a=act, s=snip) -> None:
-                _follow_brief_action(self, onward(), a, status, snippet=s)
-
-            # The case these pages are, for a citation to its own orders.
-            own = str((named.get("record") or {}).get("name")
-                      or named.get("name") or "")
-            if not self.open_cited_case_pdf(onward(), act, snip, status,
-                                            fallback=as_text,
-                                            context_name=own, race=True,
-                                            prefer_scan=True):
-                as_text()
-
-        # The text is fetched now rather than when the reader asks for it, so
-        # the case name opens a page already in hand — and so the window can be
-        # titled with the case's real citation rather than the clicked one.
-        # A slip opinion may be too new for anyone else to have: then the PDF's
-        # own text is the text (any other scan has none to offer).
-        if not named["orders_page"]:
-            self._warm_case_text(cite, name, on_record=described,
-                                 on_page=page_ready,
-                                 on_text_source=text_source_ready,
-                                 cl_item=cl_item, scan_url=url,
-                                 decided=decided, writing=writing,
-                                 own_text=lambda: slip_text_source(
-                                     data, url, cl_item),
-                                 **({"race": race} if race is not None
-                                    else {}))
-        try:
-            window = FloatingPdfWindow(
-                self.root, data, url, title, margin=margin, app=self,
-                anchor=anchor,
-                on_save=lambda pane: self._save_cited_pdf(named, pane, status),
-                on_print=lambda pane: self._print_cited_pdf(named, pane, status),
-                on_cite=cite_clicked,
-                on_cite_browser=open_citation_in_browser,
-                on_build_text=None if named["orders_page"] else (
-                    lambda body: self._embed_cited_case_text(body, named)),
-                on_close=self._cited_pdf_window_closed,
-                on_citation_edited=lambda: self._retitle_cited_pdf(named),
-                bookmarks=_CitedScanBookmark(self, named),
-                geometry=geometry, page_meta=page_meta,
-            )
-        except Exception as exc:
-            status(f"Could not show the PDF of {cite}: {exc}")
-            return
-        named["window"] = window
-        self._cited_pdf_windows.add(window)
-        if named.get("record"):        # the text beat the scan on screen
-            self._retitle_cited_pdf(named)
-        elif not named["orders_page"]:
-            # The reader's own citation for the case names it at once,
-            # before the text has said anything.
-            edited = self._cited_citation_override(
-                named, self._cited_filename_item(named))
-            if edited:
-                window.set_title(edited)
-        window.surface()
-        self._jump_to_pin(named)
-        status(f"Showing the PDF of {cite}"
-               + (f" at {_pin_display(pin)}" if pin else "") + ".")
-        self._request_cited_pdf_analysis(window, data, url, named,
-                                         state_court=state_court_cite(cite))
-
-    def _scan_cite_for(self, named: dict) -> str:
-        """The citation the scan in *named* is itself filed under — the pages
-        a pin cite would have to be counted against."""
-        url = named.get("url") or ""
-        printed = ""
-        analysis = named.get("analysis") or {}
-        if is_us_reports_pdf(url):
-            printed = normalized_us_cite(
-                str(analysis.get("pdf_cite") or "")) or ""
-            if not printed:
-                printed = next(
-                    (normalized_us_cite(c) for c in
-                     cluster_citations_to_strings(
-                         (named.get("record") or {}).get("cites") or [])
-                     if normalized_us_cite(c)), "")
-            if not printed:
-                printed = normalized_us_cite(named.get("cite") or "")
-        if printed:
-            return printed
-        # A static.case.law file found by the very citation clicked is that
-        # citation's own, page and all: the sure answer where its file name is
-        # not — a reporter the slug table doesn't know ("6 Binn. 316"), or a
-        # volume whose page labels drift from its citations ("10 Johns. 263",
-        # kept as "0267-01").
-        cite = named.get("cite") or ""
-        clicked = static_case_law_url(cite) if cite else None
-        if clicked and url and (clicked.rsplit("/case-pdfs/", 1)[0].lower()
-                                == url.rsplit("/case-pdfs/", 1)[0].lower()):
-            return cite
-        return case_law_reporter_cite(url)
-
-    def _jump_to_pin(self, named: dict, pdf_pages=None) -> None:
-        """Open a cited scan at the page the pin cite names.
-
-        Called twice: once as the window opens, on the arithmetic alone, and
-        again once the pages' own numbers have been read — which corrects for a
-        cover leaf.  The second is skipped if the reader has scrolled away in
-        the meantime; where they have gone is a better answer than ours.  A
-        page the link named in the file itself (``start_page``) needs no
-        arithmetic, and no correcting."""
-        window = named.get("window")
-        pin = str(named.get("pin") or "")
-        start = named.get("start_page")
-        if window is None or not (pin or start is not None) \
-                or not window.alive():
-            return
-        if start is not None:
-            target = start
-        else:
-            target = scan_page_for_pin(
-                self._scan_cite_for(named), pin, named.get("cite") or "",
-                pdf_pages, url=named.get("url") or "")
-        if target is None or target == named.get("pin_page"):
-            return
-        was = named.get("pin_page")
-        if was is not None and window.viewport_page() not in (None, was):
-            return          # the reader has moved on; leave them there
-        named["pin_page"] = target
-        window.scroll_to_page(target)
-
-    def _retitle_cited_pdf(self, named: dict) -> None:
-        """Restate a cited case's window title as its Bluebook citation, once
-        the opinion text has said what that is — or as the reader has written
-        it, where the citation was edited (Edit Citation), here or before."""
-        window = named.get("window")
-        if window is None or not window.alive():
-            return
-        item = self._cited_filename_item(named)
-        title = (self._cited_citation_override(named, item)
-                 or bluebook_display_name(item))
-        if title:
-            window.set_title(title)
-
-    def _learn_cited_court(self, named: dict) -> None:
-        """Ask CourtListener which court decided a cited case whose record
-        names none — a court its opinion's header does not name in a form
-        the header reader knows — and name the window with it, as the
-        opinion beside the scan does for its own citation (see
-        citation_lookup).  Asked once, in the
-        background, and only where the citation needs a court: never for
-        the Supreme Court's reporters, nor without an API token."""
-        record = named.get("record") or {}
-        cite = str(named.get("cite") or "").split("@", 1)[0].strip()
-        if (record.get("court") or named.get("court_asked") or not cite
-                or named.get("orders_page")):
-            return
-        m = CITE_PARSE_RE.match(cite)
-        if m and m.group(2).strip() in SCOTUS_REPORTERS:
-            return
-        if not self._token_var.get().strip():
-            return
-        client = self._get_client()
-        if client is None:
-            return
-        named["court_asked"] = True
-        cl_item = dict(named.get("cl_item") or {})
-        name = str(record.get("name") or named.get("name") or "")
-
-        def run() -> None:
-            try:
-                court_id, _year = source_texts.cl_court_and_year(
-                    client, cite, cl_item, name=name)
-            except Exception as exc:
-                print(f"[cite-pdf] asking CourtListener for the court "
-                      f"failed: {exc}")
-                return
-            if court_id:
-                self._post_root(take, court_id.strip().lower())
-
-        def take(court_id: str) -> None:
-            current = named.get("record") or {}
-            if current.get("court"):
-                return              # the record learned it meanwhile
-            named["record"] = {**current, "court": court_id}
-            self._retitle_cited_pdf(named)
-
-        threading.Thread(target=run, daemon=True).start()
-
-    @staticmethod
-    def _cited_citation_override(named: dict, item: dict) -> str:
-        """The citation the reader saved for the case in *named*, if any —
-        found by every identity the text window saves one under: the
-        CourtListener cluster, each reporter citation, the Scholar page."""
-        source = named.get("text_source")
-        known = dict(getattr(source, "item", None) or named.get("cl_item")
-                     or {})
-        cites = [*(item.get("citation") or []),
-                 *(known.get("citation") or [])]
-        page = named.get("page") or ("", "")
-        try:
-            keys = citation_identity_keys(
-                known, named.get("cite") or "", cites, page[0])
-            return find_override(
-                load_config().get("citation_overrides", {}), keys)
-        except Exception as exc:
-            print(f"[cite-pdf] reading the saved citation failed: {exc}")
-            return ""
-
-    def _embed_cited_case_text(self, host, named: dict):
-        """Render a cited case's opinion inside its PDF viewer — what the T
-        button shows there.  Returns None while the background fetch of the
-        text is still running (or if it found nothing anywhere), which is the
-        viewer's cue to stay on the scan and say so.
-
-        Google Scholar's copy where there is one; where there is not, the
-        text warmed behind the scan instead — static.case.law's own report, or
-        CourtListener's — rendered from its parts exactly as a window primary
-        to that source renders them.  Either way the text is already in hand,
-        so T switches at once.
-
-        The scan and what has been read off it go across as well, so the reader
-        can align the two and the switch keeps the reader's place."""
-        item = self._cited_filename_item(named)
-        item.pop("_us_reports_cite", None)   # a filename hint, not case data
-        initial_pdf = (named.get("data"), named.get("url") or "")
-        page = named.get("page")
-        if not page:
-            source = named.get("text_source")
-            if source is None:
-                return None
-            return _ScholarTextWindow(
-                host, self, "", "", item=item, cl_text=source.text,
-                cl_parts=list(source.parts), cl_blocks=list(source.blocks),
-                prefetch_pdf=False, chromeless=True,
-                primary_source_label=source.source_label,
-                primary_source_url=source.source_url,
-                primary_source_kind=source.kind,
-                initial_pdf=initial_pdf,
-                initial_pdf_analysis=named.get("analysis"),
-            )
-        page_url, html = page
-        return _ScholarTextWindow(
-            host, self, page_url, html, item=item, prefetch_pdf=False,
-            chromeless=True,
-            initial_pdf=initial_pdf,
-            initial_pdf_analysis=named.get("analysis"),
-        )
-
-    def _offer_cited_scholar_text(self, named: dict) -> None:
-        """Google Scholar's page for a cited case has come after the T button
-        built its text from another source (CourtListener's, static.case.law's,
-        shown while Scholar was slow): hand it to that text, whose window's
-        reload button then offers it (see FloatingPdfWindow._reload_text)."""
-        window = named.get("window")
-        page = named.get("page")
-        reader = getattr(window, "_reader", None)
-        if (reader is None or not page or not window.alive()
-                or reader.copies.scholar is not None):
-            return
-        try:
-            reader.attach_scholar(
-                *page, "Google Scholar's text has arrived")
-        except tk.TclError:
-            pass
+    def scholar_fetcher(self):
+        """Google Scholar's fetcher, or None without its libraries."""
+        return self._get_scholar() if _SCHOLAR_AVAILABLE else None
 
     def _cited_pdf_window_closed(self, window) -> None:
         self._cited_pdf_windows.discard(window)
-
-    def _warm_case_text(self, cite: str, name: str, on_record=None,
-                        on_page=None, on_text_source=None,
-                        cl_item: "Optional[dict]" = None,
-                        scan_url: str = "", decided: str = "",
-                        writing: str = "merits", own_text=None,
-                        race: "Optional[_CaseOpenRace]" = None) -> None:
-        """Fetch the cited opinion's text in the background, so the case name
-        on the viewer's strip opens a page that is already in hand.  Uses the
-        ordinary Google Scholar path, whose result is cached and saved to the
-        opinion database — which is exactly what the click then reads.
-        ``race``: the case's opening, whose lanes are fetching this text
-        already (see _CaseOpenRace) — waited on here instead.
-
-        ``on_record`` receives what that page says about the case — its
-        caption, its parallel citations, its court and its decision date — the
-        pieces a Bluebook filename is made of, which a citation and a link's
-        visible text cannot supply on their own.  ``on_page`` receives the
-        page itself, ``(url, html)``, which is what the viewer's T button
-        renders in place of the scan.
-
-        Google Scholar does not have every case — an unpublished disposition,
-        a very recent decision, a state reporter it never scraped.  Then
-        ``on_text_source`` receives the best copy there is instead, and the T
-        button works after all: static.case.law's text of the printed report
-        first, being the reporter's own pages, and CourtListener's
-        transcription where CAP has nothing.  ``cl_item`` is the cluster
-        already resolved, so the citation is not looked up a second time, and
-        ``scan_url`` is the scan this text will stand beside — which reporter
-        it prints is what decides which of the case's parallel citations the
-        text is taken from, since CAP scanned each of them separately and only
-        one of them paginates the pages on screen.  Scholar is still tried
-        first: it is the better-typeset copy, and the one every other view of
-        a case prefers.
-
-        ``decided`` is a Supreme Court decision's date, for an opinion opened
-        straight from the Court (its Recent SCOTUS list): too recent, often,
-        for a citation with a page to look it up by, so it is found by name
-        and date instead — ``writing`` "order" for an order's separate
-        writings rather than a merits opinion (see
-        :func:`supreme_court_writing_urls`).  A page is kept only if it
-        prints that date: no text at all is better than the text of another
-        of the case's writings.  ``own_text`` is the last resort when nobody
-        has the writing yet — called on the worker, it returns the text the
-        PDF itself carries (:func:`slip_text_source`), or None."""
-        if not cite and not decided:
-            return
-        try:
-            fetcher = self._get_scholar() if _SCHOLAR_AVAILABLE else None
-        except Exception:
-            fetcher = None
-        if fetcher is None and on_text_source is None:
-            return
-        # Resolved here rather than on the worker: the token lives in a Tk
-        # variable, which belongs to the thread the widgets are on.
-        client = None
-        if on_text_source is not None:
-            try:
-                if self._token_var.get().strip():
-                    client = self._get_client()
-            except Exception as exc:
-                print(f"[cite-pdf] no CourtListener client for {cite!r}: {exc}")
-        # Two cases can begin on the cited page; the name picks the one the
-        # link means.  With none on the link, the cluster the scan was found
-        # through names it — so the text is of the case whose pages are shown.
-        case_name, year = case_name_and_year(cl_item, name)
-
-        publish_lock = threading.Lock()
-        preferred_ready = False
-
-        def keep(fetched) -> None:
-            nonlocal preferred_ready
-            with publish_lock:
-                preferred_ready = True
-            if on_page is not None:
-                try:
-                    on_page(*fetched)
-                except Exception as exc:
-                    print(f"[cite-pdf] keeping the opinion page "
-                          f"failed: {exc}")
-                # T renders it later, on the Tk thread: its citations are
-                # read now, here, so pressing T does not wait on them.
-                scan_opinion_links_ahead(fetched[1])
-            if on_record is not None:
-                # A page that prints no year ("71 U.S. 2 (____)") gets one
-                # from where the page was found, or failing that elsewhere.
-                self._describe_warmed_case(
-                    fetched, name, on_record,
-                    year_for=lambda cites, case: fallback_decision_year(
-                        cites, case, fetched[0], fetcher=fetcher,
-                        client=client, item=cl_item))
-
-        # A reporter citation with a page to look up by — not "609 U.S. ___",
-        # a volume, nor "No. 25-332", a docket.
-        paged = bool(re.match(r"\d+\s+\D.*?\s\d+\s*$", cite or ""))
-
-        def scholar() -> bool:
-            """Whether Google Scholar answered with a copy of the case."""
-            if race is not None:
-                fetched = race.wait("scholar")
-                if fetched:
-                    keep(fetched)
-                return bool(fetched)
-            if fetcher is None:
-                return False
-            try:
-                # Not for a lower federal court's decision older than
-                # Scholar's copies (the Federal Cases among them): their text
-                # is static.case.law's (fallback).
-                for lookup_cite in (citation_search_variants(cite)
-                                    if paged and not scholar_lacks(
-                                        cite, year) else ()):
-                    fetched = fetcher.fetch_by_citation(
-                        lookup_cite, case_name=case_name, year=year)
-                    if not fetched:
-                        continue
-                    keep(fetched)
-                    return True
-                if decided and name:
-                    found = fetcher.search_cases(
-                        name, limit=10, courts=[SCOTUS_COURT_ID])
-                    # A few of the likeliest, each read for its date: the
-                    # stay granted a fortnight before a per curiam Scholar
-                    # has yet to add is not the per curiam.
-                    for url in supreme_court_writing_urls(
-                            found, name, decided, writing)[:3]:
-                        fetched = fetcher.fetch_by_url(url)
-                        if fetched and page_decided_on(fetched, decided):
-                            keep(fetched)
-                            return True
-            except Exception as exc:
-                print(f"[cite-pdf] warming the text of {cite or name!r} "
-                      f"failed: {exc}")
-            return False
-
-        def decided_cluster() -> "Optional[dict]":
-            """CourtListener's record of the writing decided on *decided*:
-            of the Supreme Court's under this caption that day, the one
-            citing most (a merits opinion cites dozens, an order none)."""
-            if not (decided and client is not None and name):
-                return None
-            same_day = [
-                it for it in cl_name_search(client, name, SCOTUS_COURT_ID,
-                                             limit=10)
-                if str(it.get("dateFiled") or "")[:10] == decided[:10]
-            ]
-            if not same_day:
-                return None
-            if writing == "order":
-                return same_day[0]
-            return max(same_day, key=lambda it: len(
-                courtlistener_main_opinion(it).get("cites") or []))
-
-        cl_lock = threading.Lock()
-        cl_loaded = False
-        cl_source = None
-        provisional_source = None
-
-        def courtlistener():
-            nonlocal cl_loaded, cl_source
-            with cl_lock:
-                if cl_loaded:
-                    return cl_source
-                cl_loaded = True
-                if race is not None:
-                    cl_source = race.wait("cl")
-                elif client is not None:
-                    item = cl_item
-                    if not (item and (item.get("cluster_id") or item.get("id"))):
-                        item = decided_cluster() or cl_item
-                    cl_source = source_texts.courtlistener_text_source(
-                        client, citation_search_variants(cite) if paged else [],
-                        name, item=item)
-                return cl_source
-
-        def provisional():
-            nonlocal provisional_source
-            try:
-                if race is not None:
-                    race._start_cl_text()  # Share the lane even if the scan won first.
-                source = courtlistener()
-                with publish_lock:
-                    if source and not preferred_ready:
-                        on_text_source(source)
-                        provisional_source = source
-            except Exception as exc:
-                print(f"[cite-pdf] background CourtListener lookup failed: {exc}")
-
-        def fallback() -> None:
-            """The copy to show when Google Scholar has none: static.case.law's
-            text of the very pages on screen, then CourtListener's, then the
-            PDF's own (``own_text``)."""
-            cites = list(citation_search_variants(cite)) if paged else []
-            for parallel in (cl_item or {}).get("citation") or []:
-                parallel = re.sub(r"<[^>]+>", "", str(parallel or "")).strip()
-                if parallel and parallel not in cites:
-                    cites.append(parallel)
-            source = (
-                race.case_law_for_scan(scan_url) if race is not None else None
-            ) or source_texts.case_law_text_for_scan(
-                scan_url, cites, name,
-                str((cl_item or {}).get("dateFiled") or ""),
-            )
-            if source is None:
-                source = courtlistener()
-            if source is None and own_text is not None:
-                source = own_text()
-            if source is None:
-                return
-            nonlocal preferred_ready
-            with publish_lock:
-                preferred_ready = True
-                if source is provisional_source:
-                    return
-            try:
-                on_text_source(source)
-            except Exception as exc:
-                print(f"[cite-pdf] keeping the {source.source_label} text "
-                      f"failed: {exc}")
-
-        def run() -> None:
-            timer = None
-            if on_text_source is not None and (client is not None or race is not None):
-                now = time.monotonic()
-                delay = max(0.0, getattr(race, "t0", now) + 1.0 - now)
-                timer = threading.Timer(delay, provisional)
-                timer.daemon = True
-                timer.start()
-            try:
-                if scholar():
-                    return
-            finally:
-                if timer is not None:
-                    timer.cancel()
-            if on_text_source is not None:
-                fallback()
-
-        threading.Thread(target=run, daemon=True).start()
-
-    @staticmethod
-    def _describe_warmed_case(fetched, name: str, on_record,
-                              year_for=None) -> None:
-        """Read the caption, citations and date off a fetched opinion page.
-        ``year_for(cites, name)`` supplies the year when the page prints
-        none (see fallback_decision_year)."""
-        try:
-            import opinion_db
-            page_url, html = fetched
-            record = opinion_db.extract_record(page_url, html)
-        except Exception as exc:
-            print(f"[cite-pdf] reading the fetched opinion failed: {exc}")
-            return
-        if not record:
-            return
-        # The reader's own caption reader names the case the way the reports
-        # do, where the stored record keeps the docket caption whole: "Elijah
-        # MANUEL, Petitioner v. CITY OF JOLIET, ILLINOIS, et al." is "Manuel
-        # v. City of Joliet" to one and "Manuel v. City of Joliet, Illinois"
-        # to the other.  The record is what the database keeps; the window is
-        # named the way every other window in the app names a case.  A copy,
-        # so the stored record is untouched.
-        record = dict(record)
-        try:
-            blocks = parse_opinion_blocks(html)
-            caption = _scholar_caption_name(blocks)
-        except Exception as exc:
-            print(f"[cite-pdf] reading the caption failed: {exc}")
-            blocks, caption = [], ""
-        # The court the header names, where the citation named none: a
-        # circuit's F.3d or a district court's F. Supp. — the stored record
-        # knows only the courts a reporter or "Supreme Court of the United
-        # States" gives away, and the window's parenthetical would lose the
-        # rest ("818 F.3d 1230 (11th Cir. 2016)").
-        if not record.get("court"):
-            try:
-                record["court"] = scholar_header_court(blocks)
-            except Exception as exc:
-                print(f"[cite-pdf] reading the court failed: {exc}")
-        if caption:
-            # Abbreviated with the opinion's prose to hand, as the text window
-            # abbreviates it: the prose settles a given name no list knows —
-            # "In re Clennon Washington King on Habeas Corpus" is In re King.
-            # (Abbreviating again later changes nothing.)
-            try:
-                caption = abbreviate_case_name(
-                    caption,
-                    court_state=_state_of_court(
-                        str(record.get("court") or ""), ""),
-                    body_text=_scholar_body_text(blocks)) or caption
-            except Exception as exc:
-                print(f"[cite-pdf] abbreviating the caption failed: {exc}")
-            record["name"] = caption
-        if name and not record.get("name"):
-            record["name"] = name
-        if (year_for is not None and not record.get("year")
-                and not record.get("date_filed")):
-            try:
-                year = year_for(list(record.get("cites") or []),
-                                str(record.get("name") or ""))
-            except Exception as exc:
-                print(f"[cite-pdf] finding the year elsewhere failed: {exc}")
-                year = ""
-            if year:
-                record["year"] = year
-        try:
-            on_record(record)
-        except Exception as exc:
-            print(f"[cite-pdf] naming the case from its text failed: {exc}")
-
-    def _cited_filename_item(self, named: dict) -> dict:
-        """What to file a cited case's scan under.
-
-        The opinion text fetched in the background carries the caption, the
-        parallel citations, the court and the decision date that
-        :func:`build_default_filename` turns into a Bluebook name.  Until it
-        arrives — or if it never does — the clicked citation and the caption
-        printed in the link stand in."""
-        record = named.get("record") or {}
-        cites = [str(c) for c in (record.get("cites") or []) if c]
-        if named.get("cite") and named["cite"] not in cites:
-            cites.append(named["cite"])
-        year = str(record.get("year") or "")
-        date_filed = str(record.get("date_filed") or "")
-        if not date_filed and year:
-            date_filed = f"{year}-01-01"
-        court = str(record.get("court") or "")
-        item = {
-            "caseName": record.get("name") or named.get("name") or "opinion",
-            "citation": cites,
-            "dateFiled": date_filed,
-            "court_id": court,
-            "court": court,
-        }
-        # Once the opinion is open beside the scan, its citation — the one
-        # Copy with citation gives — says what the record could not: a court
-        # looked up since, the year it settled on.
-        window = named.get("window")
-        reader = getattr(window, "_reader", None) if window is not None else None
-        if getattr(reader, "citation", None):
-            item = case_citation.with_citation_facts(
-                item, reader.citation.facts)
-        # Filed under the pages it actually prints, whichever reporter that
-        # is: the U.S. cite among those known for a U.S. Reports scan, and for
-        # any other the reporter its own file names.
-        return scan_citation_item(item, named.get("url") or "")
-
-    def _save_cited_pdf(self, named: dict, pane=None,
-                        status=lambda _s: None) -> None:
-        """Save a cited case's scan the way the reader's own PDFs are saved:
-        named for the case, and holding the pages as the viewer shows them —
-        the same file printing would produce."""
-        data = named.get("data")
-        if not data:
-            return
-        item = self._cited_filename_item(named)
-        # A page of orders shown for none of them is filed by its citation.
-        default = ((named.get("cite") or "orders") if named.get("orders_page")
-                   else build_default_filename(item))
-        path = filedialog.asksaveasfilename(
-            defaultextension=".pdf",
-            filetypes=[("PDF files", "*.pdf"), ("All files", "*.*")],
-            initialfile=f"{default}.pdf",
-            title="Download Opinion PDF",
-            parent=self.root,
-        )
-        if not path:
-            return
-        url = named.get("url") or ""
-        whiten = is_redacted_case_pdf(url)
-        header = ""
-        if whiten and named.get("orders_page"):
-            header = named.get("cite", "")
-        elif whiten:
-            try:
-                header = print_citation.case_law_print_citation(
-                    data, url, item=item, cite_hint=named.get("cite", ""),
-                    client=(self._get_client()
-                            if self._token_var.get().strip() else None))
-            except Exception as exc:
-                print(f"[cite-pdf] header citation failed: {exc}")
-        try:
-            pdf_printing.write_output_pdf(
-                path, data, pane, whiten=whiten, header=header,
-                clean_borders=not is_us_reports_pdf(url))
-        except Exception as exc:
-            messagebox.showerror("Download PDF", str(exc), parent=self.root)
-            return
-        try:
-            status(f"Saved PDF to {path}")
-        except tk.TclError:
-            pass
-
-    def _print_cited_pdf(self, named: dict, pane=None,
-                         status=lambda _s: None) -> None:
-        """Print a cited case's scan — the rendering on screen, with a redacted
-        case.law scan whitened and re-lettered as the reader's own printing
-        does."""
-        data = named.get("data")
-        if not data:
-            return
-        url = named.get("url") or ""
-        item = self._cited_filename_item(named)
-        whiten = is_redacted_case_pdf(url)
-        header = ""
-        if whiten and named.get("orders_page"):
-            header = named.get("cite", "")   # the page, named for no case
-        elif whiten:
-            try:
-                header = print_citation.case_law_print_citation(
-                    data, url, item=item, cite_hint=named.get("cite", ""),
-                    client=(self._get_client()
-                            if self._token_var.get().strip() else None))
-            except Exception as exc:
-                print(f"[cite-pdf] header citation failed: {exc}")
-        path = named_temp_pdf_path(
-            (named.get("cite") or "orders") if named.get("orders_page")
-            else build_default_filename(item))
-        pdf_printing.write_output_pdf(
-            path, data, pane, whiten=whiten, header=header,
-            clean_borders=not is_us_reports_pdf(url))
-        print_pdf_file(self.root, path, status)
-
-    def _request_cited_pdf_analysis(self, window, data: bytes, url: str,
-                                    named: Optional[dict] = None,
-                                    state_court: bool = False):
-        """Give a cited case's viewer the same clickable citations and text
-        search the opinion reader's PDFs get.
-
-        ``named`` also keeps the result, so the opinion text the viewer's T
-        button shows can be handed the pages already read off the scan and
-        align itself to them rather than extracting them a second time."""
-        def run() -> None:
-            # The window comes first: its pages are being drawn just now.
-            yield_to_ui()
-            result = read_scan(data, url, state_court=state_court,
-                               pause=yield_to_ui)
-            pages = result["pages"]
-            # What the pages call themselves, where they say: the citation to
-            # name the window by and count pins against.
-            result["pdf_cite"] = (cite_printed_on(pages)
-                                  if is_us_reports_pdf(url) else "")
-            if named is not None:
-                named["analysis"] = result
-
-            def ready() -> None:
-                window.apply_analysis(result)
-                if named is not None:
-                    # Now that the pages have been read, the page a pin cite
-                    # names can be confirmed against the numbers printed on
-                    # them rather than counted out from the first page.
-                    self._jump_to_pin(named, pages)
-
-            self._post_root(ready)
-
-        threading.Thread(target=run, daemon=True).start()
-        return True
 
     def _open_case_law_text(self, parent, cap: "CasePdfTextSource",
                             cite: str, pin: str, prefetch_pdf: bool = True,
@@ -7971,8 +5887,7 @@ class CourtListenerGUI:
         scan_finder)."""
         return scan_finder.find_scan(
             client, item, opinions=self._get_opinion_db,
-            scholar=lambda: (self._get_scholar() if _SCHOLAR_AVAILABLE
-                             else None))
+            scholar=self.scholar_fetcher)
 
     # ------------------------------------------------------------------
     # Google Scholar text fetch
@@ -8355,7 +6270,7 @@ class CourtListenerGUI:
         page on a worker and show the text, or fall back to CourtListener when
         Google will not serve the page."""
         def open_it() -> None:
-            # The scan and the result's own page, raced (see _CaseOpenRace).
+            # The scan and the result's own page, raced (see CaseOpenRace).
             if self.reporter_open_case(self.root, cite=cite,
                                        name=getattr(result, "title", ""),
                                        fallback=as_text,
@@ -8401,7 +6316,7 @@ class CourtListenerGUI:
         """What clicking a case Google Scholar listed by its citation alone
         does (see scholar_citation_case_law_cite): open it from
         static.case.law — its scan, its text behind T — raced like any
-        result (see _CaseOpenRace), but without asking Scholar, which has
+        result (see CaseOpenRace), but without asking Scholar, which has
         just said it has no copy.  *facts* holds the case's name as it
         stands when clicked."""
         def open_it() -> None:
@@ -9895,7 +7810,7 @@ class _ScholarTextWindow:
         # Background reading of PDFs waits while this goes up (ui_first).
         ui_first(load_watch.UI_FIRST_MAX_S)
         # ``scan_pending``: the case's opening is still looking for its scan
-        # (see _CaseOpenRace) and hands it over when it comes — receive_race_
+        # (see CaseOpenRace) and hands it over when it comes — receive_race_
         # scan, or race_scan_missing — so this window does not look as well.
         # ``chromeless``: this reader is built inside another window's body —
         # the floating PDF viewer's — whose own strip carries the controls, so
@@ -11559,7 +9474,7 @@ class _ScholarTextWindow:
     def receive_race_scan(self, data: bytes, url: str, page_meta=None,
                           item: "Optional[dict]" = None) -> None:
         """The scan the case's opening was also looking for (see
-        _CaseOpenRace) has come, after this text opened."""
+        CaseOpenRace) has come, after this text opened."""
         if self._text_view_alive():
             self.scan.receive(data, url, page_meta, item)
 

@@ -14,8 +14,9 @@ import app_source
 CLASSES = ("CourtListenerGUI", "_ScholarTextWindow", "CitationReader",
            "CopyFinder", "LinkFollower", "OpinionCitation", "OpinionCopier",
            "OpinionExports", "OpinionLinks", "OpinionWriters", "PinJumps",
-           "CaseScan", "SavedPages", "ScanFinder", "ScanPlaces", "ScanReadings", "ScanView",
-           "TextPlaces")
+           "CaseLookup", "CaseOpenRace", "CaseScan", "CitedScan",
+           "CitedScanBookmark", "SavedPages", "ScanFinder", "ScanPlaces",
+           "ScanReadings", "ScanView", "TextAhead", "TextPlaces")
 
 
 def _self_attributes(tree, context):

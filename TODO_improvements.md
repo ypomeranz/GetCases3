@@ -114,7 +114,17 @@ window module must be added to. Move code without changing it, one commit each, 
    (showing, saving and printing it), `scan_reading.py` (what its pages say),
    `saved_pages.py` (their numbers, kept between sessions), `text_places.py`
    and `scan_places.py` (the same place in the text and on the pages);
-5. the source fetching in `_CaseOpenRace` and `_resolve_pdf_url`.
+5. opening a case — done: `case_lookup.py` (from a citation to its scan),
+   `case_race.py` (every source asked at once), `scan_finder.py` (the places a
+   scan may be, in order), `cited_scan.py` (the window it opens in) and
+   `text_ahead.py` (the text fetched behind it).
+
+The GUI file went from 48,700 lines on `main` to 12,700. Its largest class is still the
+app itself, `CourtListenerGUI` (6,300 lines): Spotlight's search field, the
+bookmarks and history, the settings dialogs, the main window's searches and
+Google Scholar's results are next, each as a class the app owns. Then
+`_StatuteWindow` (1,150), `_SlipOpinionWindow` (770) and
+`_BookmarkOrganizer` (450).
 
 What the first moves taught:
 

@@ -28,12 +28,12 @@ os.environ["GETCASES_SKIP_DEPENDENCY_PROMPT"] = "1"
 from citation_fakes import cited_reader
 from citation_lookup import Learned
 import case_citation
-import courtlistener_gui as g
 import floating_pdf
 import view_hosts
 import court_hints
 import cite_forms
 import source_texts
+from cited_scan import CitedScan
 from google_scholar import Block, Span
 from opinion_db import decision_date_from_blocks
 
@@ -233,70 +233,64 @@ class TellingTheWindowTests(unittest.TestCase):
         viewer._on_citation_edited.assert_called_once()
 
     def test_the_cited_scan_names_itself_from_the_opinion_beside_it(self):
-        app = object.__new__(g.CourtListenerGUI)
-        named = {"cite": "524 F.2d 693", "name": "Brown v. United States",
-                 "url": "https://static.case.law/f2d/524/case-pdfs/x.pdf",
-                 "record": {"name": "Brown v. United States",
-                            "cites": ["524 F.2d 693"], "year": "1976",
-                            "date_filed": "1976-01-09", "court": ""}}
-        plain = cite_forms.bluebook_display_name(app._cited_filename_item(named))
-        self.assertEqual(plain, "Brown v. United States, 524 F.2d 693 (1976)")
-        window = Mock()
-        window._reader = reader({"court": "Ct. Cl.", "court_id": "cc",
-                                 "year": "1975"})
-        named["window"] = window
+        scan = CitedScan(
+            None, b"", "https://static.case.law/f2d/524/case-pdfs/x.pdf",
+            "524 F.2d 693", "Brown v. United States")
+        scan.record = {"name": "Brown v. United States",
+                       "cites": ["524 F.2d 693"], "year": "1976",
+                       "date_filed": "1976-01-09", "court": ""}
+        self.assertEqual(cite_forms.bluebook_display_name(scan.named_item()),
+                         "Brown v. United States, 524 F.2d 693 (1976)")
+        scan.window = Mock()
+        scan.window._reader = reader({"court": "Ct. Cl.", "court_id": "cc",
+                                      "year": "1975"})
         self.assertEqual(
-            cite_forms.bluebook_display_name(app._cited_filename_item(named)),
+            cite_forms.bluebook_display_name(scan.named_item()),
             "Brown v. United States, 524 F.2d 693 (Ct. Cl. 1975)")
 
 
 class AskingForTheCourtTests(unittest.TestCase):
-    def app(self, token="tok"):
-        app = object.__new__(g.CourtListenerGUI)
-        app._token_var = Mock(get=Mock(return_value=token))
-        app._get_client = Mock(return_value=Mock())
-        app._post_root = lambda fn, *args: fn(*args)
-        app._retitle_cited_pdf = Mock()
-        return app
-
-    def ask(self, app, named, found=("cc", "1975")):
-        immediate = lambda target, daemon=None: Mock(start=target)
+    def ask(self, *, found=("cc", "1975"), token="tok",
+            cite="524 F.2d 693", **record):
+        """The scan of a case whose text says this *record* of it, and how
+        often its court was asked for."""
+        scan = CitedScan(
+            Mock(_token_var=Mock(get=Mock(return_value=token)),
+                 _post_root=lambda fn, *args: fn(*args)),
+            b"", "", cite, "Brown v. United States")
+        scan.retitle = Mock()
         with patch.object(source_texts, "cl_court_and_year",
                           return_value=found) as lookup, \
-                patch.object(g.threading, "Thread", side_effect=immediate):
-            app._learn_cited_court(named)
-        return lookup
+                patch("threading.Thread",
+                      side_effect=lambda target, daemon: Mock(start=target)):
+            for _ in range(2):
+                scan._learned({"name": "Brown v. United States", **record})
+        return scan, lookup.call_count
 
-    def named(self, **record):
-        return {"cite": "524 F.2d 693", "name": "Brown v. United States",
-                "cl_item": None,
-                "record": {"name": "Brown v. United States", **record}}
+    def test_a_record_with_no_court_asks_once_and_retitles(self):
+        scan, asked = self.ask()
+        self.assertEqual(asked, 1)
+        self.assertEqual(scan.retitle.call_count, 3)
 
-    def test_a_record_with_no_court_asks_and_retitles(self):
-        app, named = self.app(), self.named()
-        lookup = self.ask(app, named)
-        lookup.assert_called_once()
-        self.assertEqual(named["record"]["court"], "cc")
-        app._retitle_cited_pdf.assert_called_once_with(named)
-        # Asked once only.
-        self.ask(app, named).assert_not_called()
+    def test_what_it_answers_is_the_case_s_court(self):
+        scan, _asked = self.ask()
+        scan._court_asked = False
+        with patch.object(source_texts, "cl_court_and_year",
+                          return_value=("cc", "")), \
+                patch("threading.Thread",
+                      side_effect=lambda target, daemon: Mock(start=target)):
+            scan._ask_for_court()
+        self.assertEqual(scan.record["court"], "cc")
 
-    def test_not_when_the_record_names_one(self):
-        self.ask(self.app(), self.named(court="ca9")).assert_not_called()
-
-    def test_not_for_the_supreme_court_s_reporters(self):
-        named = self.named()
-        named["cite"] = "410 U.S. 113"
-        self.ask(self.app(), named).assert_not_called()
-
-    def test_not_without_a_token(self):
-        self.ask(self.app(token=""), self.named()).assert_not_called()
+    def test_not_when_there_is_no_need_or_no_way(self):
+        for known in ({"court": "ca9"}, {"cite": "410 U.S. 113"},
+                      {"token": ""}):
+            self.assertEqual(self.ask(**known)[1], 0, known)
 
     def test_courtlistener_not_knowing_changes_nothing(self):
-        app, named = self.app(), self.named()
-        self.ask(app, named, found=("", ""))
-        self.assertNotIn("court", named["record"])
-        app._retitle_cited_pdf.assert_not_called()
+        scan, _asked = self.ask(found=("", ""))
+        self.assertNotIn("court", scan.record)
+        self.assertEqual(scan.retitle.call_count, 2)
 
 
 if __name__ == "__main__":

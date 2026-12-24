@@ -721,11 +721,6 @@ class SaveMatchesPrintTests(unittest.TestCase):
         self.assertIn("self._on_save(self._pane)",
                       _source_of("FloatingPdfWindow", "_save"))
 
-    def test_a_cited_case_is_saved_the_same_way(self):
-        src = _source_of("CourtListenerGUI", "_save_cited_pdf")
-        self.assertIn("write_output_pdf(", src)
-        self.assertIn("is_redacted_case_pdf(url)", src)
-
     def test_the_statute_viewer_too(self):
         src = _source_of("PdfWindow", "_download")
         self.assertIn("write_output_pdf(", src)

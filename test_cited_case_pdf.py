@@ -17,44 +17,39 @@
    CourtListener, its text is what the viewer's T button shows instead, and
    what names the window — the same job the Scholar page would have done.
 
-Lifted out of ``courtlistener_gui`` with ``ast`` (importing it needs tkinter,
-absent on a headless run) and driven against stubs.
+The real classes, over a network, a disk and a screen of tables.
 """
 
 import ast
-import contextlib
-import dataclasses
 import pathlib
 import re
-import sys
 import tempfile
 import types
-import typing
 import unittest
 from types import SimpleNamespace
 from unittest import mock
 
 import app_source
 import citations
-import cite_forms
-import pdf_printing
 import source_texts
 import threading
-import time
+import case_law_files
+import case_lookup
+import case_records
+import cited_scan
+import courtlistener_gui
+import google_scholar
+import pdf_pane
+import print_citation
+import text_ahead
+from case_records import cited_case_item
+from cited_scan import CitedScan
+from courtlistener_gui import CourtListenerGUI
+from text_ahead import page_record
 
-from scan_names import (
-    case_law_reporter_cite,
-    pin_page_number,
-    printed_page_numbers,
-    scan_citation_item,
-    scan_page_for_pin,
-)
-from scholar_cases import choices_to_ask
+from scan_names import pin_page_number, printed_page_numbers, scan_page_for_pin
 from source_texts import CasePdfTextSource
-from typed_citations import case_name_and_year
-from citation_overrides import (
-    citation_identity_keys, find_override, update_overrides,
-)
+from citation_overrides import citation_identity_keys, update_overrides
 
 
 SRC = app_source.SRC
@@ -80,40 +75,6 @@ class _Thread:
             self._target()
 
 
-class _Names:
-    """A module a lifted method names a function in: the stand-in the test
-    gave for it."""
-
-    def __init__(self, ns):
-        self._ns = ns
-
-    def __getattr__(self, name):
-        try:
-            return self._ns[name]
-        except KeyError:
-            raise AttributeError(name) from None
-
-
-def _load(cls, names, extra=None) -> dict:
-    body = next(n.body for n in TREE.body
-                if isinstance(n, ast.ClassDef) and n.name == cls)
-    found = {n.name: app_source.segment(n) for n in body
-             if isinstance(n, ast.FunctionDef) and n.name in names}
-    missing = [n for n in names if n not in found]
-    if missing:
-        raise AssertionError(f"not found on {cls}: {missing}")
-    ns = {"tk": _Tk, "re": re, "Optional": typing.Optional,
-          "time": time, "threading": mock.Mock(Thread=_Thread, Lock=threading.Lock)}
-    ns.update(extra or {})
-    for module in ("case_law_files", "case_text", "load_watch", "pdf_fetch",
-                   "pdf_pane", "print_citation", "source_texts",
-                   "us_reports_cites", "us_reports_scans"):
-        ns.setdefault(module, _Names(ns))
-    for name in names:
-        exec(found[name], ns)
-    return ns
-
-
 def _source_of(cls: str, name: str) -> str:
     body = next(n.body for n in TREE.body
                 if isinstance(n, ast.ClassDef) and n.name == cls)
@@ -121,37 +82,6 @@ def _source_of(cls: str, name: str) -> str:
         if isinstance(node, ast.FunctionDef) and node.name == name:
             return app_source.segment(node)
     raise AssertionError(f"{cls} has no {name}")
-
-
-def _load_dataclass(name: str, extra=None):
-    """Exec one module-level dataclass into a stub namespace.
-
-    ``get_source_segment`` starts a class at its ``class`` keyword, so the
-    decorator that makes it a dataclass has to be picked up separately — read
-    without it, the class would have no ``__init__`` at all.
-    """
-    node = next((n for n in TREE.body
-                 if isinstance(n, ast.ClassDef) and n.name == name), None)
-    if node is None:
-        raise AssertionError(f"module-level class not found: {name}")
-    lines = SRC.splitlines(keepends=True)
-    first = min([node.lineno] + [d.lineno for d in node.decorator_list])
-    ns = {"dataclass": dataclasses.dataclass, "Optional": typing.Optional}
-    ns.update(extra or {})
-    exec("".join(lines[first - 1:node.end_lineno]), ns)
-    return ns[name]
-
-
-def _load_function(name: str, extra=None):
-    """Exec one module-level function into a stub namespace."""
-    src = next((app_source.segment(n) for n in TREE.body
-                if isinstance(n, ast.FunctionDef) and n.name == name), None)
-    if src is None:
-        raise AssertionError(f"module-level function not found: {name}")
-    ns = {"tk": _Tk, "re": re, "Optional": typing.Optional}
-    ns.update(extra or {})
-    exec(src, ns)
-    return ns[name]
 
 
 def _fake_static_case_law_url(cite: str):
@@ -287,27 +217,19 @@ def _header_court(blocks):
 #: hold them.
 BOOKMARKED_SCANS: dict = {}
 
-#: What bookmarks a cited scan's window — the real class, over that cache.
-CITED_SCAN_BOOKMARK = _load_dataclass("_CitedScanBookmark", {
-    "tk": _Tk, "re": re,
-    "bookmark_pdf_save": lambda url, data: BOOKMARKED_SCANS.__setitem__(
-        url, data) or True,
-    "bookmark_pdf_delete": lambda url: BOOKMARKED_SCANS.pop(url, None),
-})
-
 class _ScanOnlyRace:
-    """Stands in for _CaseOpenRace here, where workers run inline: the scan
+    """Stands in for CaseOpenRace here, where workers run inline: the scan
     lookup reports to it, and it opens what that lookup finds as the lookup
     always has — the race between the scan and the text, which needs real
     threads, is test_case_open_race's to check."""
 
     def __init__(self, app, parent, *, cite, name="", pin="", year="",
                  client=None, fetcher=None, watch=None, status=None,
-                 action=("cite", ""), snippet="", scholar_url="", item=None,
-                 on_nothing=None, prefer_scan=False):
+                 scholar_url="", item=None, on_nothing=None,
+                 prefer_scan=False):
         self.app, self.parent, self.cite, self.name = app, parent, cite, name
         self.pin, self.client, self.watch = pin, client, watch
-        self.status, self.action, self.snippet = status, action, snippet
+        self.status = status
         self.on_nothing = on_nothing
 
     def start(self):
@@ -320,8 +242,8 @@ class _ScanOnlyRace:
         return None
 
     def cl_item(self):
-        return self.app._cited_case_pdf_item(self.client, self.cite,
-                                             self.name)
+        return case_records.cited_case_item(self.client, self.cite,
+                                            self.name)
 
     def use_us_cite(self, item):
         pass
@@ -330,10 +252,9 @@ class _ScanOnlyRace:
         return True
 
     def scan_found(self, data, url, meta, item, shown_name):
-        self.app._show_cited_case_pdf(
-            self.parent, data, url, self.cite, self.pin, shown_name,
-            self.action, self.snippet, self.status, cl_item=item,
-            watch=self.watch, page_meta=meta)
+        self.app.show_cited_case(
+            self.parent, data, url, self.cite, shown_name, pin=self.pin,
+            item=item, status=self.status, watch=self.watch, page_meta=meta)
 
     def scan_missing(self, reason=""):
         if self.on_nothing is not None:
@@ -344,121 +265,100 @@ class _ScanOnlyRace:
         self.watch.fail(message)
 
 
-APP_NS = _load(
-    "CourtListenerGUI",
-    ["open_cited_case_pdf", "_cited_case_pdf_item", "_show_cited_case_pdf",
-     "_cited_pdf_window_closed", "_warm_case_text",
-     "_request_cited_pdf_analysis", "_cited_filename_item",
-     "_jump_to_pin", "_scan_cite_for", "_retitle_cited_pdf",
-     "_embed_cited_case_text", "_cited_citation_override",
-     "_describe_warmed_case", "_save_cited_pdf", "_print_cited_pdf",
-     "_reopen_cited_scan"],
-    {"_CitedScanBookmark": CITED_SCAN_BOOKMARK,
-     "bookmark_pdf_read": lambda url: BOOKMARKED_SCANS.get(url),
-     "citation_link_name": lambda snippet, cite="": snippet.strip(),
-     # The court a fetched page's header names, keyed like CAPTIONS.
-     "scholar_header_court": lambda blocks: _header_court(blocks),
-     # The citations the reader has saved: none, unless a test saves one.
-     "load_config": lambda: dict(SAVED_CONFIG),
-     "citation_identity_keys": citation_identity_keys,
-     "find_override": find_override,
-     "cl_item_for_citation": cl_item_for_citation,
-     "fetch_pdf_bytes": fetch_pdf_bytes,
-     "shared_pdf_bytes": fetch_pdf_bytes,
-     "_CaseOpenRace": _ScanOnlyRace,
-     "scan_opinion_links_ahead": lambda html: None,
-     "_us_reports_cite": lambda cite: (
-         "5 U.S. 137" if "Cranch" in cite else ""),
-     # The official-series form: the same stand-in for the early Supreme
-     # Court reporters, and the real Massachusetts mapping.
-     "official_series_cites": lambda cite: (
-         ["5 U.S. 137"] if "Cranch" in cite
-         else citations.state_nominative_cites(cite)),
-     "_pin_display": lambda pin: pin,
-     "is_us_reports_pdf": lambda url: "usrep" in (url or "").lower(),
-     # A load's progress goes to its status window (see LoadWatch); here,
-     # only the watch the app hands out records what it was told.
-     "reporting_to": lambda watch: contextlib.nullcontext(watch),
-     "load_step": lambda text: None,
-     "measure_pdf_pages": lambda data: MEASURED.get(data),
-     "PdfPane": type("PdfPane", (), {"_MARGIN": 18}),
-     "FloatingPdfWindow": lambda *a, **kw: _FakeViewer(*a, **kw),
-     "_follow_brief_action": lambda *a, **kw: TEXT_OPENS.append((a, kw)),
-     "open_citation_in_browser": lambda *a: None,
-     "_SCHOLAR_AVAILABLE": True,
-     # The Federal Cases pattern, as the module defines it.
-     "FED_CAS_CITE_RE": cite_forms.FED_CAS_CITE_RE,
-     # …and the older federal decisions Scholar has no copy of.
-     "scholar_lacks": cite_forms.scholar_lacks,
-     # How a citation's volume and reporter are read, as the module does.
-     "CITE_PARSE_RE": cite_forms.CITE_PARSE_RE,
-     "_canonical_reporter_key": citations.reporter_key,
-     "citation_search_variants": lambda cite: (cite,),
-     "case_law_text_for_scan": case_law_text_for_scan,
-     # The case static.case.law's volume says a page lies inside (see
-     # INSIDE), and the age of opinion that cites so.
-     "readings_to_ask": lambda cite, name="", year="", cited_in="": list(
-         READINGS.get(cite, ())),
-     "case_law_case_containing_page": lambda cite, name="": INSIDE.get(
-         cite.split("@")[0]),
-     "PAGE_INSIDE_CASE_BEFORE": 1900,
-     "courtlistener_text_source": COURTLISTENER_TEXT_SOURCE,
-     # None of these scans is a Supreme Court slip opinion with its own
-     # text to fall back on.
-     "slip_text_source": lambda data, url, item=None: None,
-     "cl_text_record": CL_TEXT_RECORD,
-     "_ScholarTextWindow": _FakeReader,
-     "bluebook_display_name": bluebook_display_name,
-     "read_scan": lambda data, url="", **_kw: {
-         "url": url, "pages": [[("c", (0, 0, 1, 1))]], "italics": [],
-         "links": {0: ["x"]}, "quiet": set(), "sections": []},
-     "cite_printed_on": lambda pages: "",
-     "yield_to_ui": lambda: None,
-     "normalized_us_cite": cite_forms.normalized_us_cite,
-     "scan_citation_item": scan_citation_item,
-     "scan_page_for_pin": scan_page_for_pin,
-     # The reader's caption reader, which names a case the way the reports do.
-     "parse_opinion_blocks": lambda html: html,
-     "_scholar_caption_name": lambda blocks: CAPTIONS.get(blocks, ""),
-     # The abbreviator is its own (well-tested) machinery; the caption goes
-     # through untouched here.
-     "abbreviate_case_name": lambda name, **_kw: name,
-     "_state_of_court": lambda *_a: "",
-     "_scholar_body_text": lambda blocks: "",
-     "case_law_reporter_cite": case_law_reporter_cite,
-     "static_case_law_url": _fake_static_case_law_url,
-     "cluster_citations_to_strings": lambda cites: [str(c) for c in cites],
-     "is_redacted_case_pdf": lambda url: "case.law" in (url or ""),
-     "build_default_filename": lambda item: FILENAMES.append(item) or "NAME",
-     "named_temp_pdf_path": lambda stem: str(
-         pathlib.Path(tempfile.gettempdir()) / f"{stem}.pdf"),
-     # What saving and printing both write, the real thing, so a test that
-     # watches the pane sees exactly the calls the app makes.
-     "pdf_printing": pdf_printing,
-     "print_pdf_file": lambda parent, path, status: PRINTED.append(path),
-     "case_law_print_citation": lambda *a, **kw: "HEADER",
-     "filedialog": mock.Mock(),
-     "messagebox": mock.Mock(),
-     # The real reading of the name and year the text lookup is given.
-     "case_name_and_year": case_name_and_year,
-     # Which of a page's several cases to ask about (the real rule); the
-     # asking itself, a test's to answer (see PICKED).
-     "choices_to_ask": choices_to_ask,
-     "choose_case_law_page_opinion": (
-         lambda parent, opinions, title, bring_to_front=None:
-         ASKED.append((title, [o.name for o in opinions]))
-         or (PICKED[0](opinions) if PICKED else None)),
-     "case_law_opinion_name": lambda opinion: opinion.name,
-     "CaseLawPdfChoice": lambda **kw: SimpleNamespace(**kw),
-     "is_the_named_case": lambda name, other: name == other,
-     # The official forms, with no ambiguous reporter here to choose among
-     # by name; and no state court's scan to keep the Constitution from.
-     "official_series_for": lambda cite, name="", year="": (
-         ["5 U.S. 137"] if "Cranch" in cite
-         else citations.state_nominative_cites(cite)),
-     "state_court_cite": lambda cite: False,
-     },
-)
+def _threads():
+    """``threading``, with the workers run where they are started."""
+    return SimpleNamespace(Thread=_Thread, Lock=threading.Lock,
+                           Timer=mock.Mock())
+
+
+#: What the lookup, the scan's window and the text behind it are given in
+#: place of the network, the disk and the screen.
+STAND_INS = {
+    case_lookup: {
+        "threading": _threads(),
+        "CaseOpenRace": _ScanOnlyRace,
+        "shared_pdf_bytes": fetch_pdf_bytes,
+        "bookmark_pdf_read": lambda url: BOOKMARKED_SCANS.get(url),
+        "readings_to_ask": lambda cite, name="", year="", cited_in="": list(
+            READINGS.get(cite, ())),
+        "case_law_case_containing_page": lambda cite, name="": INSIDE.get(
+            cite.split("@")[0]),
+        "choose_case_law_page_opinion": (
+            lambda parent, opinions, title, bring_to_front=None:
+            ASKED.append((title, [o.name for o in opinions]))
+            or (PICKED[0](opinions) if PICKED else None)),
+        "is_the_named_case": lambda name, other: name == other,
+    },
+    cited_scan: {
+        "threading": _threads(),
+        "FloatingPdfWindow": lambda *a, **kw: _FakeViewer(*a, **kw),
+        "load_config": lambda: dict(SAVED_CONFIG),
+        "read_scan": lambda data, url="", **_kw: {
+            "url": url, "pages": [[("c", (0, 0, 1, 1))]], "italics": [],
+            "links": {0: ["x"]}, "quiet": set(), "sections": []},
+        "cite_printed_on": lambda pages: "",
+        "yield_to_ui": lambda: None,
+        "is_us_reports_pdf": lambda url: "usrep" in (url or "").lower(),
+        "static_case_law_url": _fake_static_case_law_url,
+        "bluebook_display_name": bluebook_display_name,
+        "build_default_filename": lambda item: (FILENAMES.append(item)
+                                                or "NAME"),
+        "named_temp_pdf_path": lambda stem: str(
+            pathlib.Path(tempfile.gettempdir()) / f"{stem}.pdf"),
+        "print_pdf_file": lambda parent, path, status: PRINTED.append(path),
+        "filedialog": mock.Mock(),
+        "messagebox": mock.Mock(),
+        # None of these scans is a slip opinion with its own text.
+        "slip_text_source": lambda data, url, item=None: None,
+        "cl_text_record": CL_TEXT_RECORD,
+        "bookmark_pdf_save": lambda url, data: BOOKMARKED_SCANS.__setitem__(
+            url, data) or True,
+        "bookmark_pdf_delete": lambda url: BOOKMARKED_SCANS.pop(url, None),
+    },
+    text_ahead: {
+        "threading": _threads(),
+        "scan_opinion_links_ahead": lambda html: None,
+        "citation_search_variants": lambda cite: (cite,),
+        "fallback_decision_year": lambda *_a, **_kw: "",
+        "opinion_db": SimpleNamespace(extract_record=lambda url, html: None),
+        "scholar_header_court": lambda blocks: _header_court(blocks),
+        "scholar_caption_name": lambda blocks: CAPTIONS.get(blocks, ""),
+        "scholar_body_text": lambda blocks: "",
+        # The abbreviator has tests of its own; a caption comes through as
+        # it is.
+        "abbreviate_case_name": lambda name, **_kw: name,
+    },
+    courtlistener_gui: {
+        "citation_link_name": lambda snippet, cite="": snippet.strip()},
+    google_scholar: {"parse_opinion_blocks": lambda html: html},
+    source_texts: {
+        "case_law_text_for_scan": case_law_text_for_scan,
+        "courtlistener_text_source": COURTLISTENER_TEXT_SOURCE,
+    },
+    case_records: {"cl_item_for_citation": cl_item_for_citation},
+    case_law_files: {
+        "case_law_opinion_name": lambda opinion: opinion.name,
+        # The official forms, with no ambiguous reporter to choose among.
+        "official_series_for": lambda cite, name="", year="": (
+            ["5 U.S. 137"] if "Cranch" in cite
+            else citations.state_nominative_cites(cite)),
+    },
+    pdf_pane: {"measure_pdf_pages": lambda data: MEASURED.get(data)},
+    print_citation: {"case_law_print_citation": lambda *a, **kw: "HEADER"},
+}
+_PATCHES: list = []
+
+
+def setUpModule():
+    for module, names in STAND_INS.items():
+        _PATCHES.append(mock.patch.multiple(module, **names))
+        _PATCHES[-1].start()
+
+
+def tearDownModule():
+    while _PATCHES:
+        _PATCHES.pop().stop()
+
 
 #: What the reader was asked (title, the cases offered), and how a test has
 #: them answer: PICKED[0](opinions) -> the one chosen, or None to cancel.
@@ -482,6 +382,9 @@ class _FakeWatch:
         self.claimed = False
         self.geometry = None        # where its window stood, if it showed
         self.told: list = []        # ("to_text" | "fail" | "finish", text)
+
+    def step(self, text):
+        pass
 
     def hand_off(self):
         self.told.append(("hand_off", ""))
@@ -540,6 +443,13 @@ class _FakeHost:
 
 
 class _App:
+    """The app: its own way of opening a case, over a network of tables."""
+
+    open_cited_case_pdf = CourtListenerGUI.open_cited_case_pdf
+    show_cited_case = CourtListenerGUI.show_cited_case
+    _cited_pdf_window_closed = CourtListenerGUI._cited_pdf_window_closed
+    _reopen_cited_scan = CourtListenerGUI._reopen_cited_scan
+
     def __init__(self, token="tok", resolves=True, scholar=True):
         self.root = _FakeHost()
         self._token_var = mock.Mock()
@@ -550,17 +460,6 @@ class _App:
         self._scholar_has_it = scholar   # whether Scholar carries the case
         self.scholar_calls = []
         self.scholar_names = []          # (case_name, year) each call had
-        self._describe_warmed_case = APP_NS["_describe_warmed_case"]
-        # A static method on the app: lifted, it is a plain function.
-        self._cited_citation_override = APP_NS["_cited_citation_override"]
-        for name in ("open_cited_case_pdf", "_cited_case_pdf_item",
-                     "_show_cited_case_pdf", "_cited_pdf_window_closed",
-                     "_warm_case_text", "_request_cited_pdf_analysis",
-                     "_cited_filename_item", "_save_cited_pdf",
-                     "_print_cited_pdf", "_jump_to_pin", "_scan_cite_for",
-                     "_retitle_cited_pdf", "_embed_cited_case_text",
-                     "_reopen_cited_scan"):
-            setattr(self, name, APP_NS[name].__get__(self))
         self.bookmarks: dict = {}        # key -> descriptor
         self.touched: list = []          # keys marked accessed-now
         self.root_status: list = []
@@ -599,10 +498,17 @@ class _App:
                 return RESOLVED[cite]
         return None
 
-    def _post_root(self, fn):
-        fn()
+    def _post_root(self, fn, *args):
+        fn(*args)
 
-    def _get_scholar(self):
+    def open_text_reader(self, host, url="", html="", **kw):
+        return _FakeReader(host, self, url, html, **kw)
+
+    def follow_citation(self, parent, action, status=None, snippet=""):
+        TEXT_OPENS.append(((self, parent, action, status),
+                           {"snippet": snippet}))
+
+    def scholar_fetcher(self):
         def fetch(cite, case_name="", year=""):
             self.scholar_calls.append(cite)
             self.scholar_names.append((case_name, year))
@@ -739,6 +645,48 @@ class CitedCasePdfTests(unittest.TestCase):
     def test_a_us_reports_scan_gets_the_roomier_margin(self):
         self._click()
         self.assertEqual(_FakeViewer.opened[0].kw["margin"], 18 * 3)
+
+    def test_the_app_owns_it_and_the_window_it_came_from_only_places_it(self):
+        # Closing the case the citation was in must leave this one open.
+        origin = _FakeHost()
+        for parent, beside in ((origin, origin), (self.app.root, None),
+                               (None, None)):
+            _FakeViewer.opened.clear()
+            self.app.open_cited_case_pdf(parent, ("cite", "410 U.S. 113"))
+            viewer, = _FakeViewer.opened
+            self.assertIs(viewer.parent, self.app.root)
+            self.assertIs(viewer.kw["anchor"], beside)
+
+    def test_a_case_followed_from_it_races_its_scan_against_its_text(self):
+        self._click()
+        self.app.open_cited_case_pdf = mock.Mock(return_value=True)
+        viewer = _FakeViewer.opened[0]
+        viewer.kw["on_cite"](("cite", "381 U.S. 479"), "Griswold")
+        args, given = self.app.open_cited_case_pdf.call_args
+        self.assertEqual(args[:3],
+                         (viewer._win, ("cite", "381 U.S. 479"), "Griswold"))
+        self.assertTrue(given["race"] and given["prefer_scan"])
+        self.assertEqual(given["context_name"], "Roe v. Wade")
+        viewer.living = False       # it was closed as the click was made
+        viewer.kw["on_cite"](("cite", "381 U.S. 479"), "Griswold")
+        self.assertIs(self.app.open_cited_case_pdf.call_args.args[0],
+                      self.app.root)
+
+    def test_what_was_read_off_the_pages_goes_to_the_text(self):
+        self._click()
+        viewer = _FakeViewer.opened[0]
+        reader = viewer.kw["on_build_text"]("body")
+        self.assertIs(reader.kw["initial_pdf_analysis"], viewer.analyses[0])
+
+    def test_scholar_is_left_out_of_a_race_where_it_has_said_no(self):
+        for scholar in (True, False):
+            with mock.patch.object(case_lookup, "CaseOpenRace",
+                                   side_effect=_ScanOnlyRace) as race:
+                self.app.open_cited_case_pdf(
+                    _FakeHost(), ("cite", "410 U.S. 113"), race=True,
+                    scholar=scholar)
+            self.assertEqual(race.call_args.kwargs["fetcher"] is not None,
+                             scholar)
 
     def test_the_app_holds_the_window_until_it_closes(self):
         self._click()
@@ -1305,96 +1253,101 @@ class CitedCaseFilenameTests(unittest.TestCase):
 
     def setUp(self):
         FILENAMES.clear(); PRINTED.clear()
-        self.app = _App()
-        self.named = {"data": b"%PDF", "url": "https://loc.test/usrep410113.pdf",
-                      "cite": "410 U.S. 113", "name": "Roe v. Wade",
-                      "record": None}
+        self.scan = CitedScan(
+            _App(), b"%PDF", "https://loc.test/usrep410113.pdf",
+            "410 U.S. 113", "Roe v. Wade")
+
+    def of(self, url, **record):
+        """The scan is another, and the case's text says this of it."""
+        self.scan.url, self.scan.record = url, record
 
     def test_before_the_text_arrives_the_citation_names_the_file(self):
-        item = self.app._cited_filename_item(self.named)
+        item = self.scan.named_item()
         self.assertEqual(item["caseName"], "Roe v. Wade")
         self.assertEqual(item["citation"], ["410 U.S. 113"])
 
     def test_the_opinion_text_supplies_the_bluebook_pieces(self):
         # A citation and a link caption cannot give a court or a date; the
         # fetched opinion can.
-        self.named["record"] = {
+        self.scan.record = {
             "name": "Roe v. Wade", "cites": ["410 U.S. 113", "93 S. Ct. 705"],
             "date_filed": "1973-01-22", "year": "1973", "court": "scotus",
         }
-        item = self.app._cited_filename_item(self.named)
+        item = self.scan.named_item()
         self.assertEqual(item["caseName"], "Roe v. Wade")
         self.assertEqual(item["dateFiled"], "1973-01-22")
         self.assertEqual(item["court_id"], "scotus")
         self.assertIn("93 S. Ct. 705", item["citation"])
 
     def test_a_year_alone_still_dates_the_file(self):
-        self.named["record"] = {"name": "Roe", "cites": [], "year": "1973"}
+        self.scan.record = {"name": "Roe", "cites": [], "year": "1973"}
         self.assertEqual(
-            self.app._cited_filename_item(self.named)["dateFiled"],
+            self.scan.named_item()["dateFiled"],
             "1973-01-01")
 
     def test_a_us_reports_scan_is_filed_under_the_pages_it_prints(self):
-        self.named["record"] = {"name": "Roe",
+        self.scan.record = {"name": "Roe",
                                 "cites": ["93 S. Ct. 705", "410 U.S. 113"]}
-        item = self.app._cited_filename_item(self.named)
+        item = self.scan.named_item()
         self.assertEqual(item["_us_reports_cite"], "410 U.S. 113")
 
     def test_another_reporter_s_scan_is_not(self):
-        self.named.update(url="https://static.case.law/f2d/500/case-pdfs/0123-01.pdf",
-                          record={"name": "Smith", "cites": ["500 F.2d 123"]})
+        self.of(
+            "https://static.case.law/f2d/500/case-pdfs/0123-01.pdf",
+            name="Smith", cites=["500 F.2d 123"])
         self.assertNotIn("_us_reports_cite",
-                         self.app._cited_filename_item(self.named))
+                         self.scan.named_item())
 
     def test_it_is_filed_under_the_reporter_its_own_file_names(self):
         # A Supreme Court Reporter scan prints S. Ct. pages: naming it by the
         # U.S. Reports pages it does not print describes the wrong document.
-        self.named.update(
-            url="https://static.case.law/s-ct/93/case-pdfs/0705-01.pdf",
-            record={"name": "Roe", "cites": ["410 U.S. 113", "93 S. Ct. 705"]})
-        item = self.app._cited_filename_item(self.named)
+        self.of(
+            "https://static.case.law/s-ct/93/case-pdfs/0705-01.pdf",
+            name="Roe", cites=["410 U.S. 113", "93 S. Ct. 705"])
+        item = self.scan.named_item()
         self.assertEqual(item["_scan_cite"], "93 S. Ct. 705")
         self.assertNotIn("_us_reports_cite", item)
 
     def test_the_us_reports_pages_still_win_where_they_are_what_is_shown(self):
-        self.named.update(
-            url="https://static.case.law/us/410/case-pdfs/0113-01.pdf",
-            record={"name": "Roe", "cites": ["410 U.S. 113", "93 S. Ct. 705"]})
-        item = self.app._cited_filename_item(self.named)
+        self.of(
+            "https://static.case.law/us/410/case-pdfs/0113-01.pdf",
+            name="Roe", cites=["410 U.S. 113", "93 S. Ct. 705"])
+        item = self.scan.named_item()
         self.assertEqual(item["_scan_cite"], "410 U.S. 113")
 
     def test_a_scan_whose_file_names_no_reporter_keeps_the_usual_order(self):
-        self.named.update(url="https://www.supremecourt.gov/x/22-1234.pdf",
-                          record={"name": "Roe", "cites": ["410 U.S. 113"]})
-        item = self.app._cited_filename_item(self.named)
+        self.of(
+            "https://www.supremecourt.gov/x/22-1234.pdf",
+            name="Roe", cites=["410 U.S. 113"])
+        item = self.scan.named_item()
         self.assertNotIn("_scan_cite", item)
         self.assertNotIn("_us_reports_cite", item)
 
     def test_the_clicked_citation_is_kept_when_the_text_omits_it(self):
-        self.named["record"] = {"name": "Roe", "cites": ["93 S. Ct. 705"]}
+        self.scan.record = {"name": "Roe", "cites": ["93 S. Ct. 705"]}
         self.assertIn("410 U.S. 113",
-                      self.app._cited_filename_item(self.named)["citation"])
+                      self.scan.named_item()["citation"])
 
     def test_saving_names_the_file_from_that(self):
-        self.app._save_cited_pdf(self.named)
+        self.scan.save()
         self.assertEqual(len(FILENAMES), 1)
         self.assertEqual(FILENAMES[0]["caseName"], "Roe v. Wade")
 
     def test_printing_names_it_the_same_way(self):
-        self.app._print_cited_pdf(self.named, pane=None)
+        self.scan.print_pages()
         self.assertEqual(
             PRINTED,
             [str(pathlib.Path(tempfile.gettempdir()) / "NAME.pdf")])
 
     def test_printing_uses_the_rendering_on_screen(self):
         pane = mock.Mock()
-        self.app._print_cited_pdf(self.named, pane=pane)
+        self.scan.print_pages(pane)
         pane.export_cropped_pdf.assert_called_once()
 
     def test_a_redacted_scan_is_whitened_and_re_lettered_for_paper(self):
-        self.named["url"] = "https://static.case.law/f2d/500/case-pdfs/0123-01.pdf"
+        self.scan.url = "https://static.case.law/f2d/500/case-pdfs/0123-01.pdf"
         pane = mock.Mock()
-        self.app._print_cited_pdf(self.named, pane=pane)
+        self.scan.print_pages(pane)
         kwargs = pane.export_cropped_pdf.call_args.kwargs
         self.assertTrue(kwargs["whiten_redactions"])
         self.assertEqual(kwargs["header_cite"], "HEADER")
@@ -1403,42 +1356,38 @@ class CitedCaseFilenameTests(unittest.TestCase):
         pane = mock.Mock()
         pane.export_cropped_pdf.side_effect = RuntimeError("no")
         pane.export_pdf.side_effect = RuntimeError("no")
-        self.app._print_cited_pdf(self.named, pane=pane)
+        self.scan.print_pages(pane)
         self.assertEqual(
             PRINTED,
             [str(pathlib.Path(tempfile.gettempdir()) / "NAME.pdf")])
 
     def test_nothing_is_saved_before_there_is_a_scan(self):
-        self.app._save_cited_pdf({"data": None})
+        self.scan.data = None
+        self.scan.save()
         self.assertEqual(FILENAMES, [])
 
 
 class WarmedCaseRecordTests(unittest.TestCase):
     """Reading the caption and citations off the opinion fetched behind it."""
 
-    def setUp(self):
-        self.got = []
-        self.app = _App()
-
     def _describe(self, record, name="Roe"):
-        with mock.patch.dict(
-            "sys.modules",
-            {"opinion_db": mock.Mock(extract_record=lambda u, h: record)},
-        ):
-            self.app._describe_warmed_case(("u", "<html>"), name,
-                                           self.got.append)
+        with mock.patch.object(text_ahead.opinion_db, "extract_record",
+                               lambda url, html: record):
+            return page_record(("u", "<html>"), name)
 
     def test_the_record_reaches_the_caller(self):
-        self._describe({"name": "Roe v. Wade", "cites": ["410 U.S. 113"]})
-        self.assertEqual(self.got[0]["name"], "Roe v. Wade")
+        self.assertEqual(
+            self._describe({"name": "Roe v. Wade",
+                            "cites": ["410 U.S. 113"]})["name"],
+            "Roe v. Wade")
 
     def test_the_link_s_own_caption_fills_in_a_missing_one(self):
-        self._describe({"name": "", "cites": []}, name="Roe v. Wade")
-        self.assertEqual(self.got[0]["name"], "Roe v. Wade")
+        self.assertEqual(self._describe({"name": "", "cites": []},
+                                        name="Roe v. Wade")["name"],
+                         "Roe v. Wade")
 
     def test_a_page_with_no_record_reports_nothing(self):
-        self._describe(None)
-        self.assertEqual(self.got, [])
+        self.assertIsNone(self._describe(None))
 
 
 class CourtListenerFallbackTests(unittest.TestCase):
@@ -1555,8 +1504,8 @@ class CourtListenerFallbackTests(unittest.TestCase):
     def test_the_pdfs_own_text_is_the_last_resort(self):
         CL_ITEMS.clear()
         calls = []
-        with mock.patch.dict(APP_NS,
-                             {"slip_text_source": self._own_text(calls)}):
+        with mock.patch.object(cited_scan, "slip_text_source",
+                               self._own_text(calls)):
             reader = self._press_t(self._click())
 
         self.assertEqual(calls, [(b"%PDF-1",
@@ -1567,8 +1516,8 @@ class CourtListenerFallbackTests(unittest.TestCase):
 
     def test_the_pdfs_own_text_waits_for_courtlistener(self):
         calls = []
-        with mock.patch.dict(APP_NS,
-                             {"slip_text_source": self._own_text(calls)}):
+        with mock.patch.object(cited_scan, "slip_text_source",
+                               self._own_text(calls)):
             reader = self._press_t(self._click())
 
         self.assertEqual(calls, [])
@@ -1702,14 +1651,13 @@ class CitedCaseItemTests(unittest.TestCase):
 
     def setUp(self):
         CL_ITEMS.clear()
-        self.app = _App()
 
     def test_the_clicked_citation_is_always_among_them(self):
-        item = self.app._cited_case_pdf_item("client", "410 U.S. 113", "Roe")
+        item = cited_case_item("client", "410 U.S. 113", "Roe")
         self.assertIn("410 U.S. 113", item["citation"])
 
     def test_the_case_name_comes_along_for_the_reporter_scans(self):
-        item = self.app._cited_case_pdf_item("client", "410 U.S. 113", "Roe")
+        item = cited_case_item("client", "410 U.S. 113", "Roe")
         self.assertEqual(item["caseName"], "Roe")
 
     def test_courtlistener_s_record_brings_the_court_date_and_docket(self):
@@ -1719,34 +1667,31 @@ class CitedCaseItemTests(unittest.TestCase):
             "court_id": "scotus", "dateFiled": "1973-01-22",
             "docketNumber": "70-18", "caseName": "Roe v. Wade",
         }
-        item = self.app._cited_case_pdf_item("client", "410 U.S. 113", "Roe")
+        item = cited_case_item("client", "410 U.S. 113", "Roe")
         self.assertEqual(item["court_id"], "scotus")
         self.assertEqual(item["docketNumber"], "70-18")
         self.assertIn("93 S. Ct. 705", item["citation"])
 
     def test_an_old_nominative_cite_also_offers_its_modern_form(self):
         # "1 Cranch 137" is filed as "5 U.S. 137" in the official reports.
-        item = self.app._cited_case_pdf_item("client", "1 Cranch 137",
+        item = cited_case_item("client", "1 Cranch 137",
                                              "Marbury")
         self.assertEqual(item["citation"], ["1 Cranch 137", "5 U.S. 137"])
 
     def test_and_so_does_a_massachusetts_nominative_cite(self):
         # 19 Pick. is 36 Mass.: the scans are filed under the Mass. volume.
-        item = self.app._cited_case_pdf_item(None, "19 Pick. 234", "Smith")
+        item = cited_case_item(None, "19 Pick. 234", "Smith")
         self.assertEqual(item["citation"], ["19 Pick. 234", "36 Mass. 234"])
 
     def test_without_courtlistener_the_citation_alone_will_do(self):
-        item = self.app._cited_case_pdf_item(None, "410 U.S. 113", "Roe")
+        item = cited_case_item(None, "410 U.S. 113", "Roe")
         self.assertEqual(item["citation"], ["410 U.S. 113"])
 
     def test_a_courtlistener_name_is_not_overwritten(self):
         CL_ITEMS["410 U.S. 113"] = {"caseName": "Roe v. Wade",
                                     "citation": ["410 U.S. 113"]}
-        item = self.app._cited_case_pdf_item("client", "410 U.S. 113", "Roe")
+        item = cited_case_item("client", "410 U.S. 113", "Roe")
         self.assertEqual(item["caseName"], "Roe v. Wade")
-
-
-BROWSER: list = []
 
 
 # ---------------------------------------------------------------------------
@@ -1769,14 +1714,11 @@ class WarmedCaseNameTests(unittest.TestCase):
         html = self.HTML if html is None else html
         record = {"name": stored_name, "cites": ["137 S. Ct. 911"],
                   "year": "2017", "court": court}
-        fake = types.ModuleType("opinion_db")
-        fake.extract_record = lambda url, h: dict(record)
-        got: list = []
-        with mock.patch.dict(sys.modules, {"opinion_db": fake}):
-            APP_NS["_describe_warmed_case"](
+        with mock.patch.object(text_ahead.opinion_db, "extract_record",
+                               lambda url, h: dict(record)):
+            return page_record(
                 ("https://scholar.google.com/scholar_case?case=1", html),
-                fallback, got.append)
-        return got[0] if got else None
+                fallback)
 
     def test_the_caption_the_reports_print_names_the_case(self):
         # The stored record keeps the docket caption whole; the window is

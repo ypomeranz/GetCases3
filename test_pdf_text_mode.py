@@ -1805,31 +1805,6 @@ class TextSourceTests(unittest.TestCase):
         self.assertIn("build_text=self._embed_text_reader",
                       _source_of("_ScholarTextWindow", "_build_ui"))
 
-    def test_a_cited_case_renders_the_page_warmed_behind_the_scan(self):
-        src = _source_of("CourtListenerGUI", "_embed_cited_case_text")
-        self.assertIn("chromeless=True", src)
-        self.assertIn("prefetch_pdf=False", src)
-
-    def test_and_nothing_at_all_until_that_page_has_arrived(self):
-        src = _source_of("CourtListenerGUI", "_embed_cited_case_text")
-        self.assertIn("if not page:", src)
-        self.assertIn("return None", src)
-
-    def test_the_warm_fetch_keeps_the_page_for_it(self):
-        src = _source_of("CourtListenerGUI", "_warm_case_text")
-        self.assertIn("on_page", src)
-        self.assertIn("on_page(*fetched)", src)
-
-    def test_a_cited_case_gets_the_scan_and_its_analysis_as_well(self):
-        src = _source_of("CourtListenerGUI", "_embed_cited_case_text")
-        self.assertIn("initial_pdf=", src)
-        self.assertIn('initial_pdf_analysis=named.get("analysis")', src)
-
-    def test_which_the_viewer_s_own_analysis_put_there(self):
-        # Read off the scan once, for the pages *and* for the alignment.
-        src = _source_of("CourtListenerGUI", "_request_cited_pdf_analysis")
-        self.assertIn('named["analysis"] = result', src)
-
 
 # ---------------------------------------------------------------------------
 # The switch keeps the reader's place

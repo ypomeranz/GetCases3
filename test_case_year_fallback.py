@@ -13,21 +13,20 @@ coming in behind them — also when typed over an earlier search's results.
 
 import ast
 import pathlib
-import sys
-import types
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import courtlistener_gui
 import source_texts
+import opinion_db
+from text_ahead import TextAhead, page_record
 from cite_forms import (
     bluebook_display_name,
 )
 from source_texts import fallback_decision_year
 from citation_fakes import cited_reader
 from citation_lookup import Learned
-from courtlistener_gui import CourtListenerGUI
 from google_scholar import GoogleScholarFetcher, ScholarResult
 
 MILLIGAN = "https://scholar.google.com/scholar_case?case=111"
@@ -132,14 +131,10 @@ class FallbackOrderTests(unittest.TestCase):
 
 class ReporterViewRecordTests(unittest.TestCase):
     def describe(self, record, year_for):
-        fake = types.ModuleType("opinion_db")
-        fake.extract_record = lambda url, html: dict(record)
-        got = []
-        with patch.dict(sys.modules, {"opinion_db": fake}):
-            CourtListenerGUI._describe_warmed_case(
-                (MILLIGAN, "<html></html>"), "Ex parte Milligan", got.append,
-                year_for=year_for)
-        return got[0]
+        with patch.object(opinion_db, "extract_record",
+                          lambda url, html: dict(record)):
+            return page_record((MILLIGAN, "<html></html>"),
+                               "Ex parte Milligan", year_for)
 
     def test_a_page_with_no_year_gets_one_from_elsewhere(self):
         asked = []
@@ -195,19 +190,16 @@ class TextWindowTests(unittest.TestCase):
     def test_federal_cases_text_comes_from_static_case_law(self):
         # Scholar finds hardly any Federal Cases by citation.
         scholar = Mock()
-        gui = SimpleNamespace(
-            _get_scholar=lambda: scholar,
-            _token_var=SimpleNamespace(get=lambda: ""),
-            _describe_warmed_case=lambda *_a, **_k: None)
         kept = []
-        with patch("courtlistener_gui.threading.Thread", Now), \
+        with patch("threading.Thread", Now), \
                 patch("source_texts.case_law_text_for_scan",
                       return_value="the report's text"):
-            CourtListenerGUI._warm_case_text(
-                gui, "17 F. Cas. 144", "Ex parte Merryman",
-                on_text_source=kept.append,
+            TextAhead(
+                "17 F. Cas. 144", "Ex parte Merryman", fetcher=scholar,
+                client=None, on_page=Mock(), on_record=Mock(),
+                on_source=kept.append,
                 scan_url="https://static.case.law/f-cas/17/case-pdfs/"
-                         "0144-02.pdf")
+                         "0144-02.pdf").start()
         scholar.fetch_by_citation.assert_not_called()
         self.assertEqual(kept, ["the report's text"])
 

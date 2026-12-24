@@ -12,6 +12,7 @@
 
 import unittest
 
+import scholar_caption
 import case_law_parse
 from citation_fakes import cited_reader
 from bluebook_names import abbreviate_case_name, normal_case_caption
@@ -69,7 +70,7 @@ class CaptionNameTests(unittest.TestCase):
                 + "".join(f"<center>{c}</center>" for c in centers)
                 + "<p>Opinion.</p></div>")
         return abbreviate_case_name(
-            gui._scholar_caption_name(parse_opinion_blocks(html)))
+            scholar_caption.scholar_caption_name(parse_opinion_blocks(html)))
 
     def test_a_docket_or_court_line_is_never_the_name(self):
         self.assertEqual(self._name("[Sac. No. 4160.", "In Bank.",

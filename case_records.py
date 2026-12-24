@@ -11,9 +11,16 @@ import courtlistener as cl_api
 import web_session
 from case_matching import NAME_MATCH_MIN, name_match_score
 from case_search import cl_item_for_citation, cl_name_search
-from cite_forms import CAP_SCOTUS_RE, SCT_CITE_RE, US_CITE_RE
+from citations import reporter_key
+from cite_forms import (
+    CAP_SCOTUS_RE,
+    CITE_PARSE_RE,
+    SCT_CITE_RE,
+    US_CITE_RE,
+)
 from court_catalog import is_federal_court
 from court_hints import SCOTUS_COURT_ID
+from load_watch import load_step
 
 
 def court_for_citation(client, cite: str, name: str = "") -> tuple[str, str]:
@@ -325,3 +332,53 @@ def courtlistener_pdf_fallback_item(
         return None
     rated.sort(key=lambda row: (row[0], row[1]), reverse=True)
     return rated[0][2]
+
+
+def cited_case_item(client, cite: str, name: str,
+                    known: "Optional[dict]" = None, year: str = "") -> dict:
+    """A search-result-shaped record for a cited case, good enough for the
+    PDF resolver.  CourtListener's own cluster at this citation when it has
+    one — it carries the court, the decision date, the docket number and
+    the parallel U.S. Reports cite the official scan is keyed on — else the
+    citation and the case name alone.  ``known``: the cluster already in
+    hand (a CourtListener search result clicked), not looked up again.
+    ``year``: the decision's, from the citation's parenthetical, which
+    tells a recent decision from the one below it by name (see
+    cl_unreported_case)."""
+    item: dict = {}
+    official = case_law_files.official_series_for(cite, name, year)
+    if known and (known.get("cluster_id") or known.get("id")):
+        item = dict(known)
+    elif client is not None:
+        load_step(f"Looking {cite} up on CourtListener…")
+        # The cite as printed, then — an old nominative it files under
+        # another — its official form: "2 Met. 329" is 43 Mass. 329.
+        for lookup in (cite, *official):
+            try:
+                item = dict(cl_item_for_citation(
+                    client, lookup, name=name, year=year) or {})
+            except Exception as exc:
+                print(f"[cite-pdf] CourtListener lookup for "
+                      f"{lookup!r}: {exc}")
+            if item:
+                break
+    cites = [str(c) for c in (item.get("citation") or [])]
+
+    def volume_of(c: str) -> tuple:
+        m = CITE_PARSE_RE.match(c)
+        return (m.group(1), reporter_key(m.group(2))) if m else ()
+
+    # A page inside a case the record already cites in that volume
+    # (see cl_case_containing_page) is no citation of its own.
+    held = {volume_of(c) for c in cites} - {()}
+    # The cite as printed, and — for an old nominative cite — its modern
+    # U.S. or Mass. Reports form, which is what the scans are filed under:
+    # where the reporter's name could mean two states', the one whose
+    # case the name names first (see case_law_files.official_series_for).
+    for extra in (cite, *official):
+        if extra and extra not in cites and volume_of(extra) not in held:
+            cites.append(extra)
+    item["citation"] = cites
+    if name and not (item.get("caseName") or item.get("case_name")):
+        item["caseName"] = name
+    return item

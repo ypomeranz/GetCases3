@@ -78,6 +78,7 @@ from text_links import (
 from bluebook_names import cut_companion_cases
 from rtf_output import dump_to_rtf, plain_without_layout_chars
 import scan_reading
+from scholar_caption import scholar_caption_name
 from scan_names import case_law_reporter_cite, scan_printed_cite
 from scholar_cases import scholar_item_from_blocks
 from source_texts import (
@@ -96,7 +97,6 @@ from courtlistener_gui import (
     _ScholarTextWindow,
     _open_authority,
     _open_statute_action,
-    _scholar_caption_name,
     _spotlight_case_action,
     _follow_brief_action,
 )
@@ -647,7 +647,7 @@ class CaptionCapitalizationTests(unittest.TestCase):
                 blocks = parse_opinion_blocks(
                     _scholar_page("1 F.4th 1 (2021)", caption))
                 self.assertEqual(
-                    abbreviate_case_name(_scholar_caption_name(blocks)),
+                    abbreviate_case_name(scholar_caption_name(blocks)),
                     cited)
 
     def test_an_office_after_an_all_caps_name_makes_it_a_person(self):
@@ -685,7 +685,7 @@ class CaptionCapitalizationTests(unittest.TestCase):
                 blocks = parse_opinion_blocks(
                     _scholar_page("1 U.S. 1 (2026)", caption))
                 self.assertEqual(
-                    abbreviate_case_name(_scholar_caption_name(blocks)),
+                    abbreviate_case_name(scholar_caption_name(blocks)),
                     cited)
 
     def test_described_person_surname(self):
@@ -1626,7 +1626,7 @@ class UncommonNameTests(unittest.TestCase):
             Block("para", [Span(self.BRACKEEN)]),
         ]
         self.assertEqual(
-            abbreviate_case_name(_scholar_caption_name(blocks)),
+            abbreviate_case_name(scholar_caption_name(blocks)),
             "Haaland v. Brackeen")
 
     def test_the_opinion_database_reads_the_opinion(self):
@@ -1663,7 +1663,7 @@ class ConsolidatedAndSinglePartyCaptionTests(unittest.TestCase):
             )]),
         ]
 
-        name = _scholar_caption_name(blocks)
+        name = scholar_caption_name(blocks)
         self.assertEqual(
             name, "Osborn and others v. Bank of the United States")
         self.assertEqual(
@@ -1682,7 +1682,7 @@ class ConsolidatedAndSinglePartyCaptionTests(unittest.TestCase):
         )])]
 
         self.assertEqual(
-            abbreviate_case_name(_scholar_caption_name(blocks)),
+            abbreviate_case_name(scholar_caption_name(blocks)),
             "Gen. Tel. Co. of the Sw. v. United States",
         )
         self.assertNotIn(
@@ -1717,7 +1717,7 @@ class ConsolidatedAndSinglePartyCaptionTests(unittest.TestCase):
             )]),
         ]
 
-        name = _scholar_caption_name(blocks)
+        name = scholar_caption_name(blocks)
 
         self.assertEqual(
             abbreviate_case_name(name),
@@ -1785,7 +1785,7 @@ class ConsolidatedAndSinglePartyCaptionTests(unittest.TestCase):
             )]),
         ]
 
-        name = _scholar_caption_name(blocks)
+        name = scholar_caption_name(blocks)
 
         self.assertEqual(name, "The “Scotland.”")
         self.assertEqual(abbreviate_case_name(name), "The Scotland")
@@ -1820,7 +1820,7 @@ class ConsolidatedAndSinglePartyCaptionTests(unittest.TestCase):
         ]
 
         self.assertEqual(
-            abbreviate_case_name(_scholar_caption_name(blocks)),
+            abbreviate_case_name(scholar_caption_name(blocks)),
             "The Paquete Habana",
         )
 
@@ -1848,7 +1848,7 @@ class ConsolidatedAndSinglePartyCaptionTests(unittest.TestCase):
                   "NATIONAL STEAM NAVIGATION COMPANY."), "The Scotland")):
             with self.subTest(want=want):
                 self.assertEqual(
-                    abbreviate_case_name(_scholar_caption_name(blocks(*lines))),
+                    abbreviate_case_name(scholar_caption_name(blocks(*lines))),
                     want)
                 self.assertEqual(abbreviate_case_name(normal_case_caption(
                     _caption_name(blocks(*lines)))), want)
@@ -1922,7 +1922,7 @@ class ConsolidatedAndSinglePartyCaptionTests(unittest.TestCase):
             Block("center", [Span("Supreme Court of United States.")]),
         ]
 
-        name = _scholar_caption_name(blocks)
+        name = scholar_caption_name(blocks)
 
         self.assertEqual(name, "A. A. R. P. v. Trump")
         self.assertEqual(abbreviate_case_name(name), "A.A.R.P. v. Trump")
@@ -1935,7 +1935,7 @@ class ConsolidatedAndSinglePartyCaptionTests(unittest.TestCase):
         )])]
 
         self.assertEqual(
-            abbreviate_case_name(_scholar_caption_name(blocks)),
+            abbreviate_case_name(scholar_caption_name(blocks)),
             "W.M.M. v. Trump",
         )
 
@@ -1945,7 +1945,7 @@ class ConsolidatedAndSinglePartyCaptionTests(unittest.TestCase):
         )])]
 
         self.assertEqual(
-            _scholar_caption_name(blocks),
+            scholar_caption_name(blocks),
             "Acme Oil Co. v. United States of America U.S.",
         )
 
@@ -1955,7 +1955,7 @@ class ConsolidatedAndSinglePartyCaptionTests(unittest.TestCase):
         )])]
 
         self.assertEqual(
-            _scholar_caption_name(blocks),
+            scholar_caption_name(blocks),
             "In re Title, Ballot Title & Submission Clause for 2015-2016 #156",
         )
 
@@ -5593,7 +5593,7 @@ class LinkedCompanionCaptionTests(unittest.TestCase):
     def test_the_linked_case_is_another(self):
         from opinion_db import _caption_name
         blocks = self._caption()
-        self.assertEqual(abbreviate_case_name(_scholar_caption_name(blocks)),
+        self.assertEqual(abbreviate_case_name(scholar_caption_name(blocks)),
                          "People v. Kevorkian")
         self.assertEqual(abbreviate_case_name(
             normal_case_caption(_caption_name(blocks))), "People v. Kevorkian")
@@ -5610,7 +5610,7 @@ class LinkedCompanionCaptionTests(unittest.TestCase):
 
     def test_unlinked_the_line_break_parts_them(self):
         blocks = self._caption(link_first=True)
-        self.assertEqual(abbreviate_case_name(_scholar_caption_name(blocks)),
+        self.assertEqual(abbreviate_case_name(scholar_caption_name(blocks)),
                          "People v. Kevorkian")
 
 
@@ -5629,13 +5629,13 @@ class LineBreakCompanionCaptionTests(unittest.TestCase):
                 Block("center", spans[:-1])]
 
     def _name(self, *lines):
-        return abbreviate_case_name(_scholar_caption_name(self._blocks(*lines)))
+        return abbreviate_case_name(scholar_caption_name(self._blocks(*lines)))
 
     def test_the_second_case_is_dropped(self):
         from opinion_db import _caption_name
         blocks = self._blocks("HOBBINS", "v.", "ATTORNEY GENERAL", "PEOPLE",
                               "v.", "KEVORKIAN NO 2")
-        self.assertEqual(abbreviate_case_name(_scholar_caption_name(blocks)),
+        self.assertEqual(abbreviate_case_name(scholar_caption_name(blocks)),
                          "Hobbins v. Att'y Gen.")
         self.assertEqual(abbreviate_case_name(
             normal_case_caption(_caption_name(blocks))),
@@ -5711,7 +5711,7 @@ class InReMatterNameTests(unittest.TestCase):
         from google_scholar import parse_opinion_blocks
         blocks = parse_opinion_blocks(
             _scholar_page("836 F.3d 584 (2016)", PRIMARY_ELECTION_CAPTION))
-        self.assertEqual(abbreviate_case_name(_scholar_caption_name(blocks)),
+        self.assertEqual(abbreviate_case_name(scholar_caption_name(blocks)),
                          "In re 2016 Primary Election")
 
     def test_a_name_stored_with_the_parties(self):
@@ -5815,7 +5815,7 @@ class LimitedTests(unittest.TestCase):
         blocks = parse_opinion_blocks(_scholar_page(
             "324 U.S. 215 (1945)",
             "CANADIAN AVIATOR, LIMITED<br/>v.<br/>UNITED STATES."))
-        self.assertEqual(abbreviate_case_name(_scholar_caption_name(blocks)),
+        self.assertEqual(abbreviate_case_name(scholar_caption_name(blocks)),
                          "Can. Aviator, Ltd. v. United States")
 
     def test_kept_as_ltd_with_no_other_mark_of_a_firm(self):
@@ -5863,7 +5863,7 @@ class LimitedTests(unittest.TestCase):
             with self.subTest(report=report):
                 blocks = parse_opinion_blocks(_scholar_page(report, caption))
                 self.assertEqual(
-                    abbreviate_case_name(_scholar_caption_name(blocks)), cited)
+                    abbreviate_case_name(scholar_caption_name(blocks)), cited)
 
     def test_so_is_every_spaced_form(self):
         from scholar_caption import caption_party
@@ -5905,7 +5905,7 @@ class LimitedTests(unittest.TestCase):
             with self.subTest(report=report):
                 blocks = parse_opinion_blocks(_scholar_page(report, caption))
                 self.assertEqual(
-                    abbreviate_case_name(_scholar_caption_name(blocks)), cited)
+                    abbreviate_case_name(scholar_caption_name(blocks)), cited)
 
     def test_as_it_is_from_any_source(self):
         for name, cited in (
@@ -5962,7 +5962,7 @@ class InitialedPersonTests(unittest.TestCase):
             "23 U.S. 473 (____)",
             "J. MANRO and others<br/>v.<br/>JOSEPH ALMEIDA, and the goods, "
             "chattels, and credits of the said ALMEIDA."))
-        self.assertEqual(abbreviate_case_name(_scholar_caption_name(blocks)),
+        self.assertEqual(abbreviate_case_name(scholar_caption_name(blocks)),
                          "Manro v. Almeida")
 
     def test_an_individual_s_initials_go(self):
@@ -6000,7 +6000,7 @@ class InRemResAdversaryTests(unittest.TestCase):
         from google_scholar import parse_opinion_blocks
         blocks = parse_opinion_blocks(_scholar_page("881 F.2d 73 (1989)",
                                                     self.CAPTION))
-        self.assertEqual(abbreviate_case_name(_scholar_caption_name(blocks)),
+        self.assertEqual(abbreviate_case_name(scholar_caption_name(blocks)),
                          "Salazar v. The Atlantic Sun")
 
     def test_a_res_the_opinion_calls_a_vessel(self):
@@ -6060,7 +6060,7 @@ class OldEtAlTests(unittest.TestCase):
         blocks = parse_opinion_blocks(_scholar_page(
             "3 U.S. 6 (1794)",
             "GLASS AND AL.<br/>v.<br/>THE SLOOP BETSEY AND AL."))
-        self.assertEqual(abbreviate_case_name(_scholar_caption_name(blocks)),
+        self.assertEqual(abbreviate_case_name(scholar_caption_name(blocks)),
                          "Glass v. Sloop Betsey")
 
 
@@ -6083,7 +6083,7 @@ class OneProceduralPhraseTests(unittest.TestCase):
         from google_scholar import parse_opinion_blocks
         blocks = parse_opinion_blocks(_scholar_page(
             "1 U.S. 1 (1800)", "EX PARTE IN RE SMITH."))
-        self.assertEqual(abbreviate_case_name(_scholar_caption_name(blocks)),
+        self.assertEqual(abbreviate_case_name(scholar_caption_name(blocks)),
                          "Ex parte Smith")
 
 
@@ -6108,7 +6108,7 @@ class HyphenatedNumberCaseTests(unittest.TestCase):
             "364 U.S. 19 (1960)",
             "CONTINENTAL GRAIN CO.<br/>v.<br/>BARGE FBL-585 ET AL.",
         ).replace("<p>Opinion.</p>", f"<p>{self.BODY}</p>"))
-        self.assertEqual(abbreviate_case_name(_scholar_caption_name(blocks)),
+        self.assertEqual(abbreviate_case_name(scholar_caption_name(blocks)),
                          "Cont'l Grain Co. v. Barge FBL-585")
 
 
@@ -6149,7 +6149,7 @@ class LetterAndDigitCodeCaseTests(unittest.TestCase):
             "&amp; DECKER (U.S.) INC.; Black &amp; Decker Corporation, "
             "Defendants-Appellees.",
         ).replace("<p>Opinion.</p>", f"<p>{self.BODY}</p>"))
-        self.assertEqual(abbreviate_case_name(_scholar_caption_name(blocks)),
+        self.assertEqual(abbreviate_case_name(scholar_caption_name(blocks)),
                          "SD3, LLC v. Black & Decker (U.S.) Inc.")
 
 
@@ -6215,7 +6215,7 @@ class CaptionLeftoverTests(unittest.TestCase):
                 blocks = parse_opinion_blocks(
                     _scholar_page("600 F.2d 1148 (1979)", caption))
                 self.assertEqual(
-                    abbreviate_case_name(_scholar_caption_name(blocks)), want)
+                    abbreviate_case_name(scholar_caption_name(blocks)), want)
 
     def test_a_slip_opinion_s_own_caption(self):
         # CourtListener's text of a slip opinion has no caption Scholar's
@@ -6254,7 +6254,7 @@ class CaptionLeftoverTests(unittest.TestCase):
             with self.subTest(want=want):
                 blocks = [Block("para", [Span(p)]) for p in paras]
                 self.assertEqual(
-                    abbreviate_case_name(_scholar_caption_name(blocks)), want)
+                    abbreviate_case_name(scholar_caption_name(blocks)), want)
 
     def test_a_court_named_as_a_party_is_no_heading(self):
         from scholar_caption import slip_caption_name
@@ -6415,7 +6415,7 @@ class PersonWithAStatesLettersTests(unittest.TestCase):
         from google_scholar import parse_opinion_blocks
         blocks = parse_opinion_blocks(_scholar_page(
             "576 U.S. 1 (2015)", self.CAPTION))
-        self.assertEqual(abbreviate_case_name(_scholar_caption_name(blocks)),
+        self.assertEqual(abbreviate_case_name(scholar_caption_name(blocks)),
                          "Zivotofsky ex rel. Zivotofsky v. Kerry")
         # …and the 2012 decision's, the parents' surname in capitals too.
         blocks = parse_opinion_blocks(_scholar_page(
@@ -6423,7 +6423,7 @@ class PersonWithAStatesLettersTests(unittest.TestCase):
             "Menachem Binyamin ZIVOTOFSKY, by his parents and guardians, Ari "
             "Z. and Naomi Siegman ZIVOTOFSKY, Petitioner<br/>v.<br/>Hillary "
             "Rodham CLINTON, Secretary of State."))
-        self.assertEqual(abbreviate_case_name(_scholar_caption_name(blocks)),
+        self.assertEqual(abbreviate_case_name(scholar_caption_name(blocks)),
                          "Zivotofsky ex rel. Zivotofsky v. Clinton")
 
     def test_a_space_between_words_is_no_abbreviation_s(self):
@@ -6558,7 +6558,7 @@ class FirmPairAndSlashInitialsTests(unittest.TestCase):
             "NOVO NORDISK A/S and Novo Nordisk, Inc., Plaintiffs-Appellants,"
             "<br/>v.<br/>CARACO PHARMACEUTICAL LABORATORIES, LTD., and Sun "
             "Pharmaceutical Industries, Ltd., Defendants-Appellees."))
-        self.assertEqual(abbreviate_case_name(_scholar_caption_name(blocks)),
+        self.assertEqual(abbreviate_case_name(scholar_caption_name(blocks)),
                          "Novo Nordisk A/S v. Caraco Pharm. Lab'ys, Ltd.")
 
     def test_letters_and_slashes_are_initials(self):
@@ -6598,7 +6598,7 @@ class InReCapitalsCaptionTests(unittest.TestCase):
     def _cited(self, caption: str, cite_line: str = "1 F.3d 1 (2000)") -> str:
         from google_scholar import parse_opinion_blocks
         blocks = parse_opinion_blocks(_scholar_page(cite_line, caption))
-        return abbreviate_case_name(_scholar_caption_name(blocks))
+        return abbreviate_case_name(scholar_caption_name(blocks))
 
     def test_the_capitals_are_the_name(self):
         for caption, cited in (
@@ -6676,7 +6676,7 @@ class InitialedPartyTests(unittest.TestCase):
             "960 F.3d 367 (2020)",
             "J.K.J. and M.J.J., Plaintiffs-Appellees, v. POLK COUNTY and "
             "Darryl L. Christensen, Defendants-Appellants."))
-        self.assertEqual(abbreviate_case_name(_scholar_caption_name(blocks)),
+        self.assertEqual(abbreviate_case_name(scholar_caption_name(blocks)),
                          "J.K.J. v. Polk County")
         for name, cited in (
                 ("J.K.J. & M.J.J. v. Polk County", "J.K.J. v. Polk County"),
@@ -6712,7 +6712,7 @@ class LonePetitionerTests(unittest.TestCase):
                 blocks = parse_opinion_blocks(
                     _scholar_page("131 U.S. 176 (1889)", caption))
                 self.assertEqual(
-                    abbreviate_case_name(_scholar_caption_name(blocks)), cited)
+                    abbreviate_case_name(scholar_caption_name(blocks)), cited)
                 self.assertEqual(abbreviate_case_name(
                     normal_case_caption(_caption_name(blocks))), cited)
         for name, cited in (("Nielsen, Petitioner", "In re Nielsen"),
@@ -6778,7 +6778,7 @@ class CollectiveCaseNameTests(unittest.TestCase):
                 blocks = parse_opinion_blocks(_scholar_page(cite_line,
                                                             caption))
                 self.assertEqual(
-                    abbreviate_case_name(_scholar_caption_name(blocks)),
+                    abbreviate_case_name(scholar_caption_name(blocks)),
                     cited)
                 # The opinion database reads the caption the same way.
                 from opinion_db import _caption_name
@@ -6855,7 +6855,7 @@ class SpelledOutSeparatorTests(unittest.TestCase):
     def _cited(self, caption: str, cite_line: str = "13 How. Pr. 454 (1856)"):
         from google_scholar import parse_opinion_blocks
         blocks = parse_opinion_blocks(_scholar_page(cite_line, caption))
-        return abbreviate_case_name(_scholar_caption_name(blocks))
+        return abbreviate_case_name(scholar_caption_name(blocks))
 
     def test_agt_is_v(self):
         for caption in ("LOWBER agt. WELLS.",
@@ -6905,7 +6905,7 @@ class PartnersCapacityTests(unittest.TestCase):
                 blocks = parse_opinion_blocks(
                     _scholar_page("309 U.S. 280 (1940)", caption))
                 self.assertEqual(
-                    abbreviate_case_name(_scholar_caption_name(blocks)),
+                    abbreviate_case_name(scholar_caption_name(blocks)),
                     "Russell v. Todd")
         # A name stored or listed that way, too.
         self.assertEqual(abbreviate_case_name(
@@ -6944,7 +6944,7 @@ class CapitalizedFirstPartyTests(unittest.TestCase):
         from opinion_db import extract_record
         return (
             abbreviate_case_name(
-                _scholar_caption_name(parse_opinion_blocks(page))),
+                scholar_caption_name(parse_opinion_blocks(page))),
             extract_record("https://scholar.google.com/scholar_case?case=1",
                            page)["name"])
 
@@ -7072,7 +7072,7 @@ class FirmInitialsCaptionTests(unittest.TestCase):
     def _cited(self, cite_line: str, caption: str) -> str:
         from google_scholar import parse_opinion_blocks
         blocks = parse_opinion_blocks(_scholar_page(cite_line, caption))
-        return abbreviate_case_name(_scholar_caption_name(blocks))
+        return abbreviate_case_name(scholar_caption_name(blocks))
 
     def test_a_firm_s_initials_stay(self):
         self.assertEqual(
@@ -7174,7 +7174,7 @@ class LegislatorAndInterestCaptionTests(unittest.TestCase):
             "ASPHALT CASES.<br/>STATE OF ALASKA et al., Plaintiffs-"
             "Appellants,<br/>v.<br/>STANDARD OIL COMPANY OF CALIFORNIA et "
             "al., Defendants-Appellees."))
-        self.assertEqual(abbreviate_case_name(_scholar_caption_name(blocks)),
+        self.assertEqual(abbreviate_case_name(scholar_caption_name(blocks)),
                          "In re W. Liquid Asphalt Cases")
         for name, cited in (
                 ("In re Coordinated Pretrial Proceedings in Petroleum "
@@ -7217,7 +7217,7 @@ class RelatorCaptionTests(unittest.TestCase):
         from google_scholar import parse_opinion_blocks
         blocks = parse_opinion_blocks(self.KENDALL)
         self.assertEqual(
-            abbreviate_case_name(_scholar_caption_name(blocks)),
+            abbreviate_case_name(scholar_caption_name(blocks)),
             "Kendall v. United States ex rel. Stokes")
 
     def test_and_kept_in_the_saved_record(self):
@@ -7239,7 +7239,7 @@ class RelatorCaptionTests(unittest.TestCase):
                 blocks = parse_opinion_blocks(_scholar_page("1 U.S. 1",
                                                             caption))
                 self.assertEqual(
-                    abbreviate_case_name(_scholar_caption_name(blocks)),
+                    abbreviate_case_name(scholar_caption_name(blocks)),
                     cited)
 
     # Washington v. Chimei Innolux Corp., 659 F.3d 842 (9th Cir. 2011), was
