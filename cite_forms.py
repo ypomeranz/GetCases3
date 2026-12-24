@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from typing import Optional
 
+import name_corrections
 import scotus_index
 from bluebook_names import (
     abbreviate_case_name,
@@ -473,7 +474,9 @@ def bluebook_display_name(item: dict) -> str:
     # ejectment case by the party the courts settled on (settled_case_name).
     cites = (citation_str, *(item.get("citation") or []))
     case_name = (group_case_name(*cites)
-                 or settled_case_name(case_name, *cites) or case_name)
+                 or settled_case_name(case_name, *cites)
+                 or name_corrections.corrected_for_item(
+                     case_name, item, *cites))
 
     # Year from date filed — or the year a case its source dates by its
     # term was decided, where that is known (see decision_year).
@@ -660,6 +663,12 @@ DECIDED_LINE_RE = re.compile(
     r"October|November|December)\s+(\d{1,2}),?\s+(1[6-9]\d{2}|20\d{2})",
     re.IGNORECASE,
 )
+# …or the date alone, as an order is headed: "October 20, 2025." under
+# "Supreme Court of the United States."
+DATE_LINE_RE = re.compile(
+    r"\W*(January|February|March|April|May|June|July|August|September|"
+    r"October|November|December)\s+(\d{1,2}),?\s+(1[6-9]\d{2}|20\d{2})\W*",
+    re.IGNORECASE)
 #: Bluebook table T12: the months, as a citation abbreviates them.
 T12_MONTHS = {
     "january": "Jan.", "february": "Feb.", "march": "Mar.", "april": "Apr.",
@@ -699,11 +708,14 @@ def docket_cite(item: dict, blocks: list) -> str:
 
 def decision_date_paren(item: dict, blocks: list) -> str:
     """The decision date as a citation parenthetical prints it —
-    "Nov. 24, 2025" — from the opinion's "Decided …" line, else the
-    search result's filing date.  "" when only a year is known: a bare year
-    belongs to a reported citation, not a docket one."""
-    for line in _docket_lines(blocks):
-        m = DECIDED_LINE_RE.search(line)
+    "Nov. 24, 2025" — from the opinion's "Decided …" line, or the date an
+    order is headed by, else the search result's filing date.  "" when only a
+    year is known: a bare year belongs to a reported citation, not a docket
+    one."""
+    lines = _docket_lines(blocks)
+    # (The first date alone, past which one may be a rehearing's.)
+    for m in ([DECIDED_LINE_RE.search(line) for line in lines]
+              + [DATE_LINE_RE.fullmatch(line) for line in lines]):
         if m:
             month = T12_MONTHS.get(m.group(1).lower(), "")
             if month:

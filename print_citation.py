@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 from typing import Optional
 
+import name_corrections
 import web_session
 from bluebook_names import (
     abbreviate_case_name,
@@ -333,7 +334,9 @@ def case_law_print_citation(pdf_bytes: bytes, url: str, title: str = "",
     # Cases reported together under one name are cited by it (see
     # group_case_name), an old ejectment case by its settled party.
     name = (group_case_name(cite, *m_cites)
-            or settled_case_name(name, cite, *m_cites) or name)
+            or settled_case_name(name, cite, *m_cites)
+            or name_corrections.corrected_for_item(
+                name, {"caseName": name}, cite, *m_cites))
     year = known_decision_year(year, cite, *m_cites) or year
 
     if m_court:

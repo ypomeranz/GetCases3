@@ -11,6 +11,10 @@ from __future__ import annotations
 import re
 
 from bluebook_names import (
+    county_board_joined,
+    cut_description,
+    cut_in_re_companions,
+    union_name,
     collapse_personal_all_caps_run,
     collective_case_name,
     cut_companion_cases as _cut_companion_cases,
@@ -65,7 +69,10 @@ def _party_ends_in_abbrev(s: str) -> bool:
     # A single letter is never a word a sentence ended on.
     if _SINGLE_INITIAL_RE.fullmatch(last):
         return True
-    return last.rstrip(".").replace("’", "'").lower() in _PARTY_ABBR_SUFFIXES
+    return (last.rstrip(".").replace("’", "'").lower() in _PARTY_ABBR_SUFFIXES
+            # …or a word the report abbreviates: "EVERGLADES DRAINAGE DIST."
+            or re.fullmatch(r"(?:dist|dept|cty|cnty|twp|univ|sch|assn|bd|mfg|"
+                            r"ry|ins)\.", last, re.IGNORECASE) is not None)
 
 
 # A comma segment of a caption that is a procedural designation, personal
@@ -75,7 +82,7 @@ def _party_ends_in_abbrev(s: str) -> bool:
 # Senator from the State of New York", "Sec'y of the U.S. Senate").
 _ROLE_WORD = (
     r"(?:cross[- ])?(?:plaintiffs?|defendants?|appellants?|appellees?|"
-    r"petitioners?|respondents?|intervenors?|movants?|claimants?|relators?|"
+    r"petitioners?|respondents?|interven[oe]rs?|movants?|claimants?|relators?|"
     r"libell?ants?|libell?ees?|garnishees?|contestants?)"
 )
 _US_STATE_NAMES = (
@@ -137,10 +144,10 @@ _PARTY_DESIGNATION_RE = re.compile(
 # ASSOCIATION" (546 U.S. 303) is Wachovia Bank, N.A., not Wachovia Bank.
 _DOT = r"(?:\.\s?)?"
 _ENTITY_SUFFIX_RE = re.compile(
-    r"(?:inc|incorporated|ltd|limited|ltda|gmbh|co|corp|pty|"
+    r"(?:inc|incorporated|ltd|limited|ltda|gmbh|co|corp|pty|chartered|"
     r"national\s+association|"
     + "|".join(_DOT.join(form) for form in (
-        "llc", "llp", "lp", "plc", "pc", "spa", "ag", "nv", "sl", "na",
+        "llc", "llp", "lp", "plc", "pc", "pa", "spa", "ag", "nv", "sl", "na",
         "sarl", "sas", "bv", "kk"))
     + "|" + _DOT.join("sa") + r"(?:\.?\s+de\s+" + _DOT.join("cv") + ")?"
     # …"AEREL, S.R.L." (448 F.3d 899), and the country a company's own name
@@ -242,6 +249,16 @@ def caption_party(s: str) -> str:
     # had lost its "Inc.".
     s = re.sub(r"\s*\((?:Nos?\.\s*[^()]*|[A-Z][a-z]+|\d[\d\s/,–-]*\d)\)", "",
                s)
+    # …and a country after a foreign company's form: "CORPORACIÓN CIMEX, S.
+    # A. (CUBA)" (609 U.S. 108) had lost its "S.A.".
+    s = re.sub(r"(?<=\.)\s*\([A-Z][A-Za-z ]+\)(?=\s*(?:,|$))", "", s)
+    # What describes the party, or lists the others it sues with, goes before
+    # the commas in it are read (see cut_description); and a union's name
+    # keeps the commas between its trades.
+    s = cut_description(s)
+    union = union_name(s)
+    if union:
+        return _titlecase_caps(union)
     # A trade name the party does business under is no part of the party's
     # name, and takes none of it along: "TRAU-MED OF AMERICA, INC. d/b/a/
     # Bellevue Clinic" (71 S.W.3d 691) is Trau-Med of America, Inc.
@@ -280,6 +297,8 @@ def caption_party(s: str) -> str:
             out = re.sub(r"(?<=\s)v\.(?=\s)", "V.", out)
         return out
 
+    # A county's board, its state set between them, is one party.
+    s = county_board_joined(s)
     # The party in capitals ends where the co-parties in ordinary case begin:
     # "The TRUSTEES OF INDIANA UNIVERSITY and Teresa Dobrzykowski" is the
     # Trustees, though no comma parts them.
@@ -320,6 +339,22 @@ def caption_party(s: str) -> str:
                              r"division|agency|administration|service)\b",
                              segs[1], re.IGNORECASE)):
             segs = [f"{segs[0]}, {segs[1]}"] + segs[2:]
+        # So is a firm named for its members, "MILAVETZ, GALLOP & MILAVETZ,
+        # P. A." (559 U.S. 229), whose legal form shows it to be a firm; the
+        # first of them, named again, had read as another case's party.
+        firm = next((i for i, seg in enumerate(segs[1:4], 1)
+                     if _ENTITY_SUFFIX_RE.fullmatch(seg)), 0)
+        if (firm >= 2
+                and all(re.fullmatch(r"[\w'’.-]+", seg)
+                        for seg in segs[:firm - 1])
+                and re.fullmatch(r"(?:[\w'’.-]+\s+)?&\s+[\w'’.-]+",
+                                 segs[firm - 1])):
+            segs = [", ".join(segs[:firm])] + segs[firm:]
+        # The United States is a party whole, whoever is listed after it:
+        # "UNITED STATES, READING COMPANY" (259 U.S. 156).
+        if re.fullmatch(r"(?:the\s+)?united\s+states(?:\s+of\s+america)?",
+                        segs[0], re.IGNORECASE):
+            segs = segs[:1]
         # 1. Consolidation cut: a later segment that re-names the first party
         # (same final token), contains its own " v. ", or introduces another
         # party ("and Ace Garage" — unless it ends the entity's own name,
@@ -587,7 +622,8 @@ def scholar_caption_name(blocks) -> str:
             named = in_re_caps_name(t)
             if named:
                 return refine(_titlecase_caps(named))
-            t2 = trim_procedural_caption(_cut_companion_cases(t))
+            t2 = trim_procedural_caption(_cut_companion_cases(
+                cut_in_re_companions(t)))
             return refine(_titlecase_caps(t2.strip()))
         # A group of cases the reporter heads with its popular name
         # ("SLAUGHTER-HOUSE CASES. THE BUTCHERS' BENEVOLENT ASSOCIATION … v.

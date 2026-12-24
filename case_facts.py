@@ -14,6 +14,7 @@ from typing import Iterable, NamedTuple, Optional
 import case_name_usage
 import decision_year
 import fed_cas
+import name_corrections
 import scotus_index
 from bluebook_names import (
     EjectmentNames,
@@ -236,6 +237,8 @@ class _Name(NamedTuple):
     ejectment: Optional[EjectmentNames]
     #: Its words whose capitals the opinion does not settle.
     unresolved: tuple[str, ...]
+    #: The name in a textual sentence, where the rules would have it wrong.
+    in_text: str = ""
 
 
 def _named(caption: str, body: str, cite: str, cites: tuple,
@@ -269,6 +272,17 @@ def _named(caption: str, body: str, cite: str, cites: tuple,
     if settled:
         name, ejectment = settled, None
     return _Name(name, caption, ejectment, unresolved)
+
+
+def _corrected(name: _Name, cites: tuple, number: str, body: str) -> _Name:
+    """*name* put right where the rules are known to have a case's wrong (see
+    name_corrections), as though the user had edited its citation.  A docket
+    *number* tells which case one not in the reports yet is."""
+    found = name_corrections.corrected_name(
+        name.cited, (*cites, number), caption=name.caption, body=body)
+    if found is None:
+        return name
+    return _Name(found.cited, found.caption, None, (), found.in_text)
 
 
 def _listed_name(name: _Name, cites: tuple) -> _Name:
@@ -389,7 +403,8 @@ def read_facts(blocks: list, item: dict) -> dict:
     caption = simplify_historical_entity_caption(caption, body)
     name = _named(caption, body, cite, cites, court_state)
     if is_scotus:
-        name = _listed_name(name, cites)
+        name = _corrected(_listed_name(name, cites), cites,
+                          docket_cite(item, blocks), body)
     decided = _decided(blocks, item, cites, is_scotus)
 
     cite = respace_reporter_in_cite(cite)
@@ -428,6 +443,7 @@ def read_facts(blocks: list, item: dict) -> dict:
         "pin_kind": "paragraph" if paragraphs else "page",
         "_term_year": decided.term,
         "_caption_name": name.caption,
+        "_name_in_text": name.in_text,
         "_court_state": court_state,
         "_caption_case_unresolved": name.unresolved,
         "_ejectment": name.ejectment,

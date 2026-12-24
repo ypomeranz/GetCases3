@@ -64,6 +64,11 @@ POPULAR_NAMES = {
 }
 
 
+#: A docket number that says its Term, as the Court's have since 1971.  Before,
+#: the numbers began again at 1 each Term, and say nothing by themselves.
+_DOCKET_RE = re.compile(r"\d{2}[-A]\d{1,5}")
+
+
 class Case(NamedTuple):
     vol: int
     page: int
@@ -262,6 +267,7 @@ class Index:
         self.cases = sorted(cases, key=lambda c: (c.vol, c.page, -c.rank))
         self._places = [(c.vol, c.page) for c in self.cases]
         self._parallels: dict = {}
+        self._dockets: dict = {}
         # One string a case, its words between spaces, so that a case with a
         # word beginning "wad" is one with " wad" in it: a scan of them all
         # takes a few milliseconds, with no index of words to keep.
@@ -277,6 +283,8 @@ class Index:
             self._names.append(name)
             self._words.append(
                 f"{name}| {fold(case.caption)} | {fold(popular)} ")
+            if _DOCKET_RE.fullmatch(case.docket):
+                self._dockets.setdefault(case.docket, []).append(i)
             for cite in case.cites:
                 m = _CITE_RE.fullmatch(cite)
                 if m and m.group(3):
@@ -310,6 +318,10 @@ class Index:
             return self.at(us, int(m.group(3)))
         return [self.cases[i]
                 for i in self._parallels.get(_cite_key(*m.groups()), ())]
+
+    def docketed(self, number: str) -> "list[Case]":
+        """The cases of a docket number that is one Term's alone."""
+        return [self.cases[i] for i in self._dockets.get(number, ())]
 
     def _by_partial_cite(self, m: "re.Match", limit: int,
                          order: Callable) -> "list[Case]":
@@ -479,6 +491,17 @@ def opinion_at(*cites: str) -> "Optional[Case]":
     or None when several begin on the page."""
     for cite in cites:
         found = by_cite(str(cite or ""))
+        if found:
+            return (found[0] if len(found) == 1 and found[0].kind == OPINION
+                    else None)
+    return None
+
+
+def opinion_docketed(*numbers: str) -> "Optional[Case]":
+    """The one opinion of the Court of the first of these docket *numbers*
+    the index has ("24-568", "26A560"), or None."""
+    for number in numbers:
+        found = index().docketed(str(number or ""))
         if found:
             return (found[0] if len(found) == 1 and found[0].kind == OPINION
                     else None)

@@ -503,12 +503,19 @@ added to a passage from the others: one from Part IV of *Casey*, and not one
 from Part II.
 
 A small card shows exactly what was copied, italics and all, so you can check it
-before you paste. You can turn the card off in the same menu. If the citation
-GetCases builds is wrong, fix it once with **Edit citation…**. Your version is
-saved and reused, with pinpoint pages still added automatically. If your
-version has parentheticals of its own, such as (en banc), or subsequent history
-(", aff'd, …"), the parentheticals GetCases adds take their Bluebook place among
-yours, ahead of the history.
+before you paste. You can turn the card off in the same menu.
+
+A few captions cannot be read by any rule: the reporter misspelled a party
+("Jeferson"), or named it only as a parcel of land. GetCases keeps a short list
+of those and corrects them by itself, wherever the case is cited. It also checks
+the names it builds for Supreme Court cases against its own list of them, and
+takes the list's version of a party where that is the more reliable of the two.
+
+If the citation GetCases builds is still wrong, fix it once with **Edit
+citation…**. Your version is saved and reused, with pinpoint pages still added
+automatically. If your version has parentheticals of its own, such as (en banc),
+or subsequent history (", aff'd, …"), the parentheticals GetCases adds take
+their Bluebook place among yours, ahead of the history.
 
 ---
 
@@ -658,8 +665,9 @@ automatic matching that can go wrong. In particular:
   GetCases works them out by matching the text against the scan. Near a page
   break this can be off.
 - **Citations and case names are built automatically** from the sources'
-  records and Bluebook rules. Check them before filing, and correct one with
-  **Edit citation…** when needed.
+  records and Bluebook rules. They are least reliable for cases before 1870 and
+  between 1900 and 1950, whose captions name parties at length. Check them
+  before filing, and correct one with **Edit citation…** when needed.
 - **The right case is found by matching,** by citation first and by name when
   it must. Two cases can begin on the same page, and similar names can be
   confused. Glance at the caption to confirm you have the case you meant.

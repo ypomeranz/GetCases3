@@ -461,7 +461,7 @@ _EX_REL_RE = re.compile(
     r"|on\s+behalf\s+of(?!\s+(?:himself|herself|itself|themselves|themself|"
     r"its|his|her|their|all|others|a|an|the\s+class|similarly|those|"
     r"members)\b)"
-    r"|for\s+the\s+use\s+of"
+    r"|for\s+the\s+use\s+(?:(?:and|&)\s+benefit\s+)?of"
     # The whole of the role, however many words it runs to: "by her next
     # friend and mother, Heather Jackson" (146 S. Ct. 2356), "through her
     # next friend and guardian ad litem, Patrick T. Murphy" (914 F.2d 846).
@@ -1295,6 +1295,20 @@ class _OpinionNames:
             count += 1
         return count
 
+    def apart(self, first: str, second: str) -> bool:
+        """Whether the prose names one of two people a caption joins without
+        the other — "Guinn testified" — and never calls them a firm."""
+        pair = r"%s\s+(?:and|&)\s+%s" % (re.escape(first), re.escape(second))
+        if re.search(r"(?:firm|partnership|company)\s+of\s+" + pair
+                     + r"|" + pair + r",?\s+(?:Inc|Co|Corp|Ltd|LL[CP]|a\s+"
+                     r"(?:firm|partnership|corporation))\b", self.text,
+                     re.IGNORECASE):
+            return False
+        rest = re.sub(pair, " ", self.text)
+        return any(re.search(
+            r"(?<![\w'’.-])(?<!v\.\s)%s(?!\w)(?!\s+v\.)" % re.escape(who), rest)
+            for who in (first, second))
+
     def full_uses(self, tokens: list[str]) -> int:
         """How often the prose names the party with every caption word."""
         return sum(1 for _ in self._uses(tokens))
@@ -1683,11 +1697,22 @@ def normal_case_caption(text: str) -> str:
             _capitalize_component(piece) if j % 2 == 0 and piece else piece
             for j, piece in enumerate(pieces)
         )
-        if fixed.startswith("Mc") and len(fixed) > 2 and fixed[2].isalpha():
-            fixed = "Mc" + fixed[2].upper() + fixed[3:]
+        fixed = re.sub(r"((?:^|-)Mc)([a-z])",
+                       lambda m: m.group(1) + m.group(2).upper(), fixed)
+        # A caption set in capitals keeps a surname's own lowercase letters
+        # — "DeCOTEAU", "MacDONALD", "DuPRE" — which say where its second
+        # capital falls.
+        inner = re.match(r"([A-Z][a-z]{1,2})[A-Z]{2}", word)
+        if inner and fixed[:len(inner.group(1))] == inner.group(1):
+            at = len(inner.group(1))
+            fixed = fixed[:at] + fixed[at].upper() + fixed[at + 1:]
         # A possessive or plural 'S is not an O'Brien-style surname prefix:
         # WASSERMAN'S → Wasserman's, never Wasserman'S.
         fixed = re.sub(r"(['’])S(?=[^A-Za-z]*$)", r"\1s", fixed)
+        # …nor is what a contraction ends in: COMM’N, COMM’RS, DEP’T.
+        fixed = re.sub(r"(?<=[A-Za-z]{2})(['’])(N|Rs?|T|L|Y|X|Ns|Rx)"
+                       r"(?=[^A-Za-z]*$)",
+                       lambda m: m.group(1) + m.group(2).lower(), fixed)
         out.append(fixed)
     return " ".join(out)
 
@@ -1773,8 +1798,22 @@ def _caps_typography(spelling: str, body_text: str, start: int) -> bool:
     """Whether a capitalized occurrence is a surname Scholar set in capitals
     after the given names ("David KING", "Corrine Morgan THOMAS", "John Q.
     SMITH") — typography, not an acronym's spelling."""
+    # "McCARTHY", "DeCOTEAU": capitals, but for a prefix that keeps its own.
+    if re.fullmatch(r"[A-Z][a-z]{1,2}[A-Z]{3,}", spelling):
+        return True
     if len(spelling) < 2 or not spelling.isupper():
         return False
+    # So are the capitals of a page's running head, "PITCHFORD v. CAIN", with
+    # both its parties set in them.  (An agency's are its own wherever it is
+    # named, and tell nothing of the other's: "End Citizens United PAC v.
+    # FEC".)
+    other = (re.search(r"\b([A-Z][A-Z'’]+)[.,]*\s+v\.\s+$",
+                       body_text[max(0, start - 40):start])
+             or re.match(r"\s+v\.\s+([A-Z][A-Z'’]+)\b",
+                         body_text[start + len(spelling):][:40]))
+    if other and other.group(1) not in _NONPERSON_CAPS | set(
+            _WIDELY_RECOGNIZED_INITIALS_RAW):
+        return True
     prev = _PREV_WORD_RE.search(body_text[max(0, start - 40):start])
     if not prev:
         return False
@@ -1908,6 +1947,21 @@ def _reliable_caption_spelling(
     return best
 
 
+def _hyphens_restored(name: str, body_text: str) -> str:
+    """*name* with a hyphen its caption lost at a line's end put back, where
+    the opinion writes the word only with one: "AMERICANARAB
+    ANTI-DISCRIMINATION COMMITTEE" (525 U.S. 471) is American-Arab."""
+    for word in re.findall(r"(?<![\w'’-])[A-Z][a-z]{8,}(?![\w'’-])", name):
+        if re.search(r"\b%s\b" % word, body_text, re.IGNORECASE):
+            continue
+        for m in re.finditer(r"\b([A-Z][a-z]+(?:an|ese|ish))-([A-Z][a-z]{2,})\b",
+                             body_text):
+            if (m.group(1) + m.group(2)).lower() == word.lower():
+                name = name.replace(word, m.group())
+                break
+    return name
+
+
 def refine_caption_case(name: str, body_text: str) -> str:
     """Correct title-casing guesses for an all-caps caption by consulting
     the opinion's own mixed-case prose.
@@ -1939,6 +1993,7 @@ def refine_caption_case(name: str, body_text: str) -> str:
         return name
     if len(name.split()) < 2:
         return name
+    name = _hyphens_restored(name, body_text)
     # Each word of a caption is weighed on its own, and so is each piece of
     # a hyphenated one ("Afl-cio", "Pena-irala"), its neighbors being the
     # pieces beside it — a number among them too: "Barge Fbl-585" (364 U.S.
@@ -2532,6 +2587,14 @@ def cut_companion_cases(text: str) -> str:
     # and others, Claimants." (23 U.S. (10 Wheat.) 312) is The Josefa Segunda
     # — had been "The Josefa Segunda. Roberts" — so with no party to the
     # case, whatever sentence follows the res ends it.
+    # (Some print the claimant after a dash, "The Dos Hermanos-Green,
+    # Claimant", 15 U.S. 76, or after another article, "La Conception. The
+    # Spanish Consul, Claimant", 19 U.S. 235.)
+    claimed = re.match(
+        r"\s*((?:THE|The|LA|La|EL|El|LE|Le|L['’])\s*[^.,–—-]*[^\W\d]{3})"
+        r"(?:\.\s*[–—-]*|[–—-]+)\s*\S.*\bClaimants?\b", text, re.IGNORECASE)
+    if claimed and not re.search(r"\sv\.\s", text):
+        return claimed.group(1).strip() + "."
     if (re.match(r"\s*(?:THE|The)\s+\S", text)
             and not re.search(r"\s+(?:vs?\.|versus|against)\s+", text,
                               re.IGNORECASE)):
@@ -2558,8 +2621,8 @@ def cut_companion_cases(text: str) -> str:
 _ROLE_WORD = (
     r"(?:cross-|counter-|third-party )?"
     r"(?:appell(?:ants?|ees?)|plaintiffs?|defendants?|petitioners?|"
-    r"respondents?|relators?|intervenors?|movants?|claimants?|garnishees?|"
-    r"complainants?|libell?ants?|libell?ees?|"
+    r"respondents?|relators?|interven[oe]rs?|movants?|claimants?|"
+    r"garnishees?|complainants?|libell?ants?|libell?ees?|"
     # the capacity partners sue in, which names no firm ("Russell et al.,
     # Co-Partners")
     r"(?:co-?)?partners?)"
@@ -2607,6 +2670,65 @@ _PARTY_DESCRIPTION_RE = re.compile(
 )
 
 
+# Matter after a party's name, and all that follows it on its side, which
+# says what the party is or does and names no more of it (rules 10.2.1(a),
+# (e)): "NEW ET AL., RECEIVERS OF THE MISSOURI, OKLAHOMA & GULF RAILWAY
+# COMPANY" (243 U.S. 332) is New, "STRAUS AND STRAUS, COMPOSING THE FIRM OF
+# R. H. MACY & COMPANY" (231 U.S. 222) Straus, "FINN AND OTHERS AS RAILROAD
+# COMMISSION OF KENTUCKY" (235 U.S. 601) Finn.
+_DESCRIBED_AS_RE = re.compile(
+    r"(?:,?\s+(?:and|&)\s+others\b(?=\s+\S)"
+    r"|(?:,?\s+et\s+als?\b\.?)?,\s*(?:"
+    r"(?:composing|constituting|comprising)\s"
+    r"|(?:trading|doing\s+business|carrying\s+on)\s"
+    r"|(?:otherwise|also|formerly)\s+(?:known|called)\s"
+    r"|(?:co-?|ancillary\s+|surviving\s+|substituted\s+)?"
+    r"(?:receivers?|trustees?|executors?|executrix|administrators?|"
+    r"administratrix|assignees?)\s+(?:of|for|in|under)\s)).*$",
+    re.IGNORECASE)
+
+
+def cut_description(side: str) -> str:
+    """One *side* of a caption less what describes its party and lists the
+    others with it (see _DESCRIBED_AS_RE)."""
+    m = _DESCRIBED_AS_RE.search(side or "")
+    return side[:m.start()].rstrip(" ,") if m and m.start() else side
+
+
+# A union's own name can hold commas, listing its trades — "INTERNATIONAL
+# UNION, UNITED AUTOMOBILE, AEROSPACE & AGRICULTURAL IMPLEMENT WORKERS OF
+# AMERICA, UAW" (499 U.S. 187), "AMERICAN FEDERATION OF STATE, COUNTY, AND
+# MUNICIPAL EMPLOYEES, COUNCIL 31" (585 U.S. 878) — and what stands before
+# the first is no name at all.  The name goes to the end of the list (Indigo
+# Book R11.5.14: what comes after the first full designation goes).
+_UNION_OPENING_RE = re.compile(
+    r"(?:the\s+)?(?:.*\b(?:international|int'l|national|nat'l|amalgamated)\s+"
+    r"union(?:\s+(?:of\s+)?(?:united\s+)?(?:automobile|auto\.|electrical|"
+    r"elec\.))?"
+    r"|united\s+(?:automobile|auto\.|electrical|elec\.|food|paper|steel)"
+    r"|.*\b(?:federation|fed'n)\s+of\s+state)",
+    re.IGNORECASE)
+_UNION_TRADES_RE = re.compile(
+    r"(?:(?:and|&)\s|.*\s(?:and|&)\s).*\b(?:workers|wkrs|employees|emps|"
+    r"helpers|operators|clerks|engineers|eng'rs)\b\.?(?:\s+of\s+"
+    r"(?:north\s+|n\.\s?)?(?:america|am\.))?",
+    re.IGNORECASE)
+
+
+def union_name(side: str) -> str:
+    """The whole name of the union that opens one *side* of a caption, where
+    it lists the union's trades with commas, or ""."""
+    segs = [seg.strip() for seg in (side or "").replace("’", "'").split(",")]
+    if len(segs) < 2 or not _UNION_OPENING_RE.fullmatch(segs[0]):
+        return ""
+    for n, seg in enumerate(segs[1:5], 2):
+        m = _UNION_TRADES_RE.match(seg)
+        if m:
+            segs[n - 1] = m.group()
+            return ", ".join(segs[:n])
+    return ""
+
+
 def _strip_party_designations(p: str) -> str:
     """Peel role designations, "et al.", and descriptions of the party off
     the right in turn (rules 10.2.1, 10.2.1(a), 10.2.1(e)) until none
@@ -2634,7 +2756,8 @@ _PARTY_LIST_BREAK_RE = re.compile(
     # or no ("Frigaliment Importing Co. Plaintiff", "NBC Europe
     # Appellants"), which a name never ends in.
     r"|\s+(?-i:(?:Appell(?:ants?|ees?)|Plaintiffs?|Defendants?|"
-    r"Petitioners?|Respondents?|Complainants?))(?![\w'’-])",
+    r"Petitioners?|Respondents?|Complainants?|Interven[oe]rs?))"
+    r"(?![\w'’-])",
     re.IGNORECASE,
 )
 
@@ -2659,7 +2782,10 @@ def _first_listed_party(side: str) -> str:
     Opportunity Comm'n, Amicus …").  An in-re matter title is not a party
     list, and its caller leaves it alone ("In re MCP No. 165, … Rule:
     Covid-19 Vaccination & Testing; Emergency Temp. Standard")."""
-    side = side.split(";", 1)[0]
+    side = cut_description(side.split(";", 1)[0])
+    union = union_name(side)
+    if union:
+        return union
     m = _PARTY_LIST_BREAK_RE.search(side)
     if m:
         side = side[:m.start()]
@@ -3685,6 +3811,18 @@ _LONE_PETITIONER_RE = re.compile(
     re.IGNORECASE)
 
 
+def cut_in_re_companions(caption: str) -> str:
+    """An "In re" or "Ex parte" *caption* cut at its "et al.", which closes
+    the matter's name whatever comes after: "Ex parte Quirin et al.[1] and
+    United States ex rel. Quirin et al." (317 U.S. 1) is Ex parte Quirin."""
+    if not re.match(r"\s*(?:in\s+re|ex\s+parte|(?:in\s+the\s+)?matter\s+of)\b",
+                    caption or "", re.IGNORECASE):
+        return caption
+    return re.sub(r",?\s+et\s+als?\b\.?(?:\s*\[[^\]]{1,6}\])?"
+                  r"(?:\s+(?:and|&)\s.*)?$", "", caption, count=1,
+                  flags=re.IGNORECASE)
+
+
 def in_re_for_petition(caption: str) -> str | None:
     """*caption* as the "In re" matter it is when it names a lone
     petitioner or applicant and no adversary — "NIELSEN, Petitioner." is
@@ -3847,6 +3985,22 @@ def _institution_word(word: str) -> bool:
             or word.lower() in _ORG_WORDS)
 
 
+def is_institution_word(word: str) -> bool:
+    """Whether *word* is one an institution's or a business's name is made
+    of, for name_corrections."""
+    return _institution_word(word.strip(","))
+
+
+def is_given_name(word: str) -> bool:
+    """Whether *word* is a given name, or an initial."""
+    return bool(_INITIAL_RE.fullmatch(word)) or _is_known_given_name(word)
+
+
+def is_state_name(text: str) -> bool:
+    """Whether *text* is a state's name, in full."""
+    return _is_state(_place_words(text))
+
+
 def _names_institution(text: str) -> bool:
     """Whether *text* names an institution, not a person: "Trustees of
     Indiana University", "Warner Bros." — never "Oliver North", whose T6
@@ -3923,6 +4077,107 @@ _NATIONAL_ASSOCIATION_RE = re.compile(
     re.IGNORECASE)
 
 
+_NUMBERED_PARTY_RE = re.compile(r"(.+?),?\s+(\(?No\.\s?\d+\)?)")
+_STATE_BETWEEN_RE = re.compile(
+    r"^((?:[\w.'’-]+\s+){1,3}(?:County|Parish|City)|"
+    r"(?:City|Town|County)\s+of(?:\s+[\w.'’-]+){1,3}),\s*([^,]+),\s*"
+    r"(?=(?:Board|School|Department|Dep['’]t|Commission|Police|Sheriff['’]s)"
+    r"\b)", re.IGNORECASE)
+
+
+def county_board_joined(party: str) -> str:
+    """*party* without the state a caption sets between a county or a city
+    and its board (see _STATE_BETWEEN_RE)."""
+    m = _STATE_BETWEEN_RE.match(party)
+    if m and _is_state(_place_words(m.group(2).lower())):
+        return f"{m.group(1)} {party[m.end():]}"
+    return party
+
+
+# States' postal codes, as a docket clerk's caption writes them ahead of an
+# institution's name — "IL BD. OF ELECTIONS" — less those that are words or
+# another abbreviation ("In", "Or.", "Co.", "Me").
+_POSTAL_STATES = {
+    "il": "Illinois", "ks": "Kansas", "tx": "Texas", "wi": "Wisconsin",
+    "fl": "Florida", "ct": "Connecticut", "tn": "Tennessee",
+    "mn": "Minnesota", "mt": "Montana", "az": "Arizona", "ak": "Alaska",
+    "ca": "California", "ny": "New York", "nj": "New Jersey",
+    "nv": "Nevada", "nh": "New Hampshire", "nm": "New Mexico",
+    "nc": "North Carolina", "nd": "North Dakota", "sc": "South Carolina",
+    "sd": "South Dakota", "wv": "West Virginia", "wy": "Wyoming",
+    "ky": "Kentucky", "va": "Virginia", "ga": "Georgia", "md": "Maryland",
+    "mi": "Michigan", "ut": "Utah", "ri": "Rhode Island", "ar": "Arkansas",
+}
+
+
+def _postal_state_spelled(p: str) -> str:
+    m = re.match(r"([A-Z][A-Za-z])\.?\s+(?=(\S+))", p)
+    state = _POSTAL_STATES.get(m.group(1).lower()) if m else None
+    if not state or not (_institution_word(m.group(2))
+                         or m.group(2).lower() == "state"):
+        return p
+    return f"{state} {p[m.end():]}"
+
+
+def _parenthetical_settled(p: str) -> str:
+    """*p* less a place set in parentheses after it, which describes the
+    party ("PENNSYLVANIA (CITY OF JEANNETTE)", 319 U.S. 105; "CORPORACIÓN
+    CIMEX, S. A. (CUBA)"), and with the capitals of the initials it is known
+    by ("Students Challenging Regulatory Agency Procedures (Scrap)", 412
+    U.S. 669, is SCRAP)."""
+    m = re.fullmatch(r"(.+?)\s*\(([^()]+)\)\s*", p)
+    if not m:
+        return p
+    name, inside = m.group(1), m.group(2).strip()
+    if _is_place(inside) or inside.lower() in _FOREIGN_PLACES:
+        return name.rstrip(" ,")
+    if re.fullmatch(r"[A-Z][A-Za-z]{2,7}", inside):
+        initials = "".join(w[0] for w in re.findall(r"[A-Za-z][\w'’]*", name)
+                           if w.lower() not in _SMALL_MIDWORD)
+        if initials.lower().endswith(inside.lower()):
+            return f"{name} ({inside.upper()})"
+    return p
+
+
+#: Countries a foreign company's name has in parentheses after it.
+_FOREIGN_PLACES = frozenset({
+    "cuba", "canada", "mexico", "panama", "france", "germany", "italy",
+    "japan", "china", "hong kong", "india", "israel", "spain", "ireland",
+    "england", "great britain", "u.k", "u.k.", "uk", "bermuda", "bahamas",
+})
+
+
+def _first_of_two(first: str, second: str, joint: str,
+                  names: _OpinionNames | None) -> str | None:
+    """The one of two parties joined in a caption that the case is cited by
+    (rule 10.2.1(a)), where neither's words alone show there are two; or
+    None where they are one name.
+
+    A person and an officer, "TRUAX AND THE ATTORNEY GENERAL OF THE STATE OF
+    ARIZONA" (239 U.S. 33); an agency and a person, "INTERSTATE COMMERCE
+    COMMISSION AND YOUNG" (219 U.S. 498); the United States and its own
+    corporation (263 U.S. 341).  And two people named by surname, "GUINN AND
+    BEAL" (238 U.S. 347): a firm's name has the "&" its sign had ("DAMES &
+    MOORE", 453 U.S. 654), but many a report spells that out too, so only an
+    opinion that names one of them without the other shows them to be two."""
+    person = _lone_surname(first)
+    if person and re.match(r"(?:the\s+)?(?:attorney\s+general|att['’]y\s+gen|"
+                           r"governor|secretary\s+of|commissioner\s+of)\b",
+                           second, re.IGNORECASE):
+        return person
+    other = _lone_surname(second)
+    if other and _recognized_initialism(first):
+        return _recognized_initialism(first)
+    if (_place_in_full(first).lower() == "united states"
+            and re.match(r"(?:United States|U\.\s?S\.)\s", second)):
+        return "United States"
+    if (person and other and joint.lower() == "and" and names is not None
+            and not _is_place(first) and not _is_place(second)
+            and names.apart(person, other)):
+        return person
+    return None
+
+
 def _abbreviate_party(party: str, *, recognize_initials: bool = True,
                       court_state: str = "",
                       names: _OpinionNames | None = None) -> str:
@@ -3961,6 +4216,23 @@ def _abbreviate_party(party: str, *, recognize_initials: bool = True,
     p = re.sub(r"^the\s+", "", p, flags=re.IGNORECASE)  # rule 10.2.1(d)
     p = re.sub(r"\bUnited States of America\b", "United States", p,
                flags=re.IGNORECASE)
+    p = _parenthetical_settled(p)
+    # The first of two cases between the same parties is told from the other
+    # by a number after the party, which stays a place named in full (rule
+    # 10.2.2): "Waters-Pierce Oil Co. v. Texas (No. 1)", 212 U.S. 86, "Steele
+    # v. United States No. 1", 267 U.S. 498.
+    numbered = _NUMBERED_PARTY_RE.fullmatch(p)
+    if numbered:
+        place = _abbreviate_party(numbered.group(1),
+                                  recognize_initials=recognize_initials,
+                                  court_state=court_state, names=names)
+        if place.lower() in _GEO_PARTIES:
+            return f"{place} {numbered.group(2)}"
+    # A county's or a city's board, its state set between them: "DOUGHERTY
+    # COUNTY, GEORGIA, BOARD OF EDUCATION" (439 U.S. 32) is Dougherty Cnty.
+    # Bd. of Educ.
+    p = county_board_joined(p)
+    p = _postal_state_spelled(p)
     p = _state_named_first(p)
     # Rule 10.2.1(f): "State of Washington" -> "Washington" — unless the
     # citation is to a decision of that state's own courts, where the
@@ -4000,6 +4272,13 @@ def _abbreviate_party(party: str, *, recognize_initials: bool = True,
     # they are still read as the state a source abbreviated: "N.C. ex rel.
     # Morrow v. Califano", 445 F. Supp. 532, is North Carolina's.
     rel_m = _EX_REL_RE.search(p)
+    if rel_m is None:
+        # A state sues and is sued through its agency in Louisiana: "LEVY v.
+        # LOUISIANA THROUGH THE CHARITY HOSPITAL …" (391 U.S. 68).
+        through = re.search(r"\s+through\s+(?:the\s+)?(?=[A-Z])", p,
+                            re.IGNORECASE)
+        if through and _is_state(_place_words(p[:through.start()])):
+            rel_m = through
     if rel_m:
         head = p[:rel_m.start()].strip(" ,")
         tail = p[rel_m.end():].strip(" ,")
@@ -4013,6 +4292,14 @@ def _abbreviate_party(party: str, *, recognize_initials: bool = True,
         if head and tail:
             lhs = _abbreviate_party(head, recognize_initials=recognize_initials,
                                     court_state=court_state, names=names)
+            # The relator's office is that state's own: "Patterson v.
+            # Colorado ex rel. Att'y Gen.", 205 U.S. 454.
+            office = re.match(
+                r"(.+?)\s+of\s+(?:the\s+)?(?:state|commonwealth)\s+of\s+(.+)$",
+                tail, re.IGNORECASE)
+            if (office and len(office.group(1).split()) > 1
+                    and _same_state(office.group(2), lhs)):
+                tail = office.group(1)
             rhs = _abbreviate_party(
                 tail, recognize_initials=recognize_initials, names=names)
             return f"{lhs} ex rel. {rhs}"
@@ -4051,6 +4338,17 @@ def _abbreviate_party(party: str, *, recognize_initials: bool = True,
     if full != p:
         return full
 
+    # So is a territory: "Vail v. Territory of Arizona", 207 U.S. 201.
+    if re.fullmatch(r"territory\s+of\s+.+", p.strip(" ,"),
+                    re.IGNORECASE) and _is_place(p):
+        return p.strip(" ,")
+
+    # What a caption lists after the United States is another party, and no
+    # more of its name: "UNITED STATES, READING COMPANY, ET AL." (259 U.S.
+    # 156).
+    if re.match(r"(?:United States|U\.\s?S\.)\s*,", p):
+        return "United States"
+
     # A municipal unit that is the whole party stays whole — named first,
     # too, with other parties or its own description after a comma ("City of
     # Los Angeles, Doe Crupi, …", "City of Los Angeles, a Mun. Corp."): the
@@ -4070,6 +4368,12 @@ def _abbreviate_party(party: str, *, recognize_initials: bool = True,
     # institutional pairing stays intact.
     segs = re.split(r"\s+(?:&|and)\s+", p, flags=re.IGNORECASE)
     if len(segs) > 1:
+        joint = re.search(r"\s+(&|and)\s+", p, re.IGNORECASE)
+        lead = _first_of_two(p[:joint.start()].strip(" ,"),
+                             p[joint.end():].strip(" ,"), joint.group(1),
+                             names)
+        if lead is not None:
+            return lead
         # A complete geographic party at the head of a joined caption list is
         # necessarily the first listed party, not the opening words of the
         # following institution.  Keep it whole under rule 10.2.2 and omit
@@ -4173,7 +4477,9 @@ def _abbreviate_party(party: str, *, recognize_initials: bool = True,
             abbr = word_map.get(word[:-1])
         return m.group(0) if abbr is None else abbr
 
-    return _TOKEN_RE.sub(_sub, p)
+    # The District keeps no article once it is initials: "of D.C.".
+    return re.sub(r"\b(of|for|in)\s+the\s+D\.C\.(?=[\s,]|$)", r"\1 D.C.",
+                  _TOKEN_RE.sub(_sub, p), flags=re.IGNORECASE)
 
 
 # Also recognize each institution's *abbreviated* form — "Sec. & Exch. Comm'n",
@@ -4607,9 +4913,26 @@ _OLD_ET_AL_RE = re.compile(
 
 
 def normalize_et_al(name: str) -> str:
-    """*name* with the old reports' "& al." and "and al." written "et al.",
-    as every later rule reads it."""
-    return _OLD_ET_AL_RE.sub(lambda m: f"et {m.group(1).lower()}.", name or "")
+    """*name* with the old reports' "& al.", "and al." and "et. al." written
+    "et al.", as every later rule reads it."""
+    name = re.sub(r"(?<![\w.])(et)\.\s+(als?)\b", r"\1 \2", name or "",
+                  flags=re.IGNORECASE)
+    return _OLD_ET_AL_RE.sub(lambda m: f"et {m.group(1).lower()}.", name)
+
+
+_COURT_SHORT_FORMS = tuple((re.compile(pattern), word) for pattern, word in (
+    (r"\bDept\b\.?", "Department"),
+    # ("Nat." is Natural to table T6, "El Paso Nat. Gas Co.": only before
+    # what is never natural.)
+    (r"\bNat\.(?=\s+(?:Bank|Pension|Exch|Lab|Union|League|Ass['’o]|Fed|"
+     r"Collegiate|Rifle|Football|Ins\.|Insurance|Life|R\.\s?R|Railroad)"
+     r"[\w.'’]*)", "National"),
+    (r"\bNatl\b\.?", "National"),
+    (r"\bCty\.?(?=[\s,]|$)", "County"),
+    (r"\bElection\s+Comm['’]n\b", "Election Commission"),
+    (r"\bExchange\s+Comm['’]n\b", "Exchange Commission"),
+    (r"\bTrade\s+Comm['’]n\b", "Trade Commission"),
+))
 
 
 def _clean_caption(name: str) -> str:
@@ -4624,12 +4947,21 @@ def _clean_caption(name: str) -> str:
     # The Court's own short form of "Association", which the tables would
     # leave as it is: "National Collegiate Athletic Assn." is the NCAA.
     name = re.sub(r"\bAssn(s?)\b\.?", r"Association\1", name)
+    # …and of "Department", "National", "County" and "Commission", as its
+    # own list of its opinions gives a case's name: "Landor v. Louisiana Dept
+    # of Corrections", "Thomas v. Humboldt Cty.", "Federal Election Comm’n".
+    for short, word in _COURT_SHORT_FORMS:
+        name = short.sub(word, name)
     # Rule 10.2.1(j): the Commissioner of Internal Revenue is cited simply as
     # the Commissioner.
     name = re.sub(
         r"((?:^|\sv\.\s+)Comm(?:issione|['’])r)\s+of\s+Int(?:ernal|'l|\.)\s+"
         r"Rev(?:enue|\.)(?=\s*(?:,|$|\sv\.))", r"\1", name,
         flags=re.IGNORECASE)
+    # A docket clerk's short way with an officer of an agency: "SEC., DHS
+    # MULLIN" is Secretary Mullin (No. 25A952), and no Mr. Dhs.
+    name = re.sub(r"(^|\sv\.\s+)S(?:EC|ec)\.,\s+[A-Z]{2,5}\s+(?=[A-Z])",
+                  r"\1", name)
     # Acronyms a title-casing pass lowered go back to capitals first, so
     # the party rules below see "USA", not a surname "Usa" — and spaced
     # initials close up, so they see "U.S.", not "U. S.".
@@ -4667,6 +4999,10 @@ def _clean_caption(name: str) -> str:
     # the party's name: "Coca Cola Bottling Co. of Fresno (a Corporation)",
     # "Triestina Di Carlo (a Minor)".
     name = re.sub(r"\s*\(\s*an?\s+[^)]{0,40}\)", "", name, flags=re.IGNORECASE)
+    # Others who sue as a body, and what the body is: "FINN AND OTHERS AS
+    # RAILROAD COMMISSION OF KENTUCKY".
+    name = re.sub(r",?\s+(?:and|&)\s+others,?\s+as\s.*?(?=\s+vs?\.\s|$)", "",
+                  name, flags=re.IGNORECASE)
     # Words indicating multiple parties are omitted (rule 10.2.1(a)):
     # "Calder et Wife", "Troxel et vir", "Brown and Others", "Wayman &
     # another".  ("et al." itself is handled with the party structure.)
@@ -4750,7 +5086,7 @@ def abbreviate_case_name(name: str, *, court_state: str = "",
     collective = collective_case_name(name)
     if collective:
         return _finish_case_name(collective)
-    name = in_re_for_petition(name) or name
+    name = in_re_for_petition(name) or cut_in_re_companions(name)
     # An ejectment party is cited as the caption puts it — "Den ex dem.
     # Murray", "Lessee of Livingston", "Hunter's Lessee" — until the citing
     # opinions say otherwise (see ejectment_case_names).
