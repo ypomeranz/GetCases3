@@ -50,7 +50,7 @@ import webbrowser
 
 from pathlib import Path
 from tkinter import filedialog, font as tkfont, messagebox, ttk
-from typing import Optional
+from typing import Optional, Sequence
 
 
 def _ensure_dependencies() -> None:
@@ -339,6 +339,7 @@ from typed_citations import (
 import rtf_output
 from latex_output import FN_BODY_MARK_RE
 from rtf_output import dump_statute_rtf, opinion_rtf_from_blocks, rtf_escape
+import recent_cases
 import case_citation
 import case_text
 import us_reports_cites
@@ -707,6 +708,8 @@ class CourtListenerGUI:
         # dropdown every case window carries: {"key", "label", "reopen"}.
         # Deduped by key (a re-view moves the case to the front), capped.
         self._case_history: list[dict] = self._load_case_history()
+        self.recent_cases = recent_cases.RecentCases(
+            lambda: app_settings.CONFIG_PATH.with_name("recent_cases.json"))
         # The Court's latest opinions and opinions relating to orders, listed
         # at the foot of every History menu (see _add_recent_scotus_to_menu):
         # (opinions, orders) once read, None before; read off the Tk thread.
@@ -3142,43 +3145,54 @@ class CourtListenerGUI:
 
     #: The cases saved in the opinion database, once read.
     _saved_cases: "Optional[saved_cases.SavedCases]" = None
+    #: The Supreme Court's cases opened lately, the latest first.
+    _opened_scotus: "Sequence[scotus_index.Case]" = ()
 
     def _read_saved_cases(self) -> None:
-        """Read the names of the cases in the opinion database, off the Tk
-        thread: the database can be busy saving one."""
+        """Read the names of the cases opened lately and of those in the
+        opinion database, off the Tk thread: the database can be busy saving
+        one."""
         def run() -> None:
+            recent: list = []
+            try:
+                self._opened_scotus, recent = self.recent_cases.by_court()
+            except Exception as exc:
+                print(f"[spotlight-db] recent cases not read: {exc}")
+            saved: list = []
             try:
                 db = self._get_opinion_db()
                 if db is not None:
-                    self._saved_cases = saved_cases.SavedCases(
-                        db.saved_cases())
+                    saved = db.saved_cases()
             except Exception as exc:
                 print(f"[spotlight-db] saved cases not read: {exc}")
+            self._saved_cases = saved_cases.SavedCases(saved, recent)
 
         threading.Thread(target=run, daemon=True).start()
 
     def _suggested_cases(self, text: str) -> list:
-        """The cases Spotlight suggests for *text*: the Supreme Court's, and
-        after them those of other courts read before."""
+        """The cases Spotlight suggests for *text*: the Supreme Court's, those
+        opened lately first, and after them those of other courts read
+        before."""
         limit = 6
         # Until the index has been read there is nothing to suggest, and
         # typing does not wait for it.
-        court = scotus_index.suggest(text, limit) if scotus_index.ready() else []
+        court = (scotus_index.suggest(text, limit, self._opened_scotus)
+                 if scotus_index.ready() else [])
         read = self._saved_cases.suggest(text) if self._saved_cases else []
         return court[:limit - len(read)] + read
 
     def _open_suggested_case(self, case) -> None:
-        """Open a case suggested: one of the Supreme Court index as its
-        citation typed in full would be, a saved one from the database."""
+        """Open a case suggested: one whose text is saved from the database,
+        and any other as its citation typed in full would be."""
         self._close_quick_popup()
-        if isinstance(case, saved_cases.SavedCase):
+        if isinstance(case, saved_cases.SavedCase) and case.scholar_id:
             self._open_saved_opinion(
                 self._get_opinion_db(), case.scholar_id, case.cite,
                 {"caseName": case.name, "citation": list(case.cites),
                  "dateFiled": f"{case.year}-01-01" if case.year else "",
                  "court_id": case.court})
-        else:
-            self._open_lookup_query(f"{case.name}, {case.cite}")
+        elif not self._open_lookup_query(f"{case.name}, {case.cite}"):
+            self._spotlight_notify(f"Could not open {case.cite}.")
 
     def _open_saved_opinion(self, db, scholar_id: str, cite: str,
                             item: dict) -> None:
@@ -3240,7 +3254,8 @@ class CourtListenerGUI:
                 "court": badge_text(SCOTUS_COURT_ID),
                 "color": badge_color(SCOTUS_COURT_ID),
                 "name": case.name, "detail": case.full_cite,
-                "snippet": normal_case_caption(caption[:110]),
+                "snippet": ("Opened before" if case in self._opened_scotus
+                            else normal_case_caption(caption[:110])),
                 "year": case.year,
             }
 
@@ -7987,6 +8002,8 @@ class _ScholarTextWindow:
         key = self._history_key()
         label = self._history_label()
         app.record_case_view(key, label, reopen, payload=payload)
+        if hasattr(app, "recent_cases"):
+            app.recent_cases.opened(self.citation.as_item())
         if hasattr(app, "register_secondary_window"):
             app.register_secondary_window(self, self._win, key, label, reopen)
 
@@ -8934,6 +8951,8 @@ class _ScholarTextWindow:
                 app = self._app
                 if app is not None and hasattr(app, "retitle_case_view"):
                     app.retitle_case_view(old_history_key, title)
+                if hasattr(app, "recent_cases"):
+                    app.recent_cases.learned(self.citation.as_item())
         except tk.TclError:
             pass
         self.scan_view.retitle()

@@ -27,7 +27,7 @@ import re
 import sys
 import threading
 import unicodedata
-from typing import Iterable, NamedTuple, Optional
+from typing import Callable, Iterable, NamedTuple, Optional, Sequence
 
 INDEX_FILENAME = "scotus_index.tsv.gz"
 
@@ -292,7 +292,8 @@ class Index:
         return [self.cases[i]
                 for i in self._parallels.get(_cite_key(*m.groups()), ())]
 
-    def _by_partial_cite(self, m: "re.Match", limit: int) -> "list[Case]":
+    def _by_partial_cite(self, m: "re.Match", limit: int,
+                         order: Callable) -> "list[Case]":
         """The cases a citation still being typed may come to: "410 us 11"
         is 410 U.S. 11, 110, 113 …."""
         us, page = _us_volume(int(m.group(1)), m.group(2)), m.group(3) or ""
@@ -302,20 +303,28 @@ class Index:
         hi = bisect.bisect_left(self._places, (us + 1, 0))
         found = [c for c in self.cases[lo:hi]
                  if str(c.page).startswith(page)]
-        found.sort(key=lambda c: (str(c.page) != page, c.kind != OPINION,
-                                  -c.rank))
+        found.sort(key=lambda c: (str(c.page) != page, order(c),
+                                  c.kind != OPINION, -c.rank))
         return found[:limit]
 
     # --- by name -----------------------------------------------------------
 
-    def suggest(self, text: str, limit: int = 6) -> "list[Case]":
+    def suggest(self, text: str, limit: int = 6,
+                opened: "Sequence[Case]" = ()) -> "list[Case]":
         """The cases *text* — a name or a citation, whole or still being
-        typed — most likely means, best first."""
+        typed — most likely means, best first.  Of cases it fits equally
+        well, those *opened* lately come first, the latest before the others;
+        one it fits less well follows the best."""
+        latest = {case: n for n, case in enumerate(opened)}
+
+        def order(case: Case) -> int:
+            return latest.get(case, len(latest))
+
         if not re.search(r"[A-Za-z]", text or ""):
             return []           # a volume number, so far
         m = _CITE_RE.search(text)
         if m:
-            found = self._by_partial_cite(m, limit)
+            found = self._by_partial_cite(m, limit, order)
             # "Roe v. Wade, 411 U.S. 113": the case of that name too, when
             # it is not the one at the citation.
             words = fold(text[:m.start()]).split()
@@ -337,8 +346,17 @@ class Index:
             dated = [h for h in hits
                      if self.cases[h[2]].year == year.group(1)]
             hits = dated or hits
-        hits.sort()
-        return [self.cases[i] for _tier, _rank, i in hits[:limit]]
+        if not latest:
+            hits.sort()
+            return [self.cases[i] for _tier, _rank, i in hits[:limit]]
+        hits.sort(key=lambda h: (h[0], order(self.cases[h[2]]), *h[1:]))
+        # A match in its caption alone (see NameQuery.tier) is too slight to
+        # be moved up.
+        again = [h for h in hits[1:]
+                 if h[0] % 6 < 5 and self.cases[h[2]] in latest]
+        rest = [h for h in hits[1:] if h not in again]
+        return [self.cases[i] for _tier, _rank, i in
+                [*hits[:1], *again, *rest][:limit]]
 
     def named(self, text: str, limit: int = 3) -> "list[Case]":
         """The opinions of the Court called *text*, a whole name rather than
@@ -416,8 +434,9 @@ def add_recent(rows: "Iterable") -> int:
 # What the app asks
 # ---------------------------------------------------------------------------
 
-def suggest(text: str, limit: int = 6) -> "list[Case]":
-    return index().suggest(text, limit)
+def suggest(text: str, limit: int = 6,
+            opened: "Sequence[Case]" = ()) -> "list[Case]":
+    return index().suggest(text, limit, opened)
 
 
 def named(text: str, limit: int = 3) -> "list[Case]":

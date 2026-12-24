@@ -130,6 +130,7 @@ class CitedScan:
             return
         self.window = window
         self._app._cited_pdf_windows.add(window)
+        self._app.recent_cases.opened(self._opened_item())
         if self.record:         # the text came first
             self.retitle()
         elif not self.is_orders_page and self.edited_citation():
@@ -324,6 +325,16 @@ class CitedScan:
                 item, reader.citation.facts)
         return scan_citation_item(item, self.url)
 
+    def _opened_item(self) -> dict:
+        """The case for the list of those opened lately: with the citation it
+        was opened by, whichever report the pages are of."""
+        item = self.named_item()
+        cites = [self.item.get("citation") if self.item else None,
+                 item.get("citation"), [self.cite]]
+        return {} if self.is_orders_page else {
+            **item, "citation": list(dict.fromkeys(
+                str(c) for some in cites for c in some or [] if c))}
+
     def edited_citation(self) -> str:
         """The citation the reader wrote for this case, here or in its text,
         if any; it is saved under every name the case goes by."""
@@ -346,6 +357,7 @@ class CitedScan:
                      or bluebook_display_name(self.named_item()))
             if title:
                 self.window.set_title(title)
+            self._app.recent_cases.learned(self._opened_item())
 
     def _ask_for_court(self) -> None:
         """Ask CourtListener, once, which court decided a case whose own

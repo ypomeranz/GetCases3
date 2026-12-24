@@ -479,6 +479,8 @@ class PdfWindow:
                 item.pop("case_name", None)
             title = bluebook_display_name(
                 scan_citation_item(item, self._url))
+            if self._is_case and hasattr(self._app, "recent_cases"):
+                self._app.recent_cases.opened(item)
         except Exception as exc:
             print(f"[reporter] naming the case from its text failed: {exc}")
             return

@@ -156,30 +156,14 @@ What the first moves taught:
 While moving, look at each of the 340 `except …: pass` handlers: keep those
 that guard a closed window, and log the rest.
 
-## Asked for: recently opened cases in Spotlight's suggestions
+## Asked for: recently opened cases in Spotlight's suggestions — done
 
-Asked for on 2026-12-23, to do after Stage 3: a case opened recently should be
-suggested while its name or citation is typed, and a recently opened Supreme
-Court case should come first.
-
-What there is already: cases of other courts whose text was opened from Google
-Scholar are suggested, two at most, below the Supreme Court's
-(`saved_cases.py`, joined in `_suggested_cases`). What is missing:
-
-- A Supreme Court case opened before is ranked like one never opened. Move the
-  recently opened ones that match what is typed to the top of the list, marked
-  "Opened before" as the others are.
-- A case opened only as a scan, or from CourtListener or static.case.law, is
-  not in the opinion database, so it is never suggested. The History list has
-  it (`record_case_view`, kept as `case_history` in the config file), but only
-  the last few, and by a label rather than a name, citation and court: keep
-  those, and more of them, in a small list of their own.
-- "Recently" needs a date: the opinion database has when a case was first
-  saved, not when it was last opened.
-- How well the words match should still count for more than how recently the
-  case was opened, or typing a case's full name could suggest another first.
-- A case found both ways is one row, and History's "clear", if one is added,
-  should clear these too.
+Asked for on 2026-12-23. `recent_cases.py` keeps the last 200 cases opened, as
+text or as a scan and from any source, in `recent_cases.json` beside the
+settings. An opened Supreme Court case comes before others that fit what is
+typed equally well, and right after the best one when it fits less well; an
+opened case of another court comes before the other saved ones, two at most,
+below the Court's. Each is marked "Opened before".
 
 ## Stage 4: more from CourtListener
 

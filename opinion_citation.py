@@ -12,6 +12,7 @@ import re
 from typing import Optional
 
 import fed_cas
+from case_citation import with_citation_facts
 from app_settings import load_config, save_config
 from case_facts import cite_key, first_star_page, pages_past, read_facts
 from citation_lookup import CitationLookup, Learned
@@ -70,6 +71,19 @@ class OpinionCitation:
     def cite(self) -> str:
         """The reporter cite whose pages the text gives."""
         return self.facts.get("cite", "")
+
+    def as_item(self) -> dict:
+        """The case as a search result would describe it, by all that is known
+        of it now."""
+        item = with_citation_facts(self._item, self.facts)
+        item["caseName"] = (item.get("caseName") or item.get("case_name")
+                            or self.facts.get("name", ""))
+        item["citation"] = list(dict.fromkeys(filter(None, (
+            self.cite, *self.header_cites,
+            *(self._item.get("citation") or [])))))
+        if self.is_scotus:
+            item["court_id"] = "scotus"
+        return item
 
     # -- the reader's edit --------------------------------------------------
 

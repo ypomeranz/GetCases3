@@ -460,6 +460,7 @@ class _App:
         self._scholar_has_it = scholar   # whether Scholar carries the case
         self.scholar_calls = []
         self.scholar_names = []          # (case_name, year) each call had
+        self.recent_cases = mock.Mock()
         self.bookmarks: dict = {}        # key -> descriptor
         self.touched: list = []          # keys marked accessed-now
         self.root_status: list = []
@@ -687,6 +688,12 @@ class CitedCasePdfTests(unittest.TestCase):
                     scholar=scholar)
             self.assertEqual(race.call_args.kwargs["fetcher"] is not None,
                              scholar)
+
+    def test_it_is_put_among_the_cases_opened_lately(self):
+        self._click()
+        opened = self.app.recent_cases.opened.call_args.args[0]
+        self.assertEqual(opened["caseName"], "Roe v. Wade")
+        self.assertIn("410 U.S. 113", opened["citation"])
 
     def test_the_app_holds_the_window_until_it_closes(self):
         self._click()

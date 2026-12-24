@@ -111,7 +111,8 @@ Press **Ctrl+Space** and type one of these, then press Enter:
 
 **Supreme Court cases appear as you type**, from a list of the Court's opinions
 that comes with GetCases, so they need no connection to be found. Cases of other
-courts that you have opened before are suggested after them. ↓ and Enter (or
+courts that you have opened before are suggested after them. A Supreme Court
+case you opened recently comes before others that match equally well. ↓ and Enter (or
 a click) opens one; **Tab** puts its name in the box; Enter with nothing chosen
 searches for what you typed, everywhere, as usual.
 
