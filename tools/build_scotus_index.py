@@ -33,6 +33,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import bluebook_names  # noqa: E402
+import name_corrections  # noqa: E402
 
 RAW = ROOT / "_scotus_build" / "raw"
 OUT = ROOT / "scotus_index.tsv.gz"
@@ -263,7 +264,8 @@ def bluebook_name(short: str, caption: str, *cites: str,
     elif len(ours) == 1 and (len(theirs) == 2 or not name
                              or not _AT_LENGTH_RE.search(full)):
         name = full     # "Savage, Petitioner" is In re Savage, not Savage
-    return bluebook_names.settled_case_name(name, *cites) or name
+    return (name_corrections.listed_by_hand(*cites)
+            or bluebook_names.settled_case_name(name, *cites) or name)
 
 
 # ---------------------------------------------------------------------------

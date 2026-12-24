@@ -134,6 +134,8 @@ def name_in_text(bb: dict, cites: tuple[str, ...], blocks: list) -> str:
     caption = bb.get("_caption_name") or ""
     if not caption:
         return cited
+    if bb.get("_name_in_text"):     # put right by hand (name_corrections)
+        return bb["_name_in_text"]
     group = group_case_name(*cites)
     if group:
         return group
