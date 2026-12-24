@@ -513,8 +513,8 @@ class OpinionWriters:
             # ALITO announced the judgment of the Court and delivered the
             # opinion of the Court with respect to all but Part III-A, and an
             # opinion with respect to Part III-A" (Mullin v. Doe (2026)).
-            # That is cited as the Court's; a quotation from a plurality part
-            # is marked by whoever quotes it.
+            # That is cited as the Court's; what a passage is from one of its
+            # plurality Parts takes is told by where it is (see pluralities).
             if re.search(r"announced the judgment of the Court", line,
                          re.IGNORECASE):
                 if re.search(r"delivered\s+the\s+opinion\s+of\s+the\s+Court",

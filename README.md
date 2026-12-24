@@ -371,6 +371,10 @@ For each citation of a case it looks at:
   on if not;
 - **who wrote them:** a dissent, concurrence or syllabus quoted without saying
   so;
+- **pluralities:** a plurality opinion quoted or cited as if it were the
+  Court's (a recent case is looked at only if it is quoted). Where only some Parts of an opinion are a plurality's, as in
+  *Casey*, it goes by the Part the words are in, and says nothing if it can't
+  tell which that is;
 - **the citation itself:** whether there is such a case, and whether its name,
   year and court are right.
 
@@ -378,6 +382,15 @@ Click a passage in the brief to see what was found of it, or **Open the source**
 to see the case at the page. **Save Report…** writes it all to a Word-readable
 file. A brief usually takes 10 to 30 seconds, or longer with a new
 CourtListener account, which may ask only so often.
+
+**Look for Overruled Cases…**, at the bottom of the window, asks CourtListener
+what later opinions say of each case the brief cites, and lists those said to
+have been overruled, reversed or questioned, with the words that say so. This
+is separate because it can take a long time: a few minutes for a brief of 40
+cases, and far longer with a new account, whose daily limit may not be enough
+for all of them. It tells you how long before it begins. You can keep working
+meanwhile, stop it, or do the rest later. A case with no warning may still have
+been overruled.
 
 It does not replace a cite check:
 
@@ -388,8 +401,9 @@ It does not replace a cite check:
   there were.
 - Texts of older cases were read from scans by machine and have mistakes. Look
   at the printed page before changing a quotation.
-- It does not judge whether a case supports what it is cited for, or is still
-  good law. For that, see the warnings in **Citing cases**.
+- It does not judge whether a case supports what it is cited for. The search
+  for overruled cases is not a citator. The warnings in **Citing cases** also
+  ask Google Scholar, and so find somewhat more.
 
 ## Keyboard shortcuts
 
@@ -478,10 +492,15 @@ is cited to the page of the slip opinion: `No. 25-459, slip op. at 6 (U.S. Dec.
 9, 2026)`.
 
 A citation's parentheticals come in the Bluebook's order (rule 1.5(b)): the
-date, then the writer of a separate opinion (Scalia, J., dissenting), then
+date, then the writer of a separate opinion (Scalia, J., dissenting) or
+(plurality opinion), then
 (footnote omitted) when a footnote marker was left out of the passage. In a
 parenthetical copy, (footnote omitted) describes the quotation, so it goes
 inside the quotation's parenthetical: ("…" (footnote omitted)).
+
+Where a majority joined only some Parts of an opinion, (plurality opinion) is
+added to a passage from the others: one from Part IV of *Casey*, and not one
+from Part II.
 
 A small card shows exactly what was copied, italics and all, so you can check it
 before you paste. You can turn the card off in the same menu. If the citation

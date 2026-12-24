@@ -282,6 +282,20 @@ of its own as the app warms up, 70 MB of memory, 5–50 ms a keystroke).
   each, nearly all real. Weakest: the pages of cases since 2018 that no free
   copy shows, quotations with no citation close by, and law reviews, books and
   the record, which it does not look at.
+- **Overruled cases in a brief (2026-12-24):** `brief_treatment.py` asks of
+  each case cited what `treatment_search.py` asks for Citing Cases, on
+  CourtListener alone (so many Scholar searches would bring its CAPTCHA);
+  `brief_later.py` is the button and the warning. About 3.6 requests a case,
+  at most 45 a minute and three quarters of what the account may make. Not
+  asked about: cases with only common names (United States v. Virginia).
+- **Pluralities (2026-12-24):** `pluralities.py` reads which Parts are the
+  court's from the opinion's opening, and places a passage by the headings.
+  The brief checker and copying from an opinion both use it. Where a heading
+  was lost from a scanned text it says nothing. Tried on 46 Supreme Court
+  opinions and 23 filed briefs. CourtListener's texts sometimes lack the
+  opening (Barr v. AAPC, 591 U.S. 610), and then nothing is known. A case
+  after about 2012 that is cited and not quoted is not looked at, which would
+  take more requests.
 
 ## State cases as you type (asked for on 2026-12-24) — done
 

@@ -18,6 +18,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
+import pluralities
 import quote_match
 from brief_quotes import LOOSE, SAME, Brief, Cited, Quoted
 from bylines import part_author
@@ -119,6 +120,8 @@ class Case:
         gives one read off paper separately, to settle whether a letter was
         misread."""
         self.cited = cited
+        #: The brief calls it a plurality's, wherever it does.
+        self.called_plurality = False
         self._ask_another = another
         self._another: list = []
         self._ask_record = record
@@ -223,6 +226,7 @@ def check_quote(quoted: Quoted, cases: dict) -> Checked:
     _place(checked, quoted, match, case, words)
     if words >= _FEW_WORDS:
         _writer(checked, match, cited)
+        _plurality(checked, match, case)
     if words < 2 * _FEW_WORDS + 4 and {"differs", "page"} <= {
             f.code for f in checked.findings}:
         # So few words, neither the same nor in the same place, may be of
@@ -528,6 +532,78 @@ def _writer(checked: Checked, match, cited: Cited) -> None:
             "opinion.", "syllabus", match))
 
 
+#: What tells the reader that an opinion is not a majority's: that it is a
+#: plurality's, or whose it is.
+_PLURALITY_RE = re.compile(
+    r"plurality|announc\w+\s+(?:the\s+)?judgment|judgment\s+of\s+the\s+court|"
+    r"(?:lead|joint|controlling)\s+opinion|\bmarks\s+v\.", re.IGNORECASE)
+
+
+def _calls_plurality(cited: Cited) -> bool:
+    return bool(_PLURALITY_RE.search(
+        f"{cited.says} {cited.context} {cited.earlier}")
+        or re.search(r"\bopinion\s+of\s+[A-Z]|\bJJ?\.|\bC\.\s?J\.",
+                     cited.says))
+
+
+def _plurality(checked: Checked, match, case: Case) -> None:
+    """Say so when the words are the lead opinion's and do not speak for the
+    court, and the brief doesn't."""
+    copy = match.copy
+    if case.called_plurality or copy.is_adrift(match.start):
+        return
+    part = pluralities.of(copy).part(match.start)
+    if part is None:
+        return
+    _say_plurality(checked, part, match)
+
+
+def _say_plurality(checked: Checked, part: str, match=None) -> None:
+    text = ("This is a plurality opinion: it announced the judgment of the "
+            "court, but no majority joined it."
+            if not part else
+            ("The words are" if match else "The page cited is")
+            + (" in a Part" if part == "?" else f" in Part {part}")
+            + " of the opinion that only a plurality joined.")
+    checked.findings.append(Finding(
+        LOOK, f"{text} The brief doesn’t say so.", "plurality", match))
+
+
+def _cited_plurality(cited: Cited, case: Case) -> Optional[Checked]:
+    """A citation, with no quotation, of a plurality's opinion or of a page
+    of its Parts."""
+    copy = next(case.copies(), None)
+    if copy is None:
+        return None
+    found = pluralities.of(copy)
+    if found.lead is None:
+        return None
+    part: Optional[str] = ""
+    if not found.lead.whole:
+        # The page says which Part, if there is one.
+        pages = [low for low, _high in cited.pages] \
+            if copy.paged_as(cited.value) and not cited.notes else []
+        parts = {found.part(place) for page in pages
+                 for place in _along(copy, page)}
+        if not parts or None in parts:
+            return None
+        part = parts.pop() if len(parts) == 1 else "?"
+    checked = Checked(cited)
+    _say_plurality(checked, part)
+    return checked
+
+
+def _along(copy, page: int) -> list:
+    """Places down the *page* of *copy*, close enough to tell its Parts."""
+    out = []
+    for i, (start, number) in enumerate(copy.pages):
+        if number == page:
+            end = copy.pages[i + 1][0] if i + 1 < len(copy.pages) \
+                else len(copy.text)
+            out += [*range(start, end, 200), max(start, end - 1)]
+    return out or [-1]
+
+
 def _has_opinion(copy) -> bool:
     """Whether the opinion itself is told apart from what precedes it."""
     edges = [*copy.parts, (len(copy.text), "", "")]
@@ -721,6 +797,8 @@ class Report:
     checked: list = field(default_factory=list)
     cases: int = 0
     stopped: bool = False
+    #: What each citation is of, by its key (Cited.key): a :class:`Case`.
+    cases_cited: dict = field(default_factory=dict)
 
     def of(self, *levels: str) -> list:
         return [c for c in self.checked if c.level in levels]
@@ -739,12 +817,16 @@ def check(brief: Brief, library, *, progress: Callable = lambda *_a: None,
     _note_other_names(brief)
     cases = {key: library.case(cited) for key, cited in cases.items()}
     cases = {key: case for key, case in cases.items() if case is not None}
+    for cited in brief.cites:
+        if cited.key in cases and _calls_plurality(cited):
+            cases[cited.key].called_plurality = True
     by_case: dict = {key: [] for key in cases}
     for quoted in brief.quotes:
         if quoted.cites[0].key in by_case:
             by_case[quoted.cites[0].key].append(quoted)
     report = Report(brief, cases=sum(1 for key in cases
-                                     if key[0] in ("cite", "recap")))
+                                     if key[0] in ("cite", "recap")),
+                    cases_cited=cases)
     library.look_up([case.cited for case in cases.values()])
 
     def one(key: tuple) -> list:
@@ -758,11 +840,32 @@ def check(brief: Brief, library, *, progress: Callable = lambda *_a: None,
                 break
             out.append(_check_block(quoted, cases[key]) if quoted.block
                        else check_quote(quoted, cases))
+        out += pluralities_cited(key, out)
         out = _once([c for c in out if c is not None])
         for each in out:
             if each.cited.key in cases:
                 each.name = cases[each.cited.key].record.name
         return out
+
+    def pluralities_cited(key: tuple, found: list) -> list:
+        """The places that cite a plurality of the Supreme Court's and quote
+        nothing of it, if no quotation is said to be of one."""
+        case = cases[key]
+        # Not worth fetching its text for, where that must be asked of
+        # CourtListener.
+        if (key[0] != "cite" or case.called_plurality or stopped()
+                or case.record.first is None and not case.got()
+                or "scotus" not in case.record.courts
+                or any(f.code in ("plurality", "name", "no-case")
+                       for c in found if c for f in c.findings)):
+            return []
+        quoted = {q.cites[0].start for q in by_case[key]}
+        for cited in sorted(brief.cites, key=lambda c: (c.listed, c.start)):
+            if cited.key == key and cited.start not in quoted:
+                got = _cited_plurality(cited, case)
+                if got is not None:
+                    return [got]
+        return []
 
     pool = ThreadPoolExecutor(workers, thread_name_prefix="brief-check")
     running = [pool.submit(one, key) for key in cases]

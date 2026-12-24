@@ -695,6 +695,12 @@ def read_all(text: str, case: NamedCase, *, tidied: bool = False
         signs += _said_before(text, mentions)
     # "6 F.3d 1447, rev'd on other grounds, 6 F.3d 1447": not by itself.
     own = {cause_key(cite) for cite in case.cites}
+    # "229 App. Div. 581, reversed 225 N.Y. 170" for 255 N.Y. 170: a slip in
+    # the volume, and it is the case that did the reversing.
+    slips = {key.split(" ", 1)[1] for key in own if key}
+    signs = [sign for sign in signs if not (
+        key := cause_key(sign.by)) or key in own
+        or key.split(" ", 1)[1] not in slips]
     signs = [replace(sign, by="") if sign.by and cause_key(sign.by) in own
              else sign for sign in signs]
     signs = [replace(sign, by=_in_full(sign.by, text, case)) if sign.by

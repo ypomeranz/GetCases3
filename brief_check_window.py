@@ -13,9 +13,11 @@ from tkinter import filedialog, font as tkfont, messagebox, ttk
 from typing import Callable, Optional
 
 import brief_check
+import brief_later
 import brief_library
 import brief_quotes
 import brief_report
+import brief_treatment
 import citation_opener
 import reader_font
 from brief_check import FINE, LOOK, UNSURE, WRONG
@@ -42,6 +44,8 @@ TINTS = {WRONG: "#fbd5d2", LOOK: "#fdeab8", UNSURE: "#e6e8ec",
 #: What is shown at a time: (its name, the levels).
 VIEWS = (("Problems", (WRONG, LOOK)), ("Not checked", (UNSURE,)),
          ("Matches", (FINE,)), ("Everything", (WRONG, LOOK, UNSURE, FINE)))
+#: The view of what became of the cases, after those.
+_LATER = len(VIEWS)
 
 
 class BriefCheckWindow:
@@ -58,7 +62,9 @@ class BriefCheckWindow:
         self._text_of_brief = ""
         self._line_starts = [0]
         self._report: Optional[brief_check.Report] = None
+        #: What the check found, and after it what became of the cases.
         self._entries: list = []
+        self._checked = 0           # how many of them are the check's
         self._view = 0
 
         self._win = secondary_view_host(parent, app)
@@ -87,6 +93,10 @@ class BriefCheckWindow:
             button.pack(side="right", padx=(6, 0))
             ui_button_enable(button, False)
             self._views.insert(0, button)
+        # Shown once that has been looked for.
+        self._views.append(ui_button(
+            top, "Overruled?", width=104,
+            command=lambda: self._show_view(_LATER)))
 
         self._bar = ttk.Progressbar(self._win, mode="indeterminate")
         self._bar.pack(fill="x", padx=12, pady=(4, 4))
@@ -99,6 +109,11 @@ class BriefCheckWindow:
         self._save.pack(side="right", padx=(8, 0))
         self._run = ui_button(bottom, "Stop", width=112, command=self._halt)
         self._run.pack(side="right", padx=(8, 0))
+        look = ui_button(bottom, f"{brief_later.TITLE}…", width=196)
+        look.pack(side="right", padx=(8, 0))
+        self._later = brief_later.LaterSearch(
+            self._win, look, self._client, self._app.post_root, self._say,
+            self._later_progress, self._later_changed)
         self._status = tk.StringVar(master=self._win, value="")
         install_status_label(bottom, self._status, padx=(0, 0))
 
@@ -164,6 +179,7 @@ class BriefCheckWindow:
         if event.widget is self._win:
             self._closed = True
             self._stop.set()
+            self._later.close()
 
     # -- checking ------------------------------------------------------------
 
@@ -171,17 +187,25 @@ class BriefCheckWindow:
         """Read the brief and check it, on a thread of its own."""
         self._stop = stop = threading.Event()
         self._save_enabled(False)
-        client = fetcher = None
+        client = self._client()
+        fetcher = None
         try:
-            # These read the settings, which is for this thread to do.
-            if self._app._token_var.get().strip():
-                client = self._app.get_client()
             fetcher = self._app.scholar_fetcher()
         except Exception as exc:
             print(f"[brief-check] where to look: {exc}")
         self._no_client = client is None
         threading.Thread(target=self._work, args=(stop, client, fetcher),
                          daemon=True, name="brief-check").start()
+
+    def _client(self):
+        """CourtListener's client, or None without an account.  It reads the
+        settings, which is for the Tk thread to do."""
+        try:
+            if self._app._token_var.get().strip():
+                return self._app.get_client()
+        except Exception as exc:
+            print(f"[brief-check] CourtListener: {exc}")
+        return None
 
     def _work(self, stop: threading.Event, client, fetcher) -> None:
         def tell(fn: Callable, *args) -> None:
@@ -251,31 +275,29 @@ class BriefCheckWindow:
         self._run.configure(text="Stop", command=self._halt)
         for button in self._views:
             ui_button_enable(button, False)
+        self._later.forget()
+        self._views[_LATER].pack_forget()
+        self._entries, self._checked = [], 0
         self._fill(self._found, lambda _pane: None)
         self._bar.configure(mode="indeterminate", value=0)
-        self._bar.pack(fill="x", padx=12, pady=(4, 4),
-                       before=self._panes)
+        self._show_bar()
         self._bar.start(30)
         self._summary.set("Reading…")
         self._start()
+
+    def _show_bar(self) -> None:
+        self._bar.pack(fill="x", padx=12, pady=(4, 4), before=self._panes)
 
     # -- what was found ------------------------------------------------------
 
     def _done(self, report: brief_check.Report) -> None:
         self._report = report
         self._entries = brief_report.entries(report)
+        self._checked = len(self._entries)
         self._finished()
         self._summary.set(("Stopped early. " if report.stopped else "")
                           + brief_report.summary(report))
-        for level in (FINE, UNSURE, LOOK, WRONG):
-            for entry in self._entries:
-                if entry.level == level:
-                    self._brief.tag_add(level, *self._lines(entry))
-        for i, entry in enumerate(self._entries):
-            tag = f"at{i}"
-            self._brief.tag_add(tag, *self._span(entry))
-            self._brief.tag_bind(tag, "<Button-1>",
-                                 lambda _e, i=i: self._choose(i, True))
+        self._mark_brief(0)
         counts = brief_report.counts(report)
         for button, (label, levels) in zip(self._views, VIEWS):
             number = sum(counts[level] for level in levels)
@@ -287,8 +309,58 @@ class BriefCheckWindow:
                            "about 2018 can be looked up.")
         self._status.set(" ".join(filter(None, said)))
         self._save_enabled(bool(self._entries))
+        self._later.take(report)
         self._show_view(0 if counts[WRONG] + counts[LOOK] else
                         1 if counts[UNSURE] else 3)
+
+    def _mark_brief(self, first: int) -> None:
+        """Color the brief where the entries from the *first* on are, and
+        have a click there choose them."""
+        for i, entry in enumerate(self._entries[first:], first):
+            tag = f"at{i}"
+            self._brief.tag_add(entry.level, *self._lines(entry))
+            self._brief.tag_add(tag, *self._span(entry))
+            self._brief.tag_bind(tag, "<Button-1>",
+                                 lambda _e, i=i: self._choose(i, True))
+
+    # -- what became of the cases --------------------------------------------
+
+    def _later_progress(self, done: Optional[int], total: int) -> None:
+        self._bar.pack_forget()
+        if done is not None:
+            self._bar.configure(mode="determinate", maximum=max(1, total),
+                                value=done)
+            self._show_bar()
+
+    def _later_changed(self) -> None:
+        """More is known of what became of the cases: show it."""
+        for i in range(self._checked, len(self._entries)):
+            self._brief.tag_delete(f"at{i}")
+        del self._entries[self._checked:]
+        self._entries += brief_report.later_entries(
+            self._later.cases, self._later.text_of_brief)
+        self._mark_brief(self._checked)
+        self._save_enabled(True)
+        button = self._views[_LATER]
+        button.configure(
+            text=f"Overruled? ({len(self._entries) - self._checked})")
+        if not button.winfo_manager():
+            button.pack(side="right", padx=(6, 0))
+            self._show_view(_LATER)
+        elif self._view == _LATER:
+            top = self._found.yview()[0]
+            self._show_view(_LATER)
+            self._found.yview_moveto(top)
+
+    def _write_later(self, pane: tk.Text) -> None:
+        """What is said below the cases with warnings."""
+        pane.insert("end", "\n" + brief_treatment.CAUTION + "\n", "says")
+        for heading, names in brief_treatment.listed(self._later.cases):
+            pane.insert("end", f"{heading}\n", "label")
+            pane.insert("end", "".join(f"{name}\n" for name in names),
+                        "words")
+
+    # -- the two panes -------------------------------------------------------
 
     def _span(self, entry: brief_report.Entry) -> tuple:
         return self._place(entry.start), self._place(entry.end)
@@ -315,17 +387,26 @@ class BriefCheckWindow:
         for i, button in enumerate(self._views):
             style_ui_button(button, primary=i == view)
         shown = [(i, e) for i, e in enumerate(self._entries)
-                 if e.level in VIEWS[view][1]]
+                 if self._is_in(i, view)]
         self._fill(self._found, lambda pane: self._write(pane, shown))
         self._found.yview_moveto(0)
 
+    def _is_in(self, i: int, view: int) -> bool:
+        """Whether the entry *i* is among what *view* shows."""
+        if view == _LATER or i >= self._checked:
+            return view == _LATER and i >= self._checked
+        return self._entries[i].level in VIEWS[view][1]
+
     def _write(self, pane: tk.Text, shown: list) -> None:
         if not shown:
-            pane.insert("end", "\nNothing here.", "label")
+            pane.insert("end", "\nNo warnings so far.\n"
+                        if self._view == _LATER and self._later.running else
+                        "\nNo warnings were found.\n"
+                        if self._view == _LATER else "\nNothing here.\n",
+                        "label")
         for i, entry in shown:
             start = pane.index("end-1c")
-            pane.insert("end", brief_report.HEADINGS[entry.level] + "\n",
-                        entry.level)
+            pane.insert("end", entry.title + "\n", entry.level)
             pane.insert("end", entry.cite + "\n", "cite")
             for said in entry.says:
                 pane.insert("end", said + "\n", "says")
@@ -340,15 +421,28 @@ class BriefCheckWindow:
                         "words", f"{entry.level}-words") if marked
                         else "words")
                 pane.insert("end", "\n", "words")
+            for k, citing in enumerate(entry.citing):
+                self._link(pane, f"citing{i}-{k}", citing.name,
+                           lambda c=citing: self._open_citing(c))
+                pane.insert("end", f"\n{citing.says}\n", "label")
+                for words, marked in citing.passage:
+                    pane.insert("end", words, (
+                        "words", f"{entry.level}-words") if marked
+                        else "words")
+                pane.insert("end", "\n", "words")
             self._link(pane, f"show{i}", "Show in the brief",
                        lambda i=i: self._choose(i, False))
             pane.insert("end", "      ", "link")
-            self._link(pane, f"open{i}", "Open the source",
+            self._link(pane, f"open{i}", "Open the case" if entry.citing
+                       else "Open the source",
                        lambda e=entry: self._open(e))
             pane.insert("end", "\n", "link")
             pane.tag_add(f"card{i}", start, "end-1c")
             pane.insert("end", "\n", "rule")
-        pane.insert("end", "\n" + brief_report.CAUTION + "\n", "label")
+        if self._view == _LATER:
+            self._write_later(pane)
+        else:
+            pane.insert("end", "\n" + brief_report.CAUTION + "\n", "label")
 
     @staticmethod
     def _link(pane: tk.Text, tag: str, label: str,
@@ -363,8 +457,9 @@ class BriefCheckWindow:
         self._brief.tag_remove("chosen", "1.0", "end")
         self._brief.tag_add("chosen", *self._lines(entry))
         if in_brief:
-            if entry.level not in VIEWS[self._view][1]:
-                self._show_view(len(VIEWS) - 1)
+            if not self._is_in(i, self._view):
+                self._show_view(_LATER if i >= self._checked
+                                else _LATER - 1)
             places = self._found.tag_ranges(f"card{i}")
             if places:
                 # At the top, and not only just in view.
@@ -382,6 +477,11 @@ class BriefCheckWindow:
         citation_opener.follow_citation(
             self._app, self._win, entry.action, self._say,
             snippet=entry.cite)
+
+    def _open_citing(self, citing: brief_report.Citing) -> None:
+        self._say(f"Opening {citing.name}…")
+        self._app.case_opener.courtlistener_result(citing.result,
+                                                   status=self._say)
 
     def _say(self, text: str) -> None:
         if not self._closed:
@@ -411,7 +511,8 @@ class BriefCheckWindow:
             return
         try:
             with open(path, "w", encoding="ascii") as file:
-                file.write(brief_report.to_rtf(self._report, self._name))
+                file.write(brief_report.to_rtf(
+                    self._report, self._name, self._later.cases))
         except OSError as exc:
             messagebox.showerror("Save Report", str(exc), parent=self._win)
             return

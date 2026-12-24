@@ -6,11 +6,15 @@ from __future__ import annotations
 
 import json
 import re
+import textwrap
 from dataclasses import dataclass, field
 
+import brief_treatment
 import citations
+import citing_warnings
 import quote_match
 from brief_check import FINE, LOOK, UNSURE, WRONG, Checked, Report
+from cite_forms import pick_citation
 from rtf_output import rtf_document, rtf_escape
 
 HEADINGS = {WRONG: "Does not match", LOOK: "Worth a look",
@@ -37,6 +41,27 @@ class Entry:
     start: int = 0                  # where in the brief
     end: int = 0
     action: tuple = ()              # what opens the case, at the page
+    heading: str = ""               # instead of the level's
+    #: The later opinions that say what became of the case.
+    citing: list = field(default_factory=list)
+
+    @property
+    def title(self) -> str:
+        return self.heading or HEADINGS[self.level]
+
+
+@dataclass
+class Citing:
+    """A later opinion, and what it says of a case the brief cites."""
+
+    name: str                       # "Janus v. AFSCME, 585 U.S. 878 (2018)"
+    says: str                       # "Says it was overruled"
+    passage: list                   # its words, as Entry.brief
+    result: dict                    # CourtListener's record, to open it by
+
+
+#: How many of the later opinions are shown.
+_CITING = 3
 
 
 def entries(report: Report) -> "list[Entry]":
@@ -59,6 +84,36 @@ def _entry(checked: Checked) -> Entry:
         if match and (checked.level != FINE or changed):
             entry.original = _original(match)
     return entry
+
+
+def later_entries(cases: list, brief: str) -> "list[Entry]":
+    """Those of *cases* (brief_treatment.Later) that later opinions say
+    something of, the gravest first."""
+    warned = [case for case in cases if case.warned]
+    warned.sort(key=lambda case: (not case.grave, not case.found.grave))
+    return [Entry(
+        WRONG if case.grave else LOOK,
+        ", ".join(filter(None, (case.name, case.cited.value))),
+        brief_treatment.said(case, brief),
+        start=case.cited.start, end=case.cited.end,
+        action=("cite", case.cited.value),
+        heading="May no longer be good law" if case.grave else
+        "Overruled in part or on other grounds" if case.found.grave else
+        "Questioned",
+        citing=[_citing(warning) for warning in case.found.cases[:_CITING]])
+        for case in warned]
+
+
+def _citing(warned) -> Citing:
+    cite = pick_citation([c for c in warned.cites if c])
+    says = citing_warnings.says(warned.sign)
+    if warned.writing:
+        says += f", in a {warned.writing}"
+    # Alabama's go on for lines, with the petition and every party.
+    name = textwrap.shorten(warned.name, 90, placeholder=" …")
+    return Citing(", ".join(filter(None, (name, cite)))
+                  + (f" ({warned.year})" if warned.year else ""),
+                  says, warned.passage, warned.result)
 
 
 def _cite(checked: Checked) -> str:
@@ -157,8 +212,14 @@ def summary(report: Report) -> str:
         n[FINE] and f"{n[FINE]} "
         + ("quotation matches" if n[FINE] == 1 else "quotations match")]
     text = ", ".join(each for each in said if each)
-    return (text[:1].upper() + text[1:] + ".") if text else \
-        "No quotation or case citation was found to check."
+    if text:
+        return text[:1].upper() + text[1:] + "."
+    many = report.cases != 1
+    return ("No quotation or case citation was found to check."
+            if not report.cases else
+            f"Nothing is wrong with the citation{'s' if many else ''} of the "
+            f"{report.cases} case{'s' if many else ''} here."
+            if not report.stopped else "Nothing was found so far.")
 
 
 def left_out(report: Report) -> str:
@@ -177,13 +238,35 @@ CAUTION = ("Texts of older cases were read from scans by machine and may "
            "out of context.")
 
 
-def to_rtf(report: Report, name: str) -> str:
-    """The report as a document for a word processor."""
+def _later_rtf(cases: list, brief: str) -> "list[str]":
+    """What became of the brief's cases, for the report."""
+    out = [r"\par{\b\fs28 " + rtf_escape("Were the cases overruled?")
+           + r"}\par ", rtf_escape(brief_treatment.summary(cases)) + r"\par ",
+           r"{\i " + rtf_escape(brief_treatment.CAUTION) + r"}\par "]
+    for entry in later_entries(cases, brief):
+        out.append(r"\par{\b " + rtf_escape(entry.cite) + r"}\par ")
+        out += [rtf_escape(said) + r"\par " for said in entry.says]
+        for each in entry.citing:
+            out.append(rtf_escape(f"{each.name}: ") + "".join(
+                (r"{\b " + rtf_escape(text) + "}") if marked
+                else rtf_escape(text) for text, marked in each.passage)
+                + r"\par ")
+    for heading, names in brief_treatment.listed(cases):
+        out.append(r"\par{\i " + rtf_escape(f"{heading}: ") + "}"
+                   + rtf_escape("; ".join(names)) + r".\par ")
+    return out
+
+
+def to_rtf(report: Report, name: str, later: list = ()) -> str:
+    """The report as a document for a word processor, with what became of
+    the cases (*later*), if that was looked for."""
     out = [r"{\b\fs32 " + rtf_escape(f"Quotations and citations in {name}")
            + r"}\par\par ", rtf_escape(summary(report)) + r"\par "]
     if left_out(report):
         out.append(rtf_escape(left_out(report)) + r"\par ")
     out.append(r"{\i " + rtf_escape(CAUTION) + r"}\par ")
+    if later:
+        out += _later_rtf(later, report.brief.text)
     listed = entries(report)
     for level in (WRONG, LOOK, UNSURE, FINE):
         some = [e for e in listed if e.level == level]

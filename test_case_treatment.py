@@ -349,6 +349,14 @@ class YearAndRivalTests(unittest.TestCase):
         self.assertIsNotNone(ct.read(text, ct.NamedCase(*named)))
         self.assertIsNone(ct.read(text, ct.NamedCase(*named, 1996)))
 
+    def test_a_slip_in_the_volume_is_the_case_itself(self):
+        # The Appellate Division's decision, reversed by the case, whose
+        # volume is misprinted.
+        self.assertIsNone(ct.read(
+            "Ultramares Corporation v. Touche, 229 App.Div. 581, 243 N.Y.S. "
+            "179, reversed 225 N.Y. 170", ct.NamedCase(
+                ["Ultramares Corp. v. Touche"], ["255 N.Y. 170"], 1931)))
+
     def test_another_case_s_year_after_what_is_left_out(self):
         fyock = ct.NamedCase(["Fyock v. Sunnyvale"], ["779 F.3d 991"], 2015)
         for year, found in ((2015, True), (2017, False)):

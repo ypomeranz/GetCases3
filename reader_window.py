@@ -21,6 +21,7 @@ import citation_opener
 import load_watch
 import opinion_location
 import pin_cites
+import pluralities
 import reader_font
 import widgets
 from bookmarks import toggle_bookmark
@@ -1440,6 +1441,9 @@ class ReaderWindow:
         writer = ""
         if which is not None and which < len(parts):
             writer = self._writers.parenthetical(parts[which])
+            if passage and not writer and parts[which].kind == "majority" \
+                    and self._is_pluralitys(passage[0], which):
+                writer = "plurality opinion"
         slip = passage is not None and isinstance(pages, pin_cites.SlipPages)
         page = pages.page_at(passage[0]) if slip and not writer else None
         if page is not None:
@@ -1451,6 +1455,32 @@ class ReaderWindow:
             pin, writer, slip=slip,
             report=(pages.cite if isinstance(pages, pin_cites.ScanPages)
                     else ""), **wording)
+
+    def _is_pluralitys(self, at: str, which: int) -> bool:
+        """Whether *at*, in the lead opinion, the part *which*, is in a Part
+        of it that only a plurality joined."""
+        lead = pluralities.lead_of(self.copies.shown.parts)
+        if lead is None:
+            return False
+        text = self._text
+        start, end = next(((start, end) for start, end, part
+                           in self._places.parts() if part == which),
+                          ("1.0", "end-1c"))
+        notes = self._notes.within(start, end)
+        called = [note for note in notes
+                  if text.compare(note.start, "<=", at)
+                  and text.compare(at, "<", note.end)]
+        if called:
+            at = self._notes.marker("fnref", called[0].fid) or ""
+            if not at:
+                return False
+        if notes:
+            end = notes[0].start    # they are gathered after the opinion
+        if text.compare(at, ">=", end):
+            return False
+        return pluralities.Pluralities(
+            text.get(start, end), [(0, "majority", "")], lead=lead
+        ).part(len(text.get(start, at))) is not None
 
     def _pages_on_screen(self):
         """The pages to cite the text on screen to, if it has any: the U.S.

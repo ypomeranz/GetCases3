@@ -52,6 +52,8 @@ class Note:
     end: int
     number: str
     page: Optional[int]
+    #: Where the text has its mark, if that is known.
+    mark: Optional[int] = None
 
 
 @dataclass
@@ -75,6 +77,8 @@ class Copy:
     adrift: list = field(default_factory=list)
     #: Printed with the long s, which is read as an f ("caufe").
     long_s: bool = False
+    #: What of it is a plurality's, once that is asked (pluralities.of).
+    pluralities: object = None
 
     @cached_property
     def words(self) -> list:
@@ -265,6 +269,7 @@ def copy_of_parts(parts, source: str, page_cite: str = "", *,
     copy = Copy(source, "".join(pieces), page_cite, pages, writings, notes,
                 rough=rough, url=url)
     for note in copy.notes:
+        note.mark = note.page
         note.page = copy.page_of_text(note.page) \
             if pages and note.page is not None else None
     if pages:

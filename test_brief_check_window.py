@@ -13,7 +13,9 @@ from unittest import mock
 
 import brief_files
 import brief_reader
+import case_treatment
 import quote_match
+import treatment_search
 from brief_check import Case, Record
 from brief_check_window import BriefCheckWindow
 from google_scholar import Block, OpinionPart, Span
@@ -55,6 +57,10 @@ class WindowTests(unittest.TestCase):
         except tk.TclError as exc:  # pragma: no cover - no display
             raise unittest.SkipTest(f"no display: {exc}")
         cls.root.withdraw()
+        # A window is cleared away between the tests, on this thread, and
+        # not while a worker of the next one's happens to run.
+        gc.disable()
+        cls.addClassCleanup(gc.enable)
 
     @classmethod
     def tearDownClass(cls):
@@ -76,7 +82,15 @@ class WindowTests(unittest.TestCase):
             patcher = mock.patch(what, new)
             patcher.start()
             self.addCleanup(patcher.stop)
-        self.addCleanup(gc.collect)
+        self.addCleanup(self._let_go)
+
+    def _let_go(self):
+        """Leave nothing of the windows for a worker thread to clear away:
+        the application keeps what it was called with."""
+        self.errors.reset_mock()    # still in the module's place
+        self.app = None
+        self.posted.clear()
+        gc.collect()
 
     def _hidden(self, parent, _app):
         window = tk.Toplevel(parent)
@@ -138,6 +152,96 @@ class WindowTests(unittest.TestCase):
         self.assertIn("The quotation matches on page 101",
                       self._shown(window))
         self.assertTrue(window._found.tag_ranges("chosen"))
+
+    # -- the cases that were overruled ---------------------------------------
+
+    def _look(self, window, answer=True, ended="", found=None):
+        """Press the button, and say *answer* to the warning."""
+        overruled = treatment_search.Found([treatment_search.Warned(
+            {"caseName": "Quince v. Lime", "citation": ["500 U.S. 1"],
+             "dateFiled": "1991-01-01", "court_id": "scotus"},
+            case_treatment.Sign(case_treatment.OVERRULED),
+            [("so ", False), ("Plum is overruled", True)])])
+
+        def look(_client, cases, progress=None, **_options):
+            for i, case in enumerate(cases, 1):
+                if not ended:
+                    case.found = found or overruled
+                    progress(i, len(cases), case)
+            return ended
+
+        self.app.get_client.return_value.api_usage.return_value = {}
+        with mock.patch("brief_later.messagebox") as box, \
+                mock.patch("brief_treatment.look", side_effect=look) as asked:
+            box.askokcancel.return_value = answer
+            window._later._clicked()
+            until = time.monotonic() + 10
+            while time.monotonic() < until and not (
+                    box.askokcancel.called and not window._later.running
+                    and not self.posted):
+                while self.posted:
+                    fn, args = self.posted.pop(0)
+                    fn(*args)
+                time.sleep(0.01)
+        return box, asked
+
+    def test_overruled_cases_are_looked_for_after_a_warning(self):
+        window = self.open()
+        self.assertFalse(window._views[-1].winfo_manager())
+        box, _asked = self._look(window)
+        self.assertIn("can take a long time",
+                      box.askokcancel.call_args.args[1])
+        self.assertEqual(window._views[-1].cget("text"), "Overruled? (1)")
+        shown = self._shown(window)
+        self.assertIn("May no longer be good law", shown)
+        self.assertIn("Quince v. Lime, 500 U.S. 1 (1991)", shown)
+        self.assertIn("this is not a citator", shown)
+        self.assertNotIn("Does not match", shown)
+        # The check's own findings are where they were.
+        window._show_view(0)
+        self.assertIn("Does not match", self._shown(window))
+        self.assertNotIn("May no longer", self._shown(window))
+
+    def test_nothing_is_asked_if_the_reader_thinks_better_of_it(self):
+        window = self.open()
+        _box, asked = self._look(window, answer=False)
+        self.assertFalse(asked.called)
+        self.assertFalse(window._views[-1].winfo_manager())
+        self.assertEqual(str(window._later._button.cget("state")), "normal")
+
+    def test_a_limit_leaves_the_rest_for_later(self):
+        window = self.open()
+        self._look(window, ended="CourtListener limit reached; try in 40 "
+                                 "minutes")
+        self.assertIn("try in 40 minutes. What was found is kept",
+                      window._status.get())
+        self.assertEqual(window._later._button.cget("text"),
+                         "Look for the Rest…")
+        self._look(window)
+        self.assertIn("May no longer be good law", self._shown(window))
+
+    def test_what_was_found_is_kept_when_the_brief_is_checked_again(self):
+        window = self.open(again=True)
+        self._look(window)
+        window._recheck()
+        self.assertFalse(window._views[-1].winfo_manager())
+        self._finish(window)
+        self.app.get_client.return_value.api_usage.return_value = {}
+        window._later._clicked()
+        until = time.monotonic() + 10
+        while time.monotonic() < until and not window._later.cases:
+            while self.posted:
+                fn, args = self.posted.pop(0)
+                fn(*args)
+            time.sleep(0.01)
+        self.assertIn("May no longer be good law", self._shown(window))
+
+    def test_without_an_account_it_says_what_is_needed(self):
+        self.app._token_var.get.return_value = ""
+        window = self.open()
+        with mock.patch("brief_later.messagebox") as box:
+            window._later._clicked()
+        self.assertIn("CourtListener account", box.showinfo.call_args.args[1])
 
     def test_the_source_opens_at_the_page(self):
         window = self.open()
