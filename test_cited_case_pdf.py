@@ -349,7 +349,9 @@ STAND_INS = {
         "case_law_text_for_scan": case_law_text_for_scan,
         "courtlistener_text_source": COURTLISTENER_TEXT_SOURCE,
     },
-    case_records: {"cl_item_for_citation": cl_item_for_citation},
+    # What the indexes and static.case.law know: tests of its own.
+    case_records: {"cl_item_for_citation": cl_item_for_citation,
+                   "printed_record": lambda *_a, **_kw: None},
     case_law_files: {
         "case_law_opinion_name": lambda opinion: opinion.name,
         # The official forms, with no ambiguous reporter to choose among.

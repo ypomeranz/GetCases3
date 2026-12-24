@@ -40,6 +40,7 @@ from scholar_cases import (
     scholar_citation_case_law_cite,
     scholar_result_cite,
 )
+from printed_record import printed_preview
 from search_ranking import (
     BUCKET_CAPS,
     SAVED_SCOTUS_OPINION_BYTES,
@@ -531,7 +532,9 @@ class SpotlightSearch:
                else f"cluster:{item.get('cluster_id') or item.get('id')}")
         preview = _PREVIEWS.get(key)
         if preview is None:
-            preview = courtlistener_full_opinion_preview(self._client, item)
+            preview = (printed_preview(item)
+                       or courtlistener_full_opinion_preview(
+                           self._client, item))
             if preview:
                 _PREVIEWS[key] = preview
         return preview

@@ -223,6 +223,11 @@ def is_paginable_cite(c: str) -> bool:
     return not re.search(r"\b(?:LEXIS|WL|Westlaw)\b", rep, re.IGNORECASE)
 
 
+#: On a record: it has every citation its source knows the case by, and need
+#: not be asked about again.
+ALL_CITES = "_all_cites"
+
+
 def scholar_parallel_cites(client, item: dict, exclude: str) -> list[str]:
     """A CourtListener case's parallel *standard-reporter* citations — the
     same set the window title shows (print reporters only: no Lexis/Westlaw
@@ -235,7 +240,7 @@ def scholar_parallel_cites(client, item: dict, exclude: str) -> list[str]:
     raw = item.get("citation", [])
     cites = list(raw) if isinstance(raw, list) else [raw] if raw else []
     cluster_id = item.get("cluster_id") or item.get("id")
-    if client is not None and cluster_id:
+    if client is not None and cluster_id and not item.get(ALL_CITES):
         try:
             rec = client.get_cluster(int(cluster_id), fields="citations")
             cites += cluster_citations_to_strings(rec.get("citations"))

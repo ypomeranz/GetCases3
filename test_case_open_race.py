@@ -537,7 +537,8 @@ class WarmedFromTheRaceTests(unittest.TestCase):
         source = _text("courtlistener")
         race = SimpleNamespace(
             t0=0,
-            wait=lambda lane, timeout=None: source if lane == "cl" else None,
+            wait=lambda lane, timeout=None: None,
+            courtlistener_text=lambda: source,
             case_law_for_scan=lambda url: None)
         got = []
         with mock.patch.object(threading, "Thread", self._Inline), \
@@ -557,7 +558,9 @@ class WarmedFromTheRaceTests(unittest.TestCase):
         fetcher = mock.Mock()
         fetcher.fetch_by_citation.side_effect = lambda *a, **kw: release.wait(8) and PAGE
         with mock.patch.object(source_texts, "courtlistener_text_source",
-                               return_value=_text("courtlistener")) as read:
+                               return_value=_text("courtlistener")) as read, \
+                mock.patch.object(source_texts, "case_law_text_for_scan",
+                                  return_value=None):
             try:
                 self._ahead(
                     fetcher, on_page=lambda *page: page_ready.set(),
@@ -569,6 +572,69 @@ class WarmedFromTheRaceTests(unittest.TestCase):
                 release.set()
             self.assertTrue(page_ready.wait(3))
             read.assert_called_once()
+
+    def test_static_case_law_s_text_meanwhile_spares_courtlistener(self):
+        release, shown = threading.Event(), []
+        ready = threading.Event()
+        fetcher = mock.Mock()
+        fetcher.fetch_by_citation.side_effect = (
+            lambda *a, **kw: release.wait(8) and None)
+        source = _text("caselaw")
+        with mock.patch.object(source_texts,
+                               "courtlistener_text_source") as asked, \
+                mock.patch.object(source_texts, "case_law_text_for_scan",
+                                  return_value=source) as read, \
+                mock.patch("text_ahead._ALONE_S", 0.05):
+            try:
+                self._ahead(fetcher, on_source=lambda each: (
+                    shown.append(each), ready.set()))
+                self.assertTrue(ready.wait(4))
+            finally:
+                release.set()
+            for thread in threading.enumerate():
+                if thread is not threading.current_thread():
+                    thread.join(1)
+        self.assertEqual(shown, [source])       # not shown twice
+        read.assert_called_once()
+        asked.assert_not_called()
+
+
+class CourtListenersTextTests(unittest.TestCase):
+    """CourtListener is not asked for a text static.case.law has."""
+
+    def _race(self, printed):
+        race = CaseOpenRace(_App(), "p", cite="159 F.2d 169", client="client",
+                            watch=_Watch())
+        race._caselaw_started = True
+        race._settle("caselaw", printed is not None, printed)
+        return race
+
+    def _run(self, race, what):
+        with mock.patch.object(case_records, "cited_case_item",
+                               return_value={"cluster_id": 7,
+                                             "citation": ["159 F.2d 169"]}), \
+                mock.patch.object(source_texts, "courtlistener_text_source",
+                                  return_value="theirs") as read:
+            return what(race), read
+
+    def test_it_is_left_at_that(self):
+        answer, read = self._run(self._race(_text("caselaw")),
+                                 lambda race: race._run_cl())
+        self.assertEqual(answer, (False, None))
+        read.assert_not_called()
+
+    def test_it_is_asked_where_there_is_none(self):
+        answer, read = self._run(self._race(None), lambda race: race._run_cl())
+        self.assertEqual(answer, (True, "theirs"))
+        read.assert_called_once()
+
+    def test_and_by_one_with_no_use_for_static_case_law_s(self):
+        def both(race):
+            race._settle("cl", *race._run_cl())
+            return race.courtlistener_text()
+        answer, read = self._run(self._race(_text("caselaw")), both)
+        self.assertEqual(answer, "theirs")
+        read.assert_called_once()
 
 
 class DecidedBefore1900Tests(unittest.TestCase):

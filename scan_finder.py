@@ -349,6 +349,9 @@ class ScanFinder:
         """The copy CourtListener keeps, which is more to be relied on than
         the court's own address for it, wherever it is recorded."""
         item = self.item
+        fuller = case_records.with_courtlisteners(self.client, item)
+        if fuller is not item:
+            item.update(fuller)
         url = self._stored(item.get("local_path") or item.get("localPath"),
                            "search result")
         if url:

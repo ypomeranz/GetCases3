@@ -29,6 +29,7 @@ from case_matching import (
 from case_text import assemble_case_text
 from citations import TEXT_CITE_RE
 from cite_forms import (
+    ALL_CITES,
     CITE_PARSE_RE,
     cluster_citations_to_strings,
     NOISE_CITE_RE,
@@ -487,7 +488,7 @@ def find_scholar_for_item(
     raw = item.get("citation")
     if isinstance(raw, list):
         alt_cites += [c for c in raw if c and c != primary]
-    if client is not None and cluster_id:
+    if client is not None and cluster_id and not item.get(ALL_CITES):
         try:
             rec = client.get_cluster(int(cluster_id), fields="citations")
             for c in cluster_citations_to_strings(rec.get("citations")):

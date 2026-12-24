@@ -33,6 +33,7 @@ from case_matching import (
 )
 from citations import reporter_key, reporter_variants
 from cite_forms import (
+    ALL_CITES,
     citation_search_variants,
     CITE_PARSE_RE,
     official_series_cite,
@@ -69,6 +70,9 @@ def item_from_cluster(cluster: dict) -> dict:
     court = cluster.get("court_id") or cluster.get("court") or ""
     if isinstance(court, str) and court and "/" not in court:
         item["court_id"] = court
+    if cites:
+        # The lookup gives the whole record's: they need no asking again.
+        item[ALL_CITES] = True
     return item
 
 

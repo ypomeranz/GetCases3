@@ -138,6 +138,8 @@ class CaseOpenRace:
         self._cl_ready = threading.Event()
         self._cl_value: Optional[dict] = None
         self._cl_text_started = False
+        self._cl_text_spared = False
+        self._caselaw_started = False
         self._lesser_started = False
         # What Scholar's lane leaves for the record of its misses (see
         # _remember_miss): the citations asked by, whether it had missed them
@@ -175,6 +177,7 @@ class CaseOpenRace:
             with self._lock:
                 waiting = self._state["scholar"] == "pending"
             if waiting:
+                self._start_caselaw()
                 self.start_cl_text()
 
     def start_cl_text(self) -> None:
@@ -200,7 +203,14 @@ class CaseOpenRace:
                 return
             self._lesser_started = True
         self._log("sending for the lesser texts")
+        self._start_caselaw()
         self.start_cl_text()
+
+    def _start_caselaw(self) -> None:
+        with self._lock:
+            if self._caselaw_started:
+                return
+            self._caselaw_started = True
         threading.Thread(target=self._lane, args=("caselaw", self._run_caselaw),
                          daemon=True).start()
 
@@ -489,7 +499,24 @@ class CaseOpenRace:
     def _run_cl(self) -> tuple:
         if self.client is None:
             return False, None
-        item = self.cl_item()
+        if self._caselaw_started:
+            # static.case.law's opens before it, and costs none of the
+            # requests CourtListener allows an account.
+            if self.wait("caselaw") is not None:
+                self._cl_text_spared = True
+                return False, None
+        return self._read_cl()
+
+    def courtlistener_text(self) -> "Optional[CasePdfTextSource]":
+        """CourtListener's text for one who has no use for static.case.law's
+        (worker thread): asked for now if the lane left it at that."""
+        source = self.wait("cl")
+        if source is None and self._cl_text_spared:
+            _found, source = self._read_cl()
+        return source
+
+    def _read_cl(self) -> tuple:
+        item = case_records.with_courtlisteners(self.client, self.cl_item())
         if not (item.get("cluster_id") or item.get("id")):
             return False, None
         source = source_texts.courtlistener_text_source(
@@ -504,7 +531,7 @@ class CaseOpenRace:
         lane, when it is under way and the scan is static.case.law's own
         (worker thread)."""
         json_url = case_law_json_for_pdf_url(scan_url or "")
-        if json_url and self._lesser_started:
+        if json_url and self._caselaw_started:
             self._settled["caselaw"].wait(15)
         with self._lock:
             source = (self._value["caselaw"]

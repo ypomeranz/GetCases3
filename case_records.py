@@ -13,6 +13,7 @@ from case_matching import NAME_MATCH_MIN, name_match_score
 from case_search import cl_item_for_citation, cl_name_search
 from citations import reporter_key
 from cite_forms import (
+    ALL_CITES,
     CAP_SCOTUS_RE,
     CITE_PARSE_RE,
     SCT_CITE_RE,
@@ -21,6 +22,7 @@ from cite_forms import (
 from court_catalog import is_federal_court
 from court_hints import SCOTUS_COURT_ID
 from load_watch import load_step
+from printed_record import FOUND_BY, printed_record
 
 
 def court_for_citation(client, cite: str, name: str = "") -> tuple[str, str]:
@@ -32,15 +34,18 @@ def court_for_citation(client, cite: str, name: str = "") -> tuple[str, str]:
     no court on its page.  Both sources here are keyed on the citation, so
     neither can drift to a merely similar case.
 
-    CourtListener is asked first because it answers with the app's own court
-    id, which drives the badge's colour and label together.  CAP's per-case
-    JSON is the fallback: its ``name_abbreviation`` is already a Bluebook-style
-    label ("4th Cir.", "S.D.N.Y."), good enough to show even though it carries
-    no id of ours.
+    A court with an id of the app's own drives the badge's colour and label
+    together.  CAP's court usually answers to one; where it does not,
+    CourtListener is asked, and failing that CAP's ``name_abbreviation`` is
+    already a Bluebook-style label ("4th Cir.", "S.D.N.Y."), good enough to
+    show.
     """
     cite = (cite or "").split("@", 1)[0].strip()
     if not cite:
         return "", ""
+    printed = printed_record(cite, name, partly=True) or {}
+    if printed.get("court_id"):
+        return printed["court_id"], ""
     if client is not None:
         try:
             item = cl_item_for_citation(client, cite, name)
@@ -94,7 +99,8 @@ def gather_all_citations(client, item: dict) -> list[str]:
     cite (e.g. "19 How. 393"); the parallel "U.S." cite that locates the
     official PDF lives on the cluster.  Likewise Federal Reporter cases may
     expose only one of several parallel cites.  Trying them all — rather than
-    just the first — is what lets the PDF resolver succeed for these."""
+    just the first — is what lets the PDF resolver succeed for these.  A
+    record that has them all already is not asked about again."""
     out: list[str] = []
     seen: set[str] = set()
 
@@ -108,7 +114,7 @@ def gather_all_citations(client, item: dict) -> list[str]:
     for c in (raw if isinstance(raw, list) else [raw] if raw else []):
         add(c)
     cluster_id = item.get("cluster_id") or item.get("id")
-    if cluster_id:
+    if cluster_id and not item.get(ALL_CITES):
         try:
             cr = client.get_cluster(int(cluster_id), fields="citations")
             for c in (cr.get("citations") or []):
@@ -335,13 +341,40 @@ def courtlistener_pdf_fallback_item(
     return rated[0][2]
 
 
+def with_courtlisteners(client, item: dict) -> dict:
+    """*item*, a record made without asking CourtListener (see
+    :mod:`printed_record`), with CourtListener's own record of the case added
+    where it has one: its text, its scan and its docket are found by that."""
+    if (client is None or item.get("cluster_id") or item.get("id")
+            or not item.get(FOUND_BY)):
+        return item
+    cite, name = item[FOUND_BY], str(item.get("caseName") or "")
+    load_step(f"Looking {cite} up on CourtListener…")
+    try:
+        found = cl_item_for_citation(client, cite, name=name) or {}
+    except Exception as exc:
+        print(f"[printed] CourtListener's record of {cite!r}: {exc}")
+        return item
+    both = {**item, **{k: v for k, v in found.items() if v}}
+    both["citation"] = list(dict.fromkeys(
+        [*(item.get("citation") or []), *(found.get("citation") or [])]))
+    # What was printed stays: the name and the court it was found by.
+    for key in ("caseName", "case_name", "case_name_full", "dateFiled",
+                "court_id"):
+        if item.get(key):
+            both[key] = item[key]
+    return both
+
+
 def cited_case_item(client, cite: str, name: str,
                     known: "Optional[dict]" = None, year: str = "") -> dict:
     """A search-result-shaped record for a cited case, good enough for the
-    PDF resolver.  CourtListener's own cluster at this citation when it has
-    one — it carries the court, the decision date, the docket number and
-    the parallel U.S. Reports cite the official scan is keyed on — else the
-    citation and the case name alone.  ``known``: the cluster already in
+    PDF resolver.  What the index of the Supreme Court's cases or
+    static.case.law says is there, when that is certain (see
+    printed_record); else CourtListener's own cluster at this citation —
+    either carries the court, the decision date and the parallel U.S.
+    Reports cite the official scan is keyed on — else the citation and the
+    case name alone.  ``known``: the cluster already in
     hand (a CourtListener search result clicked), not looked up again.
     ``year``: the decision's, from the citation's parenthetical, which
     tells a recent decision from the one below it by name (see
@@ -350,7 +383,10 @@ def cited_case_item(client, cite: str, name: str,
     official = case_law_files.official_series_for(cite, name, year)
     if known and (known.get("cluster_id") or known.get("id")):
         item = dict(known)
-    elif client is not None:
+    else:
+        load_step(f"Looking {cite} up in the reports…")
+        item = printed_record(cite, name, year) or {}
+    if not item and client is not None:
         load_step(f"Looking {cite} up on CourtListener…")
         # The cite as printed, then — an old nominative it files under
         # another — its official form: "2 Met. 329" is 43 Mass. 329.

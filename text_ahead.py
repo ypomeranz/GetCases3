@@ -89,6 +89,9 @@ class TextAhead:
         self._shown_meanwhile = None
         self._cl_lock = threading.Lock()    # over the next two
         self._cl_asked = False
+        self._case_law_lock = threading.Lock()      # over the next two
+        self._case_law_asked = False
+        self._case_law_text = None
         self._cl_text = None
 
     def start(self) -> None:
@@ -168,17 +171,19 @@ class TextAhead:
     # -- anywhere else ---------------------------------------------------------------
 
     def _show_meanwhile(self) -> None:
-        """Scholar is slow: CourtListener's text, until it answers."""
+        """Scholar is slow: another site's text, until it answers."""
         try:
-            if self._race is not None:
-                self._race.start_cl_text()
-            source = self._courtlistener()
+            source = self._case_law()
+            if source is None:
+                if self._race is not None:
+                    self._race.start_cl_text()
+                source = self._courtlistener()
             with self._lock:
                 if source is not None and not self._settled:
                     self._shown_meanwhile = source
                     self._on_source(source)
         except Exception as exc:
-            print(f"[cite-pdf] background CourtListener lookup failed: {exc}")
+            print(f"[cite-pdf] another text meanwhile failed: {exc}")
 
     def _from_elsewhere(self) -> None:
         source = (self._case_law() or self._courtlistener()
@@ -192,7 +197,14 @@ class TextAhead:
         self._on_source(source)
 
     def _case_law(self):
-        """static.case.law's text of the scan on screen."""
+        """static.case.law's text of the scan on screen, asked for once."""
+        with self._case_law_lock:
+            if not self._case_law_asked:
+                self._case_law_asked = True
+                self._case_law_text = self._read_case_law()
+            return self._case_law_text
+
+    def _read_case_law(self):
         if self._race is not None:
             source = self._race.case_law_for_scan(self._scan_url)
             if source is not None:
@@ -214,7 +226,7 @@ class TextAhead:
                 return self._cl_text
             self._cl_asked = True
             if self._race is not None:
-                self._cl_text = self._race.wait("cl")
+                self._cl_text = self._race.courtlistener_text()
             elif self._client is not None:
                 item = self._item or {}
                 if not (item.get("cluster_id") or item.get("id")):

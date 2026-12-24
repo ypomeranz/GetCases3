@@ -315,6 +315,26 @@ shares with the appeals index.
 - "N.J." was read as New Jersey's old Court of Errors and Appeals, not its
   Supreme Court, also when looking for warnings. Fixed.
 
+## Fewer requests to CourtListener (asked for on 2026-12-24) — done
+
+`printed_record.py` says what a case is from the Supreme Court index and
+static.case.law, and gives Spotlight its previews; `kept_answers.py` keeps
+CourtListener's answers between sessions. Requests, with Google Scholar off:
+
+| | Before | After |
+| --- | --- | --- |
+| Open a Supreme Court or federal case's scan | 2 | 0 |
+| Open Palsgraf's (248 N.Y. 339) | 2 | 1 |
+| Type a citation in Spotlight, the case opening | 5 | 0 |
+| Search Spotlight for "palsgraf v. long island" | 6 | 4 |
+| Search Spotlight for "carroll towing" | 6 | 3 |
+
+- A case cited only to a state's own reports is still asked about: static.case.law
+  often lacks its second citation (162 N.E. 99 for Palsgraf).
+- The two or three requests left in a name search are the searches themselves.
+- After about 2019 static.case.law has nothing, so those cases cost what they
+  did, but only once a month.
+
 ## Upkeep
 
 - To publish an update: build it, then add `dist\GetCases.exe` to a new release

@@ -90,6 +90,7 @@ from cite_forms import pick_citation
 from courtlistener import CourtListenerClient
 from floating_pdf import FloatingPdfWindow
 from load_watch import load_bytes, load_given_up, load_step
+from kept_answers import KeptAnswers
 from load_window import LoadWatch
 from main_window import MainWindow
 from open_windows import OpenWindows
@@ -476,7 +477,8 @@ class CourtListenerGUI:
         if self._client is None or self._client._session.headers.get(
             "Authorization"
         ) != f"Token {token}":
-            self._client = CourtListenerClient(api_token=token)
+            self._client = CourtListenerClient(
+                api_token=token, kept=KeptAnswers())
             save_token(token)
         return self._client
 

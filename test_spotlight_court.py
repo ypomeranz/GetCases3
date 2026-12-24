@@ -21,14 +21,19 @@ class CourtForCitationTests(unittest.TestCase):
         self.cap_calls = []
         for owner, name, stub in (
                 (case_records, "cl_item_for_citation", self._cl),
+                (case_records, "printed_record", self._printed),
                 (case_records.case_law_files, "case_law_metadata", self._cap)):
             patcher = mock.patch.object(owner, name, stub)
             patcher.start()
             self.addCleanup(patcher.stop)
+        self.printed = None
         self.cl_item = None
         self.cap_data = None
         self.cl_raises = False
         self.cap_raises = False
+
+    def _printed(self, cite, name="", year="", partly=False):
+        return self.printed
 
     def _cl(self, client, cite, name=""):
         self.cl_calls.append((cite, name))
@@ -45,7 +50,13 @@ class CourtForCitationTests(unittest.TestCase):
     def call(self, cite, name="", client=None):
         return case_records.court_for_citation(client, cite, name)
 
-    # -- CourtListener, the preferred source ------------------------------
+    def test_what_the_reports_say_spares_courtlistener(self):
+        self.printed = {"court_id": "ca4"}
+        self.assertEqual(self.call("819 F.3d 880", client=_Client()),
+                         ("ca4", ""))
+        self.assertEqual(self.cl_calls, [])
+
+    # -- CourtListener, where that is not certain -------------------------
     def test_courtlistener_court_id_wins(self):
         self.cl_item = {"court_id": "ca4"}
         self.cap_data = {"court": {"name_abbreviation": "Somewhere Else"}}

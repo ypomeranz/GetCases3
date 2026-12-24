@@ -690,6 +690,14 @@ automatic matching that can go wrong. In particular:
   the citations you follow, download or have checked. Checking a brief looks up
   the cases it cites and compares its words with them here; its text is not
   sent anywhere.
+- **CourtListener's limits.** An account may make only so many requests, 125 a
+  day for a new one. So GetCases first looks a case up in its own index of the
+  Supreme Court's opinions and on static.case.law, which has no limit, and asks
+  CourtListener where those don't say for certain which case it is. What
+  CourtListener says of a case is kept on your computer for up to a month
+  (`~/.cache/courtlistener_answers.db`, at most 150 MB, safe to delete).
+  Searches by name, **Citing cases** and the search for overruled cases always
+  need it.
 - **Google Scholar pacing.** GetCases spaces direct requests apart and pauses
   when Scholar refuses a request or sends a retry delay. The pause survives
   an app restart. Browser access is described under [Firefox](#firefox).

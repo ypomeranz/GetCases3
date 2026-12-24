@@ -27,10 +27,11 @@ import re
 import threading
 import time
 from collections import OrderedDict
-from typing import Any
+from typing import Any, Optional
 from urllib.parse import urlencode, urljoin, urlsplit
 
 import case_law_reprints
+from kept_answers import KeptAnswers
 
 try:
     import requests
@@ -270,11 +271,13 @@ class CourtListenerClient:
         Request timeout in seconds (default: 30).
     """
 
-    def __init__(self, api_token: str, timeout: int = 30) -> None:
+    def __init__(self, api_token: str, timeout: int = 30,
+                 kept: "Optional[KeptAnswers]" = None) -> None:
         self._session = api_session()
         self._session.headers.update({"Authorization": f"Token {api_token}"})
         self._timeout = timeout
         self._cache = _AnswerCache()
+        self._kept = kept
         self._limited_until = 0.0       # time.monotonic(), after a 429
         self._trouble = ""              # with the last request
 
@@ -307,7 +310,8 @@ class CourtListenerClient:
 
     def _request(self, method: str, url: str, **kwargs: Any) -> str:
         """The body of the answer to a request that changes nothing, asked of
-        CourtListener once in _CACHE_FOR_S however often the app wants it:
+        CourtListener once in _CACHE_FOR_S however often the app wants it,
+        and one record's not again for days (see kept_answers):
         opening a case reads its cluster from several places, and every
         request counts against the reader's allowance.
 
@@ -318,6 +322,11 @@ class CourtListenerClient:
         held = self._cache.get(key)
         if held is not None:
             return held
+        if self._kept is not None:
+            held = self._kept.get(*key)
+            if held is not None:
+                self._cache.put(key, held)
+                return held
         for attempt in range(2):
             wait = self._limited_until - time.monotonic()
             if wait > _SHORT_PAUSE_S:
@@ -346,6 +355,8 @@ class CourtListenerClient:
                 break
         self._raise_for_status(response)
         self._cache.put(key, response.text)
+        if self._kept is not None:
+            self._kept.put(*key, response.text)
         return response.text
 
     @staticmethod
