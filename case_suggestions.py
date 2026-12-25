@@ -5,20 +5,26 @@ The Supreme Court's cases come from the index that ships with the app
 them come the cases of other courts read before (:mod:`saved_cases`), those of
 the courts of appeals (:mod:`appeals_index`) and the states' (:mod:`states_index`).
 Everything is in memory: nothing is asked of any site.
+
+A court or a year typed beside the name (:mod:`court_words`) picks among them:
+"palsgraf ny", "hadley 1988".
 """
 
 from __future__ import annotations
 
 import threading
+from itertools import zip_longest
 from typing import Optional, Sequence
 
 import appeals_index
+import court_words
 import saved_cases
 import scotus_index
 import states_index
 from bluebook_names import normal_case_caption
 from cite_forms import respace_reporter_in_cite
 from court_hints import SCOTUS_COURT_ID
+from scotus_index import fold
 from spotlight_view import badge_color, badge_text
 
 #: How many are suggested at once.
@@ -56,20 +62,57 @@ class CaseSuggestions:
 
     def for_text(self, text: str) -> list:
         """The cases *text* most likely means, best first."""
+        reading = court_words.read(text)
+        asked = self._as_asked(reading) if reading else []
+        if asked and reading.sure:
+            return asked
+        named = self._named(text)
+        if not named and not asked:
+            guess = court_words.guess(text)
+            return self._as_asked(guess) if guess else []
+        if not asked or not named:
+            return asked or named
+        # "anderson california" is a case of California's, or one it is a
+        # party to.  Of each in turn, and first a name with just those words.
+        typed = f" {fold(text)}"
+        named.sort(key=lambda case: not court_words.is_party(
+            case.name, reading.wanted))
+        pair = ((named, asked) if court_words.is_party(
+                    named[0].name, reading.wanted)
+                or any(typed in f" {fold(case.name)}" for case in named)
+                else (asked, named))
+        both = [case for two in zip_longest(*pair) for case in two if case]
+        return list(dict.fromkeys(both))[:MOST]
+
+    def _as_asked(self, reading: court_words.Reading) -> list:
+        """The cases of the name in *reading* and of its court and years, or
+        those that come nearest to them."""
+        for wanted in (reading.wanted, *reading.looser()):
+            found = self._named(reading.name, wanted)
+            if found:
+                return found
+        return []
+
+    def _named(self, text: str,
+               wanted: Optional[court_words.Wanted] = None) -> list:
+        """The cases that *text* is the name or the citation of, only those
+        *wanted* if it is given."""
         # Until the index has been read there is nothing to suggest, and
         # typing does not wait for it.
-        court = (scotus_index.suggest(text, MOST, self._opened)
-                 if scotus_index.ready() else [])
-        read = self._saved.suggest(text) if self._saved else []
+        court = (scotus_index.suggest(text, MOST, self._opened, wanted)
+                 if scotus_index.ready() and (
+                     wanted is None or wanted.takes_court(SCOTUS_COURT_ID))
+                 else [])
+        read = self._saved.suggest(text, wanted=wanted) if self._saved else []
         known = {saved_cases.cite_key(cite) for case in read
                  for cite in case.cites}
         appeals = [
             (tier, i, 0, case) for i, (tier, case) in enumerate(
-                appeals_index.FILE.ranked(text, MOST))
+                appeals_index.FILE.ranked(text, MOST, wanted))
             if saved_cases.cite_key(case.cite) not in known]
         states = [
             (tier, i, 1, case) for i, (tier, case) in enumerate(
-                states_index.FILE.ranked(text, MOST))
+                states_index.FILE.ranked(text, MOST, wanted))
             if known.isdisjoint(map(saved_cases.cite_key, case.cites))]
         # The closest names first, and of those as close one of each in turn.
         others = [found[-1] for found in sorted(appeals + states)]

@@ -153,7 +153,9 @@ courts that you have opened before are suggested after them, and then the
 published opinions of the federal courts of appeals and about 510,000 state
 cases: those cited most, chiefly from the states' highest courts, to about 2018.
 A state case that is not suggested can still be found by pressing Enter. A
-citation is suggested from too (`248 N.Y. 3`). A Supreme Court
+citation is suggested from too (`248 N.Y. 3`). A court or a year
+typed with the name narrows them: `palsgraf ny`, `carroll towing 2d cir`,
+`anderson cal ct app 1980s`. A Supreme Court
 case you opened recently comes before others that match equally well. ↓ and Enter (or
 a click) opens one; **Tab** puts its name in the box; Enter with nothing chosen
 searches for what you typed, everywhere, as usual.
