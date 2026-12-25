@@ -47,7 +47,17 @@ remove GetCases,** quit it and delete its shortcuts, the folders
 (saved opinions and the extension), and `.config\courtlistener` in your home
 folder (settings and bookmarks).
 
-On a Mac or Linux, or to run GetCases from its source, follow the steps below.
+### On a Mac: one app, nothing to install first
+
+1. Download **GetCases-mac-arm64.zip** (Apple silicon: M1 and later) or
+   **GetCases-mac-x86_64.zip** (Intel) from the
+   [latest release](https://github.com/ypomeranz/GetCases3/releases/latest).
+2. Open the zip, drag **GetCases** to **Applications**, and open it. macOS says
+   that it can't check the app, because it is not from a registered company: go
+   to **System Settings → Privacy & Security**, click **Open Anyway**, and open
+   it again.
+
+On Linux, or to run GetCases from its source, follow the steps below.
 
 ### 1. Install Python
 
