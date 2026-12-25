@@ -95,12 +95,24 @@ jobs:
           pid=$!
           sleep 60
           screencapture -x started-mac.png || true
+          # Which programs have a window on screen, and its size.
+          cat > "$RUNNER_TEMP/windows.swift" <<'SWIFT'
+          import CoreGraphics
+          let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as! [[String: Any]]
+          for window in all where window["kCGWindowLayer"] as? Int == 0 {
+              let size = window["kCGWindowBounds"] as! [String: Any]
+              print(window["kCGWindowOwnerName"] ?? "?", size["Width"]!, "x", size["Height"]!, terminator: "; ")
+          }
+          SWIFT
+          swift "$RUNNER_TEMP/windows.swift" > windows.txt
           cat started.log
           file "$app/Contents/MacOS/GetCases"
           if ! kill -0 $pid; then echo "::error::GetCases quit"; exit 1; fi
           kill $pid
           if grep -q Traceback started.log; then echo "::error::GetCases had an error as it started"; exit 1; fi
           ls "$HOME/Library/Application Support/GetCases/data/opinions.jsonl"
+          echo "::notice::Windows on screen: $(cat windows.txt)"
+          if ! grep -q GetCases windows.txt; then echo "::error::Set Up GetCases did not open"; exit 1; fi
       - name: Pack it
         run: ditto -c -k --keepParent "$HOME/Library/Caches/GetCases-mac/dist/GetCases.app" GetCases-mac-${{ matrix.arch }}.zip
       - uses: actions/upload-artifact@v4
