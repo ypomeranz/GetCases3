@@ -1303,17 +1303,68 @@ def crop_pdf_to_content(
             doc.close()
 
 
-def region_mostly_black(img, box, frac: float = 0.90) -> bool:
-    """True when at least `frac` of the pixels inside `box` are near-black —
-    the full-resolution confirmation that a small candidate really is a solid
-    redaction rectangle and not a bold word (whose inter-letter white always
-    drops it well below the bar)."""
+def is_small_bar(img, box: tuple) -> bool:
+    """Whether *box* on the page *img* holds a solid rectangle standing by
+    itself: the full-resolution confirmation that a small candidate is a
+    redaction mark, and not a bold word (whose white shows between its
+    letters) nor the thick of a larger shape — a letter of a headline, a
+    picture (the advertisements printed in Am. Home Prods. Corp. v. Johnson
+    & Johnson, 436 F. Supp. 785, 788-89).
+
+    *box* may stand a few pixels off the mark, found as it is on a reduced
+    page, so the mark's own edges are looked for first: a line or two of
+    paper is a tenth of a one-line mark by itself, and left the key number
+    at the end of 566 F.3d 111 unerased."""
+    from PIL import Image
+    reach = 4       # pixels past the mark its clear edge is looked for in
     l, t, r, b = box
-    area = (r - l) * (b - t)
-    if area <= 0:
+    l, t = max(0, l - reach), max(0, t - reach)
+    r, b = min(img.width, r + reach), min(img.height, b + reach)
+    if r - l <= 0 or b - t <= 0:
         return False
-    hist = img.crop(box).convert("L").histogram()
-    return sum(hist[:100]) >= frac * area
+    dark = img.crop((l, t, r, b)).convert("L").point(
+        lambda v: 255 if v < 100 else 0)
+    w, h = dark.size
+
+    def shares(region: tuple, size: tuple) -> list:
+        """How black each line of *region* is, 0 to 255."""
+        return list(dark.crop(region).resize(size, Image.BOX).tobytes())
+
+    def extent(lines: list, core: tuple) -> tuple:
+        """The first line and the last, and one, that are half black, from
+        *core*'s — which the mark is known to hold — outward."""
+        lo, hi = core
+        while lo > 0 and lines[lo - 1] >= 128:
+            lo -= 1
+        while hi < len(lines) and lines[hi] >= 128:
+            hi += 1
+        return lo, hi
+
+    # The middle of the box, which the mark covers wherever it stands in it.
+    mid_x = (w // 2, w // 2 + 1)
+    mid_y = (h // 2, h // 2 + 1)
+    left, right = extent(shares((0, mid_y[0] - 1, w, mid_y[1] + 1), (w, 1)),
+                         mid_x)
+    top, bottom = extent(shares((left, 0, right, h), (1, h)), mid_y)
+    if right - left < 4 or bottom - top < 4:
+        return False
+    bar = dark.crop((left, top, right, bottom))
+    if bar.histogram()[255] < 0.90 * (right - left) * (bottom - top):
+        return False
+
+    def clear(region: tuple, size: tuple) -> bool:
+        """Whether one of the lines of *region*, just past an edge, is paper
+        throughout, or the page ends there."""
+        return 0 in size or min(shares(region, size)) <= 26
+
+    above, below = max(0, top - reach), min(h, bottom + reach)
+    before, after = max(0, left - reach), min(w, right + reach)
+    # One side may touch print: a line set close under the mark.
+    return sum((
+        clear((left, above, right, top), (1, top - above)),
+        clear((left, bottom, right, below), (1, below - bottom)),
+        clear((before, top, left, bottom), (left - before, 1)),
+        clear((right, top, after, bottom), (after - right, 1)))) >= 3
 
 
 def whiten_pdf_redactions(img, _ds: int = 4) -> list:
@@ -1329,8 +1380,8 @@ def whiten_pdf_redactions(img, _ds: int = 4) -> list:
     qualify: the big blocks (wide — ≥8% of the page — at least a text line
     tall, and ≥88% solid, which body text and headings never are), and the
     small one-line boxes West's key-number cites leave at paragraph heads —
-    those are additionally verified at full resolution, where anything made
-    of glyphs shows its white."""
+    those are additionally verified at full resolution (see
+    :func:`is_small_bar`)."""
     from PIL import Image
     W, H = img.size
     w, h = max(1, W // _ds), max(1, H // _ds)
@@ -1381,7 +1432,7 @@ def whiten_pdf_redactions(img, _ds: int = 4) -> list:
         keep = bw >= min_w and bh >= min_h and n >= 0.88 * bw * bh
         if (not keep and 2 <= bh <= max_key_h and 2 <= bw <= int(0.3 * w)
                 and n >= 0.72 * bw * bh):
-            keep = region_mostly_black(
+            keep = is_small_bar(
                 img, full((lo_x, lo_y, hi_x + 1, hi_y + 1)))
         if keep:
             boxes.append((lo_x, lo_y, hi_x, hi_y))
