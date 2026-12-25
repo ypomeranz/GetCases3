@@ -131,17 +131,17 @@ def fold(text: str) -> str:
     return " ".join(_WORD_RE.findall(text))
 
 
-_VERSUS = {"v", "vs", "versus", "against"}
+VERSUS_WORDS = {"v", "vs", "versus", "against"}
 #: Words that may be left out of a query, or put in, without changing whose
 #: case it is.
-_SMALL = {"the", "of", "and", "et", "al", "a"}
+SMALL_WORDS = {"the", "of", "and", "et", "al", "a"}
 
 
 def name_words(text: str) -> "list[str]":
     """The words of a case's name as typed, folded: "US v. Nixon" is as good
     as "United States v. Nixon"."""
     words = fold(text).split()
-    if words[:1] == ["us"] and words[1:2] and words[1] in _VERSUS:
+    if words[:1] == ["us"] and words[1:2] and words[1] in VERSUS_WORDS:
         words[:1] = ["united", "states"]
     return words
 
@@ -155,17 +155,17 @@ class NameQuery:
         end = " " if whole else ""
         self._typed = " " + " ".join(words) + end
         wanted = [f" {w}{end}" for w in words
-                  if w not in _VERSUS and w not in _SMALL]
+                  if w not in VERSUS_WORDS and w not in SMALL_WORDS]
         if not wanted:
-            wanted = [f" {w}{end}" for w in words if w not in _VERSUS]
+            wanted = [f" {w}{end}" for w in words if w not in VERSUS_WORDS]
         # The longest is in the fewest cases, so it is looked for first.
         wanted.sort(key=len, reverse=True)
         self._wanted = wanted
         self.first = wanted[0] if wanted else "\0"
         self._left = self._right = None
-        split = next((i for i, w in enumerate(words) if w in _VERSUS), None)
+        split = next((i for i, w in enumerate(words) if w in VERSUS_WORDS), None)
         if split:
-            keep = _VERSUS | _SMALL
+            keep = VERSUS_WORDS | SMALL_WORDS
             self._left = [f" {w}{end}" for w in words[:split]
                           if w not in keep]
             self._right = [f" {w}{end}" for w in words[split + 1:]
@@ -341,11 +341,12 @@ class Index:
     # --- by name -----------------------------------------------------------
 
     def suggest(self, text: str, limit: int = 6,
-                opened: "Sequence[Case]" = ()) -> "list[Case]":
+                opened: "Sequence[Case]" = (), wanted=None) -> "list[Case]":
         """The cases *text* — a name or a citation, whole or still being
         typed — most likely means, best first.  Of cases it fits equally
         well, those *opened* lately come first, the latest before the others;
-        one it fits less well follows the best."""
+        one it fits less well follows the best.  Only those of the years
+        *wanted*, a court_words.Wanted, if it is given."""
         latest = {case: n for n, case in enumerate(opened)}
 
         def order(case: Case) -> int:
@@ -359,7 +360,7 @@ class Index:
             # "Roe v. Wade, 411 U.S. 113": the case of that name too, when
             # it is not the one at the citation.
             words = name_words(text[:m.start()])
-            if m.group(3) and _VERSUS & set(words[1:]):
+            if m.group(3) and VERSUS_WORDS & set(words[1:]):
                 named = [self.cases[i]
                          for _tier, _rank, i in sorted(self._matches(words))]
                 if not any(case in named for case in found):
@@ -373,6 +374,9 @@ class Index:
         if len("".join(words)) < 2:
             return []
         hits = self._matches(words)
+        if wanted is not None:
+            hits = [h for h in hits
+                    if wanted.takes_year(self.cases[h[2]].year)]
         if year:
             dated = [h for h in hits
                      if self.cases[h[2]].year == year.group(1)]
@@ -469,9 +473,9 @@ def is_shipped(case: Case) -> bool:
 # What the app asks
 # ---------------------------------------------------------------------------
 
-def suggest(text: str, limit: int = 6,
-            opened: "Sequence[Case]" = ()) -> "list[Case]":
-    return index().suggest(text, limit, opened)
+def suggest(text: str, limit: int = 6, opened: "Sequence[Case]" = (),
+            wanted=None) -> "list[Case]":
+    return index().suggest(text, limit, opened, wanted)
 
 
 def named(text: str, limit: int = 3) -> "list[Case]":
@@ -498,7 +502,7 @@ def us_cite(cite: str) -> str:
 
 
 #: Words of a name that do not tell one case from another.
-_NO_ONES = _VERSUS | _SMALL | {"ex", "parte", "in", "re", "rel", "united",
+_NO_ONES = VERSUS_WORDS | SMALL_WORDS | {"ex", "parte", "in", "re", "rel", "united",
                                "states", "state", "co", "inc", "corp"}
 
 

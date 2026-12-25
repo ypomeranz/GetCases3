@@ -12,22 +12,25 @@ from __future__ import annotations
 import bisect
 import functools
 import gzip
+import itertools
 import os
 import re
 import sys
 import threading
 from array import array
-from typing import Callable, Iterable, Optional
+from typing import Callable, Iterable, Iterator, Optional
 
 import bluebook_names
-from scotus_index import _SMALL, _VERSUS, NameQuery, fold, name_words
+from scotus_index import SMALL_WORDS, VERSUS_WORDS, NameQuery, fold, name_words
 
 #: Words that are in too many names to look for first.
-_COMMON = frozenset("""united states inc corp co am natl intl in re v of the and
+COMMON_WORDS = frozenset("""united states inc corp co am natl intl in re v of the and
     ins assn bd commr city county state people commonwealth""".split())
 #: How many lines a search looks at closely.  They are in order of how much
 #: they are cited, so those left out are the least likely to be meant.
 LOOKS = 1500
+#: How many it goes through for as many of the court and years asked for.
+PASSES = 30_000
 
 
 @functools.lru_cache(maxsize=1)
@@ -60,15 +63,42 @@ def _abbreviated(words: "list[str]") -> "list[list[str]]":
             if way != words and way not in ways[:i]]
 
 
+class _Lines:
+    """The lines that hold something, by place, found as they are asked for
+    and kept: the next letter typed looks for the same again."""
+
+    def __init__(self, places: "Iterable[int]") -> None:
+        self._found: "list[int]" = []
+        self._more = iter(places)
+
+    def __iter__(self) -> "Iterator[int]":
+        n = 0
+        while True:
+            if n == len(self._found):
+                place = next(self._more, None)
+                if place is None:
+                    return
+                self._found.append(place)
+            yield self._found[n]
+            n += 1
+
+
 class NameIndex:
     """The cases, *text* as the file has them: a line each, and the names
     again, folded, to be searched.  Each line begins with the case's name, a tab
-    after it, and ends with the year; the likeliest to be meant come first."""
+    after it, and ends with the court and the year; the likeliest to be meant
+    come first."""
 
     def __init__(self, text: str) -> None:
         self._text = text
         # Where each line starts, in the one string and in the other.
         self._line_starts, self._starts = array("Q", [0]), array("Q", [0])
+        #: The lines found for what was looked for last, the latest last.
+        self._lately: "dict[str, _Lines]" = {}
+        self._looking = threading.Lock()
+        # Each line's court, by its number here, and year.
+        self._courts: "dict[str, int]" = {}
+        self._court_of, self._year_of = array("H"), array("H")
         names, read, long = [], 0, 0
         while read < len(text):
             # Some lines at a time: this runs on a thread of its own, and one
@@ -83,6 +113,10 @@ class NameIndex:
                 long += len(name) + 3
                 self._line_starts.append(read)
                 self._starts.append(long)
+                _rest, court, year = line.rsplit("\t", 2)
+                self._court_of.append(
+                    self._courts.setdefault(court, len(self._courts)))
+                self._year_of.append(int(year) if year.isdigit() else 0)
             names.append("".join([f"\n {name} " for name in folded]))
         self._names = "".join(names) + "\n"
 
@@ -112,14 +146,48 @@ class NameIndex:
             most -= 1
             at = text.find(sought, starts[i + 1])
 
+    def _named_with(self, sought: str, takes: "Optional[Callable]"
+                    ) -> "list[int]":
+        """The first LOOKS lines, by place, whose names hold *sought*, of
+        those that *takes* takes."""
+        with self._looking:     # a search asks too, on its own thread
+            lines = self._lately.pop(sought, None)
+            if lines is None:
+                lines = _Lines(self._holding(
+                    sought, self._names, self._starts, PASSES))
+                while len(self._lately) >= 8:
+                    del self._lately[next(iter(self._lately))]
+            self._lately[sought] = lines
+            return list(itertools.islice(
+                filter(takes, lines) if takes else lines, LOOKS))
+
+    def _taker(self, wanted) -> "Optional[Callable[[int], bool]]":
+        """What says whether a line is of the court and years *wanted* (a
+        court_words.Wanted, or None for any)."""
+        if wanted is None:
+            return None
+        courts = {n for court, n in self._courts.items()
+                  if wanted.takes_court(court)}
+        court_of, year_of = self._court_of, self._year_of
+        if len(courts) == len(self._courts):
+            return lambda i: wanted.takes_year(year_of[i])
+        if not wanted.dated:
+            return lambda i: court_of[i] in courts
+        return lambda i: (court_of[i] in courts
+                          and wanted.takes_year(year_of[i]))
+
     def suggest(self, text: str, limit: int = 6) -> list:
         """The cases *text* — a name or a citation, whole or still being
         typed — most likely means, best first."""
         return [case for _tier, case in self.ranked(text, limit)]
 
-    def ranked(self, text: str, limit: int = 6) -> list:
+    def ranked(self, text: str, limit: int = 6, wanted=None) -> list:
         """The same, each with how close it is, the lower the closer (see
-        scotus_index.NameQuery.tier)."""
+        scotus_index.NameQuery.tier); only those *wanted*, a
+        court_words.Wanted, if it is given."""
+        if wanted is not None and not any(
+                map(wanted.takes_court, self._courts)):
+            return []
         if not re.search(r"[A-Za-z]", text or ""):
             return []           # a volume number, so far
         cited, text = self._cited(text, limit)
@@ -129,12 +197,14 @@ class NameIndex:
         if year:
             text = text[:year.start()]
         words = name_words(text)
-        if len("".join(words)) < 3 or _SMALL.issuperset(words):
+        if len("".join(words)) < 3 or SMALL_WORDS.issuperset(words):
             return []
-        hits = self._matches(words)
+        takes = self._taker(wanted)
+        hits = self._matches(words, takes=takes)
         for ways in _abbreviated(words) if len(hits) < limit else ():
             known = {i for _tier, i in hits}
-            hits += [h for h in self._matches(ways) if h[1] not in known]
+            hits += [h for h in self._matches(ways, takes=takes)
+                     if h[1] not in known]
         if year:
             hits = [h for h in hits if self._line(h[1]).endswith(
                 year.group(1))] or hits
@@ -144,26 +214,26 @@ class NameIndex:
         """The cases called *text*, a whole name rather than one being
         typed."""
         words = name_words(text or "")
-        if len("".join(words)) < 3 or _SMALL.issuperset(words):
+        if len("".join(words)) < 3 or SMALL_WORDS.issuperset(words):
             return []
         return [self._case(i) for tier, i in
                 self._matches(words, whole=True)[:limit] if tier < 3]
 
-    def _matches(self, words: "list[str]",
-                 whole: bool = False) -> "list[tuple[int, int]]":
+    def _matches(self, words: "list[str]", whole: bool = False,
+                 takes: "Optional[Callable[[int], bool]]" = None
+                 ) -> "list[tuple[int, int]]":
         """(tier, place) of the cases all of *words* are in, the closest
         first (see scotus_index.NameQuery.tier) — and among those as close,
         the ones with the last word whole."""
         query = NameQuery(words, whole)
-        telling = [w for w in words if w not in _VERSUS | _SMALL]
-        key = max(telling or words, key=lambda w: (w not in _COMMON, len(w)))
+        telling = [w for w in words if w not in VERSUS_WORDS | SMALL_WORDS]
+        key = max(telling or words, key=lambda w: (w not in COMMON_WORDS, len(w)))
         end = " " if whole else ""
-        places = dict.fromkeys((
-            # Names that begin with it, however many hold its words.
-            *self._holding(f"\n {' '.join(words)}{end}", self._names,
-                           self._starts, LOOKS),
-            *self._holding(f" {key}{end}", self._names, self._starts,
-                           LOOKS)))
+        places = dict.fromkeys(self._named_with(f" {key}{end}", takes))
+        if len(places) >= LOOKS:
+            # Not all that hold it: those that begin with the name as well.
+            places.update(dict.fromkeys(
+                self._named_with(f"\n {' '.join(words)}{end}", takes)))
         typed = f" {' '.join(words)} "
         # "State v. S" is the start of a name, not State v. S. Ry. Co.
         whole_word = len(words[-1]) > 1
@@ -206,8 +276,9 @@ class IndexFile:
                 self.loaded = self._make(self.text())
             return self.loaded
 
-    def ranked(self, text: str, limit: int = 6) -> list:
-        return self.loaded.ranked(text, limit) if self.loaded is not None else []
+    def ranked(self, text: str, limit: int = 6, wanted=None) -> list:
+        return (self.loaded.ranked(text, limit, wanted)
+                if self.loaded is not None else [])
 
     def suggest(self, text: str, limit: int = 6) -> list:
         """The likeliest cases, or none until the index has been read: typing

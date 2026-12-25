@@ -79,9 +79,11 @@ class SavedCases:
         self._cites = [[cite_key(cite) for cite in c.cites]
                        for c in self.cases]
 
-    def suggest(self, text: str, limit: int = 2) -> "list[SavedCase]":
+    def suggest(self, text: str, limit: int = 2,
+                wanted=None) -> "list[SavedCase]":
         """The saved cases *text*, a name or a citation still being typed,
-        most likely means, best first."""
+        most likely means, best first; only those *wanted*, a
+        court_words.Wanted, if it is given."""
         if not re.search(r"[A-Za-z]", text or ""):
             return []           # a volume number, so far
         if re.match(r"\s*\d+\s+[A-Za-z]", text):
@@ -94,4 +96,8 @@ class SavedCases:
         query = NameQuery(words)
         hits = [(tier, i) for i, name in enumerate(self._names)
                 if (tier := query.tier(name, name)) is not None and tier < 4]
+        if wanted is not None:
+            hits = [h for h in hits
+                    if wanted.takes_court(self.cases[h[1]].court)
+                    and wanted.takes_year(self.cases[h[1]].year)]
         return [self.cases[i] for _tier, i in sorted(hits)[:limit]]
