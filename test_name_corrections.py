@@ -259,6 +259,84 @@ class CorrectionTests(unittest.TestCase):
                 self.assertEqual(name_corrections._side_as_listed(
                     ours, listed, caption, body), want)
 
+    def test_a_name_the_list_has_better(self):
+        for name, cite, want in (
+                ("Macdonald v. County of Yolo", "477 U.S. 340",
+                 "MacDonald, Sommer & Frates v. County of Yolo"),
+                ("Puerto Rico v. Franklin California Tax-Free Tr.",
+                 "579 U.S. 115",
+                 "Puerto Rico v. Franklin Cal. Tax-Free Tr."),
+                ("Ashcroft v. Abdullah Al-Kidd", "563 U.S. 731",
+                 "Ashcroft v. al-Kidd"),
+                ("Jefferson B. Sess., III, Att'y Gen. v. Morales-Santana",
+                 "582 U.S. 47", "Sessions v. Morales-Santana"),
+                ("M'Culloch v. Maryland", "17 U.S. 316",
+                 "McCulloch v. Maryland"),
+                # The oldest reports' "versus", or one party alone.
+                ("Hunter versus Fairfax's Devisee", "3 U.S. 305",
+                 "Hunter v. Fairfax's Devisee"),
+                ("Chisholm", "2 U.S. 419", "Chisholm v. Georgia"),
+                # Cases reported together, and a petitioner's given names.
+                ("Thurlow v. Massachusetts", "46 U.S. 504", "License Cases"),
+                ("Ex parte Tobias Watkins", "28 U.S. 193",
+                 "Ex parte Watkins"),
+                # A record with no name to give.
+                ("opinion", "24 U.S. 1", "The Marianna Flora")):
+            with self.subTest(name):
+                found = name_corrections.corrected_name(name, [cite])
+                self.assertEqual(found and found.cited, want)
+
+    def test_a_name_the_opinion_has_better(self):
+        for name, cite in (
+                ("Johnson v. M'Intosh", "21 U.S. 543"),
+                ("Osborn v. Bank of the U.S.", "22 U.S. 738"),
+                ("Ames v. Kansas ex rel. Johnston", "111 U.S. 449"),
+                ("Jackson ex dem. St. John v. Chew", "25 U.S. 153"),
+                ("Waters-Pierce Oil Co. v. Texas (No. 1)", "212 U.S. 86"),
+                ("United States v. Students Challenging Regul. Agency Procs."
+                 " (SCRAP)", "412 U.S. 669"),
+                # Another case, cited wrongly, is not renamed, though the two
+                # share a party.
+                ("Gibbons v. Ogden", "25 U.S. 213"),
+                ("United States v. Nixon", "347 U.S. 483")):
+            with self.subTest(name):
+                self.assertIsNone(name_corrections.corrected_name(
+                    name, [cite]))
+
+    def test_a_case_added_since_the_list_was_checked_is_not_followed(self):
+        names = ("Doe v. Department of Educ.", ["477 U.S. 340"])
+        case = scotus_index.opinion_at("477 U.S. 340")._replace(
+            name="Doe v. Dep't of Educ. of N.Y.")
+        for shipped, found in ((True, True), (False, False)):
+            with (self.subTest(shipped=shipped),
+                  patch("scotus_index.opinion_at", return_value=case),
+                  patch("scotus_index.is_shipped", return_value=shipped)):
+                self.assertEqual(
+                    name_corrections.corrected_name(*names) is not None,
+                    found)
+
+    def test_the_list_as_shipped_is_known_for_it(self):
+        self.assertTrue(scotus_index.is_shipped(
+            scotus_index.opinion_at("5 U.S. 137")))
+
+    def test_a_listed_name_in_a_sentence(self):
+        """Its abbreviations are spelled out by the caption's own words: the
+        "Co." of a baking company is not the "Continental" before it."""
+        full = name_corrections._in_full
+        for side, caption, want in (
+                ("ITT Cont'l Baking Co.", "ITT Continental Baking Company",
+                 "ITT Continental Baking Co."),
+                ("EC Term of Years Tr.", "EC Term of Years Trust",
+                 "EC Term of Years Trust"),
+                ("S. Ry. Co.", "Southern Railway Company",
+                 "Southern Railway Co."),
+                ("Off. of the U.S. Tr.", "United States Trustee",
+                 "Office of the United States Trustee"),
+                ("St. Louis & Kan. Ry. Co.", "",
+                 "St. Louis & Kansas Railway Co.")):
+            with self.subTest(side):
+                self.assertEqual(full(side, caption), want)
+
     def test_a_ship_is_not_a_person(self):
         """CourtListener leaves out a ship's "The", and what is left was cited
         as a person's surname: "Flora"."""

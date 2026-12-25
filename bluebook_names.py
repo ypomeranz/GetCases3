@@ -3775,12 +3775,38 @@ _GROUP_CASE_NAME_BY_CITE = {
 }
 
 
+def word_in_full(abbreviation: str, words: "list[str]") -> str | None:
+    """The one of *words* that the tables abbreviate as *abbreviation*
+    ("Refining" for "Refin."), or the only word they abbreviate so
+    ("Railway"), or None.  A company's designator, "Co.", is not spelled out
+    even in a sentence, and "St." is as often a saint as a street."""
+    if (not re.search(r"[.'’]", abbreviation) or abbreviation in (
+            "Co.", "Corp.", "Inc.", "Ltd.", "Bros.", "St.")):
+        return None
+    for word in words:
+        low = word.lower()
+        for table in (_T6_PLURAL, _T6_SINGULAR, _T10_WORDS, _T10_CITY_WORDS):
+            if table.get(low) == abbreviation:
+                return word
+        # (A plural is its singular's abbreviation and an "s".)
+        one = _T6_SINGULAR.get(low[:-1]) if low.endswith("s") else None
+        if one and abbreviation in (one[:-1] + "s.", one + "s"):
+            return word
+    only = {word for table in (_T6_SINGULAR, _T10_WORDS, _T10_CITY_WORDS)
+            for word, short in table.items() if short == abbreviation}
+    return only.pop().title() if len(only) == 1 else None
+
+
 def group_case_name(*cites: str) -> str | None:
     """The name a group of cases reported together is cited by, when one
     of *cites* is the group's report (see _GROUP_CASE_NAMES) — "Civil
-    Rights Cases" for "109 U.S. 3" — or None."""
+    Rights Cases" for "109 U.S. 3" — or None.  Two cases can begin on one
+    page of the other reporters, and a U.S. Reports citation then tells which
+    it is: Osborne v. Adams County, 109 U.S. 1, is at 27 L. Ed. 835 too."""
+    cites = tuple(str(cite or "") for cite in cites)
+    cites = tuple(c for c in cites if re.match(r"\d+ U\. ?S\. \d", c)) or cites
     for cite in cites:
-        name = _GROUP_CASE_NAME_BY_CITE.get(_group_cite_key(str(cite or "")))
+        name = _GROUP_CASE_NAME_BY_CITE.get(_group_cite_key(cite))
         if name:
             return name
     return None

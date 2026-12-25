@@ -451,7 +451,18 @@ def add_recent(rows: "Iterable") -> int:
     if new:
         with _lock:
             _index = Index([*current.cases, *new])
+            _added.update((case.vol, case.page) for case in new)
     return len(new)
+
+
+#: Where the cases :func:`add_recent` put in begin.
+_added: "set[tuple[int, int]]" = set()
+
+
+def is_shipped(case: Case) -> bool:
+    """Whether *case* is of the index as built, whose names were gone over,
+    and not one the Court's table has given since, under its short title."""
+    return (case.vol, case.page) not in _added
 
 
 # ---------------------------------------------------------------------------

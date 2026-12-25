@@ -146,7 +146,8 @@ class ShippedIndexTests(unittest.TestCase):
             "410 us 113": "Roe v. Wade",
             "in re gau": "In re Gault",
             # What a case is popularly called comes before a like name.
-            "amistad": "United States v. Libellants of Schooner Amistad",
+            "amistad": "United States v. Libellants & Claimants of the "
+                       "Schooner Amistad",
         }.items():
             with self.subTest(typed=typed):
                 self.assertEqual(scotus_index.suggest(typed)[0].name, name)
@@ -213,6 +214,8 @@ class IndexTests(unittest.TestCase):
                                name="Not Yet v. Paged", docket="25-2")
         self.assertEqual(scotus_index.add_recent([row, slip]), 1)
         self.assertEqual(scotus_index.add_recent([row, slip]), 0)
+        self.assertFalse(scotus_index.is_shipped(
+            scotus_index.opinion_at("610 U.S. 12")))
         self.assertEqual(_names(scotus_index.by_cite("610 U.S. 12")),
                          ["Doe v. Dep't of Educ."])
 
