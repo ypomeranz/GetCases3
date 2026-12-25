@@ -1069,6 +1069,42 @@ class RedactionBarTrimTests(unittest.TestCase):
         pdf_pages.whiten_pdf_redactions(img)
         self.assertEqual(min(img.crop((380, 110, 640, 165)).tobytes()), 255)
 
+    def test_a_small_mark_goes_wherever_it_stands(self):
+        # A key number's mark is one line high, and a line or two of paper
+        # taken in with it was a tenth of it: 566 F.3d 111 kept its last.
+        for dx in range(4):
+            for dy in range(4):
+                with self.subTest(dx=dx, dy=dy):
+                    img = Image.new("L", (700, 300), 255)
+                    ImageDraw.Draw(img).rectangle(
+                        (100 + dx, 50 + dy, 126 + dx, 64 + dy), fill=0)
+                    self.assertEqual(
+                        len(pdf_pages.whiten_pdf_redactions(img)), 1)
+                    self.assertEqual(min(img.tobytes()), 255)
+
+    def test_a_small_mark_may_touch_the_line_under_it(self):
+        img = Image.new("L", (700, 300), 255)
+        d = ImageDraw.Draw(img)
+        d.rectangle((100, 50, 126, 64), fill=0)
+        for x in (104, 114, 122):
+            d.rectangle((x, 65, x + 2, 76), fill=0)
+        pdf_pages.whiten_pdf_redactions(img)
+        self.assertEqual(min(img.crop((95, 45, 131, 64)).tobytes()), 255)
+        self.assertEqual(img.getpixel((105, 72)), 0)
+
+    def test_the_thick_of_a_larger_shape_is_left(self):
+        # A headline's letter, a picture: the advertisements in 436 F.
+        # Supp. 785, 788-89, lost pieces of theirs.
+        img = Image.new("L", (700, 300), 255)
+        d = ImageDraw.Draw(img)
+        d.rectangle((100, 50, 118, 66), fill=0)
+        d.rectangle((100, 66, 105, 90), fill=0)        # its two legs
+        d.rectangle((113, 66, 118, 90), fill=0)
+        d.rectangle((118, 54, 150, 57), fill=0)        # and an arm
+        before = img.tobytes()
+        self.assertEqual(pdf_pages.whiten_pdf_redactions(img), [])
+        self.assertEqual(img.tobytes(), before)
+
     def test_a_notched_bar_goes_entirely(self):
         img = Image.new("L", (700, 300), 255)
         d = ImageDraw.Draw(img)
