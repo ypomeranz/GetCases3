@@ -38,6 +38,9 @@ class ScholarAccess:
         self._fetcher: "GoogleScholarFetcher | None" = None
         self._making = threading.Lock()
         self._warmed_at = float("-inf")
+        #: Called, on any thread, when Google is first found to be blocking
+        #: this network (GoogleScholarFetcher.on_blocked).
+        self.on_blocked = None
         #: Whether the browser that comes with the app can run here.
         self.builtin_available = scholar_window.available()
 
@@ -59,6 +62,7 @@ class ScholarAccess:
                 self._fetcher = GoogleScholarFetcher(
                     db=db, name_scorer=name_match_score,
                     name_min=NAME_MATCH_MIN, routes=self.routes())
+                self._fetcher.on_blocked = self.on_blocked
             elif db is not None:
                 self._fetcher.set_opinion_db(db)
         return self._fetcher
@@ -77,6 +81,16 @@ class ScholarAccess:
         """The reader has asked for something: see
         :func:`scholar_cases.new_scholar_request`."""
         new_scholar_request(self._fetcher)
+
+    def block(self):
+        """How Google is blocking this network
+        (:class:`google_scholar.NetworkBlock`), or None when it is not."""
+        return self._fetcher.block() if self._fetcher is not None else None
+
+    def try_again(self) -> None:
+        """End the wait before Google Scholar is asked again."""
+        if self._fetcher is not None:
+            self._fetcher.try_again()
 
     def close(self) -> None:
         if self._fetcher is not None:

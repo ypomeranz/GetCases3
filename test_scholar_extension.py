@@ -27,6 +27,7 @@ import eng_rep_pdf
 import google_scholar as gs
 import scholar_browser
 import scholar_extension as se
+import scholar_pages
 
 URL = "https://scholar.google.com/scholar?hl=en&as_sdt=4&q=%22347+U.S.+483%22"
 RESULTS = ("<html><body><div id=\"gs_res_ccl\"><div class=\"gs_r\">"
@@ -161,13 +162,36 @@ class DeliverTests(_Fresh):
                          {"ok": False})
 
     def test_unknown_blocks_and_incomplete_search_pages_are_not_empty_results(self):
-        for html in ("<html>We cannot process automated queries.</html>",
-                     "<html><h1>Access denied</h1></html>",
+        for html in ("<html><h1>Access denied</h1></html>",
                      '<div id="gs_res_ccl"></div>'):
             with self.subTest(html=html):
                 self.assertEqual(se.deliver_page({"url": URL, "html": html}),
                                  {"ok": False, "check": True})
                 self.assertFalse(self.wait.done.is_set())
+
+    def test_google_s_flat_refusal_closes_unseen_and_ends_the_fetch(self):
+        sorry = "https://www.google.com/sorry/index?continue=x"
+        refusals = (
+            {"html": "<html>We cannot process automated queries.</html>"},
+            {"html": "<title>Error 403 (Forbidden)!!1</title>"},
+            {"at": sorry, "html": "<p>We're sorry... your network may be "
+                                  "sending automated queries.</p>"})
+        for page in refusals:
+            with self.subTest(page=page):
+                self.wait.refused = False
+                self.wait.done.clear()
+                self.assertEqual(se.deliver_page({"url": URL, **page}),
+                                 {"ok": False, "close": True})
+                self.assertTrue(self.wait.refused)
+                self.assertTrue(self.wait.done.is_set())
+                self.assertEqual(self.wait.html, "")
+        # The CAPTCHA at the same address is the reader's to answer.
+        self.wait.done.clear()
+        self.assertEqual(se.deliver_page({
+            "url": URL, "at": sorry,
+            "html": '<form id="captcha-form"></form>'}),
+            {"ok": False, "check": True})
+        self.assertFalse(self.wait.done.is_set())
 
     def test_real_empty_results_can_be_handed_back(self):
         empty = '<div id="gs_res_ccl">Your search did not match any articles.</div>'
@@ -227,6 +251,18 @@ class FetchTests(_Fresh):
             self.assertIsNone(se.fetch(URL))
         self.assertLess(time.monotonic() - started, 5)
         self.assertGreater(se._open_after, time.monotonic())
+
+    def test_refused_it_says_so_and_may_be_asked_again(self):
+        with self._deliver_when_opened("<p>automated queries</p>"), \
+                self.assertRaises(scholar_pages.Refused):
+            se.fetch(URL)
+        self.assertEqual((se._open_after, se._waiting), (0.0, {}))
+
+    def test_the_reader_trying_again_ends_the_wait_after_one_unanswered(self):
+        se._open_after = time.monotonic() + 600
+        se.try_again()
+        with self._deliver_when_opened():
+            self.assertEqual(se.fetch(URL), (RESULTS, URL))
 
     def test_a_browser_listening_for_errands_is_preferred(self):
         edge = CHROME._replace(name="Edge")

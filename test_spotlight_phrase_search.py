@@ -29,7 +29,7 @@ from unittest import mock
 import app_source
 import search_ranking
 import spotlight_search
-from google_scholar import ScholarResult
+from google_scholar import NetworkBlock, ScholarResult
 from search_ranking import (
     BUCKET_CAPS,
     spotlight_phrase_page as phrase_page,
@@ -385,6 +385,18 @@ class EarlyFallbackTests(unittest.TestCase):
             self.view.status,
             "2 results for this phrase (CourtListener — none on Google "
             "Scholar)")
+
+    def test_a_phrase_scholar_could_not_be_asked_for(self):
+        rows = self.make("phrase", rows_already=2, total=2)
+        rows._scholar_block = lambda: NetworkBlock(0.0)
+        rows.scholar_page = []
+        rows.cl_phrase_rows = True
+        self.finish(2)
+        rows.show_status()
+        self.assertEqual(
+            self.view.status,
+            "2 results for this phrase (CourtListener) — Google Scholar is "
+            "blocking this network")
 
 
 class _Client:

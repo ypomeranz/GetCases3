@@ -114,6 +114,7 @@ FILES = (
     "app_updates.py",
     "brief_files.py",
     "scholar_access.py",
+    "scholar_notice.py",
     "opinion_store.py",
     "warm_up.py",
     "mac_awake.py",

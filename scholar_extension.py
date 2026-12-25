@@ -89,6 +89,8 @@ class _Wait:
         self.final_url = ""
         #: Never shown to the reader (fetch_quietly).
         self.quiet = quiet
+        #: Google refused the network, with no CAPTCHA to answer.
+        self.refused = False
 
 
 _lock = threading.Lock()
@@ -177,16 +179,25 @@ def deliver_page(data: dict) -> dict:
     (``/page``).  Not a page that is still Google's CAPTCHA: the reader has
     not answered it yet, and the fetch waits on -- the reply says so
     (``"check"``), and the extension brings the page to the front for them.
-    Replies whether it was taken, and that the tab the app opened for it may
+    Nor Google's flat refusal of the network, which offers no CAPTCHA: there
+    is nothing in it for the reader, so its tab closes unseen and the fetch
+    is told.  For Google's own page the extension (1.5.5 on) gives the
+    address it opened as ``"url"``, and the page's as ``"at"``.  Replies
+    whether it was taken, and that the tab the app opened for it may
     close."""
     url, html = str(data.get("url") or ""), data.get("html")
+    at = str(data.get("at") or url)
     if not handles(url) or not isinstance(html, str) or not html:
         return {"ok": False}
     with _lock:
         wait = _waiting.get(page_key(url))
     if wait is None:
         return {"ok": False}
-    if scholar_pages.response_needs_browser(wait.url, url, html):
+    if scholar_pages.is_refusal(at, html):
+        wait.refused = True
+        wait.done.set()
+        return {"ok": False, "close": True}
+    if scholar_pages.response_needs_browser(wait.url, at, html):
         return {"ok": False, "check": True}
     wait.html, wait.final_url = html, url
     wait.done.set()
@@ -224,7 +235,8 @@ def fetch_quietly(url: str, timeout: float = QUIET_TIMEOUT
     CAPTCHA or consent -- is closed by the extension instead.  For learning
     whether the browser gets Scholar's pages by itself.  Only through an
     extension listening now that takes quiet errands
-    (``listening(quiet=True)``).  Returns ``(html, final_url)``, or None;
+    (``listening(quiet=True)``).  Returns ``(html, final_url)``, or None,
+    or raises ``scholar_pages.Refused`` when Google blocks the network;
     unlike :func:`fetch`, a page not had does not keep the browser from the
     reader's own fetches."""
     if not available():
@@ -257,6 +269,8 @@ def fetch_quietly(url: str, timeout: float = QUIET_TIMEOUT
               "and with no CAPTCHA shown")
         if wait.done.wait(timeout) and wait.html:
             return wait.html, wait.final_url
+        if wait.refused:
+            raise scholar_pages.Refused()
     finally:
         with _lock:
             _waiting.pop(key, None)
@@ -277,6 +291,12 @@ def warm() -> bool:
             or eng_rep_pdf._launch_extension_browser(browser))
 
 
+def try_again() -> None:
+    """Forget that a page went unanswered: the reader wants it asked for."""
+    global _open_after
+    _open_after = 0.0
+
+
 def fetch(url: str) -> "Optional[tuple[str, str]]":
     """Open *url* in Chrome or Edge, where the extension is, and wait (up
     to scholar_browser's five minutes) for the extension to hand the page
@@ -285,7 +305,8 @@ def fetch(url: str) -> "Optional[tuple[str, str]]":
     and comes to the front only then.  Returns ``(html, final_url)``, or
     None when the page wasn't handed over (or the reader closed it); for
     ten minutes after that, None at once, so an unanswered challenge does
-    not come back on every fetch."""
+    not come back on every fetch.  Raises ``scholar_pages.Refused`` when
+    Google blocks the network, having shown the reader nothing."""
     global _open_after
     if time.monotonic() < _open_after or not available():
         return None
@@ -321,6 +342,8 @@ def fetch(url: str) -> "Optional[tuple[str, str]]":
                   f"Loading Google Scholar in {browser.name}, out of sight…")
         if wait.done.wait(scholar_browser._SOLVE_TIMEOUT) and wait.html:
             return wait.html, wait.final_url
+        if wait.refused:
+            raise scholar_pages.Refused()
     finally:
         if mine:
             with _lock:

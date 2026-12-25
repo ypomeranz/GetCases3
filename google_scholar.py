@@ -51,7 +51,7 @@ from dataclasses import dataclass, field, replace
 from datetime import timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from typing import Optional
+from typing import NamedTuple, Optional
 from urllib.parse import parse_qs, quote_plus, urljoin, urlparse
 
 import bluebook_names
@@ -350,6 +350,11 @@ _DEFAULT_DELAY = 3.0  # base seconds between outbound requests (jittered)
 # for this long after the search that found it answered, once per case opened.
 _QUICK_HOP_DELAY = 1.0
 _BLOCK_COOLDOWN = 180.0  # minimum pause after a challenge or refusal
+#: Google refusing the network this many lookups in a row, with no CAPTCHA to
+#: answer, ends all requests to Scholar for _REFUSED_PAUSE seconds, whatever
+#: the reader asks for, unless they say to try again (try_again).
+_REFUSALS_IN_A_ROW = 3
+_REFUSED_PAUSE = 3600.0
 # How long a case-law search every browser was shown no case for is taken as
 # answered (see _get_serialized).
 _CASELESS_TTL = 15 * 60.0
@@ -396,6 +401,27 @@ _CAPTCHA_UNANSWERED_TIP = (
 
 class ScholarError(Exception):
     """Raised when a Scholar fetch fails unrecoverably."""
+
+
+class NetworkBlock(NamedTuple):
+    """Google refusing this network (GoogleScholarFetcher.block)."""
+
+    until: float    # when Scholar is asked again (time.time()); 0: next time
+    waited: bool = False    # it was left alone for a while, now over
+
+    @property
+    def clock(self) -> str:
+        """When Scholar is asked again, on the reader's clock: "3:08 PM"."""
+        at = time.localtime(self.until)
+        return f"{at.tm_hour % 12 or 12}:{time.strftime('%M %p', at)}"
+
+    @property
+    def notice(self) -> str:
+        """What to say where Scholar's answers are missing."""
+        if self.until:
+            return ("Google Scholar is blocking this network — not asked "
+                    f"again until {self.clock}")
+        return "Google Scholar is blocking this network"
 
 
 def is_how_cited_url(url: str) -> bool:
@@ -2531,6 +2557,16 @@ class GoogleScholarFetcher:
         self._window_retry_after = 0.0
         self._window_browser = scholar_window.BackgroundBrowser()
         self._firefox_retry_after = 0.0
+        # How many lookups in a row Google has refused outright, and when it
+        # is asked again once that has come to _REFUSALS_IN_A_ROW (wall
+        # clock: it outlasts a restart).
+        self._refusals = 0
+        self._paused_until_wall = 0.0
+        # Called, on whichever thread was asking, when something the reader
+        # asked for first goes unanswered because of it, and not again until
+        # Google has answered or the reader has said to try again.
+        self.on_blocked = None
+        self._told_blocked = False
         self._browser_first_wall = 0.0  # wall-clock end of the browser-first window
         state = self._load_state()
         self._browser_identity_applied_at = 0.0
@@ -2559,6 +2595,14 @@ class GoogleScholarFetcher:
         if remaining > 0 and math.isfinite(remaining):
             self._blocked_until = time.monotonic() + remaining
             print(f"[scholar] resuming block cooldown ({int(remaining)}s left)")
+        try:
+            self._paused_until_wall = float(state.get("paused_until_wall", 0))
+        except (TypeError, ValueError):
+            pass
+        if self._pause_left() > 0:
+            self._refusals = _REFUSALS_IN_A_ROW
+        else:
+            self._paused_until_wall = 0.0
         # Keep the browser route on a quick relaunch, even before the
         # extension reconnects or Firefox is ready.
         try:
@@ -3075,7 +3119,75 @@ class GoogleScholarFetcher:
         """Whether every browser failed the last request that went through
         them all, and none has answered since: a follow-up need not wait to
         ask again."""
-        return bool(self._browser_failed)
+        return bool(self._browser_failed or self._pause_left() > 0)
+
+    # -- Google refusing the network ------------------------------------------
+
+    def _pause_left(self) -> float:
+        """The seconds before Scholar may be asked anything, Google having
+        refused _REFUSALS_IN_A_ROW lookups running; 0 when it may be now.
+        Never more than a whole pause, should the clock be put back."""
+        return min(_REFUSED_PAUSE,
+                   max(0.0, self._paused_until_wall - time.time()))
+
+    def block(self) -> Optional[NetworkBlock]:
+        """How Google is refusing this network, or None when it is not: it
+        answered last, or has not been asked."""
+        if not self._refusals:
+            return None
+        left = self._pause_left()
+        if left:
+            return NetworkBlock(self._paused_until_wall)
+        return NetworkBlock(0.0, self._refusals >= _REFUSALS_IN_A_ROW)
+
+    def try_again(self) -> None:
+        """The reader wants Scholar asked again now — they are on another
+        network, say.  Everything held against it and its browsers is
+        forgotten."""
+        import scholar_extension
+        self._refusals = 0
+        self._paused_until_wall = 0.0
+        self._told_blocked = False
+        self._blocked_until = 0.0
+        self._browser_failed = False
+        self._window_retry_after = self._firefox_retry_after = 0.0
+        scholar_extension.try_again()
+        if self._browser is not None:
+            self._browser.try_again()
+        self._save_state()
+        print("[scholar] the reader wants Google Scholar tried again")
+
+    def _note_refused(self) -> None:
+        """Google refused a lookup outright, in every browser that asked."""
+        self._refusals += 1
+        print("[scholar] Google is blocking this network "
+              f"({self._refusals} lookups in a row)")
+        if self._refusals >= _REFUSALS_IN_A_ROW:
+            self._paused_until_wall = time.time() + _REFUSED_PAUSE
+            self._save_state()
+            print("[scholar] not asking Google Scholar again for "
+                  f"{_REFUSED_PAUSE / 60:.0f} minutes")
+
+    def _tell_blocked(self) -> None:
+        """Something the reader asked for went unanswered because of it: the
+        first time, they are told."""
+        if self._told_blocked:
+            return
+        self._told_blocked = True
+        if self.on_blocked is not None:
+            try:
+                self.on_blocked()
+            except Exception as exc:
+                print(f"[scholar] telling of the block: {exc}")
+
+    def _keep_pause(self, quietly: bool) -> None:
+        """Raise ScholarError while Scholar is not to be asked anything."""
+        left = self._pause_left()
+        if left > 0:
+            if not quietly:
+                self._tell_blocked()
+            raise ScholarError("Google is blocking this network (asking "
+                               f"again in {math.ceil(left / 60)} min)")
 
     def last_fetch_absent(self) -> bool:
         """Whether the last lookup on this thread came back empty because
@@ -3811,6 +3923,7 @@ class GoogleScholarFetcher:
                     "blocked_until_wall": (
                         time.time() + remaining if remaining > 0 else 0
                     ),
+                    "paused_until_wall": self._paused_until_wall,
                     "browser_first_until_wall": self._browser_first_wall,
                     "quick_hop_off_until_wall": self._quick_hop_off_wall,
                 }, fh)
@@ -3930,7 +4043,7 @@ class GoogleScholarFetcher:
         for route in self._route_order():
             if route == "builtin" and self._builtin_usable():
                 return  # the built-in browser starts on the first actual lookup
-            if self._blocked_until > time.monotonic():
+            if self._blocked_until > time.monotonic() or self._pause_left():
                 return
             if route == "extension":
                 import scholar_extension
@@ -3987,7 +4100,7 @@ class GoogleScholarFetcher:
         routes = self.routes
         if not routes:
             return None
-        if time.monotonic() < self._blocked_until:
+        if time.monotonic() < self._blocked_until or self._pause_left():
             print("[scholar] no startup search: Scholar requests are "
                   "cooling down")
             return None
@@ -3996,6 +4109,7 @@ class GoogleScholarFetcher:
                f"&as_sdt={scholar_jurisdiction_value()}")
         asked = self._asked
         found, failed, paced, stopped = None, [], False, False
+        refused = False
 
         def give_way() -> bool:
             nonlocal stopped
@@ -4048,6 +4162,8 @@ class GoogleScholarFetcher:
                 began = time.monotonic()
                 try:
                     resp = fetch(url)
+                except scholar_pages.Refused:
+                    refused, resp = True, None
                 except Exception as exc:
                     print(f"[scholar] {name} failed: {type(exc).__name__}")
                     resp = None
@@ -4081,6 +4197,8 @@ class GoogleScholarFetcher:
             self._learned_routes = ((), ())
             print("[scholar] startup: no browser returned the page; "
                   "the reader's searches will show any CAPTCHA")
+            if refused:
+                self._note_refused()
         if self._learned_routes[1]:
             print("[scholar] browsers now tried in this order: " + ", then ".join(
                 SCHOLAR_ROUTE_NAMES[r] for r in self._learned_routes[1]))
@@ -4147,7 +4265,9 @@ class GoogleScholarFetcher:
         not return the page: a wall with no CAPTCHA to answer (Google's
         sign-in), or a CAPTCHA closed or left unanswered.  It is then passed
         over for a few minutes, as Firefox and the extension are after an
-        unanswered CAPTCHA, rather than asked again on every lookup."""
+        unanswered CAPTCHA, rather than asked again on every lookup.  Google's
+        refusal of the network is raised (``scholar_pages.Refused``), as by
+        every route."""
         import scholar_browser
         try:
             html, final_url = self._window_browser.fetch(
@@ -4200,6 +4320,8 @@ class GoogleScholarFetcher:
                     self._browser = scholar_browser.ScholarBrowser(before_retry=self._before_browser_retry)
                 html, final_url = self._browser.fetch(url, solve=solve)
             return _BrowserResponse(html, final_url)
+        except scholar_pages.Refused:
+            raise
         except scholar_browser.BrowserBlocked:
             print("[scholar] real Firefox was also challenged"
                   + (" and the CAPTCHA went unanswered" if solve else ""))
@@ -4313,10 +4435,14 @@ class GoogleScholarFetcher:
         (:meth:`following_up`) fail at once, however long after, and other
         lookups wait out the cooldown — unless the reader has made a new
         request since (:meth:`new_request`), which tries the browsers again.
+        Google's flat refusal of the network is counted apart: three lookups
+        in a row meeting one, and nothing is asked for an hour, new request
+        or not (:meth:`_note_refused`).
         Direct requests serve installations without a browser route.  A
         stored-copy check (*once*) skips CAPTCHA prompts and retries;
         a *quiet* one may go through Chrome or Edge too, unseen.
         """
+        self._keep_pause(once)
         now = time.monotonic()
         if not once and self._browser_failed:
             # Every browser failed a request.  What follows from it — a
@@ -4342,7 +4468,7 @@ class GoogleScholarFetcher:
                 return answered[1]
             del self._caseless_answers[url]
 
-        tried = False
+        tried = refused = False
         caseless = None
         for route in self._route_order():
             fetch = self._route_fetch(route, once, quiet)
@@ -4363,6 +4489,8 @@ class GoogleScholarFetcher:
             print(f"[scholar] using {name}")
             try:
                 resp = fetch(url)
+            except scholar_pages.Refused:
+                refused, resp = True, None
             except Exception as exc:
                 print(f"[scholar] {name} failed: {type(exc).__name__}")
                 resp = None
@@ -4393,6 +4521,8 @@ class GoogleScholarFetcher:
         if not self._browser_first:
             print("[scholar] using direct requests (no browser available)")
             return self._get_direct(url, referer, once)
+        if refused:
+            self._note_refused()
         if once:
             raise ScholarError("the browser didn't return the page")
         self._browser_failed = True
@@ -4400,6 +4530,9 @@ class GoogleScholarFetcher:
         self._blocked_until = max(self._blocked_until,
                                   time.monotonic() + _BLOCK_COOLDOWN)
         self._save_state()
+        if refused:
+            self._tell_blocked()
+            raise ScholarError("Google is blocking this network")
         print(_CAPTCHA_UNANSWERED_TIP)
         raise ScholarError("Scholar browser request blocked or unavailable")
 
@@ -4454,6 +4587,14 @@ class GoogleScholarFetcher:
                 print(f"[scholar] direct requests paused for {math.ceil(delay)}s (HTTP {status})")
                 if blocked:
                     print(_CAPTCHA_TIP)
+                # With no browser to answer a CAPTCHA in, one is a refusal too.
+                if status in (403, 429) or scholar_pages.is_challenge(
+                        response_headers.get("Location", "")
+                        or getattr(resp, "url", "") or "",
+                        getattr(resp, "text", "") or ""):
+                    self._note_refused()
+                    if not once:
+                        self._tell_blocked()
                 raise ScholarError(f"HTTP {status} blocked or deferred for {math.ceil(delay)}s")
             if redirect and not once and hop < _MAX_DIRECT_REDIRECTS:
                 target = redirect
@@ -4461,11 +4602,15 @@ class GoogleScholarFetcher:
             if 300 <= status < 400:
                 raise ScholarError(f"HTTP {status} redirect")
             resp.raise_for_status()
+            self._refusals = 0
+            self._told_blocked = False
             self._save_state()
             return resp
 
     def _mark_browser_working(self) -> None:
         """Clear the cooldown and remember the browser route on relaunch."""
+        self._refusals = 0
+        self._told_blocked = False
         self._browser_first = True
         self._blocked_until = 0.0
         self._browser_failed = False

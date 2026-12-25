@@ -579,7 +579,13 @@ things:
    window open. GetCases reads the result from that page and hides the window
    automatically. You can close it to skip verification. If Google repeats
    the check or refuses the lookup, GetCases pauses Scholar requests for
-   three minutes. This browser keeps its own profile in
+   three minutes. If Google blocks your network outright, with no CAPTCHA to
+   answer, GetCases says so once, in the corner of the screen, and uses its
+   other sources. After three blocked lookups in a row it stops asking
+   Google Scholar for an hour. If you have changed networks since, click
+   **Try Google Scholar Again** in that notice; **Settings → Google Scholar
+   Blocked…** or the right-click menu of the scales by the clock brings it
+   back. This browser keeps its own profile in
    `~/.cache/getcases-scholar/`.
 
    You can switch back to your installed browsers by clearing **Settings →

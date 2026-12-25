@@ -224,10 +224,11 @@ class LinkFollower:
         elif case.url and not absent and self._app.scholar_fetcher() is not None:
             self._ask_scholar_again(case)
         else:
+            block = self._app.scholar.block()
             self._fail(case.cite,
                        "Google Scholar has no copy of the cited case."
-                       if absent else
-                       "Google Scholar: cited case not found (or blocked).")
+                       if absent else f"{block.notice}." if block else
+                       "Google Scholar: cited case not found.")
 
     def _ask_scholar_again(self, case: Cited,
                            attempts: int = _ATTEMPTS) -> None:

@@ -97,6 +97,7 @@ from open_windows import OpenWindows
 from opinion_store import OpinionStore
 from saved_documents import SavedDocuments
 from scholar_access import ScholarAccess
+from scholar_notice import ScholarNotice
 from spotlight_window import SpotlightWindow
 from typed_citations import case_name_and_year, citation_link_name
 from typed_lookup import TypedLookup
@@ -136,6 +137,9 @@ class CourtListenerGUI:
         self.opinions = OpinionStore(
             opened=lambda db: self.scholar.opinions_opened(db))
         self.scholar = ScholarAccess(self.opinions)
+        self.scholar_notice = ScholarNotice(self)
+        self.scholar.on_blocked = lambda: self.post_root(
+            self.scholar_notice.show)
 
         self.spotlight = SpotlightWindow(
             self, has_scholar=scholar_access.AVAILABLE)

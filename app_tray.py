@@ -71,6 +71,9 @@ class AppTray:
         right-click, so it names the shortcut as it is now."""
         import tray_icon
         keys = self._shortcut()
+        blocked = [tray_icon.MenuItem(
+            "Google Scholar Blocked…", lambda: self._ask("scholar"))
+        ] if self._app.scholar.block() is not None else []
         return [
             tray_icon.MenuItem(
                 "Open Spotlight" + (f"\t{keys}" if keys else ""),
@@ -79,6 +82,7 @@ class AppTray:
                                lambda: self._ask("window")),
             tray_icon.MenuItem("Set Up GetCases…",
                                lambda: self._ask("setup")),
+            *blocked,
             tray_icon.SEPARATOR,
             tray_icon.MenuItem("Quit GetCases", lambda: self._ask("quit")),
         ]
@@ -126,6 +130,8 @@ class AppTray:
             self._app.show_main_window()
         elif request == "setup":
             setup_window.show(self._app)
+        elif request == "scholar":
+            self._app.scholar_notice.show()
         elif request == "spotlight" and spotlight.popup is not None:
             bring_to_front(spotlight.popup)
         else:

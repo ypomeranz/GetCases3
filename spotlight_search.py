@@ -105,7 +105,8 @@ class SpotlightSearch:
             self._app.root, view, kind=self._kind,
             is_citation=bool(self._typed_cite), searching=searching,
             current=self._current, client=self._client,
-            opener=self._app.case_opener.scholar_result)
+            opener=self._app.case_opener.scholar_result,
+            scholar_block=self._app.scholar.block)
         self._start()
         return view
 

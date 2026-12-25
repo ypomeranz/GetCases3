@@ -20,6 +20,10 @@ from widgets import ACCEL
 from window_menus import add_bookmarks_cascade, add_window_cascade
 
 
+#: Brings back the notice that Google is blocking this network, while it is.
+_BLOCKED = "Google Scholar Blocked…"
+
+
 def add_main_menu(app) -> tk.Menu:
     """Give *app*'s main window its menu bar, and the keys for what is on
     it."""
@@ -73,6 +77,13 @@ def _fill_settings(app, menu: tk.Menu) -> None:
     menu.add_command(
         label="Google Scholar Browsers…", state=with_scholar,
         command=partial(settings_dialogs.choose_scholar_browsers, app))
+    menu.add_command(label=_BLOCKED, command=app.scholar_notice.show)
+
+    def as_it_opens() -> None:
+        menu.entryconfigure(_BLOCKED, state=(
+            "normal" if app.scholar.block() is not None else "disabled"))
+
+    menu.configure(postcommand=as_it_opens)
     menu.add_command(
         label="English Reports Browsers…",
         command=partial(settings_dialogs.choose_eng_rep_browsers, app))

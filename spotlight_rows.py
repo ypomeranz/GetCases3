@@ -52,10 +52,13 @@ class SpotlightRows:
     and ``is_citation`` whether it holds a reporter citation.  ``current()``
     says, on any thread, whether this is still the search on screen;
     ``client`` is a CourtListener client or None, and ``opener(result,
-    cite)`` gives what clicking a Google Scholar result does."""
+    cite)`` gives what clicking a Google Scholar result does.
+    ``scholar_block()`` is how Google is blocking this network, or None
+    (ScholarAccess.block)."""
 
     def __init__(self, root: tk.Misc, view, *, kind: str, is_citation: bool,
-                 searching: str, current, client, opener) -> None:
+                 searching: str, current, client, opener,
+                 scholar_block=lambda: None) -> None:
         self._root = root
         self._view = view
         self._kind = kind
@@ -64,6 +67,7 @@ class SpotlightRows:
         self._current = current
         self._client = client
         self._opener = opener
+        self._scholar_block = scholar_block
 
         # One entry per case shown: its signature, the bucket it came from and
         # its row, so a preferred source can take the row over; and how many
@@ -383,8 +387,11 @@ class SpotlightRows:
             self.release_held()
             self.show_phrase_page()
             text = self._finished_text(len(self._view.rows))
-            # Few results, or none, may only mean that CourtListener would
-            # not be asked, or did not answer.
+            # Few results, or none, may only mean that Google Scholar or
+            # CourtListener would not be asked, or did not answer.
+            block = self._scholar_block()
+            if block is not None:
+                text = f"{text} — {block.notice}"
             notice = self._client.notice() if self._client else ""
             if notice:
                 text = f"{text} — {notice}"
@@ -413,8 +420,11 @@ class SpotlightRows:
         if self._kind == "phrase" and n:
             if self.scholar_suggested:
                 return instead
-            note = (" (CourtListener — none on Google Scholar)"
-                    if self.cl_phrase_rows and not self._phrase_added else "")
+            note = ""
+            if self.cl_phrase_rows and not self._phrase_added:
+                # Google Scholar has none only if it was asked.
+                note = (" (CourtListener)" if self._scholar_block()
+                        else " (CourtListener — none on Google Scholar)")
             return f"{n} results for this phrase{note}"
         if self._phrase_added and self._names_after_phrase:
             return (f"{n} results — {self._phrase_added} for this phrase, "

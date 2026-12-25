@@ -83,7 +83,9 @@ arrow on the extension's card in `chrome://extensions` to pick up any changes.
   hands the page to GetCases, the window closes by itself, and the case opens
   in the app. GetCases's own requests then go out with the CAPTCHA exemption
   Google gave your browser. This needs Settings → Open Citations Clicked in
-  Chrome Here too.
+  Chrome Here too. When Google blocks your network outright, with no CAPTCHA to
+  answer, the page is closed unseen and GetCases tells you instead (from 1.5.5
+  on: reload an older copy of the extension, which brings that page up).
 
 **Out of sight.** A page GetCases opens in your browser for one of these checks
 opens in an inactive tab when a browser window is already available, or in a

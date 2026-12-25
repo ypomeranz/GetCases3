@@ -526,7 +526,9 @@ class ScholarBrowser:
         (the results container or the opinion div); when empty a sensible one
         is chosen from the URL.  On a challenge, *solve* puts it to the reader
         in a window they can see (see :meth:`_solve`); without it, or when
-        they don't answer, :class:`BrowserBlocked` is raised.  Raises
+        they don't answer, :class:`BrowserBlocked` is raised.  Google's flat
+        refusal of the network, with no CAPTCHA to answer, is not shown:
+        ``scholar_pages.Refused`` is raised.  Raises
         :class:`BrowserUnavailable` when Firefox can't be driven."""
         from selenium.common.exceptions import (
             TimeoutException, WebDriverException,
@@ -565,12 +567,19 @@ class ScholarBrowser:
             self._await_content(driver, wait_for)
             source = driver.page_source or ""
             final_url = driver.current_url or url
+            if scholar_pages.is_refusal(final_url, source):
+                raise scholar_pages.Refused()
             if scholar_pages.response_needs_browser(url, final_url, source):
                 if solve:
                     return self._solve(url, wait_for)
                 raise BrowserBlocked()
             self._remember_cookies(driver)
             return source, final_url
+
+    def try_again(self) -> None:
+        """Forget that a CAPTCHA went unanswered: the reader wants Scholar
+        asked again."""
+        self._solve_after = 0.0
 
     def _solve(self, url: str, wait_for: str) -> "tuple[str, str]":
         """Hand the check to an ordinary browser, then import its cookies.
@@ -692,6 +701,10 @@ class ScholarBrowser:
                 if handoff.finish(process):
                     self._manual_process = None
                 return source, final_url
+            if handoff and handoff.refused:
+                if handoff.finish(process):
+                    self._manual_process = None
+                raise scholar_pages.Refused()
         finally:
             if handoff:
                 handoff.close()

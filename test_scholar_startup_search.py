@@ -197,6 +197,14 @@ class StartupSearchTests(_FetcherFixture):
         self.window.fetch.assert_called_with(URL, solve=True,
                                              on_step=sb.on_step)
 
+    def test_google_refusing_the_network_counts_towards_leaving_it_alone(self):
+        self.window.fetch.side_effect = gs.scholar_pages.Refused
+        self.fetcher._browser_get.side_effect = gs.scholar_pages.Refused
+        self.fetcher.on_blocked = mock.Mock()
+        self.assertIsNone(self.fetcher.find_route())
+        self.assertIsNotNone(self.fetcher.block())
+        self.fetcher.on_blocked.assert_not_called()     # nobody asked yet
+
     def test_the_browser_found_failing_brings_back_the_readers_order(self):
         self._wall_builtin()
         self.assertEqual(self.fetcher.find_route(), "firefox")

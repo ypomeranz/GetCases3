@@ -161,6 +161,8 @@ class FirefoxHandoff:
         self.on_shown = on_shown
         self.shown = False
         self.result = None
+        #: Google refused the network, with no CAPTCHA for the reader.
+        self.refused = False
         self.cookies = []
         self.ready = threading.Event()
         self.started = threading.Event()
@@ -261,7 +263,7 @@ class FirefoxHandoff:
         if not isinstance(url, str) or not isinstance(html, str):
             raise ValueError("Invalid page")
         with self._lock:
-            if self.result is not None:
+            if self.result is not None or self.refused:
                 return {"close": True}
             same_page = self.page_key(url) == self.page_key(self.url)
             usable = (same_page and not scholar_pages.response_needs_browser(self.url, url, html)
@@ -273,6 +275,13 @@ class FirefoxHandoff:
             if usable:
                 self.cookies = data.get("cookies") if isinstance(data.get("cookies"), list) else []
                 self.result = (html, url)
+                if self._focus:
+                    self._focus.finish(restore=True)
+                    self._focus = None
+                self.ready.set()
+                return {"close": True}
+            if scholar_pages.is_refusal(url, html):
+                self.refused = True
                 if self._focus:
                     self._focus.finish(restore=True)
                     self._focus = None
@@ -299,7 +308,7 @@ class FirefoxHandoff:
         after its last window closes. An unanswered window never takes this
         path. Do not leave the dedicated profile locked for the next lookup.
         """
-        if self.result is None:
+        if self.result is None and not self.refused:
             return False
         try:
             process.wait(timeout=5)
