@@ -189,8 +189,8 @@ class _Year(NamedTuple):
 
 
 def _decided(blocks: list, item: dict, cites: tuple,
-             is_scotus: bool) -> _Year:
-    """The year the case was decided.
+             is_scotus: bool, name: str = "") -> _Year:
+    """The year the case, called *name*, was decided.
 
     A search result can carry a rehearing's date, or an amendment's, as the
     decision's — CourtListener occasionally supplies the rehearing-denial
@@ -215,7 +215,7 @@ def _decided(blocks: list, item: dict, cites: tuple,
     # gives it where the reports give none ("5 U.S. 137 (____)") or the
     # term's.
     settled = settled_year(*cites) or (
-        scotus_index.decision_year(*cites) if is_scotus else "")
+        scotus_index.decision_year(*cites, name=name) if is_scotus else "")
     if settled:
         return _Year(settled)
     # One the page gives that may be its term's — no decision date printed, a
@@ -405,7 +405,7 @@ def read_facts(blocks: list, item: dict) -> dict:
     if is_scotus:
         name = _corrected(_listed_name(name, cites), cites,
                           docket_cite(item, blocks), body)
-    decided = _decided(blocks, item, cites, is_scotus)
+    decided = _decided(blocks, item, cites, is_scotus, name.caption)
 
     cite = respace_reporter_in_cite(cite)
     shown = _display_cite(cite, printed, known, court_id, is_scotus,

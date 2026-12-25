@@ -14,6 +14,7 @@ from bluebook_names import (
 from case_citation import name_in_text
 from case_facts import read_facts
 from citation_overrides import update_overrides
+from cite_forms import bluebook_display_name
 from google_scholar import parse_opinion_blocks
 from opinion_citation import OpinionCitation
 
@@ -87,6 +88,55 @@ class RuleTests(unittest.TestCase):
         ):
             with self.subTest(caption):
                 self.assertEqual(_cited(caption).replace("’", "'"), name)
+
+    def test_names_of_the_courts_whole_list(self):
+        """Rules added on going through every name in the Supreme Court
+        index."""
+        for caption, name in (
+            # A state named in a railroad's or a firm's name is no surname.
+            ("EAST TENNESSEE, VIRGINIA & GEORGIA RAILROAD v. GRAYSON",
+             "E. Tenn., Va. & Ga. R.R. v. Grayson"),
+            ("ICKES v. VIRGINIA-COLORADO DEVELOPMENT CORP.",
+             "Ickes v. Va.-Colo. Dev. Corp."),
+            ("GEORGE WASHINGTON UNIVERSITY v. SMITH",
+             "George Washington Univ. v. Smith"),
+            # Several people under one name, and several names.
+            ("J. & T. BARR v. LAPSLEY ET AL.", "J. & T. Barr v. Lapsley"),
+            ("CHAFFEE v. L. P. & J. A. SMITH", "Chaffee v. L.P. & J.A. Smith"),
+            ("MURRAY, McSWEEN, AND PATTON v. WILSON DISTILLING COMPANY",
+             "Murray v. Wilson Distilling Co."),
+            # Whose suit it is.
+            ("EQUITABLE SURETY COMPANY v. UNITED STATES OF AMERICA, TO THE "
+             "USE OF McMILLAN",
+             "Equitable Sur. Co. v. United States ex rel. McMillan"),
+            ("WISCONSIN PUBLIC INTERVENOR v. MORTIER",
+             "Wis. Pub. Intervenor v. Mortier"),
+            ("OKLAHOMA v. TEXAS. UNITED STATES, INTERVENER",
+             "Oklahoma v. Texas"),
+            ("COMMISSIONER OF INTERNAL REVENUE et al. v. P. G. LAKE, INC.",
+             "Comm'r v. P.G. Lake, Inc."),
+            ("NATIONAL ASSOCIATION FOR THE ADVANCEMENT OF COLORED PEOPLE, "
+             "INC., v. BENNETT", "NAACP v. Bennett"),
+            # A town, whose name is not abbreviated; a printer's period.
+            ("SALT COMPANY v. EAST SAGINAW", "Salt Co. v. East Saginaw"),
+            ("WALLACE. v. JOHNSTONE", "Wallace v. Johnstone"),
+        ):
+            with self.subTest(caption=caption):
+                self.assertEqual(
+                    abbreviate_case_name(normal_case_caption(caption)), name)
+
+    def test_railroads(self):
+        for given, name in (
+            ("Allen v. Pa. R. Co.", "Allen v. Pa. R.R. Co."),
+            ("Allen v. Pa. R. R. Co.", "Allen v. Pa. R.R. Co."),
+            ("Allen v. Pa. Ry. Co.", "Allen v. Pa. Ry. Co."),
+            ("Dep't of Transp. v. Association of American Railroads",
+             "Dep't of Transp. v. Ass'n of Am. R.Rs."),
+            # … and a period that is an abbreviation's stays.
+            ("Groen v. Tri-O-Inc.", "Groen v. Tri-O-Inc."),
+        ):
+            with self.subTest(given=given):
+                self.assertEqual(abbreviate_case_name(given), name)
 
     def test_what_looks_like_them_is_left(self):
         for caption, name in (
@@ -208,6 +258,101 @@ class CorrectionTests(unittest.TestCase):
             with self.subTest(ours):
                 self.assertEqual(name_corrections._side_as_listed(
                     ours, listed, caption, body), want)
+
+    def test_a_name_the_list_has_better(self):
+        for name, cite, want in (
+                ("Macdonald v. County of Yolo", "477 U.S. 340",
+                 "MacDonald, Sommer & Frates v. County of Yolo"),
+                ("Puerto Rico v. Franklin California Tax-Free Tr.",
+                 "579 U.S. 115",
+                 "Puerto Rico v. Franklin Cal. Tax-Free Tr."),
+                ("Ashcroft v. Abdullah Al-Kidd", "563 U.S. 731",
+                 "Ashcroft v. al-Kidd"),
+                ("Jefferson B. Sess., III, Att'y Gen. v. Morales-Santana",
+                 "582 U.S. 47", "Sessions v. Morales-Santana"),
+                ("M'Culloch v. Maryland", "17 U.S. 316",
+                 "McCulloch v. Maryland"),
+                # The oldest reports' "versus", or one party alone.
+                ("Hunter versus Fairfax's Devisee", "3 U.S. 305",
+                 "Hunter v. Fairfax's Devisee"),
+                ("Chisholm", "2 U.S. 419", "Chisholm v. Georgia"),
+                # Cases reported together, and a petitioner's given names.
+                ("Thurlow v. Massachusetts", "46 U.S. 504", "License Cases"),
+                ("Ex parte Tobias Watkins", "28 U.S. 193",
+                 "Ex parte Watkins"),
+                # A record with no name to give.
+                ("opinion", "24 U.S. 1", "The Marianna Flora")):
+            with self.subTest(name):
+                found = name_corrections.corrected_name(name, [cite])
+                self.assertEqual(found and found.cited, want)
+
+    def test_a_name_the_opinion_has_better(self):
+        for name, cite in (
+                ("Johnson v. M'Intosh", "21 U.S. 543"),
+                ("Osborn v. Bank of the U.S.", "22 U.S. 738"),
+                ("Ames v. Kansas ex rel. Johnston", "111 U.S. 449"),
+                ("Jackson ex dem. St. John v. Chew", "25 U.S. 153"),
+                ("Waters-Pierce Oil Co. v. Texas (No. 1)", "212 U.S. 86"),
+                ("United States v. Students Challenging Regul. Agency Procs."
+                 " (SCRAP)", "412 U.S. 669"),
+                # Another case, cited wrongly, is not renamed, though the two
+                # share a party.
+                ("Gibbons v. Ogden", "25 U.S. 213"),
+                ("United States v. Nixon", "347 U.S. 483")):
+            with self.subTest(name):
+                self.assertIsNone(name_corrections.corrected_name(
+                    name, [cite]))
+
+    def test_a_case_added_since_the_list_was_checked_is_not_followed(self):
+        names = ("Doe v. Department of Educ.", ["477 U.S. 340"])
+        case = scotus_index.opinion_at("477 U.S. 340")._replace(
+            name="Doe v. Dep't of Educ. of N.Y.")
+        for shipped, found in ((True, True), (False, False)):
+            with (self.subTest(shipped=shipped),
+                  patch("scotus_index.opinion_at", return_value=case),
+                  patch("scotus_index.is_shipped", return_value=shipped)):
+                self.assertEqual(
+                    name_corrections.corrected_name(*names) is not None,
+                    found)
+
+    def test_the_list_as_shipped_is_known_for_it(self):
+        self.assertTrue(scotus_index.is_shipped(
+            scotus_index.opinion_at("5 U.S. 137")))
+
+    def test_a_listed_name_in_a_sentence(self):
+        """Its abbreviations are spelled out by the caption's own words: the
+        "Co." of a baking company is not the "Continental" before it."""
+        full = name_corrections._in_full
+        for side, caption, want in (
+                ("ITT Cont'l Baking Co.", "ITT Continental Baking Company",
+                 "ITT Continental Baking Co."),
+                ("EC Term of Years Tr.", "EC Term of Years Trust",
+                 "EC Term of Years Trust"),
+                ("S. Ry. Co.", "Southern Railway Company",
+                 "Southern Railway Co."),
+                ("Off. of the U.S. Tr.", "United States Trustee",
+                 "Office of the United States Trustee"),
+                ("St. Louis & Kan. Ry. Co.", "",
+                 "St. Louis & Kansas Railway Co.")):
+            with self.subTest(side):
+                self.assertEqual(full(side, caption), want)
+
+    def test_a_ship_is_not_a_person(self):
+        """CourtListener leaves out a ship's "The", and what is left was cited
+        as a person's surname: "Flora"."""
+        for record, cite, name in (
+                ("Marianna Flora", "11 Wheat. 1", "The Marianna Flora"),
+                ("Mariana Flora", "24 U.S. 1", "The Marianna Flora"),
+                ("THE MARIANNA FLORA. The Vice Consul of Portugal, Claimant",
+                 "24 U.S. 1", "The Marianna Flora"),
+                ("Thomas Gibbons", "12 U.S. 421", "The Thomas Gibbons"),
+                # Another case, cited wrongly, is not renamed.
+                ("Thomas Jones", "24 U.S. 1", "Jones"),
+                ("Gibbons v. Ogden", "24 U.S. 1", "Gibbons v. Ogden")):
+            with self.subTest(record=record):
+                self.assertTrue(bluebook_display_name({
+                    "caseName": record, "citation": [cite],
+                    "court_id": "scotus"}).startswith(f"{name}, "))
 
     def test_the_reader_s_own_edit_comes_first(self):
         blocks = _page("JEFERSON ET AL. v. FINK ET AL.", "247 U.S. 288 (1918)")

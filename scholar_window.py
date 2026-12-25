@@ -75,6 +75,9 @@ class BackgroundBrowser:
         return parent
 
     def fetch(self, url, *, solve, on_step=None):
+        """The page at *url* and its address.  Raises :class:`Unavailable`,
+        :class:`NoPage`, or ``scholar_pages.Refused`` when Google blocks the
+        network."""
         key = scholar_pages.page_key(url)
         if not key or key[0] not in ("/scholar", "/scholar_case"):
             raise NoPage("Unsupported Scholar URL")
@@ -86,6 +89,8 @@ class BackgroundBrowser:
                 status, value = conn.recv()
                 if status == "page":
                     return value, url
+                if status == "refused":
+                    raise scholar_pages.Refused(value)
                 if status != "challenge":
                     raise NoPage(value)
                 timeout = _SOLVE_TIMEOUT + 10

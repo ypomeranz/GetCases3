@@ -11,6 +11,7 @@ from unittest import mock
 
 import spotlight_rows
 from search_ranking import BUCKET_CAPS
+from google_scholar import NetworkBlock
 from spotlight_fakes import FakeScholar, make_rows, make_search
 
 
@@ -187,6 +188,16 @@ class ScanAheadTests(unittest.TestCase):
             search._fetch_scan_ahead(row)
             search._fetch_scan_ahead({"case": ("", "Smith v. Brown", "")})
         fetch.assert_called_once_with("900 F.2d 1", "Smith v. Jones", "1990")
+
+
+class ScholarBlockedTests(unittest.TestCase):
+    def test_the_status_says_that_google_is_blocking_the_network(self):
+        rows = make_rows(searches=0)
+        rows._scholar_block = lambda: NetworkBlock(0.0)
+        rows.show_status()
+        self.assertEqual(
+            rows.view.status, "No results found — Google Scholar is blocking "
+            "this network")
 
 
 if __name__ == "__main__":

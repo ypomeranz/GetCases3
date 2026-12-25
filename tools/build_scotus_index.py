@@ -214,30 +214,460 @@ def _party(short: str, full: str) -> str:
     return short if at_length else _cased(full, short)
 
 
-#: Names no source has right, by volume and page.
+#: Names no source has right, by volume and page: the misprints of the
+#: Court's "Dates of Decisions" ("Perris v. Higley", "Unites States") and of
+#: the lists of the later volumes ("Kansas v. Kansas"), each read against the
+#: case's caption or its opinion; names those cut short; and the few captions
+#: whose first party no rule finds.
 CORRECTIONS = {
+    (3, 321): "Wiscart v. Dauchy",
+    (4, 7): "Turner v. Bank of N. Am.",
+    (5, 309): "Hamilton v. Russell",
+    (7, 97): "Lambert's Lessee v. Paine",
+    (7, 298): "Douglass & Mandeville v. McAllister",
+    (8, 29): "Rhinelander v. Ins. Co. of Pa.",
+    (8, 60): "O'Neale v. Long",
+    (8, 398): "Spires v. Willison",
+    (9, 321): "Welsh v. Mandeville",
+    (10, 183): "McKnight v. Craig's Adm'r",
+    (11, 415): "Biays v. Chesapeake Ins. Co.",
+    (13, 122): "Drummond's Adm'rs v. Magruder & Co.'s Trs.",
+    (13, 191): "Thirty Hogsheads of Sugar v. Boyle",
+    (13, 359): "Brig Alerta v. Moran",
+    (13, 372): "Gettings v. Burch's Adm'x",
+    (15, 66): "Coolidge v. Payson",
+    (17, 1): "Trs. of Phila. Baptist Ass'n v. Hart's Ex'rs",
+    (17, 225): "Eliason v. Henshaw",
+    (18, 374): "Handly's Lessee v. Anthony",
+    (21, 174): "Hunt v. Rousmanier's Adm'rs",
     (21, 543): "Johnson v. McIntosh",
+    (22, 354): "McCreery's Lessee v. Somerville",
+    (25, 40): "Clark v. Corp. of Wash.",
+    (26, 151): "Buck v. Chesapeake Ins. Co.",
+    (26, 386): "Conard v. Atl. Ins. Co. of N.Y.",
+    (26, 578): "Bank of Columbia ex rel. Bank of the U.S. v. Lawrence",
+    (27, 370): "Dandridge v. Washington's Ex'rs",
+    (30, 248): "Lessee of Fisher v. Cockerell",
+    (31, 41): "Davis v. Packard",
+    (32, 625): "Heirs of Dubourg de St. Colombe v. United States",
+    (33, 259): "Chesapeake & Ohio Canal Co. v. Union Bank of Georgetown",
+    (34, 107): "Bradley v. Wash., Alexandria & Georgetown Steam Packet Co.",
+    (34, 405): "Piatt v. Vattier",
+    (35, 1): "Dubois v. Hepburn",
+    (38, 88): "United States v. Heirs of de la Maza Arredondo",
+    (38, 133): "United States v. Heirs of Arredondo",
+    (39, 49): "Mitchell v. Lenox",
+    (39, 524): "United States v. Stone",
+    (40, 40): "Houseman v. Cargo of the Schooner North Carolina",
+    (40, 518):
+        "United States v. Libellants & Claimants of the Schooner Amistad",
+    (44, 534): "Maryland ex rel. Washington County v. Balt. & Ohio R.R. Co.",
+    (44, 693): "McDonogh v. Millaudon",
+    (45, 127): "Brandon v. Loftus",
+    (49, 451): "Le Roy v. Beard",
+    (49, 565): "Williamson v. Irish Presbyterian Congregation",
+    (51, 419): "Wash., Alexandria & Georgetown Steam Packet Co. v. Sickles",
+    (53, 1): "Miners' Bank of Dubuque v. Iowa ex rel. Dist. Prosecuting Att'y",
+    (53, 299): "Cooley v. Bd. of Wardens",
+    (54, 71): "Richmond, Fredericksburg & Potomac R.R. Co. v. Louisa R.R. Co.",
+    (54, 307): "Phila., Wilmington & Balt. R.R. Co. v. Howard",
+    (56, 426): "Den ex dem. Russell v. Ass'n of the Jersey Co.",
+    (58, 30): "York & Md. Line R.R. Co. v. Winans",
+    (58, 591): "Ayres v. Carver",
+    (59, 19): "Kissell v. Bd. of President & Dirs. of St. Louis Pub. Schs.",
+    (59, 223): "Steamboat New York v. Rea",
+    (59, 246): "York & Cumberland R.R. Co. v. Myers",
+    (59, 570): "Steamer Oregon v. Rocca",
+    (59, 581): "Crockett v. Steamboat Isaac Newton",
+    (59, 584): "Culbertson v. Steamer Southern Belle",
+    (59, 591): "Conner v. Elliott",
+    (60, 182): "Steamer Virginia v. West",
+    (61, 29): "Doswell v. De la Lanza",
+    (61, 128): "Mattingly v. Boyd",
+    (61, 506): "Selden v. Myers",
+    (62, 1): "Steamer Louisiana v. Fisher",
+    (62, 539): "Bd. of Comm'rs of Knox Cnty. v. Aspinwall",
+    (62, 546): "Bd. of Comm'rs of Knox Cnty. v. Wallace",
+    (63, 217): "Chaffee v. Bos. Belting Co.",
+    (63, 364): "Aspinwall v. Bd. of Comm'rs of Daviess Cnty.",
+    (63, 461):
+        "N.Y. & Balt. Transp. Co. v. Phila. & Savannah Steam Navigation Co.",
+    (64, 209):
+        "Phila., Wilmington & Balt. R.R. Co. "
+        "v. Phila. & Havre de Grace Steam Towboat Co.",
+    (64, 381): "Zabriskie v. Cleveland, Columbus & Cincinnati R.R. Co.",
+    (64, 401): "Orient Mut. Ins. Co. v. Wright ex rel. Maxwell, Wright & Co.",
+    (64, 412): "Sun Mut. Ins. Co. v. Wright ex rel. Maxwell, Wright & Co.",
+    (65, 300): "Rector of Christ Church of Phila. v. County of Philadelphia",
+    (65, 303): "Wiggins v. Gray",
+    (65, 333): "Wash., Alexandria & Georgetown Steam-Packet Co. v. Sickles",
+    (65, 376): "Bd. of Comm'rs of Knox Cnty. v. Aspinwall",
+    (66, 150): "Gregg v. Tesson",
+    (67, 545): "Parker v. Winnipiseogee Lake Cotton & Woollen Co.",
+    (67, 620): "New York ex rel. Bank of Com. v. Comm'rs of Taxes",
     (75, 533): "Veazie Bank v. Fenno",
+    (79, 687): "Trebilcock v. Wilson",
+    (81, 9): "Bank of W. Tenn. v. Citizens' Bank of La.",
+    (81, 452): "Nicolson Pavement Co. v. Jenkins",
+    (83, 1): "Dair v. United States",
     (83, 130): "Bradwell v. Illinois",
+    (84, 460): "Philp v. Nock",
+    (87, 375): "Ferris v. Higley",
+    (91, 127): "Balt. & Potomac R.R. Co. v. Trs. of Sixth Presbyterian Church",
+    (91, 206): "Mitchell v. Bd. of Comm'rs of Leavenworth Cnty.",
+    (91, 690): "Warfield v. Chaffe",
+    (93, 108): "Bd. of Comm'rs of Tippecanoe Cnty. v. Lucas",
+    (93, 595): "W. Wis. Ry. Co. v. Bd. of Supervisors of Trempealeau Cnty.",
+    (93, 619): "Bd. of Supervisors of Wood Cnty. v. Lackawana Iron & Coal Co.",
+    (94, 86): "One Hundred & Ninety-Nine Barrels of Whiskey v. United States",
+    (94, 253): "Selma & Meridian R.R. Co. v. La. Nat'l Bank",
+    (95, 161): "Cont'l Improvement Co. v. Stead",
+    (96, 153): "Kohlsaat v. Murphy",
+    (98, 541): "R.R. Co. v. Comm'rs",
+    (99, 378): "Van Norden v. Morton",
+    (100, 138): "Brownsville v. Cavazos",
+    (101, 341): "Langford v. United States",
+    (102, 300): "Sims v. Everhardt",
+    (102, 318): "Lanahan v. Sears",
+    (102, 672): "Hartman v. Greenhow",
+    (103, 516): "Water-Works Co. v. Barret",
+    (103, 679): "Thacher's Distilled Spirits",
+    (103, 714): "Penniman's Case",
+    (103, 730): "The Adriatic",
+    (105, 60): "Taylor v. Ypsilanti",
+    (109, 110): "The Tornado",
+    (109, 401): "Gilfillan v. Union Canal Co. of Pa.",
+    (110, 321): "East St. Louis v. United States ex rel. Zebley",
+    (112, 150): "Fort Scott v. Hickman",
+    (112, 490): "Maryland ex rel. Markley v. Baldwin",
+    (115, 321): "Cincinnati, New Orleans & Tex. Pac. R.R. v. Kentucky",
+    (117, 288): "E. Band of Cherokee Indians v. United States",
+    (117, 648): "Given v. Wright",
     (118, 507): "The Scotland",
+    (118, 630): "Pa. R.R. Co. v. St. Louis, Alton & Terre Haute R.R. Co.",
+    (118, 682): "Kan. City, Lawrence & S. Kan. R.R. Co. v. Att'y Gen.",
+    (130, 581): "Chae Chan Ping v. United States",
+    (137, 1): "The Max Morris v. Curry",
+    (141, 332): "Magowan v. N.Y. Belting & Packing Co.",
+    (148, 50): "Com. Bank of Pa. v. Armstrong",
+    (153, 130): "The Britannia",
+    (153, 380): "Marchant v. Pa. R.R. Co.",
+    (154, 596): "United States v. Six Lots",
+    (154, 657): "The Louisville v. Halliday",
+    (168, 198): "Pueblo of Zia v. United States",
+    (176, 459): "United States v. Mrs. Gue Lim",
+    (180, 49): "Queen of the Pacific",
+    (186, 1): "The Styria v. Morgan",
+    (186, 168): "Lee Lung v. Patterson",
+    (187, 553): "Lone Wolf v. Hitchcock",
+    (188, 691): "Hyatt v. New York ex rel. Corkran",
+    (190, 169): "Patterson v. Bark Eudora",
+    (193, 146): "Giles v. Teasley",
+    (194, 315): "J. Ribas y Hijo v. United States",
+    (199, 233): "Att'y Gen. of Mich. ex rel. Kies v. Lowrey",
+    (203, 151):
+        "Nat'l Council of the Junior Ord. of United Am. Mechanics "
+        "v. State Council of Va.",
+    (203, 476): "United States ex rel. Lowry v. Allen",
+    (204, 116): "Cleveland Elec. Ry. Co. v. Cleveland",
+    (204, 349): "U.S. Fid. & Guar. Co. v. United States ex rel. Kenyon",
+    (207, 61): "Ex parte First Nat'l Bank of Chi.",
+    (207, 201): "Vail v. Territory of Arizona",
+    (216, 167): "Alvarez y Sanchez v. United States",
+    (216, 295): "Fraenkl v. Cerecedo Hermanos",
+    (216, 531): "ICC v. Del., Lackawanna & W. R.R. Co.",
+    (216, 538): "ICC v. N. Pac. Ry. Co.",
+    (220, 224): "Perez y Fernandez v. Fernandez y Perez",
+    (220, 481):
+        "Sac & Fox Indians of the Miss. in Iowa "
+        "v. Sac & Fox Indians of the Miss. in Okla.",
+    (228, 335): "Sy Joc Lieng v. Sy Quia",
+    (228, 634): "Merchs. Nat'l Bank of N.Y. v. Sexton",
+    (229, 391): "Nat'l Safe Deposit, Sav. & Tr. Co. of D.C. v. Hibbs",
+    (229, 586): "Lem Woon v. Oregon",
+    (231, 237): "U.S. Fid. & Guar. Co. v. United States ex rel. Bartlett",
+    (232, 371): "Calaf y Fugurul v. Calaf y Rivera",
+    (233, 601):
+        "Denver & Rio Grande R.R. Co. v. Ariz. & Colo. R.R. Co. of N.M.",
+    (237, 662): "Hartford Life Ins. Co. v. Ibs",
+    (238, 264): "McDonald v. Pless",
+    (240, 564): "Detroit & Mackinac Ry. Co. v. Mich. R.R. Comm'n",
+    (242, 468): "Berry v. Davis",
+    (243, 291): "Lie v. S.F. & Portland S.S. Co.",
+    (248, 9): "Watts, Watts & Co. v. Unione Austriaca di Navigazione",
+    (248, 531): "Red Jacket, Jr., Coal Co. v. United Thacker Coal Co.",
+    (254, 357): "Galveston, Harrisburg & San Antonio Ry. Co. v. Woodbury",
+    (256, 11): "United States v. L.P. & J.A. Smith",
+    (256, 70): "Oklahoma v. Texas",
+    (258, 92): "Reed v. Dir. Gen. of R.Rs.",
+    (260, 35): "Chi. & Nw. Ry. Co. v. Nye Schneider Fowler Co.",
+    (263, 119):
+        "St. Johns N.F. Shipping Corp. "
+        "v. S.A. Companhia Geral Commercial do Rio de Janeiro",
+    (264, 440): "Oliver Am. Trading Co. v. Gov't of the U.S. of Mexico",
+    (264, 443): "Chung Fook v. White",
+    (265, 438):
+        "United States "
+        "v. Ninety-Five Barrels, More or Less, Alleged Apple Cider Vinegar",
+    (266, 144): "B. Fernandez & Bros. v. Ayllon y Ojeda",
+    (268, 178): "Yee Hem v. United States",
+    (269, 148):
+        "Kan. City Structural Steel Co. v. Arkansas ex rel. Ashley County",
+    (274, 466): "United States v. Freights, etc., of S.S. Mount Shasta",
     (274, 657): "Weedin v. Chin Bow",
+    (274, 713): "Oklahoma v. Texas",
+    (274, 714): "Oklahoma v. Texas",
+    (275, 274): "Bothwell v. Buckbee, Mears Co.",
+    (275, 372): "Barber Asphalt Paving Co. v. Standard Asphalt & Rubber Co.",
+    (279, 553): "United States v. Cal. Coop. Canneries",
+    (280, 534): "Nashville, Chattanooga & St. Louis Ry. Co. v. Morgan",
+    (286, 272): "Balt. & Ohio R.R. Co. v. Berry",
+    (287, 206): "Sgro v. United States",
+    (288, 239): "N.Y. Cent. R.R. Co. v. The Talisman",
+    (290, 534): "Burroughs v. United States",
+    (307, 219): "United States v. One 1936 Model Ford V-8 De Luxe Coach",
+    (309, 30): "Bell Tel. Co. of Pa. v. Pa. Pub. Util. Comm'n",
+    (309, 157): "Ill. Cent. R.R. Co. v. Minnesota",
+    (309, 543): "Puerto Rico v. Rubert Hermanos, Inc.",
+    (310, 268): "Dampskibsselskabet Dannebrog v. Signal Oil & Gas Co. of Cal.",
+    (317, 1): "Ex parte Quirin",
+    (320, 249): "Consumers Imp. Co. v. Kabushiki Kaisha Kawasaki Zosenjo",
+    (321, 730): "United States v. Blair",
+    (329, 223): "FCC v. WOKO, Inc.",
+    (330, 724): "United States v. Lem Hoy",
+    (332, 480): "Clark v. Uebersee Finanz-Korporation, A.G.",
+    (337, 498): "FPC v. Panhandle E. Pipe Line Co.",
+    (337, 530): "Ragan v. Merchs. Transfer & Warehouse Co.",
+    (339, 454): "Int'l Union of United Auto. Workers v. O'Brien",
+    (348, 3): "Chandler v. Fretag",
+    (352, 232): "Delli Paoli v. United States",
+    (370, 607): "Cent. R.R. Co. of Pa. v. Pennsylvania",
+    (382, 283): "Albanese v. N.V. Nederl. Amerik Stoomv. Maats.",
+    (389, 926): "Alitalia-Linee Aeree Italiane, S.p.A. v. Lisi",
+    (390, 455): "Alitalia-Linee Aeree Italiane, S.p.A. v. Lisi",
+    (393, 74):
+        "Int'l Terminal Operating Co. v. N.V. Nederl. Amerik Stoomv. Maats.",
+    (394, 784): "United States v. An Article of Drug . . . Bacto-Unidisk",
+    (404, 809): "Inmates of Attica Corr. Facility v. Rockefeller",
+    (413, 345): "NAACP v. New York",
+    (430, 308): "Okla. Publ'g Co. v. Dist. Ct. in & for Okla. Cnty.",
+    (433, 25): "Miree v. DeKalb County",
     (447, 74): "PruneYard Shopping Ctr. v. Robins",
+    (463, 1226): "Bos. Firefighters Union, Loc. 718 v. Bos. Chapter, NAACP",
+    (470, 856): "Ball v. United States",
+    (474, 909): "Pac. Emps. Ins. Co. v. M/V Capt. W.D. Cargill",
     (490, 93): "California v. ARC Am. Corp.",
+    (490, 495): "Lauro Lines s.r.l. v. Chasser",
+    (492, 408):
+        "Brendale v. Confederated Tribes & Bands of the Yakima Indian Nation",
+    (494, 56): "Reves v. Ernst & Young",
     (497, 199): "Kansas v. UtiliCorp United Inc.",
+    (501, 797): "Ylst v. Nunnemaker",
+    (504, 768): "Allied-Signal, Inc. v. Dir., Div. of Tax'n",
+    (507, 170): "Reves v. Ernst & Young",
+    (508, 1): "United States v. Idaho ex rel. Dir., Idaho Dep't of Water Res.",
+    (537, 270): "United States v. Jimenez Recio",
+    (542, 74): "United States v. Dominguez Benitez",
+    (546, 356): "Cent. Va. Cmty. Coll. v. Katz",
     (547, 388): "eBay Inc. v. MercExchange, L.L.C.",
     (548, 81): "Woodford v. Ngo",
+    (549, 84): "BP Am. Prod. Co. v. Burton",
+    (552, 117): "Arave v. Hoffman",
+    (552, 196): "N.Y. State Bd. of Elections v. Lopez Torres",
+    (553, 550): "Regalado Cuellar v. United States",
+    (560, 538): "Krupski v. Costa Crociere S.p.A.",
+    (563, 754): "Glob.-Tech Appliances, Inc. v. SEB S.A.",
+    (564, 721): "Ariz. Free Enter. Club's Freedom Club PAC v. Bennett",
+    (568, 57): "Ryan v. Valencia Gonzales",
+    (569, 88): "US Airways, Inc. v. McCutchen",
+    (569, 184): "Moncrieffe v. Holder",
+    (569, 251): "Dan's City Used Cars, Inc. v. Pelkey",
+    (569, 267): "Bullock v. BankChampaign, N.A.",
+    (569, 290): "City of Arlington v. FCC",
+    (569, 383): "McQuiggin v. Perkins",
+    (571, 49):
+        "Atl. Marine Constr. Co. v. U.S. Dist. Ct. for the W. Dist. of Tex.",
+    (571, 83): "UNITE HERE Loc. 355 v. Mulhall",
+    (571, 161): "Mississippi ex rel. Hood v. AU Optronics Corp.",
+    (572, 1): "Lozano v. Montoya Alvarez",
+    (572, 489): "EPA v. EME Homer City Generation, L.P.",
+    (572, 545): "Octane Fitness, LLC v. ICON Health & Fitness, Inc.",
+    (573, 41): "Scialabba v. Cuellar de Osorio",
+    (573, 102): "POM Wonderful LLC v. Coca-Cola Co.",
+    (573, 149): "Susan B. Anthony List v. Driehaus",
+    (573, 409): "Fifth Third Bancorp v. Dudenhoeffer",
     (573, 513): "NLRB v. Noel Canning",
+    (574, 54): "Heien v. North Carolina",
+    (574, 383): "Dep't of Homeland Sec. v. MacLean",
+    (575, 254): "Ala. Legis. Black Caucus v. Alabama",
+    (575, 306): "Grady v. North Carolina",
+    (575, 373): "ONEOK, Inc. v. Learjet, Inc.",
+    (575, 523): "Tibble v. Edison Int'l",
+    (575, 665): "Wellness Int'l Network, Ltd. v. Sharif",
     (576, 1): "Zivotofsky ex rel. Zivotofsky v. Kerry",
+    (576, 121): "Baker Botts L.L.P. v. ASARCO LLC",
+    (576, 143): "Reyes Mata v. Lynch",
+    (576, 200): "Walker v. Tex. Div., Sons of Confederate Veterans, Inc.",
+    (576, 409): "City of Los Angeles v. Patel",
+    (576, 446): "Kimble v. Marvel Ent., LLC",
+    (577, 27): "OBB Personenverkehr AG v. Sachs",
+    (577, 47): "DIRECTV, Inc. v. Imburgia",
+    (577, 108): "Kansas v. Carr",
+    (578, 452): "Luna Torres v. Lynch",
+    (579, 115): "Puerto Rico v. Franklin Cal. Tax-Free Tr.",
+    (579, 211): "Encino Motorcars, LLC v. Navarro",
+    (579, 365): "Fisher v. Univ. of Tex. at Austin",
+    (580, 26): "State Farm Fire & Cas. Co. v. United States ex rel. Rigsby",
+    (580, 328):
+        "SCA Hygiene Prods. Aktiebolag v. First Quality Baby Prods., LLC",
+    (581, 87): "Coventry Health Care of Mo., Inc. v. Nevils",
+    (581, 170):
+        "Bolivarian Republic of Venezuela "
+        "v. Helmerich & Payne Int'l Drilling Co.",
+    (581, 246): "Kindred Nursing Ctrs. Ltd. P'ship v. Clark",
+    (581, 258): "TC Heartland LLC v. Kraft Foods Grp. Brands LLC",
+    (581, 420): "County of Los Angeles v. Mendez",
+    (582, 255): "Bristol-Myers Squibb Co. v. Superior Ct. of Cal.",
+    (582, 497): "Cal. Pub. Emps.' Ret. Sys. v. ANZ Sec., Inc.",
+    (584, 554): "Upper Skagit Indian Tribe v. Lundgren",
+    (585, 87): "Lozman v. City of Riviera Beach",
+    (585, 878): "Janus v. Am. Fed'n of State, Cnty., & Mun. Emps., Council 31",
+    (586, 38): "City of Escondido v. Emmons",
+    (586, 296): "Fourth Est. Pub. Benefit Corp. v. Wall-Street.com, LLC",
+    (586, 310): "BNSF Ry. Co. v. Loos",
+    (588, 1): "PDR Network, LLC v. Carlton & Harris Chiropractic, Inc.",
+    (589, 327): "Comcast Corp. v. Nat'l Ass'n of Afr. Am.-Owned Media",
+    (590, 255): "Georgia v. Public.Resource.Org, Inc.",
+    (591, 1): "Dep't of Homeland Sec. v. Regents of the Univ. of Cal.",
+    (591, 430): "Agency for Int'l Dev. v. All. for Open Soc'y Int'l, Inc.",
+    (591, 549): "U.S. Pat. & Trademark Off. v. Booking.com B.V.",
+    (592, 154): "City of Chicago v. Fulton",
+    (592, 188): "Salinas v. U.S. R.R. Ret. Bd.",
+    (592, 351): "Ford Motor Co. v. Mont. Eighth Judicial Dist. Ct.",
+    (593, 330): "City of San Antonio v. Hotels.com, L.P.",
+    (593, 522): "Fulton v. City of Philadelphia",
+    (594, 338): "Yellen v. Confederated Tribes of the Chehalis Rsrv.",
+    (594, 464): "Lombardo v. City of St. Louis",
+    (596, 199): "Boechler, P.C. v. Comm'r",
+    (596, 212): "Cummings v. Premier Rehab Keller, P.L.L.C.",
+    (596, 243): "Shurtleff v. City of Boston",
+    (596, 289): "FEC v. Ted Cruz for Senate",
+    (596, 543): "Garland v. Aleman Gonzalez",
+    (596, 619): "ZF Auto. US, Inc. v. Luxshare, Ltd.",
+    (598, 339):
+        "Fin. Oversight & Mgmt. Bd. for P.R. "
+        "v. Centro de Periodismo Investigativo, Inc.",
+    (598, 508): "Andy Warhol Found. for the Visual Arts, Inc. v. Goldsmith",
+    (598, 739): "United States ex rel. Schutte v. SuperValu Inc.",
+    (598, 771):
+        "Glacier Nw., Inc. v. Int'l Bhd. of Teamsters Loc. Union No. 174",
+    (600, 122): "Mallory v. Norfolk S. Ry. Co.",
+    (601, 267): "Sheetz v. County of El Dorado",
+    (602, 143): "Coinbase, Inc. v. Suski",
+    (602, 487): "Off. of the U.S. Tr. v. John Q. Hammons Fall 2006, LLC",
+    (602, 899): "Dep't of State v. Muñoz",
+    (603, 799): "Corner Post, Inc. v. Bd. of Governors of the Fed. Rsrv. Sys.",
+    (604, 20): "NVIDIA Corp. v. E. Ohman J:or Fonder AB",
+    (604, 22): "Royal Canin U.S.A., Inc. v. Wullschleger",
+    (604, 115): "Republic of Hungary v. Simon",
+    (604, 458): "Bondi v. VanDerStok",
+    (604, 542): "FDA v. Wages & White Lion Invs., L.L.C.",
+    (605, 165): "Okla. Statewide Charter Sch. Bd. v. Drummond",
+    (607, 71): "Bost v. Ill. State Bd. of Elections",
+    (607, 438): "GEO Grp., Inc. v. Menocal",
+    (608, 339): "Margolin v. Nat'l Ass'n of Immigr. Judges",
+    (608, 531): "FCC v. AT&T, Inc.",
+    (609, 371): "Monsanto Co. v. Durnell",
 }
 
 
+#: A firm's or a place's abbreviation without its period, which only the end
+#: of a party's name loses: "Farmers & Mechs. Bank of Del", "Terr. of N. Mex".
+_UNCLOSED_RE = re.compile(
+    r"\b(Co|Cos|Corp|Inc|Bros|(?:of|of the) (?:"
+    + "|".join(sorted((re.escape(a[:-1]) for a in
+                       bluebook_names._T10_WORDS.values()
+                       if a.endswith(".")), key=len, reverse=True))
+    + r"))(?=$| v\. )")
+
+
+def _closed(name: str) -> str:
+    """*name* with the period its last abbreviation lost."""
+    return _UNCLOSED_RE.sub(r"\1.", name)
+
+
+#: "City of", as the Court's short titles leave it out of a party's name:
+#: "Gelpcke v. Dubuque".
+_UNIT_RE = re.compile(
+    r"(?:City|Town|Township|Village|Borough|County) of (?P<place>.+)")
+
+
+def _units_restored(name: str, full: str) -> str:
+    """*name* with the "City of" that begins a party in *full*, the caption's
+    own reading: the Bluebook omits it only inside a name (rule 10.2.1(f))."""
+    ours, theirs = name.split(" v. "), full.split(" v. ")
+    if len(ours) != 2 or len(theirs) != 2:
+        return name
+    for i, party in enumerate(theirs):
+        unit = _UNIT_RE.fullmatch(party)
+        if unit and _letters(unit["place"]) == _letters(
+                bluebook_names._place_in_full(ours[i])):
+            ours[i] = party
+    return " v. ".join(ours)
+
+
+# What the Court's list of the early cases cuts short in its own way, by the
+# Bluebook's abbreviation for it.
+_THE_LISTS_OWN = {"Soc.": "Soc'y", "Nav.": "Navigation", "Tele.": "Tel.",
+                  "Teleg.": "Tel.", "Co": "Co.", "N.Y": "N.Y.",
+                  "NY": "N.Y.", "Cent": "Cent."}
+
+
+def _words_restored(name: str, full: str) -> str:
+    """*name*, from the Court's list of the early cases, with the words that
+    list cuts short its own way as *full*, the caption by our rules, has them:
+    "Chi., M. & St. P. R.R. Co." for the Chicago, Milwaukee & St. Paul Railway.
+    (It has "R. Co." for a railway and a railroad alike.)  It leaves out
+    accents too, and a plural or two."""
+    ours, theirs = name.split(" v. "), full.split(" v. ")
+    for i, side in enumerate(ours):
+        words = [_THE_LISTS_OWN.get(w, w) for w in side.split()]
+        caption = (theirs[i].split() if len(theirs) == len(ours) else [])
+        if len(caption) == len(words):
+            words = [_word_restored(w, c) for w, c in zip(words, caption)]
+        ours[i] = " ".join(words)
+    return " v. ".join(ours)
+
+
+def _word_restored(word: str, printed: str) -> str:
+    """*word* of the Court's list as the caption has it, *printed*, where the
+    two are one word (see _words_restored)."""
+    bare = printed.rstrip(",") + ("," if word.endswith(",") else "")
+    initial = re.fullmatch(r"([A-Z])\.?,?", word)
+    if (initial and len(bare.rstrip(",.")) > 1 and bare[0] == initial.group(1)
+            and "." not in bare[:-1]
+            or (word, bare) in {("R.R.", "Ry."), ("West.", "W."),
+                                ("Co.", "Cnty."), ("Com.", "Common"),
+                                ("Adm'r", "Adm'rs"), ("Ex'r", "Ex'rs"),
+                                ("Comm'r", "Comm'rs")}
+            or not bare.isascii() and word == "".join(
+                c for c in unicodedata.normalize("NFKD", bare)
+                if not unicodedata.combining(c))
+            or (word, bare) in {("Aetna", "Ætna"), ("Phx.", "Phœnix")}):
+        return bare
+    return word
+
+
 def bluebook_name(short: str, caption: str, *cites: str,
-                  court_state: str = "") -> str:
+                  court_state: str = "", spelled: bool = False) -> str:
     """The case's name as the Bluebook cites it: its *caption*, by the rules
     the app cites every case by.  static.case.law's *short* name, which leaves
     out too much ("Coppage v. State", "Weedin v. Bow"), stands in for a party
     the caption gives at length.  *court_state* is the state whose court
-    decided it: "State v. Smith" there is "New Jersey v. Smith" elsewhere."""
+    decided it: "State v. Smith" there is "New Jersey v. Smith" elsewhere.
+    A caption that is *spelled* shows capitals only where the name has them
+    ("SAS Institute Inc. v. Iancu"), as the Court's own table does and the
+    capitals of a printed caption do not."""
     group = bluebook_names.group_case_name(*cites)
     if group:
         return group
@@ -245,14 +675,13 @@ def bluebook_name(short: str, caption: str, *cites: str,
     def abbreviated(text: str, printed: bool = False) -> str:
         # "(No. 1)", "(City of Jeannette)", "(UAW-CIO)"
         text = re.sub(r"\s*\([^)]*\)(?=\s*(?:$|,|vs?\.|et al))", "", text)
-        text = re.sub(r"\b(Co|Cos|Corp|Inc|Bros)$", r"\1.",
-                      text.replace("’", "'").replace(", ltd.", ", Ltd.")
-                      .replace("et. al.", "et al."))
+        text = _closed(text.replace("’", "'").replace(", ltd.", ", Ltd.")
+                       .replace("et. al.", "et al."))
         # A second vessel's case: "THE PAQUETE HABANA. THE LOLA."
         if not re.search(r"\sv\.?\s", text):
             text = re.sub(r"^(The .*?\w{3,})\.\s.+$", r"\1", text,
                           flags=re.IGNORECASE)
-        if printed or text.isupper():
+        if (printed and not spelled) or text.isupper():
             text = bluebook_names.normal_case_caption(text)
         return bluebook_names.abbreviate_case_name(
             text, court_state=court_state)
@@ -264,6 +693,7 @@ def bluebook_name(short: str, caption: str, *cites: str,
     elif len(ours) == 1 and (len(theirs) == 2 or not name
                              or not _AT_LENGTH_RE.search(full)):
         name = full     # "Savage, Petitioner" is In re Savage, not Savage
+    name = _closed(name)
     return (name_corrections.listed_by_hand(*cites)
             or bluebook_names.settled_case_name(name, *cites) or name)
 
@@ -311,9 +741,11 @@ def _short_title(title: str) -> str:
     title = re.sub(r"[.\s]*\b(?:Jan|Feb|Mar|Apr|May|June|July|Aug|Sept|Oct|Nov|"
                    r"Dec)\. \d.*$", "", title)
     title = re.sub(r"\.(?=(?:of|[A-Z][a-z]+)\b)", ". ", title)
+    title = re.sub(r"(?<=[a-z]\.)(?=[A-Z]\.)", " ", title)     # "Va.S.S. Co."
+    title = re.sub(r"\s*&(?!c\b)\s*", " & ", title)          # "F.& P. R.R."
     title = re.sub(r"\bProp\. of\b", "Proprietors of", title)
     title = re.sub(r"\bR\. (?=Co\b)", "Railroad ", title)
-    return re.sub(r"\b(Co|Bros|Corp|Ins|Bank of U\.S)$", r"\1.", title)
+    return _closed(re.sub(r"\b(Ins|Bank of U\.S)$", r"\1.", title))
 
 
 def decided_dates(path: Path) -> "dict[int, list[tuple[int, str, str]]]":
@@ -355,8 +787,10 @@ def settle_early_cases(records: "list[dict]", listed: dict) -> None:
         # the Slaughter-House Cases are Butchers' Benevolent Ass'n v. ….
         if alike or (page == r["page"] and "Case" in title):
             r["date"] = date
-            r["name"] = bluebook_name(
-                title, title, f"{r['vol']} U.S. {r['page']}")
+            cite = f"{r['vol']} U.S. {r['page']}"
+            full = bluebook_name("", r["caption"], cite)
+            r["name"] = _words_restored(_units_restored(
+                bluebook_name(title, title, cite), full), full)
 
 
 def _docket(text: str) -> str:
@@ -490,7 +924,8 @@ def court_records(by_date: dict) -> "list[dict]":
             twin = _best_match(row["name"], by_date.get(row["date"], [])) or {}
             records.append(_record(
                 vol, m.group(2), row["date"],
-                bluebook_name("", row["name"], f"{vol} U.S. {m.group(2)}"),
+                bluebook_name("", row["name"], f"{vol} U.S. {m.group(2)}",
+                              spelled=True),
                 OPINION, _parallels(twin.get("cites", []), vol), row["docket"],
                 twin.get("words", 0), twin.get("rank", 0), row["name"]))
     return records
@@ -509,6 +944,20 @@ def _rank_centiles(records: "list[dict]") -> None:
         r["rank"] = r.pop("place", 500 if r["vol"] >= 569 else 0)
 
 
+def correct(records: "list[dict]") -> None:
+    """Give the records their CORRECTIONS.  Of several cases that begin on a
+    page, a correction is of the one that shares a word with it."""
+    pages: dict = defaultdict(list)
+    for r in records:
+        pages[r["vol"], r["page"]].append(r)
+    for page, right in CORRECTIONS.items():
+        here = pages.get(page, [])
+        for r in here:
+            if len(here) == 1 or _name_words(right) & (
+                    _name_words(r["name"]) | _name_words(r["caption"])):
+                r["name"] = right
+
+
 def build() -> int:
     paths = [p for p in RAW.glob("cap-*.json")
              if int(p.stem.split("-")[1]) not in GOVINFO_VOLUMES]
@@ -522,10 +971,14 @@ def build() -> int:
                 by_date[case["date"]].append(case)
     settle_early_cases(records, decided_dates(RAW / "datesofdecisions.pdf"))
     records += govinfo_records(by_date) + court_records(by_date)
-    for r in records:
-        r["name"] = CORRECTIONS.get((r["vol"], r["page"]), r["name"])
+    correct(records)
     _rank_centiles(records)
     records.sort(key=lambda r: (r["vol"], r["page"], -r["words"]))
+
+    # A second case between the parties of the one before it.
+    for before, r in zip(records, records[1:]):
+        if r["name"] == "Same v. Same":
+            r["name"] = before["name"]
 
     lines, seen = [], set()
     for r in records:

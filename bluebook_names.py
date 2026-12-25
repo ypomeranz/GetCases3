@@ -273,7 +273,7 @@ _T6_SINGULAR: dict[str, str] = {
     "public": "Pub.",
     "publication": "Publ'n",
     "publishing": "Publ'g",
-    "railroad": "R.R.",
+    "railroad": "R.R.", "railroads": "R.Rs.",
     "railway": "Ry.",
     "refining": "Refin.",
     "regional": "Reg'l",
@@ -438,7 +438,7 @@ _GEO_PARTIES = (
 # F.3d 141" for the Second Circuit.  Group 1 is the designation kept there.
 _STATE_OF_RE = re.compile(
     r"^(?:the\s+)?(people|state|commonwealth)\s+of\s+"
-    r"(?:the\s+(?:state|commonwealth)\s+of\s+)?",
+    r"(?:the\s+(?:state|commonwealth|territory)\s+of\s+)?",
     re.IGNORECASE,
 )
 
@@ -450,7 +450,8 @@ _STATE_OF_RE = re.compile(
 # Matched case-insensitively and re-emitted in canonical lowercase form.
 _EX_REL_RE = re.compile(
     r"[\s,]+(?:ex\s+rel(?:\.|atione)?"
-    r"|(?:on|upon|at)\s+(?:the\s+)?rel(?:ation|\.)\s+of"
+    r"|(?:on|upon|at)\s+(?:the\s+)?rel(?:ation|\.)\s+"
+    r"(?:and\s+(?:for|to)\s+the\s+use\s+)?of"
     # The rule's "similar expressions" (10.2.1(b)): one acting for the
     # party — "John GIESEKE, on behalf of DIVERSIFIED WATER DIVERSION,
     # INC." (844 N.W.2d 210), "D.J., by and through his next friend, R.J."
@@ -461,7 +462,7 @@ _EX_REL_RE = re.compile(
     r"|on\s+behalf\s+of(?!\s+(?:himself|herself|itself|themselves|themself|"
     r"its|his|her|their|all|others|a|an|the\s+class|similarly|those|"
     r"members)\b)"
-    r"|for\s+the\s+use\s+(?:(?:and|&)\s+benefit\s+)?of"
+    r"|(?:for|to)\s+the\s+use\s+(?:(?:and|&)\s+benefit\s+)?of"
     # The whole of the role, however many words it runs to: "by her next
     # friend and mother, Heather Jackson" (146 S. Ct. 2356), "through her
     # next friend and guardian ad litem, Patrick T. Murphy" (914 F.2d 846).
@@ -2729,6 +2730,36 @@ def union_name(side: str) -> str:
     return ""
 
 
+# The railway clerks' trades follow their first full designation without a
+# trade word to end them on: "BROTHERHOOD OF RAILWAY, AIRLINE & STEAMSHIP
+# CLERKS, FREIGHT HANDLERS, EXPRESS & STATION EMPLOYES" (466 U.S. 435).
+_CLERKS_TRADES_RE = re.compile(
+    r"((?:&|and)\s+(?:steamship|s\.\s?s\.)\s+clerks),\s*freight\s+handlers\b.*$",
+    re.IGNORECASE)
+
+# An intervener named in a sentence of its own after the party: "OKLAHOMA v.
+# TEXAS. UNITED STATES, INTERVENER" (266 U.S. 298).
+_INTERVENER_AFTER_RE = re.compile(
+    r"(?<=[A-Za-z]{4})\.\s+[A-Z][^.]*,\s*interven[oe]rs?\.?\s*$", re.IGNORECASE)
+
+# People joined by the initials they do not share, before the surname they do
+# — "J. & T. BARR" (14 U.S. 151), "N. AND J. DICK AND COMPANY" (46 U.S. 7).
+# It is one name, and the first initial alone is nobody's.
+_INITIALS_JOINED_RE = re.compile(
+    r"(?:[A-Z]\.\s?)+(?:,?\s*(?:&|and)\s+(?:[A-Z]\.\s?)+)+[A-Z][A-Za-z'’-]+")
+
+# Several people named by surname alone, an "and" after the last comma as no
+# firm's name has: "MURRAY, McSWEEN, AND PATTON" (213 U.S. 151).
+_SURNAMES_LISTED_RE = re.compile(
+    r"([A-Z][\w'’-]+)(?:,\s+[A-Z][\w'’-]+)*,\s+and\s+[A-Z][\w'’-]+",
+    re.IGNORECASE)
+
+# A town whose name opens with a point of the compass, as the whole party:
+# "Salt Co. v. East Saginaw" (80 U.S. 373).  ("Eastern Cherokees" are a people,
+# and abbreviated.)
+_COMPASS_TOWN_RE = re.compile(r"(?:East|West|North|South)\s+([A-Z][a-z]+)")
+
+
 def _strip_party_designations(p: str) -> str:
     """Peel role designations, "et al.", and descriptions of the party off
     the right in turn (rules 10.2.1, 10.2.1(a), 10.2.1(e)) until none
@@ -2756,7 +2787,9 @@ _PARTY_LIST_BREAK_RE = re.compile(
     # or no ("Frigaliment Importing Co. Plaintiff", "NBC Europe
     # Appellants"), which a name never ends in.
     r"|\s+(?-i:(?:Appell(?:ants?|ees?)|Plaintiffs?|Defendants?|"
-    r"Petitioners?|Respondents?|Complainants?|Interven[oe]rs?))"
+    r"Petitioners?|Respondents?|Complainants?|"
+    # (Wisconsin's Public Intervenor is an officer, 501 U.S. 597.)
+    r"(?<!Public )(?<!PUBLIC )(?<!Pub\. )Interven[oe]rs?))"
     r"(?![\w'’-])",
     re.IGNORECASE,
 )
@@ -2782,7 +2815,8 @@ def _first_listed_party(side: str) -> str:
     Opportunity Comm'n, Amicus …").  An in-re matter title is not a party
     list, and its caller leaves it alone ("In re MCP No. 165, … Rule:
     Covid-19 Vaccination & Testing; Emergency Temp. Standard")."""
-    side = cut_description(side.split(";", 1)[0])
+    side = _INTERVENER_AFTER_RE.sub("", cut_description(side.split(";", 1)[0]))
+    side = _CLERKS_TRADES_RE.sub(r"\1", side)
     union = union_name(side)
     if union:
         return union
@@ -2824,6 +2858,7 @@ def _first_listed_party(side: str) -> str:
         head = side[:m.start()]
         nxt = re.split(r",|\s+(?:&|and)\s+", side[m.end():], maxsplit=1)[0]
         if (len(nxt.split()) >= 2
+                and not _INITIALS_JOINED_RE.match(side)
                 and _strip_given_names(nxt, relaxed=False) is not None
                 and _names_institution(head)
                 and _shared_surname(
@@ -2835,7 +2870,9 @@ def _first_listed_party(side: str) -> str:
     # "McDonald's USA, LLC, & McDonald's Corp.", "McDonald's Corp. &
     # Needham, Harper & Steers") — unless another designator follows ("Bear
     # Stearns & Co., Inc.").
-    for m in _ENTITY_LIST_BREAK_RE.finditer(side):
+    # ("L. P. & J. A. SMITH", 256 U.S. 11, is no limited partnership.)
+    joined = _INITIALS_JOINED_RE.match(side)
+    for m in _ENTITY_LIST_BREAK_RE.finditer(side, joined.end() if joined else 0):
         before = _word_key(side[:m.start()].rsplit(None, 1)[-1])
         # Initials a reporter spaces out read as one word: "U. S. A.".
         after = _word_key(re.sub(r"(?<=\b[A-Z]\.)\s+(?=[A-Z]\.)", "",
@@ -3377,7 +3414,9 @@ def _recognized_initialism(party: str) -> str:
     Agency' resolves to EPA the same as the bare name."""
     _add_initials_variants()
     key = _initials_key(party)
-    acr = _WIDELY_RECOGNIZED_INITIALS.get(key)
+    # ("National Association for the Advancement of Colored People, Inc." is
+    # the NAACP too, 360 U.S. 471.)
+    acr = _WIDELY_RECOGNIZED_INITIALS.get(re.sub(r"\s+inc$", "", key))
     if acr:
         return acr
     stripped = re.sub(r"^(?:united states|us)\s+", "", key)
@@ -3736,12 +3775,38 @@ _GROUP_CASE_NAME_BY_CITE = {
 }
 
 
+def word_in_full(abbreviation: str, words: "list[str]") -> str | None:
+    """The one of *words* that the tables abbreviate as *abbreviation*
+    ("Refining" for "Refin."), or the only word they abbreviate so
+    ("Railway"), or None.  A company's designator, "Co.", is not spelled out
+    even in a sentence, and "St." is as often a saint as a street."""
+    if (not re.search(r"[.'’]", abbreviation) or abbreviation in (
+            "Co.", "Corp.", "Inc.", "Ltd.", "Bros.", "St.")):
+        return None
+    for word in words:
+        low = word.lower()
+        for table in (_T6_PLURAL, _T6_SINGULAR, _T10_WORDS, _T10_CITY_WORDS):
+            if table.get(low) == abbreviation:
+                return word
+        # (A plural is its singular's abbreviation and an "s".)
+        one = _T6_SINGULAR.get(low[:-1]) if low.endswith("s") else None
+        if one and abbreviation in (one[:-1] + "s.", one + "s"):
+            return word
+    only = {word for table in (_T6_SINGULAR, _T10_WORDS, _T10_CITY_WORDS)
+            for word, short in table.items() if short == abbreviation}
+    return only.pop().title() if len(only) == 1 else None
+
+
 def group_case_name(*cites: str) -> str | None:
     """The name a group of cases reported together is cited by, when one
     of *cites* is the group's report (see _GROUP_CASE_NAMES) — "Civil
-    Rights Cases" for "109 U.S. 3" — or None."""
+    Rights Cases" for "109 U.S. 3" — or None.  Two cases can begin on one
+    page of the other reporters, and a U.S. Reports citation then tells which
+    it is: Osborne v. Adams County, 109 U.S. 1, is at 27 L. Ed. 835 too."""
+    cites = tuple(str(cite or "") for cite in cites)
+    cites = tuple(c for c in cites if re.match(r"\d+ U\. ?S\. \d", c)) or cites
     for cite in cites:
-        name = _GROUP_CASE_NAME_BY_CITE.get(_group_cite_key(str(cite or "")))
+        name = _GROUP_CASE_NAME_BY_CITE.get(_group_cite_key(cite))
         if name:
             return name
     return None
@@ -4366,8 +4431,11 @@ def _abbreviate_party(party: str, *, recognize_initials: bool = True,
     # individual's name ("Charles Ward & Mary Ward" → "Ward"), so a firm
     # name containing '&' ("Jones & Laughlin Steel Corp.") or an
     # institutional pairing stays intact.
+    listed = _SURNAMES_LISTED_RE.fullmatch(p)
+    if listed and _lone_surname(listed.group(1)):
+        return listed.group(1)
     segs = re.split(r"\s+(?:&|and)\s+", p, flags=re.IGNORECASE)
-    if len(segs) > 1:
+    if len(segs) > 1 and not _INITIALS_JOINED_RE.match(p):
         joint = re.search(r"\s+(&|and)\s+", p, re.IGNORECASE)
         lead = _first_of_two(p[:joint.start()].strip(" ,"),
                              p[joint.end():].strip(" ,"), joint.group(1),
@@ -4437,6 +4505,17 @@ def _abbreviate_party(party: str, *, recognize_initials: bool = True,
     word = p.strip(" ,")
     if (re.fullmatch(r"\S+", word)
             and _word_key(word) not in _ONE_WORD_PARTIES_ABBREVIATED):
+        # (A period the printer let fall after a surname is none of it:
+        # "WALLACE. v. JOHNSTONE", 129 U.S. 58.  A hyphenated word may end
+        # in an abbreviation: "Tri-Cnty.")
+        if (re.fullmatch(r"[A-Za-z'’]{4,}\.", word)
+                and _word_key(word) not in _TABLE_ABBREVIATIONS):
+            word = word[:-1]
+        return word
+    town = _COMPASS_TOWN_RE.fullmatch(word)
+    if (town and town.group(1).lower() not in _T6_WORDS
+            and town.group(1).lower() not in _ORG_WORDS
+            and _word_key(town.group(1)) not in _TABLE_ABBREVIATIONS):
         return word
 
     textual = _TEXTUAL.get()
@@ -4455,8 +4534,11 @@ def _abbreviate_party(party: str, *, recognize_initials: bool = True,
     tokens = list(_TOKEN_RE.finditer(p))
     for prev, tok in zip(tokens, tokens[1:]):
         word = tok.group(0).lower()
+        # (Right after it: the states of "Washington, Virginia & Maryland
+        # Coach Co." and "Virginia-Colorado Dev. Corp." are no one's name.)
         if ((word in _T10_WORDS or word in _T10_CITY_WORDS)
-                and prev.group(0).lower() in _GIVEN_NAMES):
+                and prev.group(0).lower() in _GIVEN_NAMES
+                and p[prev.end():tok.start()].isspace()):
             protected.add(tok.start())
         if (prev.group(0).lower() in _T10_CITY_WORDS
                 and word.rstrip(".") in ("tribe", "tribes", "nation",
@@ -4915,8 +4997,8 @@ _OLD_ET_AL_RE = re.compile(
 def normalize_et_al(name: str) -> str:
     """*name* with the old reports' "& al.", "and al." and "et. al." written
     "et al.", as every later rule reads it."""
-    name = re.sub(r"(?<![\w.])(et)\.\s+(als?)\b", r"\1 \2", name or "",
-                  flags=re.IGNORECASE)
+    name = re.sub(r"(?<![\w.])(et)(?:\.\s+|(?=al\.))(als?)\b", r"\1 \2",
+                  name or "", flags=re.IGNORECASE)
     return _OLD_ET_AL_RE.sub(lambda m: f"et {m.group(1).lower()}.", name)
 
 
@@ -4932,6 +5014,8 @@ _COURT_SHORT_FORMS = tuple((re.compile(pattern), word) for pattern, word in (
     (r"\bElection\s+Comm['’]n\b", "Election Commission"),
     (r"\bExchange\s+Comm['’]n\b", "Exchange Commission"),
     (r"\bTrade\s+Comm['’]n\b", "Trade Commission"),
+    (r"\bCommerce\s+Comm['’]n\b", "Commerce Commission"),
+    (r"(?<=[A-Za-z][a-z.]\s)(?<!R\.\s)R\.\s+(?=Co\b|CO\b)", "Railroad "),
 ))
 
 
@@ -4956,7 +5040,7 @@ def _clean_caption(name: str) -> str:
     # the Commissioner.
     name = re.sub(
         r"((?:^|\sv\.\s+)Comm(?:issione|['’])r)\s+of\s+Int(?:ernal|'l|\.)\s+"
-        r"Rev(?:enue|\.)(?=\s*(?:,|$|\sv\.))", r"\1", name,
+        r"Rev(?:enue|\.)(?=\s*(?:,|$|\sv\.|\set\s+al\b))", r"\1", name,
         flags=re.IGNORECASE)
     # A docket clerk's short way with an officer of an agency: "SEC., DHS
     # MULLIN" is Secretary Mullin (No. 25A952), and no Mr. Dhs.

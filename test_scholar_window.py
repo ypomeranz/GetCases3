@@ -55,7 +55,7 @@ class VerificationWindowTests(unittest.TestCase):
 
     def test_hard_denial_stays_hidden(self):
         self.visit(self.sorry, "<p>Our systems have detected unusual traffic</p>")
-        self.assertEqual(self.finished.call_args.args[0], "blocked")
+        self.assertEqual(self.finished.call_args.args[0], "refused")
         self.view.show.assert_not_called()
 
     def test_stored_copy_check_stays_hidden(self):

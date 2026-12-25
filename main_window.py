@@ -519,9 +519,11 @@ class MainWindow:
                 threading.Thread(
                     target=self._name_row, daemon=True,
                     args=(search, row, cite, result.title, source)).start()
+        block = self._app.scholar.block()
         self._scholar_status_var.set(
             f"{len(self._scholar_results)} results" if self._scholar_results
-            else "no results (blocked?)")
+            else block.notice.replace("Google Scholar is ", "") if block
+            else "no results")
 
     def _name_row(self, search: Search, row: int, cite: str, title: str,
                   source: str) -> None:

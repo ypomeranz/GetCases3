@@ -100,15 +100,18 @@ run(...Object.values(deps), { url: input.url, tabId: 7 }).then(() => {
 
 @unittest.skipUnless(NODE, "node not installed")
 class BackgroundWindowTests(unittest.TestCase):
+    reply = None    # what GetCases answers a page of Google's own with
+
     def run_window(self, *, reader=True, action="open", url=SCHOLAR, deliver=False):
         source = WORKER.read_text(encoding="utf-8")
         start = source.index("const ERRAND_GRACE")
         end = source.index("chrome.tabs.onUpdated.addListener", start)
         payload = {"source": source[start:end], "reader": reader, "action": action,
-                   "url": url, "deliver": deliver}
+                   "url": url, "deliver": deliver, "reply": self.reply,
+                   "html": HTML}
         script = r"""
 const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));
-const out = { createdTabs: [], createdWindows: [], updates: [], removed: [], events: [], reads: 0 };
+const out = { createdTabs: [], createdWindows: [], updates: [], removed: [], events: [], pages: [], reads: 0 };
 let current = { id: 7, windowId: 3, url: input.url, status: 'complete' };
 let timer = 0;
 const deps = {
@@ -127,7 +130,13 @@ const deps = {
       remove: async (id) => { out.removed.push(id); },
     },
   },
-  appFetch: async (path, options) => { out.events.push(options.body.event); },
+  appFetch: async (path, options) => {
+    out.events.push(options.body.event || 'page');
+    if (path !== '/page') return undefined;
+    out.pages.push(options.body);
+    return input.reply;
+  },
+  pageAsItStands: async () => input.html,
   setTimeout: () => ++timer,
   clearTimeout: () => {},
   clearanceSite: (url) => new URL(url).hostname === 'scholar.google.com' ? 'scholar.google.com' : '',
@@ -184,10 +193,23 @@ run(...Object.values(deps), input, f => {finish = f;}).then(() => {
     def test_captcha_or_consent_restores_window_and_activates_the_tab(self):
         for url in ("https://www.google.com/sorry/index", "https://consent.google.com/m"):
             with self.subTest(url=url):
+                self.reply = {"ok": False, "check": True}
                 result = self.run_window(action="check", url=url)
                 self.assertIn("show", result["events"])
                 self.assertIn({"kind": "tab", "active": True}, result["updates"])
                 self.assertEqual(result["removed"], [])
+
+    def test_google_s_flat_refusal_is_closed_unseen(self):
+        self.reply = {"ok": False, "close": True}
+        result = self.run_window(action="check",
+                                 url="https://www.google.com/sorry/index")
+        self.assertEqual(result["events"], ["opened", "page", "done"])
+        self.assertEqual(result["pages"], [{
+            "url": SCHOLAR, "at": "https://www.google.com/sorry/index",
+            "html": HTML}])
+        self.assertEqual(result["updates"], [
+            {"kind": "tab", "url": SCHOLAR}])
+        self.assertEqual(result["removed"], [7])
 
 
 if __name__ == "__main__":

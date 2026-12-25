@@ -29,7 +29,24 @@ _EMPTY_SEARCH = re.compile(
     r"\b(?:search|query)\s+did\s+not\s+return\s+any\s+results\b",
     re.IGNORECASE,
 )
+#: Google's own words for a CAPTCHA it is about to put, on a page whose
+#: widget a script has yet to add.
+_CAPTCHA_WORDS = re.compile(
+    r"\bnot\s+(?:a\s+)?robot\b|"
+    r"\b(?:verify|confirm|prove)\s+(?:that\s+)?(?:you(?:'re|\s+are)?\s+)?"
+    r"(?:a\s+)?human\b", re.IGNORECASE)
 _TITLE_BADGE = re.compile(r"^\s*\[(?:citation|book|pdf|html|doc)\]\s*", re.IGNORECASE)
+
+
+#: Google's bare error page for a client it will not serve: "Error 403
+#: (Forbidden)!!1", "429. That's an error."
+_ERROR_TITLE = re.compile(
+    r"<title[^>]*>\s*(?:error\s+)?(?:403|429)\b", re.IGNORECASE)
+
+
+class Refused(Exception):
+    """Google would not answer this network at all, whichever browser asked:
+    see :func:`is_refusal`."""
 
 
 def page_key(url: str) -> tuple:
@@ -127,6 +144,35 @@ def is_challenge(url: str, html: str) -> bool:
     return captcha_script or bool(_CHALLENGE_TEXT.search(soup.get_text(" ", strip=True)))
 
 
+def is_refusal(url: str, html: str) -> bool:
+    """A challenge with nothing on it to answer: "We're sorry... but your
+    computer or network may be sending automated queries. To protect our
+    users, we can't process your request right now."  Or its bare error page:
+    "403. That's an error. Your client does not have permission to get URL
+    /scholar from this server."
+
+    Google blocks a network so when it will not even offer it a CAPTCHA.
+    There is no use showing the reader that page; one with a CAPTCHA, or any
+    sign that one is coming, is theirs to answer.
+    """
+    if not isinstance(html, str) or not html.strip():
+        return False
+    if _ERROR_TITLE.search(html[:4096]):
+        return True
+    if not is_challenge(url, html):
+        return False
+    soup = BeautifulSoup(html, "html.parser")
+    for tag in soup.find_all(True):
+        marks = [tag.get("id"), tag.get("name"), *tag.get("class", [])]
+        if tag.name in {"form", "iframe", "script"}:
+            marks += [tag.get("action"), tag.get("src")]
+        if any("captcha" in str(mark or "").casefold() for mark in marks):
+            return False
+    for script in soup.find_all(["script", "style"]):
+        script.decompose()
+    return not _CAPTCHA_WORDS.search(soup.get_text(" ", strip=True))
+
+
 def _case_law_filter(href: str) -> bool:
     """Whether a link of Scholar's own leads to a search of case law."""
     try:
@@ -203,7 +249,8 @@ def response_needs_browser(requested_url: str, final_url: str, html: str,
     request, redirects to a consent/interstitial page or a content-free search
     shell need the browser just as an explicit challenge does.
     """
-    if status_code in (403, 429) or is_challenge(final_url, html):
+    if (status_code in (403, 429) or is_challenge(final_url, html)
+            or is_refusal(final_url, html)):
         return True
     if status_code != 200 or not is_search_url(requested_url):
         return False

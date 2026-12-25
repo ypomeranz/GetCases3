@@ -70,12 +70,11 @@ class LookupView(QWebEngineView):
         self.reading = False
         if not self.finished or nav != self.navigation or url != self.url().toString():
             return
-        if scholar_pages.is_challenge(url, html):
-            widget = BeautifulSoup(html, "html.parser").select_one(
-                '.g-recaptcha, #recaptcha, iframe[src*="recaptcha"], '
-                'form#captcha-form, form#recaptcha-form, input[name="captcha"]')
-            if not self.solve or not widget:
-                self._finish("blocked", "Google Scholar refused the lookup")
+        if scholar_pages.is_refusal(url, html):
+            self._finish("refused", "Google Scholar refused the lookup")
+        elif scholar_pages.is_challenge(url, html):
+            if not self.solve:
+                self._finish("blocked", "Google Scholar wants a CAPTCHA answered")
             elif self.shown_navigation is None:
                 self.shown_navigation = nav
                 self.show()

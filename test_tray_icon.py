@@ -151,6 +151,8 @@ def app():
     win.hotkey = Mock(live=True, label="Ctrl+Space")
     win.tray = AppTray(win)
     win.browser_clicks = Mock()
+    win.scholar = Mock()
+    win.scholar.block.return_value = None
     return win
 
 

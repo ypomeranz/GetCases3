@@ -49,6 +49,15 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(self.handoff.accept({"url": URL, "html": HTML}), {"close": True})
         watcher.finish.assert_called_once_with(restore=True)
 
+    def test_a_flat_refusal_closes_without_showing(self):
+        page = {"url": "https://www.google.com/sorry/index",
+                "html": "<p>Your network may be sending automated queries.</p>"}
+        self.assertEqual(self.handoff.accept(page), {"close": True})
+        self.assertTrue(self.handoff.refused)
+        self.assertTrue(self.handoff.ready.is_set())
+        self.assertIsNone(self.handoff.result)
+        self.shown.assert_not_called()
+
     def test_empty_results_are_a_success_but_empty_shells_are_not(self):
         self.assertEqual(self.handoff.accept({"url": URL, "html": '<div id="gs_res_ccl"></div>'}),
                          {"show": True})

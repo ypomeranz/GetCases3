@@ -479,7 +479,11 @@ async function arrivedPage(tabId) {
     }
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
-  if (answered) return "";
+  return answered ? "" : pageAsItStands(tabId);
+}
+
+/** The page in tab *tabId* as it is now, or "" when it can't be read. */
+async function pageAsItStands(tabId) {
   try {
     const [read] = await chrome.scripting.executeScript({
       target: { tabId, frameIds: [0] },
@@ -709,7 +713,7 @@ function armErrand(errand, ms) {
 async function checkErrand(errand) {
   if (!errands.has(errand.tabId) || errand.shown) return;
   const tab = await chrome.tabs.get(errand.tabId);
-  if (needsReader(tab.url)) return showErrand(errand);
+  if (needsReader(tab.url)) return readerNeeded(errand, tab.url);
   if (clearanceSite(errand.url || tab.url) !== "scholar.google.com") {
     return showErrand(errand);  // Preserve CommonLII's interactive fallback.
   }
@@ -724,6 +728,33 @@ async function checkErrand(errand) {
   } else {
     armErrand(errand, ERRAND_GRACE);
   }
+}
+
+/** An errand has come to a page of Google's own (needsReader).  With a CAPTCHA
+ *  on it, the reader is shown it.  When Google only refuses ("your computer or
+ *  network may be sending automated queries"), there is nothing for them to
+ *  do: GetCases, handed the page, tells the two apart, and says to close it. */
+async function readerNeeded(errand, at) {
+  const { tabId } = errand;
+  if (handing.has(tabId)) return;
+  if (clearanceSite(errand.url || "") === "scholar.google.com") {
+    handing.add(tabId);
+    try {
+      const html = await pageAsItStands(tabId);
+      const reply = html && await appFetch("/page", {
+        body: { url: errand.url, at, html }, timeout: 15000,
+      });
+      if (reply && reply.close) {
+        await finishErrand(errand);
+        return;
+      }
+    } catch (e) {
+      // GetCases could not say: the reader sees the page.
+    } finally {
+      handing.delete(tabId);
+    }
+  }
+  await showErrand(errand);
 }
 
 /** Bring an errand's window to the front: there is something for the
@@ -812,7 +843,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, change, tab) => {
   await loadErrands();
   const errand = errands.get(tabId);
   if (!errand || errand.shown) return;
-  if (needsReader(tab.url)) await showErrand(errand);
+  if (needsReader(tab.url)) await readerNeeded(errand, tab.url);
   else armErrand(errand, ERRAND_GRACE);
 });
 

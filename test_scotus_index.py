@@ -1,6 +1,9 @@
 """The Supreme Court cases at hand offline (scotus_index)."""
 
+import re
+import sys
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -56,6 +59,57 @@ class ShippedIndexTests(unittest.TestCase):
             with self.subTest(cite=cite):
                 self.assertEqual(self._at(cite).name, name)
 
+    def test_names_the_sources_have_wrong(self):
+        """Misprinted, cut short, or left in a caption's capitals there."""
+        for cite, name in {
+            "39 U.S. 56": "Commonwealth Bank of Ky. v. Griffith",
+            "187 U.S. 553": "Lone Wolf v. Hitchcock",
+            "216 U.S. 531": "ICC v. Del., Lackawanna & W. R.R. Co.",
+            "274 U.S. 713": "Oklahoma v. Texas",
+            "309 U.S. 543": "Puerto Rico v. Rubert Hermanos, Inc.",
+            "352 U.S. 232": "Delli Paoli v. United States",
+            "470 U.S. 856": "Ball v. United States",
+            "552 U.S. 117": "Arave v. Hoffman",
+            "573 U.S. 149": "Susan B. Anthony List v. Driehaus",
+        }.items():
+            with self.subTest(cite=cite):
+                self.assertEqual(self._at(cite).name, name)
+
+    def test_no_name_is_visibly_broken(self):
+        """What a slip in the sources or the builder looks like."""
+        broken = re.compile(
+            r"\b(?:Co|Corp|Inc|Bros|Ltd)(?= v\. |$)"      # a lost period
+            r"|^Same v\.| v\. Same$|\bet al\b|;|  |R\. R\.R\."
+            r"|(?:^| v\. )(?:[^\w'\"]|v\.)|(?: v\.|,)$|[a-z]States\b")
+        allowed = {(330, 518)}      # Koster v. (Am.) Lumbermens
+        self.assertEqual(
+            [(c.vol, c.page, c.name) for c in scotus_index.index().cases
+             if broken.search(c.name) and (c.vol, c.page) not in allowed],
+            [])
+
+    def test_the_builder_s_corrections_are_in_it(self):
+        """The list as shipped is the list its builder makes."""
+        sys.path.insert(0, str(Path(__file__).parent / "tools"))
+        self.addCleanup(sys.path.pop, 0)
+        import build_scotus_index as builder
+
+        names: dict = {}
+        for case in scotus_index.index().cases:
+            names.setdefault((case.vol, case.page), set()).add(case.name)
+        self.assertEqual(
+            {page: name for page, name in builder.CORRECTIONS.items()
+             if name not in names.get(page, ())}, {})
+        self.assertEqual(builder._closed("Bank of Ky v. Collins Co"),
+                         "Bank of Ky. v. Collins Co.")
+        self.assertEqual(
+            builder._units_restored("Gelpcke v. Dubuque",
+                                    "Gelpcke v. City of Dubuque"),
+            "Gelpcke v. City of Dubuque")
+        self.assertEqual(
+            builder.bluebook_name("SAS Institute Inc. v. Iancu",
+                                  "SAS Institute Inc. v. Iancu",
+                                  spelled=True), "SAS Inst. Inc. v. Iancu")
+
     def test_early_cases_are_dated_by_decision_not_term(self):
         # December Term, 1856; decided March 6, 1857.
         self.assertEqual(self._at("60 U.S. 393").date, "1857-03-06")
@@ -92,7 +146,8 @@ class ShippedIndexTests(unittest.TestCase):
             "410 us 113": "Roe v. Wade",
             "in re gau": "In re Gault",
             # What a case is popularly called comes before a like name.
-            "amistad": "United States v. Libellants of Schooner Amistad",
+            "amistad": "United States v. Libellants & Claimants of the "
+                       "Schooner Amistad",
         }.items():
             with self.subTest(typed=typed):
                 self.assertEqual(scotus_index.suggest(typed)[0].name, name)
@@ -159,6 +214,8 @@ class IndexTests(unittest.TestCase):
                                name="Not Yet v. Paged", docket="25-2")
         self.assertEqual(scotus_index.add_recent([row, slip]), 1)
         self.assertEqual(scotus_index.add_recent([row, slip]), 0)
+        self.assertFalse(scotus_index.is_shipped(
+            scotus_index.opinion_at("610 U.S. 12")))
         self.assertEqual(_names(scotus_index.by_cite("610 U.S. 12")),
                          ["Doe v. Dep't of Educ."])
 
@@ -173,6 +230,11 @@ class ReaderCitationTests(unittest.TestCase):
     def test_the_year_an_early_report_does_not_give(self):
         parts = self._parts("Marbury v. Madison", "5 U.S. 137")
         self.assertEqual((parts["year"], parts["_term_year"]), ("1803", ""))
+
+    def test_the_year_where_two_cases_share_the_page(self):
+        for name, year in (("Ex parte Milligan", "1866"),
+                           ("Brobst v. Brobst", "1867")):
+            self.assertEqual(self._parts(name, "71 U.S. 2")["year"], year)
 
     def test_a_name_for_a_page_headed_by_its_citation_alone(self):
         for name in ("67 U.S. 635 (____)", "Ex parte"):
@@ -189,6 +251,30 @@ class DecisionYearTests(unittest.TestCase):
     def test_the_courts_record_settles_a_terms_year(self):
         self.assertEqual(
             decision_year.known_decision_year("1856", "60 U.S. 393"), "1857")
+
+    def test_of_two_cases_on_a_page_the_name_says_which(self):
+        known = decision_year.known_decision_year
+        for name, year in (("Ex parte Milligan", "1866"),
+                           ("Brobst v. Brobst", "1867"), ("", ""),
+                           ("Smith v. Jones", "")):
+            with self.subTest(name=name):
+                self.assertEqual(known("", "71 U.S. 2", name=name), year)
+        # …and CourtListener's date can be the other one's.
+        self.assertEqual(
+            known("1867", "71 U.S. 2", name="Ex parte Milligan"), "1866")
+        self.assertEqual(
+            scotus_index.opinion_at("71 U.S. 2", name="Milligan").name,
+            "Ex parte Milligan")
+        self.assertIsNone(scotus_index.opinion_at("71 U.S. 2"))
+
+    def test_a_source_that_gives_no_year_gets_the_courts(self):
+        self.assertEqual(decision_year.known_decision_year(
+            "", "5 U.S. 137", name="Marbury v. Madison"), "1803")
+
+    def test_another_courts_case_keeps_its_own(self):
+        # 2 How. is Mississippi's too.
+        self.assertEqual(decision_year.known_decision_year(
+            "1837", "2 How. 210", name="Smith v. Jones"), "")
 
 
 if __name__ == "__main__":

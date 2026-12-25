@@ -42,6 +42,9 @@ SORRY = "https://www.google.com/sorry/index?continue=" + URL
 CHALLENGE = ("<html><body>Our systems have detected unusual traffic from "
              "your computer network.<div class=\"g-recaptcha\"></div>"
              "</body></html>")
+REFUSAL = ("<html><body>We're sorry... but your computer or network may be "
+           "sending automated queries. To protect our users, we can't "
+           "process your request right now.</body></html>")
 RESULTS = ("<html><body><div id=\"gs_res_ccl\"><div class=\"gs_r\">"
            '<h3 class="gs_rt"><a href="/scholar_case?case=123">'
            "Brown v. Board of Education</a></h3></div></div></body></html>")
@@ -282,6 +285,121 @@ class BackgroundBrowserTests(_FetcherFixture):
         self.window.fetch.side_effect = gs.scholar_window.Unavailable("missing Qt runtime")
         self.assertEqual(self.fetcher._get(URL).text, RESULTS)
         self.fetcher._browser_get.assert_called_once_with(URL, solve=True)
+
+
+class NetworkBlockedTests(_FetcherFixture):
+    """Google refuses the network, with no CAPTCHA to answer: the reader is
+    told once, and after three lookups in a row Scholar is left alone for an
+    hour, unless they say to try again."""
+
+    def setUp(self):
+        super().setUp()
+        self.told = self.fetcher.on_blocked = mock.Mock()
+        self.asked = self.fetcher._browser_get
+        self.asked.side_effect = gs.scholar_pages.Refused
+
+    def lookup(self, page=0, once=False):
+        """A new request of the reader's, refused or not asked."""
+        self.fetcher.new_request()
+        with self.assertRaises(ScholarError):
+            self.fetcher._get(f"{URL}&start={page}", once=once)
+
+    def block(self):
+        for page in range(3):
+            self.lookup(page)
+
+    def test_three_refusals_in_a_row_end_requests_for_an_hour(self):
+        self.lookup(0)
+        self.told.assert_called_once_with()
+        self.assertEqual(self.fetcher.block(), gs.NetworkBlock(0.0))
+        self.lookup(1)
+        self.lookup(2)
+        self.assertEqual(self.asked.call_count, 3)
+        self.assertAlmostEqual(self.fetcher.block().until,
+                               time.time() + 3600, delta=30)
+        self.assertTrue(self.fetcher.browsers_gave_up())
+        # Not for a new request, a stored-copy check or the startup search.
+        self.lookup(3)
+        self.lookup(4, once=True)
+        self.assertIsNone(self.fetcher.find_route())
+        self.assertEqual(self.asked.call_count, 3)
+        self.session.get.assert_not_called()
+        self.told.assert_called_once_with()     # and said only once
+
+    def test_an_answer_starts_the_count_afresh(self):
+        self.lookup(0)
+        self.lookup(1)
+        self.asked.side_effect = None
+        self.fetcher.new_request()
+        self.assertEqual(self.fetcher._get(URL).text, RESULTS)
+        self.assertIsNone(self.fetcher.block())
+        self.asked.side_effect = gs.scholar_pages.Refused
+        self.lookup(2)
+        self.assertEqual(self.fetcher.block().until, 0.0)
+        self.assertEqual(self.told.call_count, 2)
+
+    def test_the_reader_may_end_the_wait(self):
+        self.block()
+        with mock.patch("scholar_extension.try_again") as extension:
+            self.fetcher.try_again()
+        extension.assert_called_once_with()
+        self.assertIsNone(self.fetcher.block())
+        self.asked.side_effect = None
+        # Even a follow-up of the request that failed.
+        with self.fetcher.following_up():
+            self.assertEqual(self.fetcher._get(URL).text, RESULTS)
+
+    def test_after_the_hour_one_more_refusal_is_enough(self):
+        self.block()
+        self.fetcher._paused_until_wall = time.time() - 1
+        self.assertEqual(self.fetcher.block(), gs.NetworkBlock(0.0, waited=True))
+        self.lookup(3)
+        self.assertEqual(self.asked.call_count, 4)
+        self.assertGreater(self.fetcher.block().until, time.time())
+        self.told.assert_called_once_with()
+
+    def test_an_unanswered_captcha_is_not_a_block(self):
+        self.asked.side_effect = None
+        self.asked.return_value = None
+        self.block()
+        self.assertIsNone(self.fetcher.block())
+        self.told.assert_not_called()
+
+    def test_quiet_checks_count_but_the_reader_hears_at_their_own_lookup(self):
+        for page in range(3):
+            self.lookup(page, once=True)
+        self.told.assert_not_called()
+        self.lookup(3)
+        self.assertEqual(self.asked.call_count, 3)
+        self.told.assert_called_once_with()
+
+    def test_the_wait_outlasts_a_restart(self):
+        del self.fetcher._save_state        # the real one, to a scratch file
+        self.session.cookies.get_dict.return_value = {}
+        self.block()
+        again = GoogleScholarFetcher(
+            cache_path=Path(self._tmp.name) / "again.db", delay=0.0)
+        again.close_cache()
+        self.assertAlmostEqual(again.block().until,
+                               self.fetcher.block().until, delta=1)
+        again.try_again()
+        self.assertIsNone(json.loads(gs._COOKIE_STORE.read_text(
+            encoding="utf-8")).get("paused_until_wall") or None)
+
+    def test_direct_requests_count_too(self):
+        self.fetcher._browser_usable.return_value = False
+        for _ in range(3):
+            self.fetcher._blocked_until = 0.0       # its own pause over
+            self.lookup()
+        self.assertGreater(self.fetcher.block().until, time.time())
+        self.assertEqual(self.session.get.call_count, 3)
+        self.told.assert_called_once_with()
+
+    def test_the_words_for_it(self):
+        self.assertEqual(gs.NetworkBlock(0.0).notice,
+                         "Google Scholar is blocking this network")
+        at = time.mktime((2026, 12, 24, 15, 8, 0, 0, 0, -1))
+        self.assertTrue(gs.NetworkBlock(at).notice.endswith("until 3:08 PM"))
 
 
 class DirectHTTPTests(_FetcherFixture):
@@ -842,6 +960,24 @@ class _NativeBrowserFixture(_BrowserFixture):
 
 
 class CaptchaWindowTests(_NativeBrowserFixture):
+    def test_a_flat_refusal_opens_no_window(self):
+        self.hidden.states = [(SORRY, REFUSAL)]
+        with self.assertRaises(gs.scholar_pages.Refused):
+            self.browser.fetch(URL, solve=True)
+        self.launch.assert_not_called()
+
+    def test_refused_in_the_ordinary_firefox_it_is_closed(self):
+        helper = mock.Mock(result=None, refused=True)
+        helper.start.return_value = 12345
+        helper.ready.wait.return_value = True
+        self.process.poll.return_value = None
+        with mock.patch.object(sb, "FirefoxHandoff", return_value=helper), \
+                self.assertRaises(gs.scholar_pages.Refused):
+            self.browser.fetch(URL, solve=True)
+        helper.finish.assert_called_once_with(self.process)
+        self.assertIsNone(self.browser._manual_process)
+        self.assertEqual(self.browser._solve_after, 0.0)
+
     def test_native_results_are_returned_and_cookies_saved_without_a_retry(self):
         helper = mock.Mock()
         helper.start.return_value = 12345
@@ -883,7 +1019,7 @@ class CaptchaWindowTests(_NativeBrowserFixture):
         helper.close.assert_called_once_with()
 
     def test_native_helper_leaves_an_unanswered_captcha_open(self):
-        helper = mock.Mock(result=None)
+        helper = mock.Mock(result=None, refused=False)
         helper.start.return_value = 12345
         self.process.poll.return_value = None
         with mock.patch.object(sb, "FirefoxHandoff", return_value=helper), \

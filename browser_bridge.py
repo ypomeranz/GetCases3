@@ -805,7 +805,10 @@ class BrowserBridge:
                 if len(html) > MAX_PAGE:
                     self._reply(413, {"error": "too much page"})
                     return
-                self._hand_on(bridge._on_page, {"url": url, "html": html},
+                page = {"url": url, "html": html}
+                if isinstance(data.get("at"), str):
+                    page["at"] = data["at"][:4096]
+                self._hand_on(bridge._on_page, page,
                               "a page from the browser")
 
             def _hand_on(self, take, request: dict, what: str) -> None:
