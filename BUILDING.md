@@ -136,6 +136,10 @@ git tag v2026.12.24
 git push origin v2026.12.24
 ```
 
+Or, on GitHub, **Releases → Draft a new release**, give it that tag and publish
+it with no files: they are added when they are built, in about a quarter of an
+hour.
+
 GitHub builds the Windows program and both Mac ones, opens each to see that it
 starts, and publishes them together as that release
 (`.github/workflows/build.yml`). If anything fails, nothing is published; the

@@ -165,4 +165,12 @@ jobs:
           - **Windows** says *Windows protected your PC*: click **More info**, then **Run anyway**.
           - **Mac**: open the zip, drag GetCases to **Applications** and open it. When macOS says it can't check it, go to **System Settings → Privacy & Security**, click **Open Anyway**, and open it again.
           NOTES
-          gh release create "$TAG" programs/* --verify-tag --title "GetCases ${TAG#v}" --notes-file notes.md
+          # The release is there already if the tag was made by publishing one.
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" programs/* --clobber
+            if [ -z "$(gh release view "$TAG" --json body --jq .body)" ]; then
+              gh release edit "$TAG" --notes-file notes.md
+            fi
+          else
+            gh release create "$TAG" programs/* --verify-tag --title "GetCases ${TAG#v}" --notes-file notes.md
+          fi
