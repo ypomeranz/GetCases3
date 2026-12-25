@@ -226,6 +226,9 @@ class PdfWindow:
         self._bytes: Optional[bytes] = None
         self._pane: Optional[PdfPane] = None
         self._text_source: Optional[CasePdfTextSource] = None
+        # The case as its text names it, once that has come: what the viewer
+        # is titled from, and the head of the pages it saves.
+        self._named_item: Optional[dict] = None
         self._pdf_text_pages: Optional[list] = None
         self._pdf_text_italics: list = []
         self._pdf_text_links: dict = {}
@@ -442,8 +445,9 @@ class PdfWindow:
             if caption:
                 item["caseName"] = caption
                 item.pop("case_name", None)
-            title = bluebook_display_name(
-                scan_citation_item(item, self._url))
+            named = scan_citation_item(item, self._url)
+            title = bluebook_display_name(named)
+            self._named_item = named
             if self._is_case and hasattr(self._app, "recent_cases"):
                 self._app.recent_cases.opened(item)
         except Exception as exc:
@@ -961,6 +965,7 @@ class PdfWindow:
         citation the redaction took away; other sources are written exactly
         as shown."""
         data, url, title = self._bytes, self._url, self._title
+        item = self._named_item
         pane = pane if pane is not None else self._pane
         shown = pane.shown_pages() if pane is not None else None
         whiten = is_redacted_case_pdf(url)
@@ -971,7 +976,7 @@ class PdfWindow:
             if whiten:
                 try:
                     header = print_citation.case_law_print_citation(
-                        data, url, title=title, client=client)
+                        data, url, title=title, item=item, client=client)
                 except Exception as exc:
                     print(f"[pdf] header citation failed: {exc}")
             pdf_printing.write_output_pdf(

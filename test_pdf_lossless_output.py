@@ -621,7 +621,7 @@ class BlackAndWhiteTests(unittest.TestCase):
 
         win = object.__new__(pdf_window.PdfWindow)
         win._bytes, win._url, win._title = b"%PDF-1.7", url, "79 Stat. 437"
-        win._pane, win._app = mock.Mock(), None
+        win._pane, win._app, win._named_item = mock.Mock(), None, None
         win._dialog_parent = lambda: None
         win._say = lambda text: None
         written = []

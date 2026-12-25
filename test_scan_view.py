@@ -363,6 +363,14 @@ class SavingTests(_Case):
             self.case_law_print_citation.call_args.kwargs["cite_hint"],
             "754 F.2d 898")
 
+    def test_the_heading_names_the_case_as_the_window_does(self):
+        self.citation.edited = "My Case, 754 F.2d 898 (6th Cir. 1985)"
+        self.show(REDACTED)
+        self.view.save()
+        known = self.case_law_print_citation.call_args.kwargs
+        self.assertEqual(known["item"], self.view._named(REDACTED))
+        self.assertEqual(known["edited"], self.citation.edited)
+
     def test_it_is_the_scan_on_show_that_is_saved(self):
         self.show()
         self.scan.fetch(REDACTED, None, None)
