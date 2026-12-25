@@ -107,16 +107,17 @@ def corrected_name(name: str, cites: Iterable[str], *, caption: str = "",
     known = _by_hand(cites)
     if known is not None:
         return known
-    listed = _listed(cites)
+    listed = _listed(cites, caption or name)
     if listed is None or not name:
         return None
     return _as_listed(name, listed.name, caption or name, body)
 
 
-def _listed(cites: "list[str]") -> "Optional[scotus_index.Case]":
+def _listed(cites: "list[str]",
+            name: str) -> "Optional[scotus_index.Case]":
     dockets = [m.group(1) for m in (
         re.fullmatch(r"No\.\s*(\S+)", cite) for cite in cites) if m]
-    return (scotus_index.opinion_at(*cites)
+    return (scotus_index.opinion_at(*cites, name=name)
             or scotus_index.opinion_docketed(*dockets))
 
 
@@ -125,6 +126,9 @@ def _as_listed(name: str, listed: str, caption: str,
     """*name* with the sides of it the Court's list has better, or None."""
     ours, theirs = name.split(" v. "), listed.split(" v. ")
     full = caption.split(" v. ")
+    if len(theirs) == 1 and len(full) == 1 and _is_the_ship(caption, listed):
+        ship = abbreviate_case_name(listed)
+        return Correction(ship, listed) if ship != name else None
     if not len(ours) == len(theirs) == 2:
         return None
     if len(full) != 2:
@@ -137,6 +141,21 @@ def _as_listed(name: str, listed: str, caption: str,
         " v. ".join(new or a for new, a in zip(better, ours)),
         " v. ".join(_in_full(new) if new else c
                     for new, c in zip(better, full)))
+
+
+def _is_the_ship(caption: str, listed: str) -> bool:
+    """Whether *listed* is a ship, "The Marianna Flora", and *caption* names
+    it.  A record that leaves out the "The" would have its name read as a
+    person's, and cited as "Flora"; and an old report may go on, after the
+    ship, to who claimed her."""
+    if not listed.startswith("The "):
+        return False
+    ours, ship = ([w for w in scotus_index.name_words(name)
+                   if w not in ("the", "and")] for name in (caption, listed))
+    return bool(ship) and (
+        ours[:len(ship)] == ship
+        or difflib.SequenceMatcher(
+            None, " ".join(ours), " ".join(ship)).ratio() >= 0.9)
 
 
 def _loose(word: str) -> str:

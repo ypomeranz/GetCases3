@@ -482,7 +482,9 @@ def bluebook_display_name(item: dict) -> str:
     # term was decided, where that is known (see decision_year).
     date_filed = item.get("dateFiled") or item.get("date_filed") or ""
     year = date_filed[:4] if len(date_filed) >= 4 else ""
-    year = known_decision_year(year, *cites) or year
+    year = known_decision_year(
+        year, *cites, name=str(item.get("caseName") or item.get("case_name")
+                               or "")) or year
 
     # Court abbreviation — omitted when SCOTUS or conveyed by the reporter
     court_id = str(item.get("court_id") or item.get("court") or "").strip().lower()

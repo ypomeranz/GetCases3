@@ -14,6 +14,7 @@ from bluebook_names import (
 from case_citation import name_in_text
 from case_facts import read_facts
 from citation_overrides import update_overrides
+from cite_forms import bluebook_display_name
 from google_scholar import parse_opinion_blocks
 from opinion_citation import OpinionCitation
 
@@ -208,6 +209,23 @@ class CorrectionTests(unittest.TestCase):
             with self.subTest(ours):
                 self.assertEqual(name_corrections._side_as_listed(
                     ours, listed, caption, body), want)
+
+    def test_a_ship_is_not_a_person(self):
+        """CourtListener leaves out a ship's "The", and what is left was cited
+        as a person's surname: "Flora"."""
+        for record, cite, name in (
+                ("Marianna Flora", "11 Wheat. 1", "The Marianna Flora"),
+                ("Mariana Flora", "24 U.S. 1", "The Marianna Flora"),
+                ("THE MARIANNA FLORA. The Vice Consul of Portugal, Claimant",
+                 "24 U.S. 1", "The Marianna Flora"),
+                ("Thomas Gibbons", "12 U.S. 421", "The Thomas Gibbons"),
+                # Another case, cited wrongly, is not renamed.
+                ("Thomas Jones", "24 U.S. 1", "Jones"),
+                ("Gibbons v. Ogden", "24 U.S. 1", "Gibbons v. Ogden")):
+            with self.subTest(record=record):
+                self.assertTrue(bluebook_display_name({
+                    "caseName": record, "citation": [cite],
+                    "court_id": "scotus"}).startswith(f"{name}, "))
 
     def test_the_reader_s_own_edit_comes_first(self):
         blocks = _page("JEFERSON ET AL. v. FINK ET AL.", "247 U.S. 288 (1918)")

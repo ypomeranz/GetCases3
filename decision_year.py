@@ -320,8 +320,15 @@ def remembered_decision_year(given: str, *cites: str) -> str:
     return found if plausible_year(given, found) else ""
 
 
-def known_decision_year(given: str, *cites: str) -> str:
-    """The decision year already known for the case at any of *cites* whose
-    source gives *given* — one the courts' citations settle
-    (bluebook_names.settled_year), or one found before — or ""."""
-    return settled_year(*cites) or remembered_decision_year(given, *cites)
+def known_decision_year(given: str, *cites: str, name: str = "") -> str:
+    """The decision year already known for the case called *name*, at any of
+    *cites*, whose source gives *given* — one the courts' citations settle
+    (bluebook_names.settled_year), the Supreme Court's own record of the case
+    by that name, or one found before — or "".
+
+    The Court's record needs no year to be held against, as one found before
+    does: a source may give none (Ex parte Milligan, "71 U.S. 2 (____)"), or
+    that of another case on the page."""
+    return (settled_year(*cites)
+            or scotus_index.decision_year(*cites, name=name, named=True)
+            or remembered_decision_year(given, *cites))

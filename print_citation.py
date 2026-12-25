@@ -317,8 +317,8 @@ def case_law_print_citation(pdf_bytes: bytes, url: str, title: str = "",
     else:
         cap_court = ""
 
+    in_full = name = re.sub(r"<[^>]+>", "", name or "").strip(" ,")
     if name:
-        name = re.sub(r"<[^>]+>", "", name).strip(" ,")
         name = trim_geographic_tails(name)
         # Rule 10.2.1(f): only that state's own courts keep the bare
         # "People"/"State"/"Commonwealth" party.
@@ -336,8 +336,8 @@ def case_law_print_citation(pdf_bytes: bytes, url: str, title: str = "",
     name = (group_case_name(cite, *m_cites)
             or settled_case_name(name, cite, *m_cites)
             or name_corrections.corrected_for_item(
-                name, {"caseName": name}, cite, *m_cites))
-    year = known_decision_year(year, cite, *m_cites) or year
+                name, {"caseName": in_full}, cite, *m_cites))
+    year = known_decision_year(year, cite, *m_cites, name=in_full) or year
 
     if m_court:
         court = court_for_paren(cite, "", m_court)

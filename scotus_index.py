@@ -486,11 +486,28 @@ def us_cite(cite: str) -> str:
     return found[0].cite
 
 
-def opinion_at(*cites: str) -> "Optional[Case]":
-    """The one opinion of the Court at the first of *cites* the index has,
-    or None when several begin on the page."""
+#: Words of a name that do not tell one case from another.
+_NO_ONES = _VERSUS | _SMALL | {"ex", "parte", "in", "re", "rel", "united",
+                               "states", "state", "co", "inc", "corp"}
+
+
+def _called(found: "list[Case]", name: str) -> "list[Case]":
+    """Those of *found*, the cases that begin on one page, that *name* is a
+    name of: 71 U.S. 2 is both Ex parte Milligan and Brobst v. Brobst."""
+    words = set(name_words(name)) - _NO_ONES
+    shared = [len(words & set(name_words(f"{case.name} {case.caption}")))
+              for case in found]
+    best = max(shared, default=0)
+    return [case for case, n in zip(found, shared) if n and n == best]
+
+
+def opinion_at(*cites: str, name: str = "") -> "Optional[Case]":
+    """The one opinion of the Court at the first of *cites* the index has.
+    When several begin on the page, the one called *name*, or None."""
     for cite in cites:
         found = by_cite(str(cite or ""))
+        if len(found) > 1 and name:
+            found = _called(found, name) or found
         if found:
             return (found[0] if len(found) == 1 and found[0].kind == OPINION
                     else None)
@@ -508,14 +525,18 @@ def opinion_docketed(*numbers: str) -> "Optional[Case]":
     return None
 
 
-def decision_year(*cites: str) -> str:
+def decision_year(*cites: str, name: str = "", named: bool = False) -> str:
     """The year the case at any of *cites* was decided, where the day is
-    known and every opinion there was decided that year, or ""."""
+    known and every opinion there was decided that year, or "".  Of several
+    that begin on a page, *name* says which is meant; with *named*, a case
+    called something else is not the one asked about."""
     for cite in cites:
         m = _CITE_RE.fullmatch(str(cite or "").strip())
         if not m:
             continue
         found = index().by_cite(m.group(0))
+        if named or (name and len(found) > 1):
+            found = _called(found, name) or ([] if named else found)
         years = {c.year for c in found}
         if len(years) == 1 and all(c.dated_to_the_day for c in found):
             return years.pop()

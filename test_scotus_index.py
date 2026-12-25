@@ -174,6 +174,11 @@ class ReaderCitationTests(unittest.TestCase):
         parts = self._parts("Marbury v. Madison", "5 U.S. 137")
         self.assertEqual((parts["year"], parts["_term_year"]), ("1803", ""))
 
+    def test_the_year_where_two_cases_share_the_page(self):
+        for name, year in (("Ex parte Milligan", "1866"),
+                           ("Brobst v. Brobst", "1867")):
+            self.assertEqual(self._parts(name, "71 U.S. 2")["year"], year)
+
     def test_a_name_for_a_page_headed_by_its_citation_alone(self):
         for name in ("67 U.S. 635 (____)", "Ex parte"):
             self.assertEqual(self._parts(name, "67 U.S. 635")["name"],
@@ -189,6 +194,30 @@ class DecisionYearTests(unittest.TestCase):
     def test_the_courts_record_settles_a_terms_year(self):
         self.assertEqual(
             decision_year.known_decision_year("1856", "60 U.S. 393"), "1857")
+
+    def test_of_two_cases_on_a_page_the_name_says_which(self):
+        known = decision_year.known_decision_year
+        for name, year in (("Ex parte Milligan", "1866"),
+                           ("Brobst v. Brobst", "1867"), ("", ""),
+                           ("Smith v. Jones", "")):
+            with self.subTest(name=name):
+                self.assertEqual(known("", "71 U.S. 2", name=name), year)
+        # …and CourtListener's date can be the other one's.
+        self.assertEqual(
+            known("1867", "71 U.S. 2", name="Ex parte Milligan"), "1866")
+        self.assertEqual(
+            scotus_index.opinion_at("71 U.S. 2", name="Milligan").name,
+            "Ex parte Milligan")
+        self.assertIsNone(scotus_index.opinion_at("71 U.S. 2"))
+
+    def test_a_source_that_gives_no_year_gets_the_courts(self):
+        self.assertEqual(decision_year.known_decision_year(
+            "", "5 U.S. 137", name="Marbury v. Madison"), "1803")
+
+    def test_another_courts_case_keeps_its_own(self):
+        # 2 How. is Mississippi's too.
+        self.assertEqual(decision_year.known_decision_year(
+            "1837", "2 How. 210", name="Smith v. Jones"), "")
 
 
 if __name__ == "__main__":
