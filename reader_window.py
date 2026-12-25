@@ -549,7 +549,7 @@ class ReaderWindow:
         self._margins = ReaderMargins(
             text_frame, txt, narrow=self._chromeless, size=self._base_size,
             background=self._READ_BG,
-            pages=lambda: (self._places.pages, self.scan_places.numbered()),
+            pages=self._page_numbers,
             parts=self._parts_on_screen, on_width=self._fit_reading_column)
         self._justifier = Justifier(txt, base, self._justify_text,
                                     on_reflow=self._margins.redraw_soon)
@@ -1481,6 +1481,15 @@ class ReaderWindow:
         return pluralities.Pluralities(
             text.get(start, end), [(0, "majority", "")], lead=lead
         ).part(len(text.get(start, at))) is not None
+
+    def _page_numbers(self) -> tuple:
+        """The page numbers to show beside the text: its own, and those found
+        from its scan (see reader_margins.PageColumn)."""
+        printed, part = self._places.pages, self._current_part
+        # A part shown by itself can be all on one page, with no star in it.
+        reported = bool(printed) or (
+            part is not None and self.copies.shown.page_at(part) is not None)
+        return printed, self.scan_places.numbered(reported=reported)
 
     def _pages_on_screen(self):
         """The pages to cite the text on screen to, if it has any: the U.S.
