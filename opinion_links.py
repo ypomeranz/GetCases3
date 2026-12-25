@@ -10,6 +10,8 @@ from dataclasses import replace
 from typing import Callable, Iterator, Optional
 
 from citation_reader import Action, CitationReader
+from citations import cites_no_case
+from google_scholar import is_how_cited_url
 from load_watch import yield_to_ui
 from scan_process import detect_links
 from text_justify import padding_in
@@ -25,6 +27,10 @@ from text_links import (
 #: A long opinion has a few hundred citations, and linking them all at once
 #: was a noticeable hitch in a scroll that met it.
 _SLICE_S = 0.008
+
+#: How far past a link of Google Scholar's its citation may run: Scholar
+#: ends the link in the middle of "Matter of Joseph, 22 I. & N. Dec. 799".
+_CITE_TAIL = 16
 
 #: ``(start, end, tag)``: a link on a block's characters, its star pages
 #: counted.
@@ -189,6 +195,7 @@ class OpinionLinks:
         if not read_already:
             ranges = special_citation_ranges(block.spans, self._recap_specs)
         anchors = scholar_anchors(block.spans)
+        words = "".join(span.text for span in block.spans)
         tags: dict[tuple, str] = {}
         runs: list[Run] = []
         bare_id: Optional[tuple[int, int]] = None
@@ -200,7 +207,7 @@ class OpinionLinks:
                 tags["citation", i] = self.new(action)
             return tags["citation", i]
 
-        def scholar_s(at: int) -> str:
+        def scholar_s(at: int) -> Optional[str]:
             k = next(k for k, (start, end, *_rest) in enumerate(anchors)
                      if start <= at < end)
             start, end, href, text = anchors[k]
@@ -211,6 +218,10 @@ class OpinionLinks:
                 return citation(
                     max(before, key=lambda i: ranges[i][0]) if before
                     else min(inside, key=lambda i: ranges[i][0]))
+            if is_how_cited_url(href) and (
+                    cites_no_case(text)
+                    or cites_no_case(words[start:end + _CITE_TAIL])):
+                return None     # an agency's order, a foreign case: no opinion
             if ("scholar", k) not in tags:
                 tags["scholar", k] = self.new(
                     self._reader.scholar_link(text, href))
@@ -243,7 +254,9 @@ class OpinionLinks:
                     end = min([pos] + [lo for lo, _hi, _action in ranges
                                        if lo > at])
                     if span.link:
-                        runs.append((at, end, scholar_s(at)))
+                        tag = scholar_s(at)
+                        if tag is not None:
+                            runs.append((at, end, tag))
                     elif not read_already:
                         plain(at, span.text[at - begin:end - begin])
                 at = end

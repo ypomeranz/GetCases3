@@ -549,7 +549,7 @@ class ReaderWindow:
         self._margins = ReaderMargins(
             text_frame, txt, narrow=self._chromeless, size=self._base_size,
             background=self._READ_BG,
-            pages=lambda: (self._places.pages, self.scan_places.numbered()),
+            pages=self._page_numbers,
             parts=self._parts_on_screen, on_width=self._fit_reading_column)
         self._justifier = Justifier(txt, base, self._justify_text,
                                     on_reflow=self._margins.redraw_soon)
@@ -1482,6 +1482,19 @@ class ReaderWindow:
             text.get(start, end), [(0, "majority", "")], lead=lead
         ).part(len(text.get(start, at))) is not None
 
+    def _page_numbers(self) -> tuple:
+        """The page numbers to show beside the text: its own, and those found
+        from its scan (see reader_margins.PageColumn)."""
+        printed = self._places.pages
+        return printed, self.scan_places.numbered(
+            reported=bool(printed) or self._begins_on() is not None)
+
+    def _begins_on(self) -> Optional[int]:
+        """The star page in effect where the one part on screen begins, if one
+        is: it can be all on that page, with no star of its own."""
+        part = self._current_part
+        return None if part is None else self.copies.shown.page_at(part)
+
     def _pages_on_screen(self):
         """The pages to cite the text on screen to, if it has any: the U.S.
         Reports' found from its scan, or else its own star pages — whichever
@@ -1490,14 +1503,11 @@ class ReaderWindow:
         found = self.scan_places.cited_pages()
         if found is not None:
             return found
-        copy = self.copies.shown
-        if not self._text.tag_ranges("pagenum"):
+        begins_on = self._begins_on()
+        if begins_on is None and not self._text.tag_ranges("pagenum"):
             found = self.scan_places.cited_slip_pages()
-            if found is not None or not copy.is_scholar:
+            if found is not None or not self.copies.shown.is_scholar:
                 return found
-        begins_on = None
-        if self._current_part is not None:
-            begins_on = copy.page_at(self._current_part)
         return pin_cites.StarPages(self._text, self.citation.facts, begins_on)
 
     # ------------------------------------------------------------------

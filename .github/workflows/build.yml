@@ -1,0 +1,176 @@
+# Builds the programs people download (see BUILDING.md).
+#
+# Pushing a tag like v2026.12.24 builds them and publishes them as that
+# release.  A change to how they are built only tries the build: its files are
+# under the run's Artifacts for two weeks.
+name: Build
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - .github/workflows/build.yml
+      - GetCases.spec
+      - mac/**
+      - requirements.txt
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - run: python -m pip install -r requirements.txt pyinstaller
+      - run: python -m PyInstaller --noconfirm --log-level WARN GetCases.spec
+      - name: Open it as a new user would
+        shell: pwsh
+        run: |
+          Start-Process dist\GetCases.exe
+          $title = $null
+          foreach ($i in 1..36) {
+            Start-Sleep 5
+            $title = (Get-Process GetCases -ErrorAction SilentlyContinue).MainWindowTitle |
+              Where-Object { $_ -like "*Set Up GetCases*" } | Select-Object -First 1
+            if ($title) { break }
+          }
+          Start-Sleep 10
+          Get-Process GetCases -ErrorAction SilentlyContinue |
+            Format-Table Id, MainWindowTitle, WorkingSet64
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $picture = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+          [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size)
+          $picture.Save("$PWD\dist\started-windows.png")
+          $running = Get-Process GetCases -ErrorAction SilentlyContinue
+          $running | Stop-Process -Force
+          if (-not $title -or -not $running) { throw "Set Up GetCases did not open, or GetCases quit" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: started-windows
+          path: dist/started-windows.png
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: program-windows
+          path: dist/GetCases.exe
+          compression-level: 0
+          retention-days: 14
+
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-latest
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      # python.org's Python, and not the runner's: it has the Tk GetCases needs
+      # and what is built with it opens on older versions of macOS.
+      - name: Install Python
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/python.pkg" https://www.python.org/ftp/python/3.14.2/python-3.14.2-macos11.pkg
+          pkgutil --check-signature "$RUNNER_TEMP/python.pkg" | grep "Python Software Foundation"
+          sudo installer -pkg "$RUNNER_TEMP/python.pkg" -target /
+          echo /Library/Frameworks/Python.framework/Versions/3.14/bin >> "$GITHUB_PATH"
+      - run: mac/build.sh
+      - name: Open it as a new user would
+        run: |
+          app="$HOME/Library/Caches/GetCases-mac/dist/GetCases.app"
+          "$app/Contents/MacOS/GetCases" > started.log 2>&1 &
+          pid=$!
+          sleep 60
+          screencapture -x started-mac.png || true
+          # Which programs have a window on screen, and its size.
+          cat > "$RUNNER_TEMP/windows.swift" <<'SWIFT'
+          import CoreGraphics
+          let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as! [[String: Any]]
+          for window in all where window["kCGWindowLayer"] as? Int == 0 {
+              let size = window["kCGWindowBounds"] as! [String: Any]
+              print(window["kCGWindowOwnerName"] ?? "?", size["Width"]!, "x", size["Height"]!, terminator: "; ")
+          }
+          SWIFT
+          swift "$RUNNER_TEMP/windows.swift" > windows.txt
+          cat started.log
+          file "$app/Contents/MacOS/GetCases"
+          if ! kill -0 $pid; then echo "::error::GetCases quit"; exit 1; fi
+          kill $pid
+          if grep -q Traceback started.log; then echo "::error::GetCases had an error as it started"; exit 1; fi
+          ls "$HOME/Library/Application Support/GetCases/data/opinions.jsonl"
+          echo "::notice::Windows on screen: $(cat windows.txt)"
+          if ! grep -q GetCases windows.txt; then echo "::error::Set Up GetCases did not open"; exit 1; fi
+      - name: Pack it
+        run: ditto -c -k --keepParent "$HOME/Library/Caches/GetCases-mac/dist/GetCases.app" GetCases-mac-${{ matrix.arch }}.zip
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: started-mac-${{ matrix.arch }}
+          path: |
+            started-mac.png
+            started.log
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: program-mac-${{ matrix.arch }}
+          path: GetCases-mac-${{ matrix.arch }}.zip
+          compression-level: 0
+          retention-days: 14
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [windows, mac]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: program-*
+          merge-multiple: true
+          path: programs
+      # Packaged programs compare the tag with the date they were built on.
+      - name: Check that the tag is today's date
+        run: |
+          today="v$(date -u +%Y.%-m.%-d)"
+          if [ "$TAG" != "$today" ]; then echo "::error::The tag is $TAG; these were built on $today (UTC)"; exit 1; fi
+      - name: Publish
+        run: |
+          cat > notes.md <<'NOTES'
+          | Your computer | Download |
+          | --- | --- |
+          | Windows | **GetCases.exe** |
+          | Mac with Apple silicon (M1 or later) | **GetCases-mac-arm64.zip** |
+          | Mac with an Intel processor | **GetCases-mac-x86_64.zip** |
+
+          Nothing else needs to be installed. GetCases is not signed by a registered company, so the first time you open it:
+
+          - **Windows** says *Windows protected your PC*: click **More info**, then **Run anyway**.
+          - **Mac**: open the zip, drag GetCases to **Applications** and open it. When macOS says it can't check it, go to **System Settings → Privacy & Security**, click **Open Anyway**, and open it again.
+          NOTES
+          # The release is there already if the tag was made by publishing one.
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" programs/* --clobber
+            if [ -z "$(gh release view "$TAG" --json body --jq .body)" ]; then
+              gh release edit "$TAG" --notes-file notes.md
+            fi
+          else
+            gh release create "$TAG" programs/* --verify-tag --title "GetCases ${TAG#v}" --notes-file notes.md
+          fi

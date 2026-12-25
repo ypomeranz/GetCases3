@@ -451,12 +451,14 @@ class CitedScan:
         data, url, cite = self.data, self.url, self.cite
         if self.is_orders_page:
             return lambda: cite
+        edited = self.edited_citation()
         item, client = self.named_item(), client_for_window(self._app)
 
         def look_up() -> str:
             try:
                 return print_citation.case_law_print_citation(
-                    data, url, item=item, cite_hint=cite, client=client)
+                    data, url, item=item, cite_hint=cite, client=client,
+                    edited=edited)
             except Exception as exc:
                 print(f"[cite-pdf] header citation failed: {exc}")
                 return ""

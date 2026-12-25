@@ -218,6 +218,7 @@ def to_js(pattern: str, flags: int) -> "tuple[str, str]":
 
 def patterns() -> "dict[str, re.Pattern]":
     """The patterns ``src/citations.js`` reads citations with, by name."""
+    import case_reporters
     import citations as c
     import constitution
     import ecfr
@@ -257,6 +258,10 @@ def patterns() -> "dict[str, re.Pattern]":
         "courtRuleReporter": c._COURT_RULE_REPORTER_RE,
         "firm": c._FIRM_RE,
         "reportsSuffix": c._REPORTS_SUFFIX_RE,
+        # Which reporters are of court decisions (case_reporters).
+        "stateReporterKey": case_reporters.STATE_REPORTER_KEY_RE,
+        "reporterPossessive": case_reporters._POSSESSIVE_RE,
+        "reportsWord": case_reporters._REPORTS_RE,
         "usc": us_code.USC_CITE_RE,
         "cfr": ecfr.CFR_CITE_RE,
         "rule": fed_rules.RULE_CITE_RE,
@@ -281,6 +286,7 @@ def tables() -> dict:
     import bluebook_names
     import browser_links
     import case_law_reprints
+    import case_reporters
     import citations as c
     import constitution
     import eng_rep
@@ -328,6 +334,10 @@ def tables() -> dict:
         "engRepReach": eng_rep.PARALLEL_REACH,
         "engRepShortSpan": eng_rep._SHORT_SPAN,
         "nonCaseReporters": sorted(c._NONCASE_REPORTERS),
+        # The reporters of court decisions known by name: no other
+        # abbreviation is read as one (citations._valid_case_reporter).
+        "caseReporterKeys": sorted(
+            case_reporters.REPORTER_KEYS | c._KNOWN_REPORTER_KEYS),
         # Federal courts (their abbreviations, as keys) → CourtListener's ids
         # for them, and the states by the words their courts' abbreviations
         # begin with: a state court's unpublished opinion is not linked

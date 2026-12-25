@@ -104,6 +104,44 @@ INTERSTITIAL = ('<html><body><form id="gs_captcha_f">Please show you\'re not '
                 "a robot</form></body></html>")
 
 
+class LinksToWhatIsNoCaseTests(unittest.TestCase):
+    """Scholar gives a "How cited" page to an agency's order and a foreign
+    case as well.  No opinion is behind it anywhere, so it is no link."""
+
+    @staticmethod
+    def _linked(passage: str) -> list:
+        block, = parse_opinion_blocks(
+            f'<div id="gs_opinion"><p>{passage}</p></div>')
+        made = links()
+        made.start([SimpleNamespace(blocks=[block], footnotes=[])],
+                   block.text())
+        return [span.text for span, tag in made.pieces(block) if tag]
+
+    @staticmethod
+    def _anchor(kind: str, text: str) -> str:
+        return f'<a href="/scholar_case?{kind}=8429242000591666836">{text}</a>'
+
+    def test_an_agency_s_order_and_a_foreign_case_are_not_linked(self):
+        for text, after in (
+                ("Gale Products, 142 N. L. R. B. 1246", ""),
+                ("Rex v. Bourne, [1939] 1 K. B. 687", ""),
+                # Scholar ends this one in the middle.
+                ("Matter of Joseph, 22 I. &amp; N.", " Dec. 799 (BIA 1999)")):
+            with self.subTest(text=text):
+                self.assertEqual(self._linked(
+                    f"See {self._anchor('about', text)}{after}."), [])
+
+    def test_an_opinion_scholar_has_stays_linked_however_it_is_cited(self):
+        self.assertEqual("".join(self._linked(
+            "See " + self._anchor("case", "Gale, 142 N. L. R. B. 1246"))),
+            "Gale, 142 N. L. R. B. 1246")
+
+    def test_a_case_it_has_only_cited_stays_linked(self):
+        self.assertEqual("".join(self._linked(
+            "See " + self._anchor("about", "Ex parte Bollman, 4 Id. 75"))),
+            "Ex parte Bollman, 4 Id. 75")
+
+
 class _FakeScholar:
     """Stands in for ``GoogleScholarFetcher._get``: a page per URL (a
     callable page raises instead), recording every URL asked for."""

@@ -170,12 +170,75 @@ class ReportersByNameTests(unittest.TestCase):
         # Law Reports'.
         for text in ("Cattle v. Stockton Waterworks Co., 10 Q.B. 453 (1875).",
                      "Osgood v. Nelson, L.R. 5 H.L. 636",
-                     "Smith v. Jones, [1891] 1 Q.B. 1"):
+                     "Smith v. Jones, [1891] 1 Q.B. 1",
+                     "see Reg. v. Rhodes (1899), 1 Q.B. 77; Ex parte Kops",
+                     "Weller & Co. v. Foot & Mouth Disease Research Inst. "
+                     "[1966], 1 Q.B. 569, 577"):
             with self.subTest(text=text):
                 self.assertEqual(specs(text), [])
         # A year that fits keeps its link.
         self.assertEqual(specs("Hadley v. Baxendale, 9 Exch. 341, 354 (1854)"),
                          ["n:exch:9:341@354"])
+
+    def test_a_shared_abbreviation_is_told_apart_by_the_case_s_name(self):
+        # The Law Reports' Queen's Bench and Exchequer, and New York's
+        # Johnson, cited with nothing but the name to say so.
+        for text in (
+                "Cattle v. Stockton Waterworks Co., 10 Q.B. 453.",
+                "Weller & Co. v. Foot & Mouth Disease Research Inst., "
+                "1 Q.B. 569, 577",
+                "Regina v. Hicklin, 3 Q. B. 360",
+                "Ex parte Mwenya, 1 Q. B. 241, 303",
+                "Queen v. London County Council, 1 Q. B. 190",
+                "The Queen v. Judge of City of London Court, 1 Q.B. 273",
+                "Rylands v. Fletcher, 1 Ex. 265, aff'd",
+                "Copin v. Adamson, Law Rep. 9 Ex. 345",
+                "People v. Barrett, 1 Johns, 66, while",
+                "Fosdick v. Cornell, (1 Johns. Rep. 440.) in the year 1806",
+                "to a second chance. 1 Johns. 74."):
+            with self.subTest(text=text):
+                self.assertEqual(specs(text), [])
+        self.assertIn(("cite", "1 Johns. 66"),
+                      [a for _s, _e, a in citations.detect_links(
+                          "People v. Barrett, 1 Johns. 66")])
+
+    def test_the_reprint_s_own_cases_keep_their_links(self):
+        for text, spec in (
+                ("Queen v. Silversides, 3 Q.B. 406", "n:qb:3:406"),
+                ("Gosset v. Howard, 10 Q.B. 411", "n:qb:10:411"),
+                ("Same Case, 17 Q.B. 238", "n:qb:17:238"),
+                ("Vallee v. Dumergue, 4 Exch. 290", "n:exch:4:290"),
+                # Indexed as "Hobbit v The Same".
+                ("Redie v. Railway Company, 4 Exchequer, 244",
+                 "n:exch:4:244"),
+                # Indexed as a plaint in the County Court; the year fits.
+                ("In re Hill, 10 Exch. 726 (1855)", "n:exch:10:726"),
+                # Written out in full, the series is no other's.
+                ("Queen v. Arnaud, 9 Adolphus & Ellis, New Series, 806",
+                 "n:qb:9:806"),
+                ("Woolridge v. Woolridge, Johns. 63", "n:johns:0:63"),
+                # Nothing says otherwise.
+                ("see 3 Q.B. 406, and", "n:qb:3:406"),
+                ("Johns. 63", "n:johns:0:63")):
+            with self.subTest(text=text):
+                self.assertEqual(specs(text), [spec])
+
+    def test_a_page_cited_before_as_a_later_case_stays_one(self):
+        self.assertEqual(
+            specs("Ex parte Mwenya, [1960] 1 Q. B. 241 (C. A.). The court "
+                  "there, 1 Q. B. 241, said"), [])
+
+    def test_the_schooner_exchange_is_not_the_exchequer(self):
+        self.assertEqual(specs("(quoting Schooner Exch., 11 U.S. at 138)"),
+                         [])
+        self.assertEqual(specs("Gilbert's Exch. 127."), [])
+
+    def test_the_year_of_the_citation_before_is_not_this_one_s(self):
+        self.assertEqual(
+            specs("Smith v. Jones, 95 U.S. 3 (1877), 9 Exch. 341"),
+            ["n:exch:9:341"])
+        self.assertEqual(specs("Queen v. Silversides (1842), 3 Q.B. 406"),
+                         ["n:qb:3:406"])
 
     def test_an_edition_s_year_does_not_count_against_it(self):
         # CommonLII files Lane v. Cotton (decided 1701) under 1796, the

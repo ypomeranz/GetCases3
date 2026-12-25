@@ -9,6 +9,7 @@ from unittest import mock
 
 import pin_cites
 import reader_margins
+import reader_window
 import slip_opinion
 from case_citation import case_citation
 from case_facts import read_facts
@@ -284,6 +285,17 @@ class PlacesTests(_TextCase):
         self.assertIsNone(scan.cited_slip_pages())
         self.assertEqual(scan.numbered(), [])
 
+    def test_they_are_not_shown_beside_a_report_s_own(self):
+        # The text and the scan are matched all the same, to go between them.
+        scan = self.places(cite="147 S. Ct. 123")
+        self.assertEqual(scan.numbered(reported=True), [])
+        self.assertEqual(len(scan.slip_pages), 3)
+
+    def test_the_u_s_reports_pages_are_shown_beside_a_report_s_own(self):
+        scan = self.places(cite="147 S. Ct. 123")
+        scan.pages = {593: "1.0"}
+        self.assertEqual(scan.numbered(reported=True), [(593, "1.0")])
+
     def test_not_where_a_report_s_pages_are_the_ones_to_cite(self):
         self.assertIsNone(
             self.places(cite="603 U.S. 593").cited_slip_pages())
@@ -298,6 +310,57 @@ class PlacesTests(_TextCase):
 
     def test_not_where_the_text_was_matched_too_loosely(self):
         self.assertIsNone(self.places(pages_ready=False).cited_slip_pages())
+
+
+class ShownNumbersTests(unittest.TestCase):
+    """Which page numbers the reader shows beside the text."""
+    SLIP = [("1.0", SlipPage(1, 0))]
+
+    def shown(self, printed, part=None, begins_on=None):
+        scan = ScanPlaces.__new__(ScanPlaces)
+        scan.pages, scan.slip_pages = {}, self.SLIP
+        win = reader_window.ReaderWindow.__new__(reader_window.ReaderWindow)
+        win._places, win._current_part = NS(pages=printed), part
+        win.scan_places = scan
+        win.copies = NS(shown=NS(page_at=lambda which: begins_on))
+        return win._page_numbers()
+
+    def test_the_slip_opinion_s_only_where_the_text_has_none(self):
+        self.assertEqual(self.shown({}), ({}, [(1, "1.0")]))
+        self.assertEqual(self.shown({123: "2.0"}), ({123: "2.0"}, []))
+
+    def test_a_part_by_itself_with_no_star_in_it(self):
+        self.assertEqual(self.shown({}, part=2, begins_on=131), ({}, []))
+        self.assertEqual(self.shown({}, part=2), ({}, [(1, "1.0")]))
+
+
+class CitedPagesTests(_TextCase):
+    """Which pages a passage of a part shown by itself, with no star in it,
+    is cited to."""
+
+    def pages(self, part, begins_on, scholar):
+        win = reader_window.ReaderWindow.__new__(reader_window.ReaderWindow)
+        win._text, win._current_part = self.text, part
+        win.citation = citation({**FACTS, "cite": "147 S. Ct. 123"})
+        win.scan_places = NS(cited_pages=lambda: None,
+                             cited_slip_pages=lambda: "the slip opinion's")
+        win.copies = NS(shown=NS(page_at=lambda which: begins_on,
+                                 is_scholar=scholar))
+        return win._pages_on_screen()
+
+    def test_the_report_s_page_it_is_on(self):
+        for scholar in (True, False):
+            pages = self.pages(2, 131, scholar)
+            self.assertEqual(pages.pin("3.0", "4.0"), "131")
+        self.assertEqual(
+            case_citation({**FACTS, "cite": "147 S. Ct. 123"}, "131",
+                          writer="Thomas, J., concurring")[0],
+            "Salazar v. Paramount Glob., 147 S. Ct. 123, 131 (2026) "
+            "(Thomas, J., concurring).")
+
+    def test_the_slip_opinion_s_where_no_report_s_is_known(self):
+        self.assertEqual(self.pages(2, None, True), "the slip opinion's")
+        self.assertEqual(self.pages(None, 131, True), "the slip opinion's")
 
 
 class MarginTests(_TextCase):

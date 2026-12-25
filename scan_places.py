@@ -201,11 +201,13 @@ class ScanPlaces:
             self._text, self.slip_pages,
             lambda note: self._notes.marker("fnref", note.fid))
 
-    def numbered(self) -> list[tuple[int, str]]:
+    def numbered(self, *, reported: bool = False) -> list[tuple[int, str]]:
         """The scan's page numbers and the marks they begin at, to be shown
-        beside the text."""
-        return list(self.pages.items()) or [
-            (page.number, mark) for mark, page in self.slip_pages]
+        beside the text.  A slip opinion's are not, where the text is
+        *reported*, with a report's own pages to be cited by."""
+        if self.pages or reported:
+            return list(self.pages.items())
+        return [(page.number, mark) for mark, page in self.slip_pages]
 
     def tracks(self) -> PageTracks:
         """The reporter pages marked in the text, for a pin cite to go to."""

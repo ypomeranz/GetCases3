@@ -2,7 +2,8 @@
 
 This makes one program that someone can download and open with nothing else
 installed. Build on the kind of computer it is for: Windows makes the Windows
-program, and a Mac makes the Mac one.
+program, and a Mac makes the Mac one. GitHub has both and can do it for you: see
+[Publishing it](#publishing-it).
 
 Both use the same recipe, [GetCases.spec](GetCases.spec). It puts Python, every
 package, the indexes, the saved opinions (`data/opinions.jsonl`) and the browser
@@ -125,6 +126,31 @@ app with a Developer ID certificate and have Apple notarize it.
   an opinion's text then prints as a typeset PDF.
 
 ## Publishing it
+
+### By a tag
+
+Push a tag of `v` and today's date in UTC, without extra zeros:
+
+```bash
+git tag v2026.12.24
+git push origin v2026.12.24
+```
+
+Or, on GitHub, **Releases → Draft a new release**, give it that tag and publish
+it with no files: they are added when they are built, in about a quarter of an
+hour.
+
+GitHub builds the Windows program and both Mac ones, opens each to see that it
+starts, and publishes them together as that release
+(`.github/workflows/build.yml`). If anything fails, nothing is published; the
+**Actions** page says what. Tag at most one release a day: packaged programs
+compare the tag with the date they were built.
+
+A push that changes how they are built tries the build without publishing it. The
+programs, and a picture of each just after it started, are under that run's
+**Artifacts**.
+
+### By hand
 
 1. On GitHub, open the project and choose **Releases → Draft a new release**.
 2. Give it the tag `v` and the build's date, without extra zeros: `v2026.12.24`,

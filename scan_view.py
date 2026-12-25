@@ -299,7 +299,10 @@ class ScanView:
         return write
 
     def _running_head(self, data: bytes, url: str) -> Callable[[], str]:
-        """What looks up the citation to letter at the head of the pages."""
+        """What looks up the citation to letter at the head of the pages, by
+        the name the window goes by, not the docket caption the case's
+        record may carry."""
+        item, edited = self._named(url), self._citation.edited
         chosen = next((choice.cite for choice in self._scan.choices
                        if choice.url == url), "")
         client = client_for_window(self._app)
@@ -307,8 +310,8 @@ class ScanView:
         def look_up() -> str:
             try:
                 return print_citation.case_law_print_citation(
-                    data, url, item=self._item, cite_hint=chosen,
-                    client=client)
+                    data, url, item=item, cite_hint=chosen,
+                    client=client, edited=edited)
             except Exception as exc:
                 print(f"[pdf] header citation failed: {exc}")
                 return ""

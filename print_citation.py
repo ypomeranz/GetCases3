@@ -10,6 +10,7 @@ import name_corrections
 import web_session
 from bluebook_names import (
     abbreviate_case_name,
+    apply_caption_case_reference,
     group_case_name,
     normal_case_caption,
     settled_case_name,
@@ -24,6 +25,7 @@ from court_catalog import (
 )
 from decision_year import known_decision_year
 from pdfium_lock import PDFIUM_LOCK
+from scholar_caption import scholar_caption_name
 from scan_names import CASE_LAW_SLUG_REPORTERS, CASE_LAW_URL_RE
 
 
@@ -185,18 +187,97 @@ def trim_geographic_tails(name: str) -> str:
     return " v. ".join(trim(p) for p in re.split(r"\s+v\.\s+", name or ""))
 
 
+_WHOLE_NAME_RE = re.compile(
+    r"\sv\.\s|^(?:in\s+re|ex\s+parte|(?:in\s+the\s+)?matter\s+of)\b", re.I)
+
+
+def is_whole_name(name: str) -> bool:
+    """Whether *name* is a case's full name, "A v. B" or "In re X", and not
+    the one party a link was cut down to ("Baxendale"), nor the "opinion"
+    that stands in for a name not known yet."""
+    return bool(_WHOLE_NAME_RE.search(name or ""))
+
+
+def _opinion_text(record: dict) -> str:
+    """The opinion as case.law's *record* of the case prints it."""
+    body = record.get("casebody") or {}
+    body = body.get("data") or body     # some records nest it
+    opinions = body.get("opinions") if isinstance(body, dict) else None
+    return "\n".join(str(opinion.get("text") or "")
+                     for opinion in opinions or []
+                     if isinstance(opinion, dict))
+
+
+def name_from_caption(caption: str, short_name: str = "",
+                      opinion: str = "") -> str:
+    """The case's name read from its whole printed *caption*, as the text
+    windows read theirs, or "" where it does not hold one.  A caption is
+    set in capitals: how its words are written otherwise ("GMAC",
+    "CareSource") is learned from the *opinion*'s own prose, and else from
+    the same words of *short_name*, from which nothing more is taken."""
+    from google_scholar import Block, Span
+    caption = re.sub(r"\s+", " ", caption or "").strip()
+    if not caption:
+        return ""
+    try:
+        name = scholar_caption_name(
+            [Block(kind="center", spans=[Span(text=caption)]),
+             *(Block(spans=[Span(text=line)])
+               for line in opinion.splitlines() if line.strip())])
+    except Exception as exc:
+        print(f"[print] reading the caption {caption[:60]!r} failed: {exc}")
+        return ""
+    if not is_whole_name(name):
+        return ""
+    lowered = re.findall(r"\b[A-Z][a-z]+\b", name)
+    return apply_caption_case_reference(
+        name, short_name, tuple(word.lower() for word in lowered))
+
+
+def _cites_page(citation: str, cite: str) -> bool:
+    """Whether *citation*, as the reader wrote it, gives *cite* among its
+    reports."""
+    def key(text: str) -> str:
+        return re.sub(r"[^a-z0-9]", "", text.lower())
+    return any(key(m.group(0)) == key(cite)
+               for m in ANY_CITE_RE.finditer(citation))
+
+
+def _written_name(citation: str) -> str:
+    """The case's name in a *citation* the reader wrote."""
+    found = re.search(r",\s+\d{1,4}\s+[A-Z][\w.'’ ]*?\s\d", citation)
+    head = citation[:found.start()] if found else re.sub(
+        r"\s*\([^()]*\)\s*$", "", citation)
+    return head.strip(" ,")
+
+
 def case_law_print_citation(pdf_bytes: bytes, url: str, title: str = "",
                             item: "Optional[dict]" = None,
-                            cite_hint: str = "", client=None) -> str:
+                            cite_hint: str = "", client=None,
+                            edited: str = "") -> str:
     """The Bluebook citation for *this* reporter's scan, to re-letter the
     whitened running-head line: "Name, 855 N.E.2d 286 (Ind. Ct. App. 2006)".
 
-    Sources, best first: the scan's parallel case.law metadata JSON (see
-    :func:`case_law_case_json`), then whatever the calling window knows
-    (CourtListener item, window title), then a CourtListener citation
-    lookup for pieces still missing, and only then the scan's own
-    first-page caption — that text is OCR, and a Fed. App'x PDF's first
-    page often *starts* inside the previous case.  The case name is set in
+    The citation is always to the report these pages are of.  *edited* is
+    the reader's own wording of the case's citation, if any: printed as it is
+    where it gives this report, and else for the name in it.
+
+    The name is otherwise the one the calling window goes by (*item*'s, or
+    its *title*'s) where that is whole (see :func:`is_whole_name`), so the
+    page says what the window and the citation copied from it say; and
+    before the window knows one, what the case's printed caption says, read
+    as the windows read theirs.  case.law's own short name can be another
+    proceeding's: of "In re Mutual Funds Investment Litigation.  First
+    Derivative Traders v. Janus Capital Group", 566 F.3d 111, it keeps the
+    second half.  It stands in only for a caption that cannot be read.
+
+    For the rest, and a name the window has not got, the sources are, best
+    first: the scan's parallel case.law metadata JSON (see
+    :func:`case_law_case_json`), then whatever the calling window knows,
+    then a CourtListener citation lookup for pieces still missing, and only
+    then the scan's own first-page caption — that text is OCR, and a Fed.
+    App'x PDF's first page often *starts* inside the previous case.  The
+    case name is set in
     the app's Bluebook form (:func:`abbreviate_case_name`, after a rule-
     10.2.1(f) trim of geographic comma-tails), and the court parenthetical
     follows rule 10.4 via :func:`court_for_paren` (omitted or trimmed when
@@ -221,13 +302,14 @@ def case_law_print_citation(pdf_bytes: bytes, url: str, title: str = "",
                for c in (meta.get("citations") or []) if isinstance(c, dict)]
 
     it = item or {}
-    it_name = str(it.get("caseName") or it.get("case_name") or "").strip()
+    it_name = re.sub(r"<[^>]+>", "", str(
+        it.get("caseName") or it.get("case_name") or "")).strip()
+    if it_name == "opinion":
+        it_name = ""                # a window's word for no name yet
     t_name = ""
     if " — " in (title or ""):
         cand = title.split(" — ", 1)[0].strip()
-        if " v. " in cand or re.match(
-                r"(?i)^(?:in\s+re|ex\s+parte|(?:in\s+the\s+)?matter\s+of)\b",
-                cand):
+        if is_whole_name(cand):
             t_name = cand
     it_date = str(it.get("dateFiled") or it.get("date_filed") or "")
     it_year = it_date[:4] if it_date[:4].isdigit() else ""
@@ -251,6 +333,10 @@ def case_law_print_citation(pdf_bytes: bytes, url: str, title: str = "",
         except Exception:
             text = ""
         return caption_fields(text)
+
+    # The Bluebook's ordinals: case.law has both "3d Cir." and "3rd Cir.".
+    m_court = re.sub(r"\b(\d*)(?:2nd|3rd)(?= Cir\.)",
+                     lambda m: m.group(0)[:-2] + "d", m_court)
 
     # The citation for this reporter: a candidate counts only when it maps
     # back to this exact PDF's URL.  The scan's caption is scanned for one
@@ -286,7 +372,14 @@ def case_law_print_citation(pdf_bytes: bytes, url: str, title: str = "",
             if not cite:
                 return ""
 
-    name = m_name or it_name or t_name
+    if edited and _cites_page(edited, cite):
+        return edited
+    name = _written_name(edited) if edited else ""
+    written = bool(name)
+    name = name or (it_name if is_whole_name(it_name) else "") or (
+        t_name or name_from_caption(str(meta.get("name") or ""), m_name,
+                                    _opinion_text(meta))
+        or m_name or it_name)
     year = m_year or it_year
     have_court = bool(m_court or court_id or it_court)
 
@@ -318,7 +411,7 @@ def case_law_print_citation(pdf_bytes: bytes, url: str, title: str = "",
         cap_court = ""
 
     in_full = name = re.sub(r"<[^>]+>", "", name or "").strip(" ,")
-    if name:
+    if name and not written:
         name = trim_geographic_tails(name)
         # Rule 10.2.1(f): only that state's own courts keep the bare
         # "People"/"State"/"Commonwealth" party.
@@ -333,10 +426,10 @@ def case_law_print_citation(pdf_bytes: bytes, url: str, title: str = "",
             print(f"[print] abbreviating {name!r}: {exc}")
     # Cases reported together under one name are cited by it (see
     # group_case_name), an old ejectment case by its settled party.
-    name = (group_case_name(cite, *m_cites)
+    name = (name if written else group_case_name(cite, *m_cites)
             or settled_case_name(name, cite, *m_cites)
             or name_corrections.corrected_for_item(
-                name, {"caseName": in_full}, cite, *m_cites))
+                name, {**it, "caseName": in_full}, cite, *m_cites))
     year = known_decision_year(year, cite, *m_cites, name=in_full) or year
 
     if m_court:

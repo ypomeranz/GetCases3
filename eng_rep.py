@@ -839,12 +839,18 @@ _NOM_ID_BREAK_RE = re.compile(r"\d\s+[A-Z]")
 
 # The year a citation gives: in a parenthetical closing it — "(1875)",
 # "(K.B. 1765)", "(Ch. 1803)" — or, as the English style writes it, before the
-# volume: "(1834) 2 Knapp, 295", "[1891] 1 Q.B. 1".
+# volume: "(1834) 2 Knapp, 295", "[1891] 1 Q.B. 1".  With a comma after it
+# ("Reg. v. Rhodes (1899), 1 Q.B. 77") it is this citation's only where it
+# follows a name: after a page it closes the citation before, "5 Wall. 3
+# (1866), 9 Exch. 341".
 _YEAR_AFTER_RE = re.compile(r"\s*\((?:[^()]{0,40}?[\s.])?((?:1[1-9]|20)\d\d)\)")
-_YEAR_BEFORE_RE = re.compile(r"[\[(]((?:1[1-9]|20)\d\d)[\])]\s*$")
+_YEAR_BEFORE_RE = re.compile(
+    r"(?:^|(?P<name>[A-Za-z.’'])?\s*)[\[(](?P<year>(?:1[1-9]|20)\d\d)[\])]"
+    r"(?(name),?)\s*$")
 # The Law Reports (from 1865), which no page of the reprint is: "L.R. 10 Q.B.
-# 453", "(1866) LR 1 Ex 265".
-_LAW_REPORTS_BEFORE_RE = re.compile(r"(?<![A-Za-z])L\.?\s?R\.?\s*$")
+# 453", "(1866) LR 1 Ex 265", "Law Rep. 9 Ex. 345".
+_LAW_REPORTS_BEFORE_RE = re.compile(
+    r"(?<![A-Za-z])(?:L\.?\s?R\.?|Law\s+Rep(?:\.|orts)),?\s*$")
 
 #: How far past the year CommonLII files a case under the year a citation
 #: gives may run — decided one year, reported the next.
@@ -861,13 +867,13 @@ def _misdated(text: str, m: "re.Match", cases: "list[ERCase]") -> bool:
     counts: CommonLII files some cases under the year of the edition it
     reprints — Lane v. Cotton, decided in 1701, under 1796 — never under an
     earlier one."""
-    head = text[max(0, m.start() - 12):m.start()]
+    head = text[max(0, m.start() - 16):m.start()]
     if _LAW_REPORTS_BEFORE_RE.search(head):
         return True
     years = []
     before = _YEAR_BEFORE_RE.search(head)
     if before:
-        years.append(int(before.group(1)))
+        years.append(int(before.group("year")))
     _pin, end = pin_after(text, m.end())
     after = _YEAR_AFTER_RE.match(text, end)
     if after:
@@ -876,10 +882,131 @@ def _misdated(text: str, m: "re.Match", cases: "list[ERCase]") -> bool:
                for year in years)
 
 
+# Series whose abbreviation another one shares, as a citation writes them:
+# the Law Reports' "Q.B." and "Ex.", which start again at volume 1 in 1865,
+# and New York's Johnson, "1 Johns. 66".  Where no year tells them apart the
+# case's name does ("Cattle v. Stockton Waterworks Co., 10 Q.B. 453" is not
+# at 10 Q.B. 453 of the reprint's: Gosset v. Howard is) -- see
+# :func:`_another_series`.  Only these: elsewhere a name that differs is an
+# old opinion's spelling, or a page partway through the case, and the
+# reprint is still what is cited.
+_SHARED_FORMS = {"qb": "qb", "ex": "exch", "exch": "exch",
+                 "exchequer": "exch", "johns": "johns"}
+#: The last volume the Law Reports' series reached before 1891, from when
+#: they number a few volumes a year: past it, a citation is the reprint's.
+_LAW_REPORTS_LAST_VOLUME = 10
+
+_NAME_WORD = (r"(?:[A-Z&][\w.'’&-]*|of|the|and|de|la|for|on|in|ex|parte|dem\.?"
+              r"|al\.?|ux\.?),?")
+# The case name a citation follows: "Cattle v. Stockton Waterworks Co., ",
+# "Ex parte Mwenya, ", "In re Hill, ".
+_NAME_BEFORE_RE = re.compile(
+    rf"(?:(?:{_NAME_WORD}\s+){{1,9}}(?:v|vs|against|versus)\.?\s+"
+    rf"|(?:[Ee]x\s+parte|[Ii]n\s+re|[Mm]atter\s+of)\s+)"
+    rf"(?:{_NAME_WORD}\s+){{0,9}}{_NAME_WORD}$")
+_NAME_REACH = 160
+# What may stand between the name and the citation: a comma or parenthesis,
+# the year, the Law Reports' own abbreviation.
+_BEFORE_CITE_RE = re.compile(
+    r"(?:[\s,(\[]|[\[(]\d{4}[\])]|\bL\.?\s?R\.?|\bLaw\s+Rep(?:\.|orts))*$")
+
+# The Crown, which prosecutes in every other case; and words many names
+# share, which show nothing where a name has others.
+_CROWN_WORDS = frozenset("king queen rex regina reg crown".split())
+_COMMON_NAME_WORDS = frozenset("""
+    company railway railways bank insurance assurance society corporation
+    council county city borough parish township union board trustees
+    commissioners inhabitants overseers guardians justices churchwardens
+    judge court courts mayor aldermen burgesses assignee assignees bankrupt bankrupts
+    demise doe dem administrators public officer secretary general attorney
+    lord lady earl duke sir viscount baron bishop esquire esquires widow
+    infant ship steamship navigation canal dock docks waterworks gas light
+    london england great western eastern northern southern north south east
+    west new saint john william thomas james george henry robert charles
+    richard edward joseph samuel mary elizabeth see also cited
+""".split())
+# An index entry that names no case of its own: one party the case before's,
+# "Hobbit v The Same", and headings indexed as cases ("Michaelmas Vacation").
+_NO_NAME_RE = re.compile(
+    r"^(?:the\s+)?(?:same|idem|eundem)\b|\b(?:same|idem|eundem)\W*$", re.I)
+_IS_NAME_RE = re.compile(
+    r"\b(?:v|vs|versus|against|in re|ex parte|case)\b|\bmatter of\b", re.I)
+
+
+def _same_word(a: str, b: str) -> bool:
+    """Whether two words of case names are one, allowing for spelling
+    ("Silversides" / "Silverside", "Jolliffe" / "Joliffe")."""
+    if a == b:
+        return True
+    if a[0] != b[0] or min(len(a), len(b)) < 5:
+        return False
+    from difflib import SequenceMatcher
+    return SequenceMatcher(None, a, b).ratio() >= 0.85
+
+
+def _names_agree(cited: str, indexed: str) -> bool:
+    """Whether a case *cited* by name can be the one *indexed*: they share a
+    word that tells cases apart, or, where the cited name has none ("Queen
+    v. London County Council"), all of its words."""
+    has = _distinctive(_norm_name(indexed).split())
+    words = [w for w in _distinctive(_norm_name(cited).split())
+             if w not in _CROWN_WORDS]
+    telling = [w for w in words if w not in _COMMON_NAME_WORDS]
+    if telling:
+        return any(_same_word(w, h) for w in telling for h in has)
+    return all(any(_same_word(w, h) for h in has) for w in words)
+
+
+def _another_series(text: str, m: "re.Match", key: str, start: int,
+                    cases: "list[ERCase]", refused: "set[tuple]") -> bool:
+    """Whether citation *m*, to a series that shares its abbreviation (*key*,
+    in :data:`_SHARED_FORMS`), belongs to the other one, going by the name of
+    the case: *cases* are what the reprint has there, from page *start*.
+
+    A name that agrees settles it for the reprint and one that differs
+    against it, unless a case begins on that very page and the citation's
+    year fits ("In re Hill, 10 Exch. 726 (1855)", indexed as a plaint in the
+    County Court).  Without a name the citation is the reprint's, unless
+    *refused* holds it: the same page, cited before in *text* as the other
+    series'.  Johnson's one English volume is cited without a number, so
+    "1 Johns. 66" is New York's unless the name says otherwise; and a
+    series of many volumes cited without one ("Gilbert's Exch. 127") is
+    some other book unless a party to the case is named just before."""
+    series = _SHARED_FORMS[key]
+    vol = int(m.group(1) or 0)
+    if vol > _LAW_REPORTS_LAST_VOLUME and series != "johns":
+        return False
+    before = text[max(0, m.start() - _NAME_REACH):m.start()]
+    head = _BEFORE_CITE_RE.sub("", before)
+    named = _NAME_BEFORE_RE.search(re.sub(r"^.*[;\d]", "", head, flags=re.S))
+    if named and any(_names_agree(named.group(0), c.name) for c in cases):
+        return False
+    if series == "johns" or not vol:
+        if named:
+            return True
+        if not vol and not text[:m.start()].strip() \
+                and not text[m.end():].strip():
+            return False        # typed by itself
+        near = [w for w in _distinctive(_norm_name(" ".join(
+                    re.findall(r"[A-Z][\w'’-]+", before))).split())
+                if w not in _CROWN_WORDS and w not in _COMMON_NAME_WORDS]
+        return not any(_same_word(w, h) for w in near for c in cases
+                       for h in _distinctive(_norm_name(c.name).split()))
+    if not named:
+        return (series, vol, int(m.group(3))) in refused
+    if any(_NO_NAME_RE.search(c.name) or not _IS_NAME_RE.search(c.name)
+           for c in cases):
+        return False            # the index does not say whose case it is
+    if int(m.group(3)) == start:
+        _pin, end = pin_after(text, m.end())
+        return not _YEAR_AFTER_RE.match(text, end)
+    return True
+
+
 # A reporter and its page, following a number: that number is their volume.
 _VOLUME_OF_NEXT_RE = re.compile(
     r"\s+(?:[A-Z][A-Za-z0-9.'’]*|\d+(?:d|th))"
-    r"(?:\s+(?:[A-Z][A-Za-z0-9.'’]*|\d+(?:d|th))){0,4}\s+\d")
+    r"(?:\s+(?:[A-Z][A-Za-z0-9.'’]*|\d+(?:d|th))){0,4},?\s+(?:at\s+)?\d")
 
 
 def _at_cite_start(text: str, pos: int) -> bool:
@@ -902,7 +1029,9 @@ def iter_nominate_cites(text: str) -> "list[tuple[int, int, str, list[ERCase]]]"
     first page.  A following old-style "<vol> id. <page>" continues the
     reporter last cited.  Unresolvable look-alikes (a U.S. "5 Johns. 37",
     prose) are simply not reported, nor is a citation dated to a series of
-    the same name the reprint does not hold (see :func:`_misdated`)."""
+    the same name the reprint does not hold (see :func:`_misdated`), nor one
+    whose case has another name than the reprint's there, in a series that
+    shares its abbreviation (see :func:`_another_series`)."""
     if not text:
         return []
     _load_nominate()
@@ -916,6 +1045,8 @@ def iter_nominate_cites(text: str) -> "list[tuple[int, int, str, list[ERCase]]]"
     # matches.
     ids = [m for m in _NOM_ID_RE.finditer(text)]
     last: "tuple[int, str] | None" = None   # (end, canonical key) last resolved
+    # Citations turned away as another series', by series, volume and page.
+    refused: "set[tuple[str, int, int]]" = set()
     # Where reading resumes.  After a citation read, past it; after a match
     # turned away, at its page, which can be the volume of the citation that
     # follows — "Ripon v. Hobart, 3 Mylne & Keen, 169" once "Hobart, 3" is
@@ -980,7 +1111,12 @@ def iter_nominate_cites(text: str) -> "list[tuple[int, int, str, list[ERCase]]]"
             continue
         ckey, rvol, start, targets = hit
         cases = _cases_for(targets)
-        if cases and not _misdated(text, m, cases):
+        other = bool(cases) and _misdated(text, m, cases)
+        if cases and not other and nom is m and key in _SHARED_FORMS:
+            other = _another_series(text, m, key, start, cases, refused)
+        if other and key in _SHARED_FORMS:
+            refused.add((_SHARED_FORMS[key], vol, page))
+        if cases and not other:
             out.append((m.start(), m.end(), f"n:{ckey}:{rvol}:{start}", cases))
             last = (m.end(), ckey)
             pos = m.end()

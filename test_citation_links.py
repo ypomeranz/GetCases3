@@ -964,7 +964,7 @@ class ReporterSweepTests(unittest.TestCase):
         "N.Y. App. Div.", "Ohio St. 3d", "Ohio App. 3d", "Ill. 2d",
         "Ill. App. 3d", "Wis. 2d", "Wn. 2d", "Wn. App.", "Cal. App. 4th",
         "Mass.", "Mass. App. Ct.", "Md.", "Md. App.", "Va.", "Va. App.",
-        "Tex. Crim. App.", "Ariz.", "Vt.", "Wyo.", "Conn.", "Conn. App.", "Me.",
+        "Tex. Crim. App.", "N.Y. App. Div. 3d", "Ariz.", "Vt.", "Wyo.", "Conn.", "Conn. App.", "Me.",
         "N.H.", "R.I.", "Del.", "Del. Ch.", "Pa.", "Pa. Super.", "Pa. Commw.",
         "Mich.", "Mich. App.", "Minn.", "Mo.", "Mo. App.", "Neb.", "Nev.",
         "N.M.", "N.C.", "N.C. App.", "N.D.", "Okla.", "Okla. Crim.", "Or.",
@@ -972,9 +972,14 @@ class ReporterSweepTests(unittest.TestCase):
         "Kan.", "Kan. App. 2d", "Ky.", "La.", "La. App.", "Ga.", "Ga. App.",
         "Fla.", "Ind.", "Ind. App.", "Colo.", "Colo. App.", "Mont.", "Haw.",
         "D.C.", "Cal.", "Cal. 4th",
-        # Early federal and English
-        "Wall. Jr.", "Sumn.", "Curt.", "Ben.", "Gall.", "Low.", "Q.B.", "K.B.",
-        "Ch.", "A.C.", "Johns.", "Binn.", "Q.B.D.", "L.R. Q.B.",
+        # Early federal and state
+        "Wall. Jr.", "Sumn.", "Curt.", "Ben.", "Gall.", "Low.", "Johns.",
+        "Binn.", "Cranch's Rep.", "Peters' Rep.", "Bibb's Rep.", "M'Cord's Rep.",
+        "Treadway's Const. Rep.", "Cond. Rep.", "Am. Rep.", "Yer.", "Gratt.",
+        # The U.S. Reports' own spacing, whose "J." is no journal's
+        "N. J.", "N. J. Super.", "N. J. Eq.", "M. J.", "N. C. App.",
+        # Spellings no longer used
+        "Penn. St.", "Calif.", "Oreg.", "N. Dak.", "West Va.", "Atl.", "Pac.",
         # Reporters sharing a word with a periodical's title (table T13),
         # which is why those words are not journal markers
         "Soc. Sec. Rep. Serv.", "Educ. L. Rep.", "Wkly. Notes Cas.",
@@ -990,7 +995,7 @@ class ReporterSweepTests(unittest.TestCase):
         "Serg. & Rawle", "Watts & Serg.",
         # …and in capitals, as a table of authorities may set them
         "U.S.", "F.3D", "N.J. SUPER.", "CAL. APP. 4TH", "WALL. JR.",
-        "M.J.", "Q.B.",
+        "M.J.", "HOW.",
     )
 
     JOURNALS = (
@@ -1036,11 +1041,94 @@ class ReporterSweepTests(unittest.TestCase):
         "Reg. Deb.", "A.L.R.", "A.L.R.2d", "A.L.R.4th", "A.L.R. Fed.",
         # A date, and an old court parenthetical, read as citations
         "Nov.", "Sept.", "Cir.",
+        # Agencies' orders and opinions
+        "F.C.C.", "F. C. C. 2d", "FCC Rcd.", "F. P. C.", "I. C. C.",
+        "F. T. C.", "N. L. R. B.", "F.L.R.A.", "F. M. S. H. R. C.", "M.C.C.",
+        "S.E.C. Docket", "I. & N. Dec.", "Comp. Gen.", "Op. OLC", "Op. A.G.",
+        "L. D.", "Treas. Dec.", "P. & F. Radio Reg.",
+        # Statutes, session laws, bills, treaties and rules
+        "Stat.", "Cal. Stat.", "Ga. Laws", "Va. Acts", "Haw. Sess. Laws",
+        "Tex. Gen. Laws", "Hening's Stat.", "Pa. Stat.", "U.S.C.C.A.N.",
+        "U.N.T.S.", "U. S. T.", "I.L.M.", "D.C. Reg.", "C.F.R. Part",
+        "Ill.2d R.", "Geo.", "Hen.", "Car.", "Will.",
+        # Reference works and records
+        "Am. Jur.", "Am. Jur. 2d", "C.J.S.", "R.C.L.", "Cal.Jur.", "U.L.A.",
+        "Inst.", "Whart. Int. Dig.", "Elliot's Deb.", "Ex. Journ.",
+        "Cum. Bull.", "Pub. Papers", "Bus. Law.", "Antitrust Bull.",
+        "Notre Dame Law.", "A.B.A.J.",
+        # The trial record, and a docket number
+        "Tr.", "Hr'g Def. Ex.", "Civ.", "Docket Nos.",
+        # Foreign reports, which no source the app searches holds
+        "Q.B.", "K.B.", "Ch.", "A.C.", "Q.B.D.", "L.R. Q.B.", "W. L. R.",
+        "All E.R.", "D.L.R.", "S.C.R.", "O.R.3d", "How. St. Tr.", "Phil. Rep.",
     )
 
     def test_no_record_of_congress_or_annotation_is_a_case(self):
         kept = [s for s in self.NOT_CASES if _valid_case_reporter(s)]
         self.assertEqual(kept, [], f"accepted as case reporters: {kept}")
+
+    def test_only_the_cases_among_authorities_cited_alike(self):
+        text = (
+            "See Pacifica Foundation, 56 F. C. C. 2d 94 (1975); Gale "
+            "Products, 142 N. L. R. B. 1246 (1963); Act of Aug. 12, 1910, "
+            "1910 Ga. Laws 134; 50 Am. Jur. 802; FCC v. Pacifica "
+            "Foundation, 438 U. S. 726, 731 (1978); 91 Tr. 42.")
+        self.assertEqual(_spans(text), [
+            ("FCC v. Pacifica Foundation, 438 U. S. 726, 731 (1978)",
+             ("cite", "438 U.S. 726@731"))])
+
+    def test_an_id_after_such_an_authority_is_not_the_case_before_it(self):
+        roe = "Roe v. Wade, 410 U. S. 113 (1973). "
+        for other in ("In re Kist Corp., 99 F. C. C. 2d 120 (1984).",
+                      "89 Stat., at 125.", "Blakey, 10 J. L. & Pol'y 120."):
+            with self.subTest(other=other):
+                self.assertEqual([a for _t, a in _spans(
+                    f"{roe}{other} Id., at 130.")
+                    if a[0] == "cite"], [("cite", "410 U.S. 113")])
+
+    def test_another_volume_of_a_set_is_not_the_case_before_it(self):
+        text = ("Buckley v. Valeo, 424 U. S. 1 (1976); 2 Elliot's Debates "
+                "80; 4 id., at 95-98.")
+        self.assertEqual([a for _t, a in _spans(text)],
+                         [("cite", "424 U.S. 1")])
+        # A footnote's number is no volume.
+        self.assertIn(("cite", "424 U.S. 1@95"), [a for _t, a in _spans(
+            "Buckley v. Valeo, 424 U. S. 1 (1976).\n3 Id., at 95.")])
+
+    def test_cranch_is_told_from_a_criminal_docket(self):
+        self.assertEqual(_spans("Fletcher v. Peck, 6 Cr. 128."), [
+            ("Fletcher v. Peck, 6 Cr. 128", ("cite", "6 Cr. 128"))])
+        self.assertEqual(
+            _spans("United States v. Schwimmer, No. 87 Cr. 423."), [])
+
+    def test_storys_reports_are_told_from_his_laws(self):
+        self.assertEqual(
+            [a for _t, a in _spans("The Chusan, 2 Story, 455.")],
+            [("cite", "2 Story 455")])
+        self.assertEqual(_spans("The Navy Department was established in "
+                                "the year 1798 (1 Story, 498)."), [])
+
+    def test_a_selective_reporter_keeps_its_name(self):
+        # "Rep." is dropped only from a reporter's name that is whole
+        # without it.
+        self.assertEqual(
+            [a[1] for _t, a in _spans("State v. Tappan, 9 Am. Rep. 622; "
+                                      "Smith v. Jones, 9 Pac. Rep. 100.")],
+            ["9 Am. Rep. 622", "9 Pac. 100"])
+
+    def test_what_cites_no_case(self):
+        for text in ("Gale Products, 142 N. L. R. B. 1246,",
+                     "Rex v. Bourne, [1939] 1 K. B. 687",
+                     "In re Pacifica, 2 FCC Rcd. 2698, 1987 WL 345577",
+                     "69 F.C.C.2d, at 1254"):
+            with self.subTest(text=text):
+                self.assertTrue(citations.cites_no_case(text))
+        for text in ("Ex parte Bollman, 4 Id. 75", "Plessy v. Ferguson",
+                     "Commonwealth v. Pierce, 138 Massachusetts, 165",
+                     "G.F.F. v. Trump, No. 25 Civ. 2886, 2025 WL 1166911",
+                     "Coe v. Errol, 116 U. S. 517, 1 Int. Com. Rep. 100"):
+            with self.subTest(text=text):
+                self.assertFalse(citations.cites_no_case(text))
 
     def test_a_law_review_footnote_links_only_its_cases(self):
         # Footnotes as 135 Harv. L. Rev. 515 prints them: journals in small
@@ -1080,9 +1168,6 @@ class ReporterSweepTests(unittest.TestCase):
                          "2 Selw. N. P. 1000", "1 East P. C. 100"):
             with self.subTest(treatise=treatise):
                 self.assertEqual(_spans(treatise + "."), [])
-        # The reporters named for the same men still link.
-        self.assertEqual([a for _t, a in _spans("1 Chit. 123.")],
-                         [("cite", "1 Chit. 123")])
 
     def test_a_social_science_study_is_not_a_case(self):
         # N.Y. State Rifle & Pistol Ass'n v. Bruen, 142 S. Ct. 2111, 2166

@@ -60,6 +60,7 @@
   const NONCASE = new Set(T.nonCaseReporters);
   const PLAIN = new Set(T.plainCaseReporters);
   const WORD = new Set(T.wordReporterKeys);
+  const CASE_REPORTERS = new Set(T.caseReporterKeys);
 
   const looseKey = (rep) => (rep || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
 
@@ -94,16 +95,51 @@
     return at >= 0 ? rep.slice(0, at) : rep;
   }
 
+  /** *reporter* without a "Rep." or "R." after it, but for the last of
+   *  initials ("W. L. R.") and a court rule ("134 Ill. 2d R. 412";
+   *  case_reporters._without_reports). */
+  function withoutReports(reporter) {
+    const m = rx("reportsWord", "").exec(reporter);
+    if (!m) return reporter;
+    const base = reporter.slice(0, m.index);
+    if (/^R\.?$/.test(m[0].trim()) &&
+        /^(?:(?:[A-Z]\.\s?)+|.*\d(?:d|th)\.?)$/.test(base.trim())) return reporter;
+    return base;
+  }
+
+  const STATE_REPORTER = new RegExp(`^(?:${DATA.patterns.stateReporterKey.source})$`);
+
+  /** Whether *reporter* is known for a reporter of court decisions
+   *  (case_reporters.is_case_reporter). */
+  function isCaseReporter(reporter) {
+    const plain = (reporter || "").replace(rx("reporterPossessive"), "").trim();
+    return [reporter, plain, withoutReports(plain)].map(looseKey).some(
+      (key) => key && (CASE_REPORTERS.has(key) || STATE_REPORTER.test(key)));
+  }
+
+  /** Whether "87 Cr. 423" is a docket number: Cranch, "Cr." too, reported
+   *  nine volumes (citations._docket_number). */
+  function docketNumber(vol, rep) {
+    return looseKey(rep) === "cr" && !(Number(vol) >= 1 && Number(vol) <= 9);
+  }
+
+  /** Whether *rep* numbers opinions in Westlaw or LEXIS. */
+  function databaseNumber(rep) {
+    const key = looseKey(rep);
+    return key === "wl" || key.endsWith("lexis");
+  }
+
   function validCaseReporter(written) {
     const rep = reporterWithoutSuffix(written || "");
     const key = looseKey(rep);
     if (!key || NONCASE.has(key)) return false;
-    for (const name of ["journalReporter", "agOpinion", "courtRuleReporter", "firm"]) {
+    if (rx("courtRuleReporter", "").test(rep)) return false;
+    if (written.includes(".") && isCaseReporter(written)) return true;
+    for (const name of ["journalReporter", "agOpinion", "firm"]) {
       if (rx(name, "").test(rep)) return false;
     }
     if (canonicalReporter(rep) === "Johns. Ch.") return true;
-    if (PLAIN.has(key) || WORD.has(key) || key.endsWith("lexis")) return true;
-    return written.includes(".");
+    return PLAIN.has(key) || WORD.has(key) || key.endsWith("lexis");
   }
 
   function bareWordReporter(rep) {
@@ -134,11 +170,6 @@
    *  Cal." is federal, "N.D." alone North Dakota). */
   function stateCourt(court) {
     return !federalCourtId(court) && namesAState(court);
-  }
-
-  /** Whether *rep* is a state's LEXIS designation ("Tex. App. LEXIS"). */
-  function stateLexisReporter(rep) {
-    return looseKey(rep).endsWith("lexis") && namesAState(rep);
   }
 
   const AMERICAN = new Set(T.americanKeys);
@@ -186,7 +217,10 @@
     let s = whole.replace(/\s+/g, " ").replace(/U\. S\./g, "U.S.").replace(/’/g, "'");
     s = s.replace(/\s*[[(][^\])]*[\])]\s*/g, " ");
     s = s.replace(/\s[-–—]\s*(?=\d)/g, " ");
-    s = s.replace(/(?<=\.)\s+Rep\.(?=\s+\d)/g, "");
+    // "10 Wheat. Rep. 472" is 10 Wheat. 472, but "9 Am. Rep. 622" no "9 Am.".
+    if (isCaseReporter(squash(rep).replace(/\s+Rep\.$/, ""))) {
+      s = s.replace(/(?<=\.)\s+Rep\.(?=\s+\d)/g, "");
+    }
     s = s.replace(/\s*,\s*(?=\d+$)/, " ");
     return squash(s);
   }
@@ -860,6 +894,11 @@
     }
     for (const m of matchAll("earlyFedCite", text)) {
       if (overlaps(claimed, m.index, m.index + m[0].length)) continue;
+      if (m[2] === "Story" && caseNameStart(text, m.index) == null) {
+        // Story's laws, or his Commentaries: his reports come after a name.
+        claimed.push([m.index, m.index + m[0].length]);
+        continue;
+      }
       claim(m.index, m.index + m[0].length, "cite", `${m[1]} ${canonicalReporter(m[2])} ${m[3]}`);
     }
 
@@ -889,12 +928,12 @@
     }
     for (const m of matchAll("broadCite", text)) {
       const s = m.index, e = s + m[0].length;
-      if (!validCaseReporter(m[2]) || taken(s, e)) continue;
+      if (!validCaseReporter(m[2]) || docketNumber(m[1], m[2]) || taken(s, e)) continue;
       // A bare-word or period-less reporter: where a citation's volume
       // stands, and never with a year for its volume ("2001 ND 154").
       if (bareWordReporter(m[2])
           && (!atCitationStart(text, s) || Number(m[1]) >= 1000)) continue;
-      if (stateLexisReporter(m[2])) { claimed.push([s, e]); continue; }   // a state court's, by LEXIS number
+      if (databaseNumber(m[2])) { claimed.push([s, e]); continue; }   // by its LEXIS number alone
       cases.push({ start: s, end: e, m });
     }
     const index = new Map();      // "vol|reporter key" → first pages
@@ -917,7 +956,7 @@
     // Short forms, "410 U.S. at 152": a page of a case cited in full.
     for (const m of matchAll("broadShortCite", text)) {
       const s = m.index, e = s + m[0].length;
-      if (overlaps(claimed, s, e) || stateLexisReporter(m[2])) continue;
+      if (overlaps(claimed, s, e) || databaseNumber(m[2])) continue;
       const pages = index.get(`${m[1]}|${reporterKey(m[2])}`);
       if (!pages) continue;
       const pin = +m[3];
