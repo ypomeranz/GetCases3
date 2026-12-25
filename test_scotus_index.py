@@ -1,6 +1,9 @@
 """The Supreme Court cases at hand offline (scotus_index)."""
 
+import re
+import sys
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -55,6 +58,57 @@ class ShippedIndexTests(unittest.TestCase):
         }.items():
             with self.subTest(cite=cite):
                 self.assertEqual(self._at(cite).name, name)
+
+    def test_names_the_sources_have_wrong(self):
+        """Misprinted, cut short, or left in a caption's capitals there."""
+        for cite, name in {
+            "39 U.S. 56": "Commonwealth Bank of Ky. v. Griffith",
+            "187 U.S. 553": "Lone Wolf v. Hitchcock",
+            "216 U.S. 531": "ICC v. Del., Lackawanna & W. R.R. Co.",
+            "274 U.S. 713": "Oklahoma v. Texas",
+            "309 U.S. 543": "Puerto Rico v. Rubert Hermanos, Inc.",
+            "352 U.S. 232": "Delli Paoli v. United States",
+            "470 U.S. 856": "Ball v. United States",
+            "552 U.S. 117": "Arave v. Hoffman",
+            "573 U.S. 149": "Susan B. Anthony List v. Driehaus",
+        }.items():
+            with self.subTest(cite=cite):
+                self.assertEqual(self._at(cite).name, name)
+
+    def test_no_name_is_visibly_broken(self):
+        """What a slip in the sources or the builder looks like."""
+        broken = re.compile(
+            r"\b(?:Co|Corp|Inc|Bros|Ltd)(?= v\. |$)"      # a lost period
+            r"|^Same v\.| v\. Same$|\bet al\b|;|  |R\. R\.R\."
+            r"|(?:^| v\. )(?:[^\w'\"]|v\.)|(?: v\.|,)$|[a-z]States\b")
+        allowed = {(330, 518)}      # Koster v. (Am.) Lumbermens
+        self.assertEqual(
+            [(c.vol, c.page, c.name) for c in scotus_index.index().cases
+             if broken.search(c.name) and (c.vol, c.page) not in allowed],
+            [])
+
+    def test_the_builder_s_corrections_are_in_it(self):
+        """The list as shipped is the list its builder makes."""
+        sys.path.insert(0, str(Path(__file__).parent / "tools"))
+        self.addCleanup(sys.path.pop, 0)
+        import build_scotus_index as builder
+
+        names: dict = {}
+        for case in scotus_index.index().cases:
+            names.setdefault((case.vol, case.page), set()).add(case.name)
+        self.assertEqual(
+            {page: name for page, name in builder.CORRECTIONS.items()
+             if name not in names.get(page, ())}, {})
+        self.assertEqual(builder._closed("Bank of Ky v. Collins Co"),
+                         "Bank of Ky. v. Collins Co.")
+        self.assertEqual(
+            builder._units_restored("Gelpcke v. Dubuque",
+                                    "Gelpcke v. City of Dubuque"),
+            "Gelpcke v. City of Dubuque")
+        self.assertEqual(
+            builder.bluebook_name("SAS Institute Inc. v. Iancu",
+                                  "SAS Institute Inc. v. Iancu",
+                                  spelled=True), "SAS Inst. Inc. v. Iancu")
 
     def test_early_cases_are_dated_by_decision_not_term(self):
         # December Term, 1856; decided March 6, 1857.

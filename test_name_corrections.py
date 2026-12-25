@@ -89,6 +89,55 @@ class RuleTests(unittest.TestCase):
             with self.subTest(caption):
                 self.assertEqual(_cited(caption).replace("’", "'"), name)
 
+    def test_names_of_the_courts_whole_list(self):
+        """Rules added on going through every name in the Supreme Court
+        index."""
+        for caption, name in (
+            # A state named in a railroad's or a firm's name is no surname.
+            ("EAST TENNESSEE, VIRGINIA & GEORGIA RAILROAD v. GRAYSON",
+             "E. Tenn., Va. & Ga. R.R. v. Grayson"),
+            ("ICKES v. VIRGINIA-COLORADO DEVELOPMENT CORP.",
+             "Ickes v. Va.-Colo. Dev. Corp."),
+            ("GEORGE WASHINGTON UNIVERSITY v. SMITH",
+             "George Washington Univ. v. Smith"),
+            # Several people under one name, and several names.
+            ("J. & T. BARR v. LAPSLEY ET AL.", "J. & T. Barr v. Lapsley"),
+            ("CHAFFEE v. L. P. & J. A. SMITH", "Chaffee v. L.P. & J.A. Smith"),
+            ("MURRAY, McSWEEN, AND PATTON v. WILSON DISTILLING COMPANY",
+             "Murray v. Wilson Distilling Co."),
+            # Whose suit it is.
+            ("EQUITABLE SURETY COMPANY v. UNITED STATES OF AMERICA, TO THE "
+             "USE OF McMILLAN",
+             "Equitable Sur. Co. v. United States ex rel. McMillan"),
+            ("WISCONSIN PUBLIC INTERVENOR v. MORTIER",
+             "Wis. Pub. Intervenor v. Mortier"),
+            ("OKLAHOMA v. TEXAS. UNITED STATES, INTERVENER",
+             "Oklahoma v. Texas"),
+            ("COMMISSIONER OF INTERNAL REVENUE et al. v. P. G. LAKE, INC.",
+             "Comm'r v. P.G. Lake, Inc."),
+            ("NATIONAL ASSOCIATION FOR THE ADVANCEMENT OF COLORED PEOPLE, "
+             "INC., v. BENNETT", "NAACP v. Bennett"),
+            # A town, whose name is not abbreviated; a printer's period.
+            ("SALT COMPANY v. EAST SAGINAW", "Salt Co. v. East Saginaw"),
+            ("WALLACE. v. JOHNSTONE", "Wallace v. Johnstone"),
+        ):
+            with self.subTest(caption=caption):
+                self.assertEqual(
+                    abbreviate_case_name(normal_case_caption(caption)), name)
+
+    def test_railroads(self):
+        for given, name in (
+            ("Allen v. Pa. R. Co.", "Allen v. Pa. R.R. Co."),
+            ("Allen v. Pa. R. R. Co.", "Allen v. Pa. R.R. Co."),
+            ("Allen v. Pa. Ry. Co.", "Allen v. Pa. Ry. Co."),
+            ("Dep't of Transp. v. Association of American Railroads",
+             "Dep't of Transp. v. Ass'n of Am. R.Rs."),
+            # … and a period that is an abbreviation's stays.
+            ("Groen v. Tri-O-Inc.", "Groen v. Tri-O-Inc."),
+        ):
+            with self.subTest(given=given):
+                self.assertEqual(abbreviate_case_name(given), name)
+
     def test_what_looks_like_them_is_left(self):
         for caption, name in (
             ("DAMES &amp; MOORE v. REGAN", "Dames & Moore v. Regan"),
