@@ -1485,11 +1485,15 @@ class ReaderWindow:
     def _page_numbers(self) -> tuple:
         """The page numbers to show beside the text: its own, and those found
         from its scan (see reader_margins.PageColumn)."""
-        printed, part = self._places.pages, self._current_part
-        # A part shown by itself can be all on one page, with no star in it.
-        reported = bool(printed) or (
-            part is not None and self.copies.shown.page_at(part) is not None)
-        return printed, self.scan_places.numbered(reported=reported)
+        printed = self._places.pages
+        return printed, self.scan_places.numbered(
+            reported=bool(printed) or self._begins_on() is not None)
+
+    def _begins_on(self) -> Optional[int]:
+        """The star page in effect where the one part on screen begins, if one
+        is: it can be all on that page, with no star of its own."""
+        part = self._current_part
+        return None if part is None else self.copies.shown.page_at(part)
 
     def _pages_on_screen(self):
         """The pages to cite the text on screen to, if it has any: the U.S.
@@ -1499,14 +1503,11 @@ class ReaderWindow:
         found = self.scan_places.cited_pages()
         if found is not None:
             return found
-        copy = self.copies.shown
-        if not self._text.tag_ranges("pagenum"):
+        begins_on = self._begins_on()
+        if begins_on is None and not self._text.tag_ranges("pagenum"):
             found = self.scan_places.cited_slip_pages()
-            if found is not None or not copy.is_scholar:
+            if found is not None or not self.copies.shown.is_scholar:
                 return found
-        begins_on = None
-        if self._current_part is not None:
-            begins_on = copy.page_at(self._current_part)
         return pin_cites.StarPages(self._text, self.citation.facts, begins_on)
 
     # ------------------------------------------------------------------
