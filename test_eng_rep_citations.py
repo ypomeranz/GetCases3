@@ -170,12 +170,22 @@ class ReportersByNameTests(unittest.TestCase):
         # Law Reports'.
         for text in ("Cattle v. Stockton Waterworks Co., 10 Q.B. 453 (1875).",
                      "Osgood v. Nelson, L.R. 5 H.L. 636",
-                     "Smith v. Jones, [1891] 1 Q.B. 1"):
+                     "Smith v. Jones, [1891] 1 Q.B. 1",
+                     "see Reg. v. Rhodes (1899), 1 Q.B. 77; Ex parte Kops",
+                     "Weller & Co. v. Foot & Mouth Disease Research Inst. "
+                     "[1966], 1 Q.B. 569, 577"):
             with self.subTest(text=text):
                 self.assertEqual(specs(text), [])
         # A year that fits keeps its link.
         self.assertEqual(specs("Hadley v. Baxendale, 9 Exch. 341, 354 (1854)"),
                          ["n:exch:9:341@354"])
+
+    def test_the_year_of_the_citation_before_is_not_this_one_s(self):
+        self.assertEqual(
+            specs("Smith v. Jones, 95 U.S. 3 (1877), 9 Exch. 341"),
+            ["n:exch:9:341"])
+        self.assertEqual(specs("Queen v. Silversides (1842), 3 Q.B. 406"),
+                         ["n:qb:3:406"])
 
     def test_an_edition_s_year_does_not_count_against_it(self):
         # CommonLII files Lane v. Cotton (decided 1701) under 1796, the

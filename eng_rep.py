@@ -839,9 +839,14 @@ _NOM_ID_BREAK_RE = re.compile(r"\d\s+[A-Z]")
 
 # The year a citation gives: in a parenthetical closing it — "(1875)",
 # "(K.B. 1765)", "(Ch. 1803)" — or, as the English style writes it, before the
-# volume: "(1834) 2 Knapp, 295", "[1891] 1 Q.B. 1".
+# volume: "(1834) 2 Knapp, 295", "[1891] 1 Q.B. 1".  With a comma after it
+# ("Reg. v. Rhodes (1899), 1 Q.B. 77") it is this citation's only where it
+# follows a name: after a page it closes the citation before, "5 Wall. 3
+# (1866), 9 Exch. 341".
 _YEAR_AFTER_RE = re.compile(r"\s*\((?:[^()]{0,40}?[\s.])?((?:1[1-9]|20)\d\d)\)")
-_YEAR_BEFORE_RE = re.compile(r"[\[(]((?:1[1-9]|20)\d\d)[\])]\s*$")
+_YEAR_BEFORE_RE = re.compile(
+    r"(?:^|(?P<name>[A-Za-z.’'])?\s*)[\[(](?P<year>(?:1[1-9]|20)\d\d)[\])]"
+    r"(?(name),?)\s*$")
 # The Law Reports (from 1865), which no page of the reprint is: "L.R. 10 Q.B.
 # 453", "(1866) LR 1 Ex 265".
 _LAW_REPORTS_BEFORE_RE = re.compile(r"(?<![A-Za-z])L\.?\s?R\.?\s*$")
@@ -861,13 +866,13 @@ def _misdated(text: str, m: "re.Match", cases: "list[ERCase]") -> bool:
     counts: CommonLII files some cases under the year of the edition it
     reprints — Lane v. Cotton, decided in 1701, under 1796 — never under an
     earlier one."""
-    head = text[max(0, m.start() - 12):m.start()]
+    head = text[max(0, m.start() - 16):m.start()]
     if _LAW_REPORTS_BEFORE_RE.search(head):
         return True
     years = []
     before = _YEAR_BEFORE_RE.search(head)
     if before:
-        years.append(int(before.group(1)))
+        years.append(int(before.group("year")))
     _pin, end = pin_after(text, m.end())
     after = _YEAR_AFTER_RE.match(text, end)
     if after:

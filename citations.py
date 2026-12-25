@@ -23,6 +23,7 @@ import re
 from dataclasses import dataclass
 
 import bluebook_names
+import case_reporters
 import constitution
 import court_catalog
 import ecfr
@@ -519,6 +520,8 @@ _NONCASE_REPORTERS = {
     "bacabr", "vinabr", "rollabr", "comdig", "cruisedig",
     "starkev", "starkieev", "philev", "phillev", "greenlev", "greenlfev",
     "selwnp", "saundplev", "hawkpc", "halepc", "eastpc",
+    # The Philippine Reports, which share North Carolina's Phillips's name.
+    "philr", "philrep",
 }
 _PLAIN_CASE_REPORTERS = {
     "alaska", "idaho", "iowa", "ohio", "utah", "vermont", "wyoming",
@@ -619,6 +622,11 @@ BROAD_SHORT_CITE_RE = re.compile(
 # the optional pin page ("Id. at 152").  ("Ibid." is deliberately not traced —
 # it usually points at a non-case source.)
 ID_CITE_RE = re.compile(r"\bid\.(?:\s*,?\s*at\s+\*?(\d{1,6}))?", re.IGNORECASE)
+
+# The volume before an "id." names another volume of a set cited by them:
+# "2 Elliot's Debates 80 …; 4 id., at 95" — never a page of the last case.  A
+# number that opens a sentence's "Id." is a footnote's mark, or a page's.
+_VOLUME_OF_ID_RE = re.compile(r"(?<![\w.*§-])\d{1,3}\s+$")
 
 # Record cites in briefs commonly use "Id." too.  If one appears between an
 # authority and a later "Id. at N", do not carry the authority forward.  The
@@ -1700,27 +1708,72 @@ def reporter_without_suffix(rep: str) -> str:
 _FIRM_RE = re.compile(r"&.*\b(?:Co|Cos|Inc|Corp|Ltd|Bros|Sons)\.?$")
 
 
+#: The reporters this module knows, by key, beside those case_reporters
+#: does: every spelling of a family, and the states' nominative reporters.
+_KNOWN_REPORTER_KEYS = frozenset(_REPORTER_FAMILY_BY_KEY) | frozenset(
+    _STATE_NOMINATIVE) | frozenset(_PERIODLESS_REPORTERS)
+
+
 def _valid_case_reporter(rep: str) -> bool:
+    """Whether *rep* is a reporter of American court decisions, so that a
+    citation to it can open a case.  It has to be known for one (see
+    :mod:`case_reporters`): an agency's orders, a session law, a treaty, a
+    treatise and a docket number are all cited in the same shape."""
     written = rep or ""
     rep = reporter_without_suffix(written)
     key = _loose_reporter_key(rep)
     if not key or key in _NONCASE_REPORTERS:
         return False
+    if _COURT_RULE_REPORTER_RE.search(rep):
+        return False  # "Fed. R. Civ. P.", a rule — the rule pass links it
+    # "Gallis R.": the abbreviated "Reports" counts for its period.  Known by
+    # name, "44 N. J. 209" is New Jersey's, though a "J." standing alone is
+    # the mark of a journal.
+    if "." in written and case_reporters.is_case_reporter(
+            written, _KNOWN_REPORTER_KEYS):
+        return True
     if _JOURNAL_REPORTER_RE.search(rep):
         return False  # a law review, not a reporter — no case to open
     if _AG_OPINION_RE.search(rep):
         return False  # an Attorney General opinion, not a decided case
-    if _COURT_RULE_REPORTER_RE.search(rep):
-        return False  # "Fed. R. Civ. P.", a rule — the rule pass links it
     if _FIRM_RE.search(rep):
         return False  # "Smith & Co.", a firm
     family = reporter_family(rep)
     if family is not None and family.canonical == "Johns. Ch.":
         return True
-    if (key in _PLAIN_CASE_REPORTERS or key in _WORD_REPORTER_KEYS
-            or key.endswith("lexis")):
-        return True
-    return "." in written   # "Gallis R.": the abbreviated "Reports" counts
+    return (key in _PLAIN_CASE_REPORTERS or key in _WORD_REPORTER_KEYS
+            or key.endswith("lexis"))
+
+
+def _docket_number(vol: str, rep: str) -> bool:
+    """Whether "87 Cr. 423" is a criminal case's docket number: "Cr." is
+    Cranch too, but he reported only nine volumes."""
+    return _loose_reporter_key(rep) == "cr" and not 1 <= int(vol) <= 9
+
+
+def _database_number(rep: str) -> bool:
+    """Whether *rep* numbers opinions in Westlaw or LEXIS, which nothing free
+    finds one by."""
+    key = _loose_reporter_key(rep)
+    return key == "wl" or key.endswith("lexis")
+
+
+def cites_no_case(text: str) -> bool:
+    """Whether *text* — a citation, its name and all — cites an authority that
+    is no reported American case: an agency's order, a statute, a foreign
+    report — whatever Westlaw or LEXIS number stands beside it.  Not when it
+    cites a case besides, nor by a court's docket ("94 Civ. 589") or by "4
+    Id. 75", which is the reporter before it."""
+    text = text or ""
+    if any(not _database_number(m.group(2))
+           for m in (*_iter_case_cites(text), *_iter_short_cites(text))):
+        return False
+    others = [_loose_reporter_key(m.group(2))
+              for pattern in (BROAD_CITE_CAPTURE_RE, BROAD_SHORT_CITE_RE)
+              for m in pattern.finditer(text) if "." in m.group(2)]
+    return bool(others) and not any(
+        key in ("id", "ib", "ibid", "civ", "cr", "crim", "cv")
+        for key in others)
 
 
 def case_match_text(m: re.Match) -> str:
@@ -1755,7 +1808,10 @@ def case_match_text(m: re.Match) -> str:
     s = re.sub(r"\s+", " ", m.group(0)).replace("U. S.", "U.S.").replace("’", "'")
     s = re.sub(r"\s*[\[(][^\])]*[\])]\s*", " ", s)
     s = re.sub(r"\s[-–—]\s*(?=\d)", " ", s)
-    s = re.sub(r"(?<=\.)\s+Rep\.(?=\s+\d)", "", s)  # "10 Wheat. Rep. 472"
+    # "10 Wheat. Rep. 472" is 10 Wheat. 472, but "9 Am. Rep. 622" no "9 Am.".
+    if case_reporters.is_case_reporter(
+            re.sub(r"\s+Rep\.$", "", written), _KNOWN_REPORTER_KEYS):
+        s = re.sub(r"(?<=\.)\s+Rep\.(?=\s+\d)", "", s)
     s = re.sub(r"\s*,\s*(?=\d+$)", " ", s)  # "138 Massachusetts, 165"
     return re.sub(r"\s+", " ", s).strip()
 
@@ -2150,7 +2206,8 @@ def _iter_case_cites(text: str) -> list[re.Match]:
                     continue
             matches.append(m)
     for m in BROAD_CITE_CAPTURE_RE.finditer(text):
-        if not _valid_case_reporter(m.group(2)):
+        if (not _valid_case_reporter(m.group(2))
+                or _docket_number(m.group(1), m.group(2))):
             continue
         if any(m.start() < km.end() and km.start() < m.end() for km in matches):
             continue
@@ -3182,13 +3239,21 @@ def detect_links(
     # Authorities recognised in a reporter's shape but deliberately not linked
     # — a law review, an Attorney General opinion, the joint appendix.  They
     # are still authorities, so an "Id." following one must stop there.
-    # Not one whose name joins two words with "&" ("12 J.L. & Pol'y 1"): the
-    # reporters named that way are read, but the journals were never counted
-    # here, and the one in a "(quoting …)" parenthetical is not the authority
-    # a following "id." means.
+    # Not one whose name joins two words with "&" ("12 J.L. & Pol'y 1") in a
+    # "(quoting …)" parenthetical: that is not the authority a following
+    # "id." means.
     unlinkable = [
         (m.start(), m.end()) for m in BROAD_CITE_CAPTURE_RE.finditer(text)
-        if not _valid_case_reporter(m.group(2)) and "&" not in m.group(2)
+        if (not _valid_case_reporter(m.group(2))
+            or _docket_number(m.group(1), m.group(2)))
+        and not ("&" in m.group(2)
+                 and _in_source_parenthetical(text, m.start()))
+    ]
+    # Their short forms too: "89 Stat. at 905", "21 FCC Rcd., at 13309".
+    unlinkable += [
+        (m.start(), m.end()) for m in BROAD_SHORT_CITE_RE.finditer(text)
+        if "." in m.group(2) and m.group(2)[0].isupper()
+        and not _valid_case_reporter(m.group(2))
     ]
     case_cites = _iter_case_cites(text)
     named = _names_of(text, case_cites, italic)
@@ -3286,10 +3351,18 @@ def detect_links(
             fr_spans.append((m.start(), m.end()))
             matches.append((m.start(), m.end(), "fr", m))
     efed_spans: list[tuple[int, int]] = []
+    unnamed_story: set[int] = set()
     for m in EARLY_FED_CITE_RE.finditer(text):
         if any(m.start() < e and s < m.end()
                for s, e in engrep_spans + recap_spans + fedcas_spans
                + stat_spans + fr_spans + leghist_spans + sec_spans):
+            continue
+        if m.group(2) == "Story" and _case_name_start(
+                text, m.start(), 0, italic) is None:
+            # Story's edition of the laws, or his Commentaries: "(1 Story,
+            # 498)", "3 Story 626".  His circuit reports come after a name.
+            unlinkable.append((m.start(), m.end()))
+            unnamed_story.add(m.start())
             continue
         efed_spans.append((m.start(), m.end()))
         matches.append((m.start(), m.end(), "cite", early_fed_cite_text(m)))
@@ -3299,15 +3372,20 @@ def detect_links(
     code_spans = [(m.start(), m.end()) for rx in (us_code.USC_CITE_RE,
                                                   ecfr.CFR_CITE_RE)
                   for m in rx.finditer(text)]
+    # An English case or a statute's page that is linked after all.
+    linked_after_all = engrep_spans + fedcas_spans + efed_spans + stat_spans
+    unlinkable = [(s, e) for s, e in unlinkable
+                  if not any(s < le and ls < e for ls, le in linked_after_all)]
     claimed_spans = (
         engrep_spans + recap_spans + fedcas_spans + efed_spans
         + stat_spans + fr_spans + leghist_spans + sec_spans + code_spans
     )
     for m in case_cites:
-        if any(m.start() < e and s < m.end() for s, e in claimed_spans):
+        if (m.start() in unnamed_story
+                or any(m.start() < e and s < m.end() for s, e in claimed_spans)):
             continue
-        if state_lexis_reporter(m.group(2)):
-            # A state court's unpublished opinion by LEXIS number ("2019 Tex.
+        if _database_number(m.group(2)):
+            # An unpublished opinion by its LEXIS number alone ("2019 Tex.
             # App. LEXIS 555"): not linked, as a Westlaw one is not (above).
             unlinkable.append((m.start(), m.end()))
             continue
@@ -3331,7 +3409,7 @@ def detect_links(
         # "8 S.E.C. at 915" is the SEC decision's page, not a case's.
         if any(m.start() < e and s < m.end() for s, e in recap_spans + sec_spans):
             continue
-        if state_lexis_reporter(m.group(2)):
+        if _database_number(m.group(2)):
             unlinkable.append((m.start(), m.end()))
             continue
         pages = index.get((
@@ -3455,7 +3533,11 @@ def detect_links(
             # a run of intervening prose or record cites breaks the chain
             # outright.  Which citation it means is _id_antecedent's job — not
             # always the nearest one.
-            if last_cite_end is not None and _id_chain_hard_broken(
+            if text[start] == "i" and _VOLUME_OF_ID_RE.search(
+                    text, max(0, start - 8), start):
+                action = None
+                unlinkable.append((start, end))
+            elif last_cite_end is not None and _id_chain_hard_broken(
                 text[last_cite_end:start]
             ):
                 action = None

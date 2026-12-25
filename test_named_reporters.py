@@ -348,11 +348,12 @@ class ReportsSuffixTests(unittest.TestCase):
                 self.assertEqual(cites(text), [cite])
 
     def test_but_not_from_initials_or_after_an_edition(self):
-        # Canada's Supreme Court Reports; an Illinois Supreme Court Rule.
+        # Canada's Supreme Court Reports; an Illinois Supreme Court Rule:
+        # neither South Carolina's nor Illinois's reports, nor any case's
+        # that the app can open.
         self.assertEqual(cites("Morgentaler v. Queen, 1 S. C. R. 30 (1988)"),
-                         ["1 S. C. R. 30"])
-        self.assertEqual(cites("(188 Ill.2d R. 307(a)(7))"),
-                         ["188 Ill.2d R. 307"])
+                         [])
+        self.assertEqual(cites("(188 Ill.2d R. 307(a)(7))"), [])
 
 
 class WhereAWordReporterStandsTests(unittest.TestCase):
