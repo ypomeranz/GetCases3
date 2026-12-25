@@ -47,6 +47,16 @@ previous input source*, which is Ctrl+Space on a Mac with several keyboard
 layouts, and turn it off; or choose other keys in GetCases under **Settings →
 Spotlight Shortcut…**. They work at once.
 
+## Spotlight by itself
+
+Ctrl+Space brings up the search and nothing else: GetCases' other windows stay
+where they are. Tk would bring them all to the front with it, so
+`mac_panel.py`, in the folder above, changes how Tk does this as the app
+starts. Written on Windows from Tk's source, it has **not yet been tried on a
+Mac**. If a line beginning `[spotlight] the app will come up with it` is
+printed (start `GetCases.app/Contents/MacOS/GetCases` in Terminal to see it),
+this Tk could not be changed, and says why.
+
 ## Tests
 
 ```bash

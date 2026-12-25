@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import appeals_index
+import mac_panel
 import states_index
 import case_suggestions
 import scotus_index
@@ -363,6 +364,54 @@ class SuggestionsTests(_Patched):
         self.assertFalse(self.cases.open(self.ROE))
         self.app.typed_lookup.open.assert_called_once_with(
             "Roe v. Wade, 410 U.S. 113")
+
+
+class LeftInTheBackTests(_Patched):
+    """On a Mac: Spotlight up with the app's other windows left behind."""
+
+    def setUp(self):
+        self.patch(spotlight_window.sys, "platform", "darwin")
+        self.patch(spotlight_window, "force_foreground")
+        self.activate = self.patch(spotlight_window, "activate_app")
+        self.back = self.patch(spotlight_window, "give_focus_back")
+        self.has = self.patch(mac_panel, "has_keyboard")
+        self.in_back = self.patch(mac_panel, "app_in_back")
+        self.spotlight = SpotlightWindow(SimpleNamespace(root="root"),
+                                         has_scholar=False)
+        self.spotlight._panel = True
+        self.field = mock.Mock()
+        self.popup = self.spotlight.popup = mock.Mock(**{
+            "focus_get.return_value": self.field})
+        self.asked = 0
+
+    def ask_until_quiet(self):
+        """Run each try the window puts off, up to the last."""
+        self.spotlight._take_keyboard(self.popup, self.field)
+        while self.popup.after.called and self.asked < 100:
+            self.asked += 1
+            (_ms, again), _ = self.popup.after.call_args
+            self.popup.after.reset_mock()
+            again()
+
+    def test_with_the_keyboard_it_leaves_the_app_where_it_is(self):
+        self.has.side_effect = [False, True]
+        self.ask_until_quiet()
+        self.assertEqual(self.asked, 1)
+        self.activate.assert_not_called()
+
+    def test_without_it_the_app_is_brought_up_as_before(self):
+        self.has.return_value = False
+        self.ask_until_quiet()
+        self.assertEqual(self.asked, spotlight_window._PANEL_TRIES)
+        self.activate.assert_called_once_with(allow_osascript=True)
+
+    def test_dismissed_the_app_is_hidden_only_if_it_came_up(self):
+        self.in_back.return_value = True
+        self.spotlight.dismiss()
+        self.back.assert_not_called()
+        self.in_back.return_value = False
+        self.spotlight.dismiss()
+        self.back.assert_called_once_with("root")
 
 
 class InFrontTests(unittest.TestCase):

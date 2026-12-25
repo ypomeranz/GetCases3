@@ -13,8 +13,10 @@ from __future__ import annotations
 import sys
 import time
 import tkinter as tk
+from contextlib import nullcontext
 from typing import Optional
 
+import mac_panel
 import widgets
 from case_suggestions import CaseSuggestions
 from spotlight_list import SpotlightList
@@ -30,6 +32,9 @@ _SAME_PRESS_S = 0.3
 #: The keyboard is asked for this many times, this far apart.
 _FOCUS_TRIES = 25
 _FOCUS_EVERY_MS = 20
+#: On a Mac, how many of them it is asked for with the app left in the back,
+#: before the whole app is brought up to get it.
+_PANEL_TRIES = 10
 
 
 def _borderless(window: tk.Toplevel, width: int, height: int) -> None:
@@ -70,6 +75,8 @@ class SpotlightWindow:
         #: The window, while it is up.
         self.popup: Optional[tk.Toplevel] = None
         self._toggled_at = 0.0
+        # On a Mac: whether it is up with the app itself left in the back.
+        self._panel = False
         # Return pressed on an empty field, so many times running.
         self._empty_returns = 0
         # Which search the results on screen are of, and their frame.
@@ -108,16 +115,18 @@ class SpotlightWindow:
         popup, self.popup = self.popup, None
         if popup is None:
             return
-        for step in (popup.withdraw, popup.destroy):
-            try:
-                step()
-            except tk.TclError:
-                pass
+        with mac_panel.closing():
+            for step in (popup.withdraw, popup.destroy):
+                try:
+                    step()
+                except tk.TclError:
+                    pass
 
     def dismiss(self, _event=None) -> None:
         """Close with nothing opened: back to the program it came up over."""
         self.close()
-        give_focus_back(self._app.root)
+        if not mac_panel.app_in_back():
+            give_focus_back(self._app.root)
 
     def open_case(self, case) -> None:
         """Open a case that was suggested."""
@@ -136,8 +145,9 @@ class SpotlightWindow:
         # On macOS an overrideredirect window never has the keyboard: its
         # cursor blinks while the keystrokes go to the program before.  The
         # "plain" window style, unsupported but stable, is as bare and does.
-        bare = False
-        if sys.platform == "darwin":
+        # As a panel it does so without the app's other windows coming up.
+        bare = self._panel = mac_panel.make_panel(popup)
+        if sys.platform == "darwin" and not bare:
             try:
                 popup.tk.call("::tk::unsupported::MacWindowStyle",
                               "style", popup._w, "plain", "none")
@@ -156,6 +166,9 @@ class SpotlightWindow:
             card, entry, field = self._plain_field(popup, typed)
         _borderless(popup, *size)
         run = self._bind_keys(popup, card, entry, typed, size)
+        if self._panel:
+            with mac_panel.showing():
+                popup.update_idletasks()        # puts it on screen
         popup.after(10, lambda: self._take_keyboard(popup, field))
         if query:
             typed.set(query)
@@ -242,6 +255,12 @@ class SpotlightWindow:
     def _take_keyboard(self, popup, field, attempt: int = 0) -> None:
         """Bring the window forward with the cursor in its field, trying again
         until the field has the keyboard."""
+        if self._panel and attempt >= _PANEL_TRIES:
+            self._panel = False
+        with (mac_panel.showing() if self._panel else nullcontext()):
+            self._ask_for_keyboard(popup, field, attempt)
+
+    def _ask_for_keyboard(self, popup, field, attempt: int) -> None:
         def again() -> None:
             if attempt < _FOCUS_TRIES:
                 popup.after(_FOCUS_EVERY_MS, lambda: self._take_keyboard(
@@ -256,8 +275,8 @@ class SpotlightWindow:
             # Tk moves the focus only among the app's own windows, and another
             # program is in front.
             force_foreground(popup)
-            if sys.platform == "darwin":
-                activate_app(allow_osascript=(attempt == 0))
+            if sys.platform == "darwin" and not self._panel:
+                activate_app(allow_osascript=(attempt in (0, _PANEL_TRIES)))
             popup.focus_force()
             field.focus_force()
             field.icursor(tk.END)
@@ -265,7 +284,8 @@ class SpotlightWindow:
                 field.select_range(0, tk.END)
             except tk.TclError:
                 pass
-            if popup.focus_get() is not field:
+            if (popup.focus_get() is not field
+                    or self._panel and not mac_panel.has_keyboard()):
                 again()
         except tk.TclError:
             pass
@@ -364,13 +384,18 @@ class SpotlightWindow:
                     font=("TkDefaultFont", 12), anchor="center",
                 ).pack(fill="both", expand=True)
 
+            with mac_panel.showing():
+                notice.update_idletasks()       # puts it on screen
+
             def put_away(_event=None) -> None:
                 try:
-                    notice.withdraw()
-                    notice.destroy()
+                    with mac_panel.closing():
+                        notice.withdraw()
+                        notice.destroy()
                 except tk.TclError:
                     pass
-                give_focus_back(self._app.root)
+                if not mac_panel.app_in_back():
+                    give_focus_back(self._app.root)
 
             bind_recursive(notice, "<Button-1>", put_away)
             notice.after(duration_ms, put_away)
