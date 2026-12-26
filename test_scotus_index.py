@@ -59,6 +59,31 @@ class ShippedIndexTests(unittest.TestCase):
             with self.subTest(cite=cite):
                 self.assertEqual(self._at(cite).name, name)
 
+    def test_no_volume_is_without_its_cases(self):
+        # The Court's table had dropped volume 583 before it was read.
+        volumes = {case.vol for case in scotus_index.index().cases}
+        self.assertEqual(set(range(2, max(volumes) + 1)) - volumes, set())
+        self.assertEqual(self._at("583 U.S. 281").date, "2018-02-27")
+        self.assertEqual(
+            scotus_index.suggest("jennings v. rod")[0].name,
+            "Jennings v. Rodriguez")
+
+    def test_the_latest_cases_all_have_a_date(self):
+        self.assertEqual([c for c in scotus_index.index().cases
+                          if c.vol > 500 and not c.dated_to_the_day], [])
+
+    def test_a_citation_as_the_courts_table_prints_it(self):
+        for listed, cite in {"585 U.S. 803": (585, 803),
+                             "585 U.S.803": (585, 803),
+                             "608 U.S 278": (608, 278),
+                             "610/1": None, "": None}.items():
+            with self.subTest(listed=listed):
+                self.assertEqual(scotus_index.listed_cite(listed), cite)
+
+    def test_separate_writings_on_orders_are_in_it(self):
+        case = scotus_index.index().at(590, 966)
+        self.assertEqual([c.kind for c in case], [scotus_index.SEPARATE])
+
     def test_names_the_sources_have_wrong(self):
         """Misprinted, cut short, or left in a caption's capitals there."""
         for cite, name in {
