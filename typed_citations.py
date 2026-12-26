@@ -121,14 +121,36 @@ def citation_line_year(line: str) -> str:
 
 # A hand-typed statute/regulation lookup: "42 USC 1983(b)", "29 cfr
 # 1614.105(a)", with or without periods and the section symbol.
+_CODE_TITLE = (
+    r"^\s*(?:title\s*)?(\d{1,2})\s*,?\s*"
+    r"(u\.?\s*s\.?\s*c\.?\s*a?\.?"
+    r"|(?:u\.?\s*s\.?|united\s+states)\s+code(?:\s+ann(?:\.|otated)?)?"
+    r"|c\.?\s*f\.?\s*r\.?|code\s+of\s+federal\s+regulations)\s*,?\s*")
 STATUTE_QUERY_RE = re.compile(
-    r"^\s*(\d{1,2})\s*"
-    r"(u\.?\s*s\.?\s*c\.?\s*a?\.?|c\.?\s*f\.?\s*r\.?)\s*"
-    r"(?:§§?|sec(?:tions?)?\.?)?\s*"
+    _CODE_TITLE + r"(?:§§?|sec(?:tions?|t?s?\.)?|ss?\.?(?=\s*\d))?\s*"
     r"(\d[\w.–—-]*)"
-    r"((?:\s*\(\w{1,4}\))*)\s*$",
+    r"((?:\s*\(\w{1,4}\))*?)"
+    r"(?:\s*\((?:1[89]|20)\d\d\))?\s*[.,;]?\s*$",      # "(2018)", the edition
     re.IGNORECASE,
 )
+# A part of the C.F.R., or a subpart: "29 CFR part 1614", "29 C.F.R. pt.
+# 1614, subpt. A".  Of several ("parts 160 and 164") the first is meant.
+CFR_PART_QUERY_RE = re.compile(
+    _CODE_TITLE + r"(?:§§?|p(?:ar)?ts?\.?)?\s*(\d{1,5})"
+    r"(?:\s*(?:,|&|and|to|[–—-])\s*(?:p(?:ar)?ts?\.?\s*)?\d{1,5})*"
+    r"(?:\s*,?\s*subp(?:ar)?t\.?\s*([A-Za-z]{1,3}))?"
+    r"(?:\s*\((?:1[89]|20)\d\d\))?\s*[.,;]?\s*$",
+    re.IGNORECASE,
+)
+
+
+def parse_cfr_part_query(query: str) -> "Optional[tuple[str, str, str]]":
+    """The title, part and subpart ("" for none) of the C.F.R. a typed
+    citation to a whole part names, or None."""
+    m = CFR_PART_QUERY_RE.match(query or "")
+    if not m or not re.match(r"c\W*f|code of f", m.group(2), re.IGNORECASE):
+        return None
+    return str(int(m.group(1))), m.group(3), (m.group(4) or "").upper()
 
 
 def parse_statute_query(query: str) -> Optional[tuple[str, str]]:
@@ -145,10 +167,13 @@ def parse_statute_query(query: str) -> Optional[tuple[str, str]]:
     statestat = state_statutes.parse_query(query)
     if statestat:
         return statestat
-    m = STATUTE_QUERY_RE.match(query or "")
+    # A phone's keyboard puts a space after a period: "29 CFR 1614. 105".
+    m = STATUTE_QUERY_RE.match(
+        re.sub(r"(?<=\d)\s*\.\s*(?=\d)", ".", query or ""))
     if not m:
         return None
-    kind = "cfr" if "f" in m.group(2).lower() else "usc"
+    kind = ("cfr" if re.match(r"c\W*f|code of f", m.group(2), re.IGNORECASE)
+            else "usc")
     section = m.group(3).rstrip(".").replace("–", "-").replace("—", "-")
     if not section or (kind == "cfr" and "." not in section):
         return None  # CFR sections are part.section ("1614.105")
