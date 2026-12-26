@@ -388,5 +388,63 @@ class SharedFetchTests(unittest.TestCase):
         orders_fetch.assert_called_once_with(5)
 
 
+HOMEPAGE = """<div id="opinionsbyday">
+<span class="soday">November 09, 2026</span>
+<div class="buttonrow"><a href="opinions/26pdf/26a560_onkq.pdf">Opinion</a></div>
+<div class="casenamerow"><span>Mullin v. Friends of the Church (26A560)</span></div>
+<div class="casedetail">A stay is granted.</div>
+<span class="soday">October 14, 2026</span>
+<div class="buttonrow"><a href="opinions/26pdf/26a476_k537.pdf">Opinion</a></div>
+<div class="casenamerow"><span>FCC v. Brown (26A476)</span> (<i>Per Curiam</i>)</div>
+<div class="casedetail">A stay is granted.</div>
+</div>"""
+
+
+class HomepageDocketTests(unittest.TestCase):
+    """An application's docket number, "26A560", is set after the name as a
+    case's is."""
+
+    def test_it_is_read_apart_from_the_name(self):
+        found = scotus_recent.parse_recent_decisions(HOMEPAGE)
+        self.assertEqual([(d.name, d.docket) for d in found], [
+            ("Mullin v. Friends of the Church", "26A560"),
+            ("FCC v. Brown", "26A476")])
+
+    def test_other_dockets_and_other_parentheses(self):
+        for printed, name, docket in (
+                ("NRSC v. FEC (24-621)", "NRSC v. FEC", "24-621"),
+                ("Doe v. Roe (24–38, 24–43)", "Doe v. Roe", "24-38, 24-43"),
+                ("Texas v. New Mexico (141, Orig.)", "Texas v. New Mexico",
+                 "141, Orig."),
+                ("In re Smith (Per Curiam)", "In re Smith (Per Curiam)", "")):
+            with self.subTest(printed):
+                got, = scotus_recent.parse_recent_decisions(
+                    '<div id="opinionsbyday"><span class="soday">June 30, '
+                    '2026</span><div class="buttonrow"><a href="opinions/'
+                    '25pdf/a.pdf">x</a></div><div class="casenamerow">'
+                    f"{printed}</div></div>")
+                self.assertEqual((got.name, got.docket), (name, docket))
+
+    def test_a_case_in_the_terms_table_too_is_listed_once(self):
+        def row(name, docket, date):
+            return scotus_recent.TermOpinion(
+                term="26", date=date, docket=docket, name=name, author="PC",
+                opinion_url=f"https://x/{docket}.pdf")
+
+        table = [row("Mullin v. Friends of the Ruidosa Church", "26A560",
+                     "2026-11-09"),
+                 row("Federal Communications Commission v. Brown", "26A476",
+                     "2026-10-14"),
+                 row("Trump v. California", "26A124", "2026-08-24")]
+        with patch("scotus_recent.fetch_recent_decisions",
+                   lambda: scotus_recent.parse_recent_decisions(HOMEPAGE)), \
+                patch("scotus_recent.recent_merits_opinions",
+                      lambda _n: table), \
+                patch("scotus_recent.recent_order_opinions", lambda _n: []):
+            opinions, _orders = menu_rows(*scotus_recent.latest_opinions())
+        self.assertEqual([r["docket"] for r in opinions],
+                         ["26A560", "26A476", "26A124"])
+
+
 if __name__ == "__main__":
     unittest.main()
