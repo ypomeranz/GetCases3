@@ -1,0 +1,11 @@
+<!-- A section sign over an open book. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#F4E9CF"
+        android:pathData="M54,43 C48,38 38,37 29,39 L29,70 C38,68 48,69 54,74 C60,69 70,68 79,70 L79,39 C70,37 60,38 54,43 Z" />
+    <path android:strokeColor="#17324F" android:strokeWidth="2"
+        android:pathData="M54,43 L54,74" />
+    <path android:strokeColor="#17324F" android:strokeWidth="1.6" android:strokeLineCap="round"
+        android:pathData="M34,46 C39,45 45,46 49,49 M34,52 C39,51 45,52 49,55 M34,58 C39,57 45,58 49,61 M74,46 C69,45 63,46 59,49 M74,52 C69,51 63,52 59,55 M74,58 C69,57 63,58 59,61" />
+</vector>

@@ -1,0 +1,1173 @@
+"""What the Android app asks of GetCases.
+
+The screens are Kotlin; finding and reading cases and statutes is the desktop
+app's own code, called here.  Every function takes and gives plain text, JSON
+where there is more than one thing to say, and is called off the main thread.
+
+A case is asked for by a *ref*, a JSON object with whatever is known of it:
+``name``, ``cite``, ``cites``, ``year``, ``date``, ``court``, ``pin``,
+``scholar`` (its page there), ``cluster`` (CourtListener's id), ``docket`` and
+``pdf`` (the Supreme Court's own file of it).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+import re
+import shutil
+import threading
+import time
+from pathlib import Path
+
+os.environ.setdefault("GETCASES_DB_DIR", str(Path.home() / "opinions"))
+
+import appeals_index
+import app_settings
+import browser_links
+import case_law_files
+import case_records
+import courtlistener as cl_api
+import eng_rep
+import federal_register
+import legislative_history
+import opinion_db
+import pdf_fetch
+import saved_cases
+import scan_finder
+import scan_names
+import scotus_index
+import scotus_recent
+import search_ranking
+import sec_decisions
+import source_texts
+import states_index
+import us_reports_pdf
+from bluebook_names import abbreviate_case_name
+from case_matching import (
+    NAME_MATCH_MIN,
+    case_signature,
+    match_tier,
+    name_match_score,
+    same_case,
+)
+from case_search import (
+    cl_name_search_batches,
+    cl_rows_as_they_come,
+    item_from_cluster,
+)
+from case_suggestions import CaseSuggestions
+from citations import HAND_TYPED_CITE_RE
+from cite_forms import (
+    bluebook_display_name,
+    citation_search_variants,
+    cite_start_page,
+    decision_date_paren,
+    docket_cite,
+    normalized_us_cite,
+    pick_citation,
+)
+from court_hints import (
+    SCOTUS_COURT_ID,
+    scholar_source_to_court_id,
+    scholar_source_year,
+    spotlight_court_priority,
+)
+from courtlistener import CourtListenerClient
+from load_watch import load_step, reporting_to
+from mobile_scholar import make_fetcher, page_state
+from page_html import opinion_html, star_pages, statute_html, unit_html
+from pdf_fetch import scan_cache_path, shared_pdf_bytes
+from pdf_pages import pdf_link_page_index
+from scholar_cases import (
+    new_scholar_request,
+    scholar_item_from_blocks,
+    scholar_named_hit,
+    scholar_result_cite,
+)
+from spotlight_view import badge_text
+from statute_sources import STATUTE_SOURCES
+from text_links import parsed_opinion
+from typed_citations import (
+    citation_line_year,
+    citation_link_name,
+    only_case_cited,
+    parse_citation_line,
+    parse_statute_query,
+)
+from us_code import crumb_label
+
+#: What this app has read, to show again at once and with no connection.
+KEPT = Path.home() / ".cache" / "getcases_mobile"
+#: How many cases' and statutes' texts are kept: the latest read.
+KEPT_TEXTS = 400
+#: How long Google Scholar's text is waited for once another is in hand.
+SCHOLAR_HEAD_START_S = 5.0
+#: How long the reader may take over a CAPTCHA, and a slow site to answer.
+LONGEST_WAIT_S = 330.0
+
+
+# ---------------------------------------------------------------------------
+# Starting
+# ---------------------------------------------------------------------------
+
+class _App:
+    """What :class:`CaseSuggestions` and the lookups share."""
+
+    def __init__(self) -> None:
+        self.web = None
+        self.recent: list = []      # the refs opened lately, the latest first
+        self._fetcher = None
+        self._client = None
+        self._token = ""
+        self._db = None
+        self._db_tried = False
+        self._lock = threading.RLock()
+        self.recent_cases = self
+        self.opinions = self
+        self.suggestions = CaseSuggestions(self)
+
+    # As the desktop's OpinionStore: the opinions read on Google Scholar.
+    def get(self, wait: bool = True):
+        with self._lock:
+            if not self._db_tried:
+                self._db_tried = True
+                try:
+                    self._db = opinion_db.OpinionDB()
+                except Exception as exc:
+                    print(f"[db] saved opinions unavailable: {exc}")
+            return self._db
+
+    # As the desktop's RecentCases.
+    def by_court(self) -> tuple:
+        court: list = []
+        others: list = []
+        for ref in self.recent:
+            cites = [c for c in [ref.get("cite"), *(ref.get("cites") or [])]
+                     if c]
+            case = scotus_index.opinion_at(*cites, name=ref.get("name") or "")
+            if case is not None:
+                court.append(case)
+            elif cites and ref.get("name"):
+                others.append({"name": ref["name"], "cites": cites,
+                               "court": ref.get("court") or "",
+                               "year": ref.get("year") or "",
+                               "scholar_id": ""})
+        return court, others
+
+    def fetcher(self):
+        with self._lock:
+            if self._fetcher is None:
+                self._fetcher = make_fetcher(
+                    self.web, self.get(), name_match_score, NAME_MATCH_MIN)
+            return self._fetcher
+
+    def client(self):
+        """CourtListener's, or None without a token."""
+        token = app_settings.load_saved_token().strip()
+        with self._lock:
+            if token != self._token:
+                self._token = token
+                self._client = CourtListenerClient(token) if token else None
+            return self._client
+
+
+_app = _App()
+
+
+def start(web=None) -> None:
+    """*web* is the app's ScholarWeb (see mobile_scholar)."""
+    _app.web = web
+
+
+def warm(recent: str = "[]") -> None:
+    """Read the names of the cases suggested as one is typed; *recent* are the
+    refs of those opened lately."""
+    _app.recent = json.loads(recent or "[]")
+    scotus_index.index()
+    _app.suggestions._read()
+    appeals_index.FILE.index()
+    states_index.FILE.index()
+    eng_rep.warm()
+
+
+def set_token(token: str) -> str:
+    """Keep CourtListener's *token*, once it has answered to it; "" when it
+    did, else what went wrong."""
+    token = (token or "").strip()
+    if not token:
+        app_settings.save_token("")
+        return ""
+    try:
+        CourtListenerClient(token).search("Roe v. Wade", type="o",
+                                          page_size=1)
+    except Exception as exc:
+        status = getattr(getattr(exc, "response", None), "status_code", 0)
+        if status in (401, 403) or "401" in str(exc) or "403" in str(exc):
+            return "CourtListener does not know that token."
+        return f"CourtListener could not be asked: {exc}"
+    app_settings.save_token(token)
+    return ""
+
+
+def has_token() -> bool:
+    return bool(app_settings.load_saved_token().strip())
+
+
+class _Watch:
+    """Passes on what a load says it is doing."""
+
+    cancelled = False
+
+    def __init__(self, listener) -> None:
+        self._listener = listener
+
+    def step(self, text: str) -> None:
+        if self._listener is not None:
+            self._listener.step(text)
+
+    def received(self, done: int, total: int) -> None:
+        if self._listener is not None:
+            self._listener.received(int(done), int(total))
+
+
+# ---------------------------------------------------------------------------
+# What is kept
+# ---------------------------------------------------------------------------
+
+def _kept_path(what: str, key: str) -> Path:
+    name = hashlib.sha1(key.encode("utf-8")).hexdigest()
+    return KEPT / what / f"{name}.json"
+
+
+def _keep(what: str, key: str, answer: dict) -> None:
+    path = _kept_path(what, key)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part = path.with_suffix(f".{threading.get_ident()}.part")
+        part.write_text(json.dumps({**answer, "kept_at": time.time()}),
+                        encoding="utf-8")
+        os.replace(part, path)
+        held = sorted(path.parent.glob("*.json"),
+                      key=lambda p: p.stat().st_mtime)
+        for old in held[:-KEPT_TEXTS]:
+            old.unlink(missing_ok=True)
+    except OSError as exc:
+        print(f"[kept] {what}: {exc}")
+
+
+def _kept(what: str, key: str) -> "dict | None":
+    path = _kept_path(what, key)
+    try:
+        answer = json.loads(path.read_text(encoding="utf-8"))
+        os.utime(path)
+        return answer
+    except (OSError, ValueError):
+        return None
+
+
+def clear_kept() -> None:
+    """Forget every text and scan kept to be shown again."""
+    for folder in (KEPT, pdf_fetch.SCAN_CACHE_DIR):
+        if folder is not None:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+# ---------------------------------------------------------------------------
+# Finding a case
+# ---------------------------------------------------------------------------
+
+def _plain(text) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", str(text or ""))).strip()
+
+
+def case_key(ref: dict) -> str:
+    """What a case is bookmarked and listed in History under."""
+    cite = saved_cases.cite_key(str(ref.get("cite") or "").split("@")[0])
+    if cite:
+        return f"case:{cite}"
+    for kind in ("scholar", "cluster", "pdf"):
+        if ref.get(kind):
+            return f"case:{kind}:{str(ref[kind]).partition('#')[0]}"
+    return f"case:name:{_plain(ref.get('name')).lower()}:{ref.get('year')}"
+
+
+def _row(ref: dict, detail: str, source: str = "", snippet: str = "") -> dict:
+    ref = {key: value for key, value in ref.items() if value}
+    return {"key": case_key(ref), "name": ref.get("name") or detail,
+            "detail": detail, "year": ref.get("year", ""),
+            "court": badge_text(ref.get("court", "")),
+            "scotus": ref.get("court") == SCOTUS_COURT_ID,
+            "source": source, "snippet": snippet, "ref": ref}
+
+
+def _suggested_ref(case) -> dict:
+    return {"name": case.name, "cite": case.cite,
+            "cites": list(getattr(case, "cites", ()) or ()),
+            "year": case.year,
+            "court": getattr(case, "court", "") or SCOTUS_COURT_ID}
+
+
+def suggest(text: str) -> str:
+    """The cases *text*, still being typed, most likely means: read from the
+    indexes that come with the app, so nothing is sent anywhere."""
+    rows = []
+    for case in _app.suggestions.for_text(text):
+        shown = _app.suggestions.row(case)
+        rows.append(_row(_suggested_ref(case), shown["detail"],
+                         snippet=shown["snippet"]))
+    return json.dumps(rows)
+
+
+def _scholar_blocked() -> str:
+    """What the reader is told while Google refuses this network, else ""."""
+    block = _app.fetcher().block()
+    if block is None:
+        return ""
+    minutes = math.ceil((block.until - time.time()) / 60) if block.until else 0
+    again = (f" It is asked again in {minutes} minute"
+             f"{'' if minutes == 1 else 's'}, or once the phone is on another "
+             "network." if minutes > 0 else "")
+    return ("Google Scholar is refusing requests from this network, so its "
+            f"cases are missing here.{again}")
+
+
+def network_changed() -> None:
+    """The phone is on another network: what Google held against the last one
+    is no reason not to ask."""
+    if _app.web is not None and _app.fetcher().block() is not None:
+        _app.fetcher().try_again()
+
+
+class _Results:
+    """The rows of one search as its sources answer, one to a case."""
+
+    def __init__(self, query: str, sink) -> None:
+        self._query = query
+        self._sink = sink
+        self._lock = threading.Lock()
+        self._rows: list = []       # (rank, signature, row)
+        self._n = 0
+
+    def add(self, ref: dict, source: str, *, snippet: str = "",
+            also: str = "", in_order: bool = False) -> None:
+        """*in_order*: as its source ranked it, whatever its name."""
+        name, cite = _plain(ref.get("name")), str(ref.get("cite") or "")
+        cites = ", ".join(filter(None, (cite, also)))
+        signature = case_signature(
+            name, cites, ref.get("year", ""), ref.get("court", ""),
+            opinion_id=str(ref.get("scholar") or ref.get("cluster") or ""))
+        with self._lock:
+            self._n += 1
+            tier = 3 if in_order else match_tier(self._query, name)
+            rank = (-tier, -spotlight_court_priority(ref.get("court", ""))
+                    if not in_order else 0, self._n)
+            for i, (_rank, held, row) in enumerate(self._rows):
+                if same_case(held, signature):
+                    # One case from two sources: what each knows of it.
+                    row["ref"].update({k: v for k, v in ref.items()
+                                       if v and not row["ref"].get(k)})
+                    row["snippet"] = row["snippet"] or snippet
+                    self._rows[i] = (min(rank, _rank), held, row)
+                    break
+            else:
+                self._rows.append((rank, signature, _row(
+                    {**ref, "name": name}, cite, source, snippet)))
+            self._show()
+
+    def _show(self) -> None:
+        self._rows.sort(key=lambda entry: entry[0])
+        self._sink.rows(json.dumps([row for *_, row in self._rows][:40]))
+
+    def count(self) -> int:
+        with self._lock:
+            return len(self._rows)
+
+
+def _cl_ref(item: dict) -> dict:
+    date = str(item.get("dateFiled") or item.get("date_filed") or "")
+    cites = [_plain(c) for c in item.get("citation") or []]
+    return {"name": abbreviate_case_name(_plain(
+                item.get("caseName") or item.get("case_name"))),
+            "cite": pick_citation(cites), "cites": cites,
+            "date": date, "year": date[:4],
+            "court": str(item.get("court_id") or "").lower(),
+            "docket": str(item.get("docketNumber") or ""),
+            "cluster": item.get("cluster_id") or item.get("id")}
+
+
+def search(query: str, sink) -> None:
+    """Every source's cases for *query*, given to ``sink.rows(json)`` each
+    time there are more; returns when all have answered, having told
+    ``sink.note(text)`` of anything the reader should know."""
+    query = query.strip()
+    kind = search_ranking.spotlight_query_kind(query)
+    typed = HAND_TYPED_CITE_RE.search(query)
+    results = _Results(query, sink)
+    client = _app.client()
+
+    def indexed() -> None:
+        for index in (scotus_index, appeals_index.FILE, states_index.FILE):
+            for case in index.named(query, limit=5):
+                results.add(_suggested_ref(case), "",
+                            also=", ".join(getattr(case, "cites", ())))
+        # And what was being suggested when the line was entered.
+        for case in _app.suggestions.for_text(query):
+            results.add(_suggested_ref(case), "",
+                        also=", ".join(getattr(case, "cites", ())))
+
+    def scholar() -> None:
+        fetcher = _app.fetcher()
+        new_scholar_request(fetcher)
+        with fetcher.unseen():
+            found = fetcher.search_cases(query, limit=10)
+        if not found and (kind == "phrase" or not results.count()):
+            # Nothing else to show: a CAPTCHA is worth putting to the reader.
+            found = fetcher.search_cases(query, limit=10)
+        if not typed and kind == "name":
+            found = search_ranking.rank_scholar_spotlight_results(
+                query, found, 8)
+        for hit in found:
+            results.add(
+                {"name": hit.title, "cite": scholar_result_cite(hit),
+                 "year": scholar_source_year(hit.source),
+                 "court": scholar_source_to_court_id(hit.source),
+                 "scholar": hit.url},
+                "Google Scholar", snippet=_plain(hit.snippet),
+                in_order=kind == "phrase" or bool(typed))
+
+    def courtlistener() -> None:
+        if client is None:
+            return
+        if typed:
+            for cite in citation_search_variants(typed.group(0)):
+                for entry in client.lookup_citation(cite):
+                    for cluster in entry.get("clusters") or []:
+                        results.add(_cl_ref(item_from_cluster(cluster)),
+                                    "CourtListener", in_order=True)
+                if results.count():
+                    return
+            return
+        if kind == "phrase":
+            page = client.search(query, type="o", page_size=15,
+                                 highlight=True)
+            batches = [[("phrase", item)
+                        for item in page.get("results") or []]]
+        else:
+            batches = cl_name_search_batches(client, query)
+        for _bucket, item, _at_once in cl_rows_as_they_come(batches):
+            if not search_ranking.is_scotus_order_item(item):
+                results.add(
+                    _cl_ref(item), "CourtListener",
+                    snippet=_plain(
+                        search_ranking.courtlistener_result_snippet(item)),
+                    in_order=kind == "phrase")
+
+    failed: list = []
+
+    def run(ask) -> None:
+        try:
+            ask()
+        except Exception as exc:
+            print(f"[search] {ask.__name__}: {exc}")
+            failed.append(ask.__name__)
+
+    if kind != "phrase" and not typed:
+        run(indexed)
+    asked = [threading.Thread(target=run, args=(ask,), daemon=True)
+             for ask in (courtlistener, scholar)]
+    for thread in asked:
+        thread.start()
+    for thread in asked:
+        thread.join()
+    blocked = _scholar_blocked()
+    if blocked:
+        sink.note(blocked)
+    elif client is None:
+        sink.note("Add a free CourtListener token in Settings to search its "
+                  "cases by name too.")
+    elif "courtlistener" in failed:
+        sink.note("CourtListener could not be reached.")
+
+
+# ---------------------------------------------------------------------------
+# What a line typed, or a link, opens
+# ---------------------------------------------------------------------------
+
+def _statute_target(kind: str, spec: str) -> dict:
+    return {"type": "statute", "kind": kind, "spec": spec,
+            "label": STATUTE_SOURCES[kind].spec_label(spec)}
+
+
+def _browse(url: str) -> dict:
+    return ({"type": "browse", "url": url} if url else
+            {"type": "none", "message": "There is nowhere to open that."})
+
+
+def _case_target(cite: str, name: str = "", pin: str = "", year: str = "",
+                 **known) -> dict:
+    return {"type": "case", "ref": {key: value for key, value in {
+        "cite": cite, "name": name, "pin": pin, "year": year,
+        **known}.items() if value}}
+
+
+def _target(kind: str, value: str, words: str = "") -> dict:
+    """What opening the action (*kind*, *value*) shows; asks no site."""
+    if kind in STATUTE_SOURCES:
+        return _statute_target(kind, value)
+    if kind == "cite":
+        cite, _, pin = value.partition("@")
+        return _case_target(cite, citation_link_name(words, cite), pin,
+                            citation_line_year(words))
+    if kind == "scholar":
+        parsed = parse_citation_line(words) or ("", "", "")
+        return _case_target(parsed[1], parsed[0], parsed[2],
+                            citation_line_year(words), scholar=value)
+    if kind in ("statpdf", "frpdf"):
+        return {"type": "pdf", "url": value,
+                "title": _plain(words) or ("Statutes at Large"
+                                           if kind == "statpdf"
+                                           else "Federal Register")}
+    if kind in ("recap", "fedcas", "scotus"):
+        return {"type": "lookup", "kind": kind, "value": value}
+    return _browse(browser_links.browser_url((kind, value), words))
+
+
+def resolve(text: str) -> str:
+    """What a line typed opens when it is a citation, "" when it is not: the
+    order in which it is read is the desktop's (typed_lookup)."""
+    for reads in (federal_register, legislative_history, sec_decisions):
+        action = reads.parse_query(text)
+        if action:
+            return json.dumps(_target(*action, text))
+    statute = parse_statute_query(text)
+    if statute:
+        return json.dumps(_target(*statute, text))
+    cited = eng_rep.ER_CITE_RE.search(text)
+    if cited:
+        return json.dumps(_target("engrep", eng_rep.cite_spec(cited), text))
+    nominate = eng_rep.iter_nominate_cites(text)
+    if nominate:
+        return json.dumps(_target("engrep", nominate[0][2], text))
+    found = only_case_cited(text)
+    if found and found[2][0] != "cite":
+        return json.dumps(_target(*found[2], text))
+    typed = parse_citation_line(text)
+    if found:
+        cite, _, pin = found[2][1].partition("@")
+        name = (typed[0] if typed else text[:found[0]]).strip(" ,;–—-")
+        typed = name, cite, pin
+    if not typed:
+        return ""
+    return json.dumps(_case_target(typed[1], typed[0], typed[2],
+                                   citation_line_year(text)))
+
+
+def follow(kind: str, value: str, words: str = "") -> str:
+    """What a link in a text opens (see page_html.link)."""
+    return json.dumps(_target(kind, value, words))
+
+
+def look_up(kind: str, value: str) -> str:
+    """What a "lookup" target is, once the sites that know are asked: an
+    unpublished opinion on CourtListener's RECAP archive, a Federal Cases
+    case by its number, or a Supreme Court decision by its docket."""
+    spec = json.loads(value)
+    name = _plain(spec.get("name"))
+    client = _app.client()
+    session = client._session if client is not None else None
+    try:
+        if kind == "recap" and spec.get("date"):
+            found = cl_api.find_recap_document(
+                spec.get("docket") or "", spec.get("court"), spec["date"],
+                session=session, case_name=name or None)
+            if found and found.get("pdf_url"):
+                title = ", ".join(filter(None, (
+                    name, spec.get("cite") or f"No. {spec.get('docket')}")))
+                return json.dumps({"type": "pdf", "url": found["pdf_url"],
+                                   "title": title})
+            if found and found.get("web_url"):
+                return json.dumps(_browse(found["web_url"]))
+        elif kind == "fedcas":
+            item = cl_api.find_fedcas_case(
+                str(spec.get("no") or ""), name or None, session=session)
+            if item:
+                return json.dumps({"type": "case", "ref": _cl_ref(item)})
+        elif kind == "scotus":
+            slip = scotus_recent.find_slip_opinion(
+                docket=spec.get("docket") or "", name=name,
+                date_filed=spec.get("date") or "")
+            if slip:
+                return json.dumps({"type": "case", "ref": _slip_ref(
+                    slip.name, slip.opinion_url, slip.date, slip.docket,
+                    slip.citation)})
+    except Exception as exc:
+        print(f"[look-up] {kind}: {exc}")
+    return json.dumps(_browse(browser_links.browser_url((kind, value), name)))
+
+
+# ---------------------------------------------------------------------------
+# A case's text
+# ---------------------------------------------------------------------------
+
+def _known_item(ref: dict) -> dict:
+    """The record of the case *ref* names, as the desktop's lookups take
+    one."""
+    cites = list(dict.fromkeys(filter(None, (
+        str(ref.get("cite") or "").split("@")[0], *(ref.get("cites") or [])))))
+    item = {"caseName": ref.get("name") or "", "citation": cites,
+            "dateFiled": ref.get("date") or (
+                f"{ref['year']}-01-01" if ref.get("year") else ""),
+            "court_id": ref.get("court") or "",
+            "docketNumber": ref.get("docket") or "",
+            "cluster_id": ref.get("cluster"),
+            "scholar_id": opinion_db.scholar_id_from_url(
+                ref.get("scholar") or "") or ""}
+    return {key: value for key, value in item.items() if value}
+
+
+def _cite_of_pages(cites: list, parts: list) -> str:
+    """Of a case's citations, the one to the report whose page numbers its
+    text gives, so that a passage is cited to the pages it is really on."""
+    pages = star_pages(parts)
+    if not pages:
+        return ""
+    for near in (range(0, 2), range(2, 12)):
+        for cite in cites:
+            first = cite_start_page(cite)
+            if first is not None and pages[0] - first in near:
+                return cite
+    return ""
+
+
+def _citation_pieces(item: dict) -> dict:
+    """The case's citation, whole and in the two halves a page goes between:
+    "Roe v. Wade, 410 U.S. 113" and "(1973)"."""
+    title = bluebook_display_name(item)
+    if (not pick_citation(item.get("citation") or [])
+            and item.get("court_id") == SCOTUS_COURT_ID):
+        # Not reported yet: by its docket number and day (rule 10.8.1(b)).
+        docket, day = docket_cite(item, []), decision_date_paren(item, [])
+        if docket and day:
+            name = re.sub(r"\s*\([^()]*\d{4}\)$", "", title)
+            before, after = f"{name}, {docket}", f"(U.S. {day})"
+            return {"title": f"{before} {after}", "before": before,
+                    "after": after}
+    m = re.fullmatch(r"(.*?)\s*(\([^()]*\d{4}\))", title)
+    return {"title": title, "before": m.group(1) if m else title,
+            "after": m.group(2) if m else ""}
+
+
+def _described(ref: dict, item: dict) -> dict:
+    """*ref* with what has been learned of the case."""
+    cites = [_plain(c) for c in item.get("citation") or []]
+    date = str(item.get("dateFiled") or "")
+    learned = {"name": _plain(item.get("caseName")),
+               "cite": pick_citation(cites), "cites": cites,
+               "year": date[:4],
+               "date": "" if date.endswith("-01-01") else date,
+               "court": str(item.get("court_id") or "").lower()}
+    out = {k: v for k, v in ref.items() if k != "pin"}
+    out["cites"] = list(dict.fromkeys(
+        [*(out.get("cites") or []), *learned.pop("cites")]))
+    for key, value in learned.items():
+        if value and not out.get(key):
+            out[key] = value
+    return out
+
+
+def _state_court(item: dict) -> bool:
+    court = str(item.get("court_id") or "").lower()
+    return bool(court) and not case_records.is_federal_court(court)
+
+
+def _text_answer(ref: dict, item: dict, parts: list, source: str,
+                 url: str) -> dict:
+    cites = [_plain(c) for c in item.get("citation") or []]
+    pages_of = _cite_of_pages(
+        [c for c in [pick_citation(cites), *cites] if c], parts)
+    shown = dict(item)
+    if pages_of and not normalized_us_cite(pages_of):
+        shown["_scan_cite"] = pages_of
+        shown.pop("_us_reports_cite", None)
+    html, sections = opinion_html(parts, state_court=_state_court(item))
+    return {"html": html, "sections": sections, "source": source, "url": url,
+            "cited_pages": bool(pages_of),
+            "first_page": cite_start_page(pages_of) if pages_of else 0,
+            "ref": _described(ref, item), **_citation_pieces(shown)}
+
+
+def _merged(item: dict, found: dict) -> dict:
+    """The record *found* with a text, and what was known before it."""
+    out = {**found, **{k: v for k, v in item.items() if v and k not in (
+        "citation", "caseName", "dateFiled")}}
+    out["citation"] = list(dict.fromkeys(
+        [*map(_plain, found.get("citation") or []),
+         *map(_plain, item.get("citation") or [])]))
+    known, date = (str(r.get("dateFiled") or "") for r in (item, found))
+    # A day beats a year alone, which is set down as January 1.
+    out["dateFiled"] = (known if known and (
+        not date or date.endswith("-01-01")) else date)
+    out["caseName"] = item.get("caseName") or found.get("caseName") or ""
+    return out
+
+
+def _scholar_text(ref: dict, item: dict) -> "dict | None":
+    fetcher = _app.fetcher()
+    name, year = item.get("caseName", ""), str(item.get("dateFiled", ""))[:4]
+    cites = [c for c in item.get("citation") or []]
+    got = None
+    if ref.get("scholar"):
+        got = fetcher.fetch_by_url(ref["scholar"])
+    for cite in cites[:2]:
+        got = got or fetcher.fetch_by_citation(cite, name, year)
+    if not got and name and cites:
+        got = scholar_named_hit(fetcher, name, cites[0], year,
+                                lambda: (cites, year, ""))
+    if not got and name and ref.get("pdf") and ref.get("date"):
+        # Too new for a citation: the day it was decided says it is the one.
+        got = fetcher.fetch_by_name(name, year)
+        if got and not search_ranking.page_decided_on(got, ref["date"]):
+            got = None
+    if not got:
+        return None
+    url, html = got
+    blocks, parts = parsed_opinion(html)
+    found = scholar_item_from_blocks(blocks, name, cites[0] if cites else "")
+    return _text_answer({**ref, "scholar": url}, _merged(item, found), parts,
+                        "Google Scholar", url)
+
+
+def _paragraphs(text: str) -> list:
+    from google_scholar import Block, OpinionPart, Span
+    blocks = [Block(spans=[Span(re.sub(r"\s*\n\s*", " ", para).strip())])
+              for para in re.split(r"\n\s*\n", text or "") if para.strip()]
+    return [OpinionPart("Opinion", "majority", blocks)] if blocks else []
+
+
+def _other_text(ref: dict, item: dict) -> "dict | None":
+    """static.case.law's text, which is the printed report's, or failing that
+    CourtListener's."""
+    client = _app.client()
+    cites, name = item.get("citation") or [], item.get("caseName", "")
+    source = None
+    if cites:
+        load_step("Checking static.case.law…")
+        source = source_texts.case_law_text_source(
+            cites, name, str(item.get("dateFiled") or ""))
+    if source is None and client is not None:
+        load_step("Asking CourtListener for the text…")
+        known = item if item.get("cluster_id") else None
+        if known is None and ref.get("pdf"):
+            known = case_records.courtlistener_pdf_fallback_item(
+                client, dict(item), cites)
+        if known or cites:
+            source = source_texts.courtlistener_text_source(
+                client, cites, name, item=known)
+    if source is None:
+        return None
+    return _text_answer(
+        ref, _merged(item, source.item),
+        list(source.parts) or _paragraphs(source.text), source.source_label,
+        source.source_url)
+
+
+def case_text(ref_json: str, again: bool = False, listener=None) -> str:
+    """The text of a case: ``html``, its ``sections``, ``title``, ``source``
+    and the ``ref`` with what was learned of it; or ``error``.  One read
+    before is shown as it was, unless it is asked for *again*."""
+    ref = json.loads(ref_json)
+    key = case_key(ref)
+    kept = None if again else _kept("text", key)
+    if kept:
+        return json.dumps(kept)
+    with reporting_to(_Watch(listener)):
+        answer = _find_text(ref)
+    if answer is None:
+        kept = _kept("text", key)
+        if kept:
+            return json.dumps(kept)
+        missing = ("" if _app.client() is not None else
+                   " With a free CourtListener token (Settings), its copy is "
+                   "looked for too.")
+        if _scholar_blocked():
+            missing = (" Google Scholar, which may have it, is refusing "
+                       "requests from this network just now.") + missing
+        return json.dumps({"error": "No text of this case could be found."
+                           + missing})
+    answer["key"] = case_key(answer["ref"])
+    for name in {key, answer["key"]}:
+        _keep("text", name, answer)
+    return json.dumps(answer)
+
+
+def _find_text(ref: dict) -> "dict | None":
+    item = _known_item(ref)
+    if item.get("citation"):
+        try:
+            item = case_records.cited_case_item(
+                _app.client(), item["citation"][0], item.get("caseName", ""),
+                known=item if item.get("cluster_id") else None,
+                year=str(ref.get("year") or "")) | {
+                    k: v for k, v in item.items()
+                    if v and k not in ("citation", "caseName", "dateFiled")}
+        except Exception as exc:
+            print(f"[text] the case's record: {exc}")
+    fetcher = _app.fetcher()
+    new_scholar_request(fetcher)
+    answers: dict = {}
+    settled = threading.Condition()
+
+    def run(lane: str, ask) -> None:
+        answer = None
+        try:
+            answer = ask()
+        except Exception as exc:
+            print(f"[text] {lane}: {type(exc).__name__}: {exc}")
+        with settled:
+            answers[lane] = answer
+            settled.notify_all()
+
+    absent = []         # Scholar's own word that it has no such case
+
+    def quietly():
+        # The fetcher keeps what it found out by thread: asked in this one.
+        with fetcher.unseen():
+            answer = _scholar_text(ref, dict(item))
+        if answer is None and fetcher.last_fetch_absent():
+            absent.append(True)
+        return answer
+
+    load_step("Looking for the opinion's text…")
+    for lane, ask in (("scholar", quietly),
+                      ("other", lambda: _other_text(ref, dict(item)))):
+        threading.Thread(target=run, args=(lane, ask), daemon=True).start()
+    began = time.monotonic()
+    with settled:
+        while True:
+            waited = time.monotonic() - began
+            if answers.get("scholar"):
+                return answers["scholar"]
+            if answers.get("other") and ("scholar" in answers or
+                                         waited >= SCHOLAR_HEAD_START_S):
+                return answers["other"]
+            if len(answers) == 2 or waited > LONGEST_WAIT_S:
+                break
+            settled.wait(0.25 if answers.get("other") else 5.0)
+    # Nobody else has it: worth a CAPTCHA, if that is what Google wants.
+    if _app.web is not None and not absent:
+        load_step("Asking Google Scholar…")
+        try:
+            return _scholar_text(ref, dict(item))
+        except Exception as exc:
+            print(f"[text] scholar: {exc}")
+    return None
+
+
+# ---------------------------------------------------------------------------
+# A case's scan
+# ---------------------------------------------------------------------------
+
+def _pdf_file(url: str) -> str:
+    """The path of the PDF at *url*, downloaded unless it was before; "" where
+    there is none."""
+    plain = url.partition("#")[0]
+    kept = scan_cache_path(plain)
+    own = KEPT / "pdf" / (hashlib.sha1(plain.encode()).hexdigest() + ".pdf")
+    for path in filter(None, (kept, own)):
+        if path.is_file():
+            return str(path)
+    got = shared_pdf_bytes(plain, client=_app.client())
+    if not got:
+        return ""
+    if kept is not None and kept.is_file():
+        return str(kept)
+    own.parent.mkdir(parents=True, exist_ok=True)
+    part = own.with_suffix(f".{threading.get_ident()}.part")
+    part.write_bytes(got[0])
+    os.replace(part, own)
+    return str(own)
+
+
+def _scan_answer(ref: dict, item: dict, url: str) -> dict:
+    path = _pdf_file(url)
+    if not path:
+        return {"error": "The scan could not be downloaded."}
+    item = scan_names.scan_citation_item(item, url)
+    printed = item.get("_us_reports_cite") or item.get("_scan_cite") or ""
+    page = pdf_link_page_index(url)
+    if ref.get("pin") and printed:
+        page = scan_names.scan_page_for_pin(
+            printed, str(ref["pin"]), str(ref.get("cite") or ""),
+            url=url) or page
+    known = _described(ref, item)
+    return {"path": path, "url": url, "page": page, "ref": known,
+            "key": case_key(known), **_citation_pieces(item)}
+
+
+def case_scan(ref_json: str, listener=None) -> str:
+    """The scan of a case: the ``path`` of its PDF, the ``page`` to open at
+    (from 0) and its ``title``; or ``error``."""
+    ref = json.loads(ref_json)
+    key = case_key(ref)
+    kept = _kept("scan", key)
+    with reporting_to(_Watch(listener)):
+        try:
+            if ref.get("pdf"):
+                item = _known_item(ref)
+                item["court_id"] = SCOTUS_COURT_ID
+                return json.dumps(_scan_answer(ref, item, ref["pdf"]))
+            if kept and kept.get("url"):
+                answer = _scan_answer(ref, kept["item"], kept["url"])
+                if "error" not in answer:
+                    return json.dumps(answer)
+            item = _known_item(ref)
+            cite = (item.get("citation") or [""])[0]
+            if cite:
+                known = item if item.get("cluster_id") else None
+                item = {**item, **{k: v for k, v in
+                                   case_records.cited_case_item(
+                                       _app.client(), cite,
+                                       item.get("caseName", ""), known=known,
+                                       year=str(ref.get("year") or "")).items()
+                                   if v}}
+            url = scan_finder.find_scan(
+                _app.client(), item, opinions=_app.get, scholar=lambda: None)
+        except Exception as exc:
+            print(f"[scan] {type(exc).__name__}: {exc}")
+            return json.dumps({"error": _trouble(exc)})
+        if not url:
+            mates = item.get("_page_mate_opinions") or []
+            if mates:
+                names = [case_law_files.case_law_opinion_name(m) or m.name
+                         for m in mates[:12]]
+                return json.dumps({"error": f"{len(mates)} cases begin on "
+                                   "that page: " + "; ".join(
+                                       filter(None, names)) + "."})
+            return json.dumps({"error": "No scan of this case was found."})
+        try:
+            answer = _scan_answer(ref, item, url)
+        except Exception as exc:
+            print(f"[scan] {type(exc).__name__}: {exc}")
+            return json.dumps({"error": _trouble(exc)})
+        if "error" not in answer:
+            for name in {key, answer["key"]}:
+                _keep("scan", name, {"url": url, "item": {
+                    k: v for k, v in item.items()
+                    if isinstance(v, (str, int)) or k == "citation"}})
+    return json.dumps(answer)
+
+
+def pdf(url: str, listener=None) -> str:
+    """Any other PDF: ``path`` and ``page``, or ``error``."""
+    with reporting_to(_Watch(listener)):
+        try:
+            path = _pdf_file(url)
+        except Exception as exc:
+            print(f"[pdf] {type(exc).__name__}: {exc}")
+            return json.dumps({"error": _trouble(exc)})
+    if not path:
+        return json.dumps({"error": "That file could not be downloaded."})
+    return json.dumps({"path": path, "url": url,
+                       "page": pdf_link_page_index(url)})
+
+
+def _trouble(exc: Exception) -> str:
+    """What to tell the reader of a request that failed."""
+    kind = type(exc).__name__
+    status = re.search(r"\b(403|404|429|5\d\d)\b(?= (?:Client|Server) Error)",
+                       str(exc))
+    if status:
+        said = {"403": "The site does not answer this app.",
+                "404": "The site has no such page.",
+                "429": "The site is asked too often just now. Try again in a "
+                       "few minutes."}
+        return said.get(status.group(1), "The site is having trouble. Try "
+                        "again in a while.")
+    if "Timeout" in kind:
+        return "The site took too long to answer. Try again in a moment."
+    if "Connection" in kind or "SSL" in kind:
+        return "Couldn't connect. Check your internet connection."
+    return str(exc) or kind
+
+
+# ---------------------------------------------------------------------------
+# Statutes, regulations, rules and the Constitution
+# ---------------------------------------------------------------------------
+
+def statute(kind: str, spec: str) -> str:
+    """A section: ``html``, ``target`` (the paragraph the citation pins),
+    ``label``, ``crumbs`` and where it is from; or ``error``.  The law as it
+    now is, or with no connection as it was when last read."""
+    source = STATUTE_SOURCES[kind]
+    title, section, subs = (spec.split(":", 1)[0],
+                            *(spec.split(":", 1)[1].rsplit(":", 1)
+                              + [""])[:2])
+    key = f"statute:{kind}:{title}:{section}"
+    try:
+        doc = source.load_section(title, section)
+    except LookupError:
+        return json.dumps({"error": "No such provision was found: "
+                           f"{source.spec_label(spec)}.", "browse":
+                           browser_links.browser_url((kind, spec))})
+    except Exception as exc:
+        kept = _kept("statute", key)
+        if kept:
+            when = time.strftime("%B %d, %Y", time.localtime(kept["kept_at"]))
+            kept["source_note"] = (f"Saved copy, read {when}: the source "
+                                   "could not be reached")
+            return json.dumps(kept)
+        return json.dumps({"error": _trouble(exc), "browse":
+                           browser_links.browser_url((kind, spec))})
+    html, target = statute_html(doc, tuple(subs.split(",")))
+    crumbs = [[f"{kind}|{granule}", crumb_label(label)]
+              for granule, label in getattr(doc, "crumbs", None) or []]
+    answer = {"key": key, "kind": kind, "spec": f"{title}:{section}:",
+              "html": html, "target": target, "label": doc.label,
+              "heading": getattr(doc, "heading", "") or next(
+                  (text for kind_, _in, text in
+                   (para[:3] for para in doc.paras) if kind_ == "sechead"),
+                  ""), "crumbs": crumbs,
+              "url": doc.url, "source": doc.source_name,
+              "source_note": doc.source_note,
+              "cite": doc.bluebook_cite()}
+    _keep("statute", key, {**answer, "target": ""})
+    return json.dumps(answer)
+
+
+def neighbors(kind: str, spec: str) -> str:
+    """The specs of the sections before and after one, "" for none."""
+    title, _, rest = spec.partition(":")
+    section = rest.rsplit(":", 1)[0]
+    try:
+        pair = STATUTE_SOURCES[kind].load_section(title, section).neighbors()
+    except Exception as exc:
+        print(f"[statute] neighbors: {exc}")
+        pair = (None, None)
+    return json.dumps([f"{at[0]}:{at[1]}:" if at else "" for at in pair])
+
+
+_units: dict = {}
+
+
+def unit(address: str, here: str = "") -> str:
+    """The table of contents of a unit of the Code, the C.F.R. or a set of
+    rules: *address* is "kind|granule", or "kind|granule|index" for the
+    index-th entry of another's; *here* is the section it was reached from."""
+    kind, granule, *index = address.split("|")
+    source = STATUTE_SOURCES[kind]
+    try:
+        found = _units.get((kind, granule)) or source.load_unit(granule)
+        if index:
+            entry = found.entries[int(index[0])]
+            found = source.open_unit_entry(entry, found)
+        _units[(kind, found.granule)] = found
+    except Exception as exc:
+        return json.dumps({"error": _trouble(exc)})
+    return json.dumps({
+        "html": unit_html(found, here), "label": found.label,
+        "heading": found.heading, "url": found.url, "address":
+        f"{kind}|{found.granule}",
+        "crumbs": [[f"{kind}|{g}", crumb_label(label)]
+                   for g, label in found.crumbs]})
+
+
+# ---------------------------------------------------------------------------
+# The Supreme Court's latest
+# ---------------------------------------------------------------------------
+
+def _listed_name(name: str) -> tuple:
+    """``(name, docket, by)`` of a case as the Court's homepage may list it:
+    "FCC v. Brown (26A476) (Per Curiam)"."""
+    name, per_curiam = re.subn(r"\s*\(per curiam\)", "", name, flags=re.I)
+    m = re.fullmatch(r"(.*\S)\s*\((\d\d(?:A|-)\d+)\)", name.strip())
+    return (*(m.groups() if m else (name.strip(), "")),
+            "Per curiam" if per_curiam else "")
+
+
+def _slip_ref(name: str, url: str, date: str, docket: str,
+              citation: str = "") -> dict:
+    cite = normalized_us_cite(citation or "")
+    name, own_docket, _by = _listed_name(name)
+    docket = docket or own_docket
+    return {key: value for key, value in {
+        "name": abbreviate_case_name(name), "pdf": url, "date": date,
+        "year": date[:4], "docket": docket, "court": SCOTUS_COURT_ID,
+        "cite": cite}.items() if value}
+
+
+def _slip_row(name: str, url: str, date: str, docket: str, citation: str = "",
+              about: str = "", by: str = "") -> dict:
+    ref = _slip_ref(name, url, date, docket, citation)
+    by = by or _listed_name(name)[2]
+    detail = " · ".join(filter(None, (
+        scotus_recent.display_date(date),
+        ref.get("cite") or (f"No. {ref['docket']}" if ref.get("docket")
+                            else ""), by)))
+    return _row(ref, detail, snippet=about)
+
+
+def recent_opinions(kept: bool = False) -> str:
+    """``opinions`` and ``orders`` (opinions relating to orders), each the
+    Supreme Court's latest first; or ``error``.  *kept*: as they were when
+    last asked for, "" if they never were."""
+    if kept:
+        answer = _kept("recent", "latest")
+        return json.dumps(answer) if answer else ""
+    try:
+        decisions, merits, orders = scotus_recent.latest_opinions()
+    except Exception as exc:
+        return json.dumps({"error": _trouble(exc)})
+    # The homepage may give a docket number only in the name, where the
+    # desktop's list does not look for it: one case then comes from both.
+    reported = {m.docket for m in merits if m.docket and m.opinion_url}
+    rows = [_slip_row(d.name, d.opinion_url, scotus_recent.iso_date(d.date),
+                      d.docket, about=d.description)
+            for d in decisions if d.opinion_url
+            and _listed_name(d.name)[1] not in reported]
+    rows += [_slip_row(m.name, m.opinion_url, m.date, m.docket, m.citation,
+                       m.description, scotus_recent.author_label(m.author))
+             for m in merits if m.opinion_url]
+    on_orders = [
+        _slip_row(o.name, o.opinion_url, o.date, o.docket, o.citation,
+                  by=", ".join(map(scotus_recent.author_label, o.authors)))
+        for o in orders if o.opinion_url]
+    rows.sort(key=lambda row: row["ref"].get("date", ""), reverse=True)
+    if not rows and not on_orders:
+        return json.dumps({"error": "The Supreme Court's site could not be "
+                           "reached."})
+    answer = {"opinions": rows, "orders": on_orders}
+    _keep("recent", "latest", answer)
+    return json.dumps(answer)
+
+
+def term_opinions(term: int) -> str:
+    """Every opinion of the Court of October Term *term*, the latest
+    first."""
+    try:
+        found = scotus_recent.fetch_term_opinions(int(term),
+                                                  scotus_recent.MERITS)
+    except Exception as exc:
+        return json.dumps({"error": _trouble(exc)})
+    found = sorted((row for row in found if row.opinion_url),
+                   key=lambda row: row.date, reverse=True)
+    return json.dumps({"opinions": [
+        _slip_row(m.name, m.opinion_url, m.date, m.docket, m.citation,
+                  m.description, scotus_recent.author_label(m.author))
+        for m in found]})
+
+
+def current_term() -> int:
+    return scotus_recent.current_term()
+
+
+# The Court's bound volumes run to hundreds of megabytes, and an opinion is
+# cut out of one with PDFium, which this app does not carry: its other scans
+# of the same pages are used.
+us_reports_pdf.extract_citation = lambda _cite: None
+us_reports_pdf.has_volume = lambda _vol: False
+# Nor, without PDFium, are the Court's preliminary prints stripped of their
+# covers and watermarks: a scan is shown as it was published.
+pdf_fetch.clean_reporter_pdf = lambda data, keep_cover=False: data

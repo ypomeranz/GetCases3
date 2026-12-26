@@ -1,0 +1,6 @@
+<!-- The bookmarks and the history, and nothing that can be fetched again.
+     Not the CourtListener token either: it is asked for on a new phone. -->
+<data-extraction-rules>
+    <cloud-backup><include domain="file" path="library/" /></cloud-backup>
+    <device-transfer><include domain="file" path="library/" /></device-transfer>
+</data-extraction-rules>

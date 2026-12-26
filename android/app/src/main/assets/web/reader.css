@@ -1,0 +1,79 @@
+/* What an opinion, a statute and a table of contents look like.  The classes
+   are page_html.py's; the colors are the app's (Theme.kt). */
+:root {
+  --paper: #fffdf8; --ink: #1d1b18; --faint: #6b665d; --rule: #ddd6c8;
+  --link: #1f4e8c; --mark: #ffe58a; --mark-now: #ff9f43; --here: #f3ead2;
+  --sheet: #ffffff;
+}
+:root.dark {
+  --paper: #14161a; --ink: #e4e1da; --faint: #9a968d; --rule: #34373d;
+  --link: #9dc1f5; --mark: #6b5a16; --mark-now: #a8621b; --here: #2a2a22;
+  --sheet: #1f2228;
+}
+html { background: var(--paper); color: var(--ink);
+       -webkit-text-size-adjust: none; }
+body { margin: 0; padding: 12px 18px 40vh; font: 17px/1.58 "Noto Serif", serif;
+       overflow-wrap: break-word; hyphens: manual;
+       -webkit-tap-highlight-color: transparent; }
+@media (min-width: 720px) { body { max-width: 42em; margin: 0 auto; } }
+p { margin: 0 0 .9em; }
+p.center { text-align: center; }
+h2 { font-size: 1.15em; line-height: 1.35; margin: .4em 0 1em; }
+h3 { font-size: 1.02em; text-align: center; margin: 1.5em 0 .8em; }
+blockquote { margin: 0 0 .9em 1.3em; font-size: .95em; }
+a { color: var(--link); text-decoration: none; }
+a.c { text-decoration: underline; text-decoration-thickness: .5px;
+      text-underline-offset: .2em; }
+sup, a.fnr { line-height: 0; }
+a.fnr { padding: .35em .25em; margin: 0 -.1em; }
+.pg { color: var(--faint); font: .72em/1 "Roboto", sans-serif;
+      margin-right: .2em;
+      -webkit-user-select: none; user-select: none; }
+.part + .part { border-top: 1px solid var(--rule); margin-top: 2em;
+                padding-top: 1.4em; }
+.part.header { color: var(--faint); font-size: .92em; }
+.part.header p.center { color: var(--ink); }
+.label { font: 600 .74em/1.3 "Roboto", sans-serif; letter-spacing: .06em;
+         text-transform: uppercase; color: var(--faint);
+         margin-bottom: 1.2em; }
+.part.dissent .label { color: #b3452e; }
+.part.concurrence .label { color: #2f7d4f; }
+.dark .part.dissent .label { color: #ec9a86; }
+.dark .part.concurrence .label { color: #8fd0a8; }
+.notes { border-top: 1px solid var(--rule); margin-top: 1.6em;
+         padding-top: 1em; font-size: .88em; }
+
+/* Statutes: .inN is how deep a paragraph is set. */
+.statute p { margin-bottom: .7em; }
+.in1 { margin-left: 1.1em; } .in2 { margin-left: 2.2em; }
+.in3 { margin-left: 3.3em; } .in4 { margin-left: 4.2em; }
+.in5 { margin-left: 5em; } .in6 { margin-left: 5.6em; }
+.head { font-weight: 600; }
+.credit, .notes-text, .note-body, .note-head { font-size: .9em; }
+.credit { color: var(--faint); }
+.note-head { font-weight: 600; margin-top: 1.2em; }
+details.notes > summary { font: 600 .95em "Roboto", sans-serif;
+                          padding: .6em 0; color: var(--faint); }
+div.table { overflow-x: auto; font-size: .85em; margin-bottom: 1em; }
+table { border-collapse: collapse; }
+td, th { border: 1px solid var(--rule); padding: .35em .6em;
+         vertical-align: top; text-align: left; }
+.target { background: var(--here); border-radius: 4px;
+          box-shadow: 0 0 0 6px var(--here); }
+
+/* Tables of contents. */
+.unit p { margin: 0; border-bottom: 1px solid var(--rule); }
+.unit p a { display: block; padding: .7em 0; color: var(--ink); }
+.unit .n { font-weight: 600; margin-right: .3em; }
+.unit .group { font: 600 .82em "Roboto", sans-serif; color: var(--faint);
+               padding: 1.3em 0 .5em; }
+.unit .here { background: var(--here); }
+
+/* A footnote read where it is called for. */
+#sheet { position: fixed; left: 0; right: 0; bottom: 0; max-height: 46vh;
+         overflow-y: auto; background: var(--sheet); font-size: .92em;
+         padding: 16px 20px 28px; border-radius: 16px 16px 0 0;
+         box-shadow: 0 -4px 28px rgba(0, 0, 0, .3); display: none; }
+#sheet.open { display: block; }
+#sheet .go { display: inline-block; font: 500 .9em "Roboto", sans-serif;
+             padding: .5em 0; }

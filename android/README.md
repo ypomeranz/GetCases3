@@ -1,0 +1,88 @@
+# GetCases for Android
+
+A small companion to the desktop app: find a case by name or citation, read it
+as text or as its PDF, and go on to what it cites.
+
+- **Search** — cases are suggested as a name is typed, from the lists that come
+  with the app; entering the line searches Google Scholar and CourtListener
+  too. A citation, a statute, a regulation, a rule or a provision of the
+  Constitution opens at once, at the page or paragraph cited.
+- **Read** — each case as text (its citations are links, its footnotes open
+  where they are called for) or as a PDF with its margins trimmed. Both can be
+  searched, and both open where you left them.
+- **Copy** — select words as anywhere on the phone. Beside *Copy* there is
+  *Copy with citation*, which adds the case and the page the words are on
+  (the subdivision, for a statute), and *Look up*, in the ⋮ of the same menu.
+- **Supreme Court** — the latest opinions, those relating to orders, and each
+  Term's since 2017.
+- **Bookmarks** and **History**, kept on the phone.
+- **Statutes** — the U.S. Code, the C.F.R., the federal rules and the
+  Constitution, with the section before and after and the tables of contents
+  above; those states' statutes the desktop app reads.
+- Text shared to GetCases from another app is looked up.
+
+What was last read opens without a connection.
+
+## Installing it
+
+Copy `app-release.apk` to the phone and open it; Android asks once to allow
+installing from that app. It needs Android 8 or later.
+
+A free CourtListener token (Settings) is not required, but adds its cases to
+the search and its texts to those that can be read.
+
+## Building it
+
+It needs JDK 17, the Android SDK (platform 36, build-tools 36.0.0) and
+Python 3.14, the version the app carries.
+
+```powershell
+$env:JAVA_HOME = "C:\Users\you\Android\jdk17"
+```
+
+```powershell
+$env:ANDROID_HOME = "C:\Users\you\Android\sdk"
+```
+
+```powershell
+.\gradlew.bat :app:assembleRelease
+```
+
+If `python` is not 3.14, name the right one in `GETCASES_PYTHON`. The app is
+written to `app/build/outputs/apk/release/`. It is signed with this computer's
+debug key: good for installing by hand, not for a store, and a build from
+another computer will not install over it.
+
+```powershell
+python android\tests\test_mobile.py
+```
+
+## How it is made
+
+The finding and reading of cases is the desktop app's own code. At each build
+`tools/gather_python.py` copies the modules it needs from the repository's
+root, so a fix made there is in the next Android build; no copy is kept here.
+[Chaquopy](https://chaquo.com/chaquopy/) runs them on the phone.
+
+| | |
+|---|---|
+| `app/src/main/python/mobile_app.py` | what the screens ask of the desktop's code |
+| `app/src/main/python/page_html.py` | opinions and statutes as HTML |
+| `app/src/main/python/mobile_scholar.py` | Google Scholar, through a web view |
+| `app/src/main/java/com/getcases/android/` | the screens (Kotlin, Compose) |
+| `app/src/main/assets/web/` | the readers; `pdfjs/` is Mozilla's pdf.js 4.10.38 (Apache 2.0) |
+
+A module that would need a desktop window stops the build and is named; a
+stand-in of the same name in `app/src/main/python` takes its place.
+
+## What it leaves out
+
+- The brief checker, citing cases, printing and Word export, the browser
+  extension and the desktop's windows.
+- Supreme Court opinions that exist only inside a bound volume's PDF, which the
+  desktop cuts out with PDFium.
+- The Congressional Record, the English Reports, SEC decisions and California's
+  statutes (whose site refuses the app) open in the browser.
+- Google Scholar may ask whether a person is there. The app never answers for
+  you: it shows you the question when nothing else has the case. While Google
+  refuses a network altogether, the app says so and uses its other sources.
