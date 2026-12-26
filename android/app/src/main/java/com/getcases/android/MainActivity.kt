@@ -7,16 +7,21 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 
 class MainActivity : ComponentActivity() {
     private val app: AppState by viewModels()
+    private val where = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        app.saveAt(it.data?.data)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         app.context = this
+        app.askWhere = where::launch
         setContent {
             val dark = when (app.choices.theme) {
                 "light" -> false

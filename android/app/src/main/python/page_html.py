@@ -81,9 +81,9 @@ def _styled(span, text: str) -> str:
     return out
 
 
-def block_html(block, ours: list) -> str:
-    """One paragraph.  Its links are cut where its styles change, so that the
-    two nest."""
+def block_inside(block, ours: list) -> str:
+    """The words of one paragraph.  Its links are cut where its styles
+    change, so that the two nest."""
     links = _block_links(block, ours)
     out: list = []
     at = 0
@@ -100,15 +100,42 @@ def block_html(block, ours: list) -> str:
             href = next((h for s, e, h in links if s <= lo and hi <= e), "")
             out.append(f'<a class="c" href="{escape(href)}">{piece}</a>'
                        if href else piece)
+    return "".join(out)
+
+
+def block_html(block, ours: list) -> str:
+    """One paragraph."""
     tag = _TAGS.get(block.kind, "p")
     kind = ' class="center"' if block.kind == "center" else ""
-    return f"<{tag}{kind}>{''.join(out)}</{tag}>"
+    return f"<{tag}{kind}>{block_inside(block, ours)}</{tag}>"
 
 
-def opinion_html(parts: list, *, state_court: bool = False) -> tuple:
+def opinion_blocks(parts: list) -> list:
+    """The paragraphs of an opinion in the order they are set in, which is how
+    the reader's script counts them."""
+    return [block for part in parts
+            for block in (*part.blocks, *part.footnotes)]
+
+
+def links_put_in(parts: list, ranges: dict) -> list:
+    """``[number, words]`` for each paragraph its links change, for an opinion
+    shown before they were found."""
+    out: list = []
+    for number, block in enumerate(opinion_blocks(parts)):
+        ours = ranges.get(id(block))
+        if ours:
+            out.append([number, block_inside(block, ours)])
+    return out
+
+
+def opinion_html(parts: list, *, state_court: bool = False,
+                 ranges: "dict | None" = None) -> tuple:
     """``(html, sections)``: the opinion, and each of its writings as the
-    reader lists them, ``{"id", "label", "kind"}``."""
-    ranges = text_opinion_link_ranges(parts, state_court=state_court) or {}
+    reader lists them, ``{"id", "label", "kind"}``.  *ranges* are its links,
+    when they have been found (see text_links.text_opinion_link_ranges)."""
+    if ranges is None:
+        ranges = text_opinion_link_ranges(
+            parts, state_court=state_court) or {}
     out: list = []
     sections: list = []
     for i, part in enumerate(parts):

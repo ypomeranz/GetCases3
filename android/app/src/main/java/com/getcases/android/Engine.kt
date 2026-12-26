@@ -71,6 +71,17 @@ object Engine {
     suspend fun lookUp(kind: String, value: String) = answer("look_up", kind, value)
     suspend fun caseText(ref: JSONObject, again: Boolean, listener: Listener) =
         answer("case_text", ref.toString(), again, listener)
+    /** The links of a long opinion, found after it is shown. */
+    suspend fun caseLinks(links: String) = answer("case_links", links)
+    suspend fun wordDocument(html: String, title: String, to: java.io.File): Boolean = try {
+        ask("word_document", html, title, to.path)
+        true
+    } catch (e: PyException) {
+        android.util.Log.e("GetCases", "word_document", e)
+        false
+    }
+    suspend fun keptScan(url: String): String = ask("kept_scan", url).toString()
+    suspend fun keepScan(url: String, path: String): String = ask("keep_scan", url, path).toString()
     suspend fun caseScan(ref: JSONObject, listener: Listener) = answer("case_scan", ref.toString(), listener)
     suspend fun pdf(url: String, listener: Listener) = answer("pdf", url, listener)
     suspend fun statute(kind: String, spec: String) = answer("statute", kind, spec)

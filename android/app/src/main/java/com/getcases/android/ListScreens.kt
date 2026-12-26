@@ -147,10 +147,12 @@ private fun OpenRow(target: org.json.JSONObject, onClick: () -> Unit) {
         "case" -> listOf(ref?.optString("name").orEmpty(), ref?.optString("cite").orEmpty())
             .filter { it.isNotEmpty() }.joinToString(", ") +
             ref?.optString("pin").orEmpty().let { if (it.isEmpty()) "" else ", at $it" }
-        "statute" -> target.getString("label")
+        "statute", "unit" -> target.getString("label")
         "pdf" -> target.getString("title")
         "browse" -> target.getString("url").host()
         "lookup" -> "this case"
+        "engrep" -> target.getJSONObject("case").getString("before")
+        "choose" -> "one of ${target.getJSONArray("choices").length()} cases cited so"
         else -> return
     }
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 14.dp),

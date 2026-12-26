@@ -143,7 +143,12 @@ fun CaseScreen(app: AppState, page: CasePage) {
                 MoreMenu(buildList {
                     if (!page.loading && page.error.isEmpty()) add("Find in ${if (page.onScan) "PDF" else "text"}" to { page.find("") })
                     add("Copy citation" to { app.copy(page.citation()) })
-                    if (file != null) add("Share PDF" to { app.share(file, page.citation()) })
+                    if (file != null) {
+                        add("Share PDF" to { app.share(file, page.citation()) })
+                        add("Save PDF" to { app.save(file, page.citation()) })
+                    } else if (page.mode == "text" && !page.loading && page.error.isEmpty()) {
+                        add("Save or share text" to { app.sending = page.toSend() })
+                    }
                     add("Share citation" to { app.share(listOf(page.citation(), page.url).filter { it.isNotEmpty() }.joinToString("\n")) })
                     if (page.url.isNotEmpty()) add("Open in browser" to { app.browse(page.url) })
                     if (!page.loading) add("Get it again" to page::again)
@@ -227,6 +232,7 @@ fun StatuteScreen(app: AppState, page: StatutePage) {
                 MoreMenu(buildList {
                     if (!page.loading && page.error.isEmpty()) add("Find in text" to { page.find("") })
                     add("Copy citation" to { app.copy(page.citation()) })
+                    if (!page.loading && page.error.isEmpty()) add("Save or share text" to { app.sending = page.toSend() })
                     add("Share citation" to { app.share(listOf(page.citation(), page.url).filter { it.isNotEmpty() }.joinToString("\n")) })
                     if (page.url.isNotEmpty()) add("Open in browser" to { app.browse(page.url) })
                 })
@@ -287,13 +293,18 @@ fun PdfScreen(app: AppState, page: PdfPage) {
     Scaffold(
         snackbarHost = { SnackbarHost(app.messages) },
         topBar = {
-            ReadBar(app, page.title, page.at.let { (at, of) -> if (of > 0) "Page ${at + 1} of $of" else "" }) {
+            ReadBar(app, page.title, listOf(page.detail,
+                page.at.let { (at, of) -> if (of > 0) "Page ${at + 1} of $of" else "" })
+                .filter { it.isNotEmpty() }.joinToString("  ·  ")) {
                 BookmarkButton(app, page)
                 val file = page.file
                 MoreMenu(buildList {
+                    val name = page.citation ?: page.title
+                    if (file != null) add("Find in PDF" to { page.find("") })
+                    if (page.citation != null) add("Copy citation" to { app.copy(name) })
                     if (file != null) {
-                        add("Find in PDF" to { page.find("") })
-                        add("Share PDF" to { app.share(file, page.title) })
+                        add("Share PDF" to { app.share(file, name) })
+                        add("Save PDF" to { app.save(file, name) })
                     }
                     add("Open in browser" to { app.browse(page.url) })
                 })

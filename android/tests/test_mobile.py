@@ -13,9 +13,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from xml.etree import ElementTree
 
 ANDROID = Path(__file__).resolve().parents[1]
 OWN = ANDROID / "app" / "src" / "main" / "python"
@@ -141,6 +143,32 @@ class ResolveTests(unittest.TestCase):
             "cite": "410 U.S. 113", "name": "Roe v. Wade", "pin": "153",
             "year": "1973"}})
 
+    def test_a_part_of_the_cfr_opens_its_contents(self):
+        target = self.opens("29 CFR part 1614, subpart A")
+        self.assertEqual(target, {
+            "type": "unit", "address": "cfr|29/part:1614/subpart:A",
+            "label": "29 C.F.R. pt. 1614, subpt. A"})
+
+    def test_an_english_case_is_opened_at_the_page_cited(self):
+        case = self.opens("Hadley v. Baxendale, 156 Eng. Rep. 145, 151")
+        self.assertEqual(case["type"], "engrep")
+        case = case["case"]
+        self.assertEqual((case["name"], case["before"], case["after"],
+                          case["page"], case["mark"]),
+                         ("Hadley v. Baxendale",
+                          "Hadley v. Baxendale, 156 Eng. Rep. 145", "(1854)",
+                          6, ""))
+        # By the original report, whose pages the reprint marks.
+        case = self.opens("9 Exch. 341, 354")["case"]
+        self.assertEqual((case["num"], case["page"], case["mark"]),
+                         (296, 0, "354"))
+
+    def test_which_of_several_english_cases_is_asked(self):
+        target = self.opens("21 Eng. Rep. 86")
+        self.assertEqual(target["type"], "choose")
+        self.assertEqual(len(target["choices"]), 3)
+        self.assertEqual(target["choices"][0]["target"]["type"], "engrep")
+
     def test_a_name_is_not_a_citation(self):
         self.assertIsNone(self.opens("Roe v. Wade"))
 
@@ -228,6 +256,92 @@ class CaseTextTests(unittest.TestCase):
     def test_none_is_said_plainly(self):
         self.assertIn("error", self.answer(lambda *_a: None,
                                            lambda *_a: None))
+
+
+class LongTextTests(unittest.TestCase):
+    """A long opinion is shown before its citations are read."""
+
+    def setUp(self):
+        mobile_app.clear_kept()
+
+    def test_its_links_come_after_it(self):
+        parts = opinion(Span("x " * 20000 + "See 410 U.S. 113, 153."),
+                        notes=[[Span("1", fndef="1"), Span(" No links.")]])
+        parts[0].blocks.insert(0, Block(spans=[Span("Nothing cited.")]))
+        ref = {"cite": "381 U.S. 479"}
+        found = mobile_app._text_answer(ref, {
+            "caseName": "Griswold v. Connecticut",
+            "citation": ["381 U.S. 479"], "court_id": "scotus"}, parts,
+            "S", "")
+        self.assertNotIn("gc://", found["html"])
+        with patch.object(mobile_app, "_find_text", return_value=found):
+            shown = json.loads(mobile_app.case_text(json.dumps(ref)))
+        got = json.loads(mobile_app.case_links(shown["links"]))
+        self.assertEqual([number for number, _words in got["changed"]], [1])
+        self.assertIn("gc://open?k=cite", got["changed"][0][1])
+        self.assertEqual(got["html"], page_html.opinion_html(parts)[0])
+        # And they are in what is kept.
+        with patch.object(mobile_app, "_find_text", return_value=None):
+            again = json.loads(mobile_app.case_text(json.dumps(ref)))
+        self.assertEqual(again["html"], got["html"])
+        self.assertNotIn("links", again)
+
+    def test_a_short_one_has_its_links_at_once(self):
+        found = mobile_app._text_answer({}, {}, opinion(
+            Span("See 410 U.S. 113.")), "S", "")
+        self.assertIn("gc://", found["html"])
+        self.assertNotIn("links", found)
+
+
+class WordFileTests(unittest.TestCase):
+    W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+    def written(self, html):
+        path = Path(_ROOM.name) / "text.docx"
+        mobile_app.word_document(html, "Roe & Co. v. Wade", str(path))
+        with zipfile.ZipFile(path) as file:
+            return {name: ElementTree.fromstring(file.read(name))
+                    for name in file.namelist()}
+
+    def words(self, xml):
+        return ["".join(t.text or "" for t in p.iter(self.W + "t"))
+                for p in xml.iter(self.W + "p")]
+
+    def test_notes_are_the_documents_own_and_pages_are_marked(self):
+        parts = opinion(
+            Span("The "), Span("*154", pagenum=True), Span("text", italic=True),
+            Span("7", fnref="7"), Span(", 410 U.S. 113."),
+            notes=[[Span("7", fndef="7"), Span("The note.")]])
+        found = self.written(page_html.opinion_html(parts)[0])
+        body = self.words(found["word/document.xml"])
+        self.assertEqual(body, ["Roe & Co. v. Wade", "Opinion",
+                                "The [*154] text7, 410 U.S. 113."])
+        self.assertEqual(self.words(found["word/footnotes.xml"])[2:],
+                         ["7 The note."])
+        self.assertEqual(len(list(found["word/document.xml"].iter(
+            self.W + "footnoteReference"))), 1)
+
+    def test_a_statute_without_its_notes(self):
+        found = self.written(
+            '<section class="statute"><h2>§ 1. Title</h2><p class="body in2">'
+            '<b>(a)</b> Text</p><div class="table"><table><tr><th>A</th>'
+            "<td>B</td></tr></table></div></section><details><summary>Notes"
+            "</summary><p>Left out</p></details>")
+        self.assertEqual(
+            [w for w in self.words(found["word/document.xml"]) if w],
+            ["Roe & Co. v. Wade", "§ 1. Title", "(a) Text", "A", "B"])
+
+
+class KeptScanTests(unittest.TestCase):
+    def test_only_a_pdf_is_kept(self):
+        url, got = "https://www.commonlii.org/a.pdf", Path(_ROOM.name) / "part"
+        got.write_bytes(b"<html>Just a moment")
+        self.assertEqual(mobile_app.keep_scan(url, str(got)), "")
+        self.assertEqual(mobile_app.kept_scan(url), "")
+        got.write_bytes(b"%PDF-1.4 scan")
+        kept = mobile_app.keep_scan(url, str(got))
+        self.assertEqual(mobile_app.kept_scan(url), kept)
+        self.assertEqual(Path(kept).read_bytes(), b"%PDF-1.4 scan")
 
 
 class RecentTests(unittest.TestCase):

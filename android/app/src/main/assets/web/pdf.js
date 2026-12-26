@@ -214,6 +214,30 @@ function showHit() {
   for (const other of pages) if (other.layer?.isConnected) mark(other);
 }
 
+/* To the page of the original report a citation gives: a reprint marks where
+   each begins, "[354]".  Where the scan's words have lost that mark, it is
+   placed between the nearest either side (as eng_rep_pdf.pin_page does). */
+async function goToMark(wanted) {
+  let below = null, above = null;       // [original page, page of the scan]
+  for (let i = 0; i < doc.numPages; i++) {
+    const got = await (await doc.getPage(i + 1)).getTextContent();
+    const words = got.items.map((item) => item.str).join(" ");
+    for (const [, said] of words.matchAll(/\[\s*(\d{1,5})\s*\]/g)) {
+      const n = Number(said);
+      if (n === wanted) { scan.go(i); return; }
+      if (n < wanted && n >= wanted - 10 && (!below || n >= below[0])) {
+        below = [n, i];
+      }
+      if (n > wanted && n <= wanted + 10 && (!above || n < above[0])) {
+        above = [n, i];
+      }
+    }
+  }
+  if (!below) return;
+  scan.go(below[1] + (above ? Math.round((wanted - below[0])
+    / (above[0] - below[0]) * (above[1] - below[1])) : 0));
+}
+
 /* ---- What the app calls ------------------------------------------------ */
 
 const scan = {
@@ -313,6 +337,8 @@ try {
   scan.go(Number(asked.get("page")) || 0);
   pages.forEach((page) => watch.observe(page.box));
   Gc.page(pageInView(), pages.length);
+  const marked = Number(asked.get("mark"));
+  if (marked) await goToMark(marked);
   /* The pages that are not the size of the first, or with something in the
      margins: shown whole. */
   const at = pageInView();
