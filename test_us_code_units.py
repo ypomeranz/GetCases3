@@ -13,6 +13,7 @@ here touches the network.
 
 import sys
 import threading
+import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -472,6 +473,27 @@ class ViewerTests(unittest.TestCase):
                            UnitEntry("section", 0, "§ 1", section="1")])
         self.assertFalse(unit.partial)
         self.assertEqual(unit.host, "uscode.house.gov")
+
+
+class TreeMarkupTests(unittest.TestCase):
+    """The first link in a unit was to its front matter, and since December
+    2026 is to its full text ("chapter21.html")."""
+
+    def test_units_are_read_from_links_to_their_full_text(self):
+        old = _parse_tree(TITLE_42, "42")
+        new = _parse_tree(TITLE_42.replace("-front.html", ".html"), "42")
+        self.assertEqual(list(new.units), list(old.units))
+        self.assertEqual(new.crumbs("1983"), old.crumbs("1983"))
+        unit = new.units["title42-chapter21-subchapterI"]
+        self.assertTrue(unit.url.endswith("/t42/chapter21-subchapterI.html"))
+
+    def test_a_tree_whose_links_are_not_known_is_given_up_quickly(self):
+        page = TITLE_42.replace("-front.html", "-front.php") * 1500
+        began = time.monotonic()
+        contents = _parse_tree(page, "42")
+        self.assertLess(time.monotonic() - began, 5)
+        self.assertEqual(len(contents.units), 1)
+        self.assertIn("1983", contents.sections)
 
 
 if __name__ == "__main__":

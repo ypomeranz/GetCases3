@@ -52,7 +52,7 @@ MERITS = "slipopinion"
 RELATING_TO_ORDERS = "relatingtoorders"
 _BASE = "https://www.supremecourt.gov/"
 _CACHE_PATH = Path.home() / ".cache" / "courtlistener_scotus_recent.json"
-_CACHE_VERSION = 3
+_CACHE_VERSION = 4
 _CACHE_TTL = 6 * 3600  # seconds; the homepage updates on decision days only
 _SLIP_CACHE_VERSION = 1
 _SLIP_CURRENT_TTL = 6 * 3600
@@ -63,8 +63,12 @@ _UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:144.0) "
        "Gecko/20100101 Firefox/144.0")
 
 # "National Republican Senatorial Committee v. FEC (24-621)" — split the
-# trailing "(docket)" off the case name.
-_DOCKET_RE = re.compile(r"\s*\((\d{1,3}[-‐-―]\d{1,5}(?:,[^)]*)?)\)\s*$")
+# trailing "(docket)" off the case name: an application's too, "FCC v. Brown
+# (26A476) (Per Curiam)", and an original case's, "Texas v. New Mexico (141,
+# Orig.)".
+_DOCKET_RE = re.compile(
+    r"\s*\(((?:\d{1,3}[-‐-―]\d{1,5}|\d{1,3}A\d{1,5}|\d{1,3},?\s*Orig\.?)"
+    r"(?:,[^)]*)?)\)(?:\s*\(\s*Per Curiam\s*\))?\s*$", re.IGNORECASE)
 
 
 @dataclass

@@ -591,10 +591,15 @@ class _TitleContents:
         return unit.crumbs + [(unit.granule, unit.label)]
 
 
+# A unit's first link was to its front matter ("chapter21-front.html") and is
+# now to its full text ("chapter21.html").  The summary is read only to its own
+# end: looked for past it, a tree whose links are not these takes half a minute
+# to say so.
 _TREE_TOKEN_RE = re.compile(
-    r'<details class="tree-node">\s*<summary>(?P<summary>.*?)</summary>\s*'
+    r'<details class="tree-node">\s*'
+    r'<summary>(?P<summary>(?:(?!</summary>).)*)</summary>\s*'
     r'<ul class="tree-sections">\s*<li>\s*'
-    r'<a href="us/usc/t\w+/(?P<slug>[^"]+)-front\.html"'
+    r'<a href="(?P<page>us/usc/t\w+/(?P<slug>[^"/]+?)(?:-front)?\.html)"'
     r"|(?P<end></details>)"
     r'|<a class="section-link" href="us/usc/t\w+/s(?P<section>[^/"]+)/">'
     r"(?P<line>.*?)</a>",
@@ -645,7 +650,7 @@ def _parse_tree(page: str, title: str) -> _TitleContents:
                 granule += f"@{first}"
             unit = UscUnit(
                 title=title, granule=granule,
-                url=f"{OLRC_BASE}us/usc/t{title}/{m.group('slug')}-front.html",
+                url=f"{OLRC_BASE}{m.group('page')}",
                 label=crumb_label(own.strip()), heading=heading,
                 crumbs=holder.crumbs + [(holder.granule, holder.label)],
             )
