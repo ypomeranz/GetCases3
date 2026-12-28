@@ -1,9 +1,12 @@
 """The app's look: one palette, and buttons, labels, frames and windows in it.
 
-CustomTkinter gives the spotlight and the pop-up windows rounded, themed
-chrome.  It is optional: without it the same windows are built with plain Tk
-widgets, so the app keeps working, just less polished.  The main window is
-deliberately left on classic Tk/ttk for now.
+The colors are the Android app's (Theme.kt, reader.css): warm paper, ink a
+shade off black, and one blue.  Cases are named in a serif, as books name
+them; everything that works the app is in the system's own face.
+
+CustomTkinter gives the windows rounded, themed chrome.  It is optional:
+without it they are built with plain Tk widgets, so the app keeps working,
+just less polished.
 """
 
 from __future__ import annotations
@@ -12,6 +15,7 @@ import importlib.util
 import re
 import sys
 import tkinter as tk
+import tkinter.font as tkfont
 from tkinter import ttk
 from typing import Optional
 
@@ -22,25 +26,28 @@ else:  # pragma: no cover - exercised only where the package is absent
     ctk = None  # type: ignore
 CTK_AVAILABLE = ctk is not None
 
-# One cohesive light palette shared by every modernised window, so the
-# spotlight, dialogs, and viewers read as one product rather than a grab-bag of
-# Tk defaults.
+# One cohesive light palette shared by every window, so the spotlight, dialogs,
+# and viewers read as one product rather than a grab-bag of Tk defaults.
 UI = {
-    "window":      "#ffffff",  # card / window background
-    "surface":     "#f2f3f5",  # inset surfaces (search bar, toolbars)
-    "surface_alt": "#e9ebef",  # hover on inset surfaces
-    "border":      "#e2e4e9",  # hairline separators
+    "window":      "#fffdf8",  # card / window background: the page's paper
+    "surface":     "#f4efe4",  # inset surfaces (search bar, toolbars)
+    "surface_alt": "#e9e2d3",  # hover on inset surfaces
+    "border":      "#ddd6c8",  # hairline separators
     # The edge of a card floating over other windows (Spotlight): dark enough
     # to part it from a white window behind, where the hairline vanishes.
-    "float_border": "#a4a9b3",
-    "text":        "#1c1d21",  # primary text
-    "muted":       "#8b909a",  # secondary text / placeholders
-    "accent":      "#2f6bd8",  # primary action / links
-    "accent_dim":  "#255ac0",  # accent hover
-    "selection":   "#e8f0fd",  # highlighted list row
-    "badge":       "#3a5a8c",  # court badge (high courts)
-    "badge_alt":   "#737d8c",  # court badge (other courts)
-    "danger":      "#c0392b",
+    "float_border": "#a39c8d",
+    "text":        "#1d1b18",  # primary text
+    "muted":       "#6b665d",  # secondary text / placeholders
+    "disabled":    "#a39c8d",  # what cannot be pressed just now
+    "accent":      "#1f4e8c",  # primary action / links
+    "accent_dim":  "#173d6f",  # accent hover
+    "selection":   "#dfe9f6",  # highlighted list row, selected words
+    "selection_idle": "#e9eef3",  # …in a window that is not in front
+    "here":        "#f3ead2",  # the place jumped to, or come from
+    "desk":        "#e6e0d3",  # what a scan's pages lie on
+    "badge":       "#1f4e8c",  # court badge (high courts)
+    "badge_alt":   "#7a7365",  # court badge (other courts)
+    "danger":      "#b3261e",
 }
 
 MODERN_THEME_READY = False
@@ -71,6 +78,33 @@ def ui_font(size: int, weight: str = "normal"):
     return ("TkDefaultFont", size, "bold" if weight == "bold" else "normal")
 
 
+#: The faces cases are named in, and statutes and a text with no house face of
+#: its own are set in: the first installed.  Charter (macOS) keeps its figures
+#: level in a citation; Georgia is on Windows and macOS alike.
+SERIF_FAMILIES = ("Charter", "Georgia", "Palatino Linotype", "Palatino",
+                  "Noto Serif", "Liberation Serif", "DejaVu Serif",
+                  "Times New Roman")
+_serif = ""
+
+
+def installed_family(families, widget: Optional[tk.Misc] = None) -> str:
+    """The first of *families* this computer has, or "".  Tk sets a face that
+    is missing in the system's sans-serif, without a word."""
+    have = {name.lower() for name in tkfont.families(widget)}
+    return next((name for name in families if name.lower() in have), "")
+
+
+def serif(widget: Optional[tk.Misc] = None) -> str:
+    """The app's serif face."""
+    global _serif
+    if not _serif:
+        try:
+            _serif = installed_family(SERIF_FAMILIES, widget)
+        except (tk.TclError, RuntimeError):     # no window yet
+            pass
+    return _serif or "Georgia"
+
+
 # The modifier a keyboard shortcut is spelled with in menu labels.  Tk keeps
 # Control and Command apart, so anything that shows one has to bind it too.
 ACCEL = "Cmd" if sys.platform == "darwin" else "Ctrl"
@@ -98,7 +132,7 @@ def bind_recursive(widget, sequence: str, handler) -> None:
 # to the caller.
 
 def ui_toplevel(parent: tk.Misc) -> tk.Toplevel:
-    """A Toplevel with the modern light background.  Kept as a plain Toplevel
+    """A Toplevel with the app's background.  Kept as a plain Toplevel
     (native title bar, reliable modality) and filled with themed widgets."""
     win = tk.Toplevel(parent)
     if CTK_AVAILABLE:
@@ -297,6 +331,7 @@ def ui_button(parent, text: str, command=None, primary: bool = False,
         kw = dict(
             text=text, command=command, corner_radius=8, height=34,
             font=ui_font(13, "bold" if primary else "normal"),
+            text_color_disabled="#c9d5e6" if primary else UI["disabled"],
         )
         if primary:
             kw.update(fg_color=UI["accent"], hover_color=UI["accent_dim"],
@@ -345,6 +380,7 @@ def ui_mini_button(parent, text: str, command=None, width: int = 30,
             text=text, command=command, width=width, height=22,
             corner_radius=6, font=ui_font(12), fg_color=UI["window"],
             hover_color=UI["surface_alt"], text_color=UI["text"],
+            text_color_disabled=UI["disabled"],
             border_width=1, border_color=UI["border"],
         )
         if image is not None:
@@ -375,8 +411,7 @@ def ui_listbox(parent, pady=(8, 8)) -> tk.Listbox:
                     selectforeground=UI["text"], font=("TkDefaultFont", 11))
     listing = tk.Listbox(card, **look)
     bar = ttk.Scrollbar(card, orient="vertical", command=listing.yview,
-                        style=("Modern.Vertical.TScrollbar" if CTK_AVAILABLE
-                               else "Vertical.TScrollbar"))
+                        style="Vertical.TScrollbar")
     listing.configure(yscrollcommand=bar.set)
     pad = 8 if CTK_AVAILABLE else 0
     bar.pack(side="right", fill="y", pady=pad, padx=(0, pad))
@@ -385,21 +420,38 @@ def ui_listbox(parent, pady=(8, 8)) -> tk.Listbox:
     return listing
 
 
+def ui_combobox(parent, variable, values, width: int = 80):
+    """A field to type in or to choose one of *values* for."""
+    if CTK_AVAILABLE:
+        return ctk.CTkComboBox(
+            parent, variable=variable, values=list(values), width=width,
+            height=30, corner_radius=8, border_width=1, font=ui_font(13),
+            dropdown_font=ui_font(13), border_color=UI["border"],
+            fg_color=UI["window"], text_color=UI["text"],
+            button_color=UI["surface"], button_hover_color=UI["surface_alt"],
+            dropdown_fg_color=UI["window"],
+            dropdown_text_color=UI["text"],
+            dropdown_hover_color=UI["selection"])
+    return ttk.Combobox(parent, textvariable=variable, values=list(values),
+                        width=max(4, round(width / 14)))
+
+
 def ui_checkbox(parent, text: str, variable, command=None):
     if CTK_AVAILABLE:
         return ctk.CTkCheckBox(parent, text=text, variable=variable,
                                command=command, font=ui_font(12),
                                text_color=UI["text"], fg_color=UI["accent"],
                                hover_color=UI["accent_dim"],
-                               checkbox_width=20, checkbox_height=20,
-                               corner_radius=5)
+                               checkbox_width=18, checkbox_height=18,
+                               border_width=1, corner_radius=5,
+                               border_color=UI["float_border"])
     return ttk.Checkbutton(parent, text=text, variable=variable,
                            command=command)
 
 
 class HoverTip:
     """A lightweight hover tooltip: a moment after the pointer settles on
-    ``widget`` it pops up ``text_getter()`` in a small yellow window near the
+    ``widget`` it pops up ``text_getter()`` in a small window near the
     cursor, and hides it on leave.  ``text_getter`` is read at show time, so a
     live status message (whose text changes) always shows its current value.
     Nothing pops up when the text is empty.
@@ -466,8 +518,9 @@ class HoverTip:
                 pass
             tk.Label(
                 tip, text=text, justify="left", wraplength=self._wrap,
-                background="#fffbe6", foreground="#000000",
-                relief="solid", borderwidth=1, padx=8, pady=5,
+                background=UI["window"], foreground=UI["text"],
+                padx=9, pady=6, borderwidth=0,
+                highlightthickness=1, highlightbackground=UI["float_border"],
             ).pack()
             tip.wm_geometry(f"+{x + 14}+{y + 18}")
             self._tip = tip
@@ -526,7 +579,7 @@ def install_status_label(parent, textvariable, *, padx=(10, 0)):
 def ui_entry(parent, textvariable=None, show: Optional[str] = None):
     if CTK_AVAILABLE:
         kw = dict(textvariable=textvariable, corner_radius=8, height=34,
-                  border_color=UI["border"], fg_color=UI["window"],
+                  border_width=1, border_color=UI["border"], fg_color=UI["window"],
                   text_color=UI["text"], font=ui_font(13))
         if show is not None:
             kw["show"] = show
@@ -535,23 +588,133 @@ def ui_entry(parent, textvariable=None, show: Optional[str] = None):
                      **({"show": show} if show is not None else {}))
 
 
-MODERN_TTK_READY = False
+def _flat_scrollbars(style: ttk.Style, widget: tk.Misc) -> None:
+    """Slim scroll bars, a rounded thumb on a trough the paper's color, on
+    every platform; the system's own where they cannot be drawn."""
+    from PIL import Image, ImageDraw
+    from page_images import make_safe_photo
+
+    def thumb(color: str, down: bool):
+        k, thick, length = 4, 11, 24
+        size = (thick, length) if down else (length, thick)
+        art = Image.new("RGB", (size[0] * k, size[1] * k), UI["window"])
+        ImageDraw.Draw(art).rounded_rectangle(
+            (2 * k, 2 * k, (size[0] - 2) * k - 1, (size[1] - 2) * k - 1),
+            radius=4 * k, fill=color)
+        art = make_safe_photo(art.reduce(k), widget)
+        kept.append(art)
+        return art
+
+    # Tk drops an image nothing refers to.
+    kept = widget._root().scroll_bar_art = []
+
+    for way, sticky in (("Vertical", "ns"), ("Horizontal", "ew")):
+        down = way == "Vertical"
+        rest = thumb("#cfc7b6", down)
+        none = thumb(UI["window"], down)    # all of it is on screen
+        held = thumb(UI["float_border"], down)
+        style.element_create(
+            f"Paper.{way}.Scrollbar.thumb", "image", rest,
+            ("disabled", none), ("pressed", held), ("active", held),
+            border=(0, 8) if down else (8, 0), sticky=sticky)
+        style.element_create(f"Paper.{way}.Scrollbar.trough", "from",
+                             "default", f"{way}.Scrollbar.trough")
+        style.layout(f"{way}.TScrollbar", [(
+            f"Paper.{way}.Scrollbar.trough", {"sticky": sticky, "children": [(
+                f"Paper.{way}.Scrollbar.thumb", {"expand": "1"})]})])
+        style.configure(f"{way}.TScrollbar", troughcolor=UI["window"],
+                        background=UI["window"], borderwidth=0,
+                        troughrelief="flat", relief="flat")
 
 
 def ensure_modern_ttk_styles(widget: tk.Misc) -> None:
-    """Define named ttk styles ("Modern.Treeview", "Modern.Vertical.TScrollbar")
-    for the ttk widgets that stay ttk inside modernised windows (there is no
-    CustomTkinter tree).  Named — not global — so the classic main window keeps
-    its default ttk look."""
-    global MODERN_TTK_READY
-    if not CTK_AVAILABLE or MODERN_TTK_READY:
-        return
+    """Put the ttk widgets, and the plain Tk ones that hold text, in the
+    palette, and define the named styles ("Modern.Treeview") of those that
+    look unlike the system's (there is no CustomTkinter tree)."""
     try:
-        style = ttk.Style(widget)
+        # Once for each Tk application: styles are its own.
+        root = widget._root()
+        if getattr(root, "in_palette", False):
+            return
+        root.in_palette = True
+        style = ttk.Style(root)
+        for name in ("TFrame", "TLabel", "TCheckbutton", "TRadiobutton",
+                     "TLabelframe", "TLabelframe.Label", "TPanedwindow"):
+            style.configure(name, background=UI["window"])
+        # macOS's own frames and labels are the system's gray whatever they
+        # are told; every platform has the plain theme's.
+        style.element_create("Paper.fill", "from", "default", "background")
+        style.layout("TFrame", [("Paper.fill", {"sticky": "nswe"})])
+        style.layout("TLabel", [("Paper.fill", {
+            "sticky": "nswe", "children": [("Label.padding", {
+                "sticky": "nswe",
+                "children": [("Label.label", {"sticky": "nswe"})]})]})])
+
+        def ink(name: str, color: str) -> None:
+            """macOS has another color for a window not in front."""
+            style.configure(name, background=UI["window"], foreground=color)
+            style.map(name, foreground=[("disabled", UI["disabled"]),
+                                        ("background", color)])
+
+        for name in ("TLabel", "TCheckbutton", "TRadiobutton",
+                     "TLabelframe.Label", "Modern.TLabel"):
+            ink(name, UI["text"])
+        ink("ModernMuted.TLabel", UI["muted"])
+        ink("Link.TLabel", UI["accent"])
+        for option, value in (
+                ("*Toplevel.background", UI["window"]),
+                ("*Text.background", UI["window"]),
+                ("*Text.foreground", UI["text"]),
+                ("*Text.selectBackground", UI["selection"]),
+                ("*Text.selectForeground", UI["text"]),
+                ("*Listbox.background", UI["window"]),
+                ("*Listbox.foreground", UI["text"])):
+            widget.option_add(option, value, "widgetDefault")
+        # Fields to read or type in, on any platform's theme.
+        for part in ("field", "downarrow"):
+            style.element_create(f"Paper.Combobox.{part}", "from", "clam",
+                                 f"Combobox.{part}")
+        style.layout("Modern.TCombobox", [("Paper.Combobox.field", {
+            "sticky": "nswe", "children": [
+                ("Paper.Combobox.downarrow", {"side": "right",
+                                              "sticky": "ns"}),
+                ("Combobox.padding", {"sticky": "nswe", "children": [
+                    ("Combobox.textarea", {"sticky": "nswe"})]})]})])
+        style.configure(
+            "Modern.TCombobox", fieldbackground=UI["window"],
+            background=UI["window"], bordercolor=UI["border"],
+            lightcolor=UI["window"], darkcolor=UI["window"],
+            arrowcolor=UI["muted"], foreground=UI["text"], padding=(6, 3),
+            arrowsize=13, relief="flat",
+        )
+        style.map("Modern.TCombobox",
+                  fieldbackground=[("readonly", UI["window"])],
+                  selectbackground=[("readonly", UI["window"])],
+                  selectforeground=[("readonly", UI["text"])])
+        style.configure(
+            "Modern.TEntry", fieldbackground=UI["surface"],
+            bordercolor=UI["border"], foreground=UI["text"], padding=5,
+            relief="flat",
+        )
+        # Headings drawn flat, by the one theme every platform has: macOS's
+        # and Windows's own take no color.
+        style.element_create("Paper.Treeheading.cell", "from", "default",
+                             "Treeheading.cell")
+        style.element_create("Paper.Treeview.field", "from", "default",
+                             "Treeview.field")
+        style.layout("Modern.Treeview", [
+            ("Paper.Treeview.field", {"sticky": "nswe", "children": [
+                ("Treeview.treearea", {"sticky": "nswe"})]})])
+        style.layout("Modern.Treeview.Heading", [
+            ("Paper.Treeheading.cell", {"sticky": "nswe"}),
+            ("Treeheading.padding", {"sticky": "nswe", "children": [
+                ("Treeheading.image", {"side": "right", "sticky": ""}),
+                ("Treeheading.text", {"sticky": "we"})]})])
         style.configure(
             "Modern.Treeview", background=UI["window"],
             fieldbackground=UI["window"], foreground=UI["text"],
-            borderwidth=0, rowheight=28, font=("TkDefaultFont", 11),
+            borderwidth=0, relief="flat", rowheight=28,
+            font=("TkDefaultFont", 11),
         )
         style.map(
             "Modern.Treeview",
@@ -559,39 +722,19 @@ def ensure_modern_ttk_styles(widget: tk.Misc) -> None:
             foreground=[("selected", UI["text"])],
         )
         style.configure(
-            "Modern.Treeview.Heading", background=UI["surface"],
-            foreground=UI["muted"], relief="flat",
-            font=("TkDefaultFont", 10, "bold"), padding=(6, 4),
+            "Modern.Treeview.Heading", background=UI["window"],
+            foreground=UI["muted"], relief="flat", borderwidth=0,
+            font=("TkDefaultFont", 11), padding=(6, 5),
         )
         style.map("Modern.Treeview.Heading",
-                  background=[("active", UI["surface_alt"])])
-        style.configure(
-            "Modern.Vertical.TScrollbar", background=UI["surface"],
-            troughcolor=UI["window"], bordercolor=UI["window"],
-            arrowcolor=UI["muted"],
-        )
-        style.configure(
-            "Modern.TCombobox", fieldbackground=UI["surface"],
-            background=UI["surface"], bordercolor=UI["border"],
-            arrowcolor=UI["muted"], foreground=UI["text"], padding=4,
-            relief="flat",
-        )
-        style.map("Modern.TCombobox",
-                  fieldbackground=[("readonly", UI["surface"])],
-                  selectbackground=[("readonly", UI["surface"])],
-                  selectforeground=[("readonly", UI["text"])])
-        style.configure(
-            "Modern.TEntry", fieldbackground=UI["surface"],
-            bordercolor=UI["border"], foreground=UI["text"], padding=5,
-            relief="flat",
-        )
-        style.configure("Modern.TLabel", background=UI["window"],
-                        foreground=UI["text"])
-        style.configure("ModernMuted.TLabel", background=UI["window"],
-                        foreground=UI["muted"])
-    except tk.TclError:
-        pass
-    MODERN_TTK_READY = True
+                  background=[("active", UI["surface"])],
+                  relief=[("pressed", "flat")])
+        # Lists of cases: roomier, and the cases' names in the serif.
+        style.configure("Cases.Modern.Treeview", rowheight=32,
+                        font=(serif(widget), 14))
+        _flat_scrollbars(style, root)
+    except (AttributeError, ImportError, tk.TclError) as exc:
+        print(f"[widgets] some of the app's look is left out: {exc}")
 
 
 def beside_geometry(win: tk.Misc, anchor: "Optional[tk.Misc]", width: int,

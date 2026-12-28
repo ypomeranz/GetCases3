@@ -12,8 +12,8 @@ STRIP_ICON_W = 16
 STRIP_ICON_H = 14
 
 
-def pdf_strip_icons(widget: tk.Misc, color: str = "#3f4650",
-                    greyed: str = "#b4bac2") -> dict:
+def pdf_strip_icons(widget: tk.Misc, color: str = "#4a463f",
+                    greyed: str = "#c2bbad") -> dict:
     """Save, print, history, bookmark, window, side-panel and reload artwork
     for the floating PDF viewer's strip.
 
@@ -155,7 +155,7 @@ def pdf_strip_icons(widget: tk.Misc, color: str = "#3f4650",
             "reload_off": finish(reload(greyed))}
 
 
-def folder_icon(master: tk.Misc, color: str = "#3f4650"):
+def folder_icon(master: tk.Misc, color: str = "#4a463f"):
     """A small folder, drawn as the strip's icons are, for a bookmark folder
     on the Bookmarks menu and in the Organize Bookmarks window — both Tk
     widgets that take a plain PhotoImage.  None where it cannot be drawn."""

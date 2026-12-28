@@ -122,7 +122,7 @@ class CourtListenerGUI:
         self.root = root
         root.title("CourtListener Case Law Search")
         root.geometry("1300x720")
-        root.minsize(900, 500)
+        root.minsize(900, 600)
         #: Whether the main window is out of sight, the app running on.
         self.root_hidden = False
         #: Set Up GetCases, while it is open.

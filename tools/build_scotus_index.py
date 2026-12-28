@@ -5,15 +5,22 @@ and date, for :mod:`scotus_index`.
     python tools/build_scotus_index.py build    # write the index
 
 The crawl keeps what it fetches in ``_scotus_build/raw`` (not tracked) and
-skips what is already there; delete ``court-*.json`` to refresh the latest
-Terms.  Sources, all public:
+skips what is already there; delete ``court-*.json`` and ``orders-*.json`` to
+refresh the latest Terms.  Sources, all public:
 
 * static.case.law's list of cases for each volume of the U.S. Reports
   (1–572, to June 2014) and of the Supreme Court Reporter (134–140);
-* GovInfo's metadata for volumes 569–582 (2013–2017);
-* the Court's own table of each Term's opinions from October Term 2017;
+* GovInfo's metadata for volumes 569–583 (2013–March 2018);
+* the Court's own table of each Term's opinions from October Term 2017, and of
+  the separate writings on its orders from October Term 2018, the first whose
+  table gives their pages;
 * the Court's "Dates of Decisions" for volumes 2–107, whose reports give only
   the term, with the short titles the Reporter of Decisions recommends.
+
+The Court takes a case off its Term's table once the volume it is in is bound:
+the table for October Term 2017 begins with volume 584.  When a later one loses
+its first volumes too, GOVINFO_VOLUMES is to reach as far as they do; the
+build stops if a volume is left with no cases.
 """
 
 from __future__ import annotations
@@ -34,6 +41,7 @@ sys.path.insert(0, str(ROOT))
 
 import bluebook_names  # noqa: E402
 import name_corrections  # noqa: E402
+import scotus_index  # noqa: E402
 
 RAW = ROOT / "_scotus_build" / "raw"
 OUT = ROOT / "scotus_index.tsv.gz"
@@ -43,8 +51,9 @@ CASE_LAW = "https://static.case.law"
 GOVINFO = "https://www.govinfo.gov/metadata/pkg/USREPORTS-{vol}/mods.xml"
 DATES = "https://www.supremecourt.gov/opinions/datesofdecisions.pdf"
 SCT_VOLUMES = range(134, 141)
-GOVINFO_VOLUMES = range(569, 583)
+GOVINFO_VOLUMES = range(569, 584)
 FIRST_COURT_TERM = 17
+FIRST_ORDERS_TERM = 18
 
 #: Words of text above which an entry the Supreme Court Database does not
 #: list is a writing — an opinion respecting an order, or in chambers —
@@ -121,6 +130,14 @@ def crawl() -> int:
         rows = scotus_recent.fetch_term_opinions(term)
         return json.dumps([r.to_dict() for r in rows], ensure_ascii=False)
 
+    def orders_term(term: int) -> str:
+        rows = scotus_recent.group_order_opinions(
+            scotus_recent.fetch_term_opinions(
+                term, scotus_recent.RELATING_TO_ORDERS))
+        return json.dumps([{"name": r.name, "citation": r.citation,
+                            "date": r.date, "docket": r.docket}
+                           for r in rows], ensure_ascii=False)
+
     volumes = get(f"{CASE_LAW}/us/VolumesMetadata.json", "json").json()
     jobs = [(f"cap-{v}.json", lambda v=v: case_law("us", v))
             for v in sorted({x["volume_folder"] for x in volumes})]
@@ -131,6 +148,9 @@ def crawl() -> int:
              for v in GOVINFO_VOLUMES]
     jobs += [(f"court-{t}.json", lambda t=t: court_term(t))
              for t in range(FIRST_COURT_TERM,
+                            scotus_recent.current_term() + 1)]
+    jobs += [(f"orders-{t}.json", lambda t=t: orders_term(t))
+             for t in range(FIRST_ORDERS_TERM,
                             scotus_recent.current_term() + 1)]
     jobs.append(("datesofdecisions.pdf", lambda: get(DATES, "pdf").content))
     with ThreadPoolExecutor(5) as pool:
@@ -529,6 +549,7 @@ CORRECTIONS = {
     (581, 420): "County of Los Angeles v. Mendez",
     (582, 255): "Bristol-Myers Squibb Co. v. Superior Ct. of Cal.",
     (582, 497): "Cal. Pub. Emps.' Ret. Sys. v. ANZ Sec., Inc.",
+    (583, 366): "Merit Mgmt. Grp., LP v. FTI Consulting, Inc.",
     (584, 554): "Upper Skagit Indian Tribe v. Lundgren",
     (585, 87): "Lozman v. City of Riviera Beach",
     (585, 878): "Janus v. Am. Fed'n of State, Cnty., & Mun. Emps., Council 31",
@@ -887,8 +908,74 @@ def _best_match(name: str, candidates: "list[dict]") -> "dict | None":
     return candidates[best[2]] if best[0] else None
 
 
+#: The cases GovInfo leaves undated that the Supreme Court Reporter's list has
+#: under two dates, or not at all: their dates and citations there.
+UNDATED = {
+    (572, 1301): ("2014-04-18", ["134 S. Ct. 1621", "188 L. Ed. 2d 754"]),
+    (574, 105): ("2014-12-15", []),
+    (583, 29): ("2017-12-20", ["138 S. Ct. 443", "199 L. Ed. 2d 351"]),
+    (583, 366): ("2018-02-27", ["138 S. Ct. 883", "200 L. Ed. 2d 183"]),
+    (583, 387): ("2018-03-05", ["138 S. Ct. 960", "200 L. Ed. 2d 218"]),
+}
+
+
+def _same_parties(caption: str, case: dict) -> bool:
+    """Whether *caption* is the case's: the same letters, or on each side of
+    the "v." a word that both have."""
+    if _letters(caption) in (_letters(case["abbr"]), _letters(case["name"])):
+        return True
+    ours, theirs = (re.split(r" vs?\.? ", text, maxsplit=1)
+                    for text in (caption, case["name"]))
+    if len(ours) != 2 or len(theirs) != 2:
+        return False
+    sides = [(_name_words(a), _name_words(b)) for a, b in zip(ours, theirs)]
+    return (all(a & b or a == b for a, b in sides)
+            and any(a & b - _COMMON_WORDS for a, b in sides))
+
+
+def _settle_undated(records: "list[dict]", by_date: dict) -> None:
+    """Date the cases GovInfo does not: all of volume 583, and a few besides
+    (Kimble v. Marvel).  The reports' cases are in the order they were
+    decided, so each is of a day no earlier than the one before it and no
+    later than the one after: the Supreme Court Reporter's case of that name
+    and time is the one.  Failing that, the year is known where those two are
+    of the same."""
+    for r in records:
+        if not r["date"] and (r["vol"], r["page"]) in UNDATED:
+            r["date"], r["cites"] = UNDATED[r["vol"], r["page"]]
+    ours = [r for r in records if r["vol"] in GOVINFO_VOLUMES
+            or r["vol"] == GOVINFO_VOLUMES[-1] + 1]
+    ours = sorted((r for r in ours if r["kind"] == OPINION
+                   and r["page"] < IN_CHAMBERS_PAGE),
+                  key=lambda r: (r["vol"], r["page"]))
+
+    def around(i: int) -> "tuple[str, str]":
+        days = [r["date"] for r in ours]
+        return (next((d for d in days[:i][::-1] if len(d) == 10), ""),
+                next((d for d in days[i + 1:] if len(d) == 10), "9999"))
+
+    undated = [i for i, r in enumerate(ours) if not r["date"]]
+    for i in undated:
+        r, (before, after) = ours[i], around(i)
+        found = [case for date, cases in by_date.items()
+                 if before <= date <= after for case in cases
+                 if _same_parties(r["caption"], case)]
+        if found:
+            twin = max(found, key=lambda case: case["words"])
+            r.update(
+                date=twin["date"], cites=_parallels(twin["cites"], r["vol"]),
+                docket=_docket(twin["docket"]), words=twin["words"],
+                rank=twin["rank"],
+                name=bluebook_name(twin["abbr"], r["caption"],
+                                   f"{r['vol']} U.S. {r['page']}"))
+    for i in undated:
+        before, after = around(i)
+        if not ours[i]["date"] and before[:4] == after[:4]:
+            ours[i]["date"] = before[:4]
+
+
 def govinfo_records(by_date: dict) -> "list[dict]":
-    """Volumes 569–582 as GovInfo lists them, with the Supreme Court
+    """Volumes 569–583 as GovInfo lists them, with the Supreme Court
     Reporter's record of the case for its docket and parallel citations."""
     records = []
     for vol in GOVINFO_VOLUMES:
@@ -905,9 +992,10 @@ def govinfo_records(by_date: dict) -> "list[dict]":
                 vol, page, date,
                 bluebook_name(twin.get("abbr") or "", title,
                               f"{vol} U.S. {page}"),
-                OPINION, _parallels(twin.get("cites", []), vol),
-                _docket(twin.get("docket", "")), twin.get("words", 0),
-                twin.get("rank", 0), title))
+                CHAMBERS if int(page) >= IN_CHAMBERS_PAGE else OPINION,
+                _parallels(twin.get("cites", []), vol),
+                _docket(twin.get("docket", "")),
+                twin.get("words", 0), twin.get("rank", 0), title))
     return records
 
 
@@ -915,18 +1003,21 @@ def court_records(by_date: dict) -> "list[dict]":
     """October Term 2017 on, as the Court's own tables list them.  A case
     whose page is not settled has none, and is left to scotus_recent."""
     records = []
-    for path in sorted(RAW.glob("court-*.json")):
+    for path in sorted((*RAW.glob("court-*.json"), *RAW.glob("orders-*.json"))):
+        kind = OPINION if path.stem.startswith("court") else SEPARATE
         for row in json.loads(path.read_text(encoding="utf-8")):
-            m = re.match(r"(\d+) U\. ?S\. (\d+)$", row["citation"])
-            if not m:
+            cite = scotus_index.listed_cite(row["citation"])
+            if not cite:
                 continue
-            vol = int(m.group(1))
+            vol, page = cite
+            if vol in GOVINFO_VOLUMES:
+                continue
             twin = _best_match(row["name"], by_date.get(row["date"], [])) or {}
             records.append(_record(
-                vol, m.group(2), row["date"],
-                bluebook_name("", row["name"], f"{vol} U.S. {m.group(2)}",
+                vol, page, row["date"],
+                bluebook_name("", row["name"], f"{vol} U.S. {page}",
                               spelled=True),
-                OPINION, _parallels(twin.get("cites", []), vol), row["docket"],
+                kind, _parallels(twin.get("cites", []), vol), row["docket"],
                 twin.get("words", 0), twin.get("rank", 0), row["name"]))
     return records
 
@@ -971,6 +1062,11 @@ def build() -> int:
                 by_date[case["date"]].append(case)
     settle_early_cases(records, decided_dates(RAW / "datesofdecisions.pdf"))
     records += govinfo_records(by_date) + court_records(by_date)
+    _settle_undated(records, by_date)
+    volumes = {r["vol"] for r in records}
+    absent = set(range(2, max(volumes))) - volumes
+    if absent:
+        sys.exit(f"no cases in volumes {sorted(absent)}")
     correct(records)
     _rank_centiles(records)
     records.sort(key=lambda r: (r["vol"], r["page"], -r["words"]))

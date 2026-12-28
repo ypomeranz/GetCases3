@@ -18,7 +18,7 @@ from search_ranking import (
     courtlistener_search_pages,
     main_view_scotus_order,
 )
-from typed_citations import parse_statute_query
+from typed_citations import parse_cfr_part_query, parse_statute_query
 from google_scholar import (
     GoogleScholarFetcher,
     scholar_jurisdiction_value,
@@ -385,6 +385,30 @@ class CitationRoutingTests(unittest.TestCase):
             parse_statute_query("29 C.F.R. § 1614.105(a)"),
             ("cfr", "29:1614.105:a"),
         )
+
+    def test_a_section_is_read_however_it_is_typed(self):
+        for text in ("29 cfr 1614.105(a)", "29 CFR s 1614.105(a)",
+                     "29 C.F.R. sec. 1614.105(a) (2026)",
+                     "Title 29 CFR § 1614.105(a).", "29 CFR 1614 . 105(a)",
+                     "29 Code of Federal Regulations § 1614.105(a)"):
+            with self.subTest(text):
+                self.assertEqual(parse_statute_query(text),
+                                 ("cfr", "29:1614.105:a"))
+        self.assertEqual(parse_statute_query("42 U.S. Code § 1983"),
+                         ("usc", "42:1983:"))
+
+    def test_a_whole_part_is_not_a_section(self):
+        for text, part in (
+                ("29 CFR 1614", ("29", "1614", "")),
+                ("29 C.F.R. pt. 1614", ("29", "1614", "")),
+                ("29 CFR part 1614, subpart A", ("29", "1614", "A"))):
+            with self.subTest(text):
+                self.assertIsNone(parse_statute_query(text))
+                self.assertEqual(parse_cfr_part_query(text), part)
+        for text in ("29 CFR 1614.105", "29 U.S. 1614", "part 1614",
+                     "Roe v. Wade"):
+            with self.subTest(text):
+                self.assertIsNone(parse_cfr_part_query(text))
 
     def test_wl_only_case_uses_recap_name_court_and_exact_date(self):
         text = (

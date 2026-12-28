@@ -22,6 +22,7 @@ from pdf_pages import content_frac
 from pdf_text import union_line_runs
 from pdfium_lock import PDFIUM_LOCK
 from reader_keys import accel_sequences, bind_find_keys
+from widgets import UI, ui_mini_button
 
 
 class ProvisionalMeta(list):
@@ -83,10 +84,10 @@ class PdfPane(ttk.Frame):
     _RAIL_W = 13        # rail width (px)
     _RAIL_TICK_H = 3    # solid marker drawn at a part's first line (px)
     _RAIL_MIN_BAND_H = 14   # thinnest band, so a short part can be clicked (px)
-    _RAIL_BG = "#f0f1f3"
-    _RAIL_EDGE = "#cdd0d5"
+    _RAIL_BG = "#f4efe4"
+    _RAIL_EDGE = "#ddd6c8"
     _RAIL_BAND_WASH = 0.80   # how far a part's band is blended toward white
-    _PANE_BG = "#d9d9d9"     # the desk the pages lie on — what a name fades into
+    _PANE_BG = "#e6e0d3"     # the desk the pages lie on — what a name fades into
 
     # A resize this small is a hairline shift, not a reader asking for a
     # different page size; autofit ignores it (and its re-render).
@@ -447,7 +448,7 @@ class PdfPane(ttk.Frame):
             slot_h = int(round(ch_pt * render_scale)) + 2 * self._margin
             rid = c.create_rectangle(
                 self._page_x, y, self._page_x + self._target_w, y + slot_h,
-                fill="white", outline="#b8b8b8")
+                fill="white", outline="#cfc7b6")
             self._rect_ids.append(rid)
             self._slots.append((y, slot_h, frac, render_scale))
             y += slot_h + self._PAD
@@ -1261,16 +1262,16 @@ class PdfPane(ttk.Frame):
             ent.bind("<Escape>", lambda _e: self._close_find())
             ent.bind("<KeyRelease>", self._on_find_key)
             self._find_entry = ent
-            ttk.Button(bar, text="▲", width=2,
-                       command=lambda: self._find_step(-1)).pack(side="left")
-            ttk.Button(bar, text="▼", width=2,
-                       command=lambda: self._find_step(1)).pack(side="left",
-                                                                padx=(2, 6))
+            ui_mini_button(bar, "▲", width=28,
+                           command=lambda: self._find_step(-1)).pack(side="left")
+            ui_mini_button(bar, "▼", width=28,
+                           command=lambda: self._find_step(1)).pack(
+                side="left", padx=(2, 6))
             self._find_count = tk.StringVar(value="")
             ttk.Label(bar, textvariable=self._find_count,
-                      foreground="gray").pack(side="left")
-            ttk.Button(bar, text="✕", width=2,
-                       command=self._close_find).pack(side="right")
+                      foreground=UI["muted"]).pack(side="left")
+            ui_mini_button(bar, "✕", width=28,
+                           command=self._close_find).pack(side="right")
             self._find_bar = bar
         self._find_bar.pack(side="top", fill="x", before=self._body)
         self._find_showing = True

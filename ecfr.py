@@ -415,10 +415,24 @@ def _unit_url(title: str, steps: list[tuple[str, str]]) -> str:
     return url
 
 
+def _way_to(node: dict, kind: str, ident: str) -> "list[dict]":
+    """The units from under *node* down to its *kind* *ident*, [] where there
+    is none."""
+    for child in node.get("children") or []:
+        if child.get("type") == kind and str(child.get("identifier")) == ident:
+            return [child]
+    for child in node.get("children") or []:
+        way = _way_to(child, kind, ident)
+        if way:
+            return [child, *way]
+    return []
+
+
 def load_unit(granule: str) -> CfrUnit:
     """The table of contents of a C.F.R. title or one of its units: its
     units, each a link to its own contents, and its sections — a part's or
-    subpart's grouped under its subparts and subject headings."""
+    subpart's grouped under its subparts and subject headings.  The units
+    between may be left out, as a citation does: "29/part:1614"."""
     from us_code import UnitEntry
 
     title, *rest = str(granule).strip().split("/")
@@ -435,15 +449,15 @@ def load_unit(granule: str) -> CfrUnit:
     crumbs: list[tuple[str, str]] = []
     path, label = str(int(title)), f"Title {int(title)}"
     for kind, ident in steps:
-        child = next((c for c in node.get("children") or []
-                      if c.get("type") == kind
-                      and str(c.get("identifier")) == ident), None)
-        if child is None:
+        way = _way_to(node, kind, ident)
+        if not way:
             raise RuntimeError(f"eCFR lists no {kind} {ident} in title "
                                f"{title}")
-        crumbs.append((path, label))
-        path, label = f"{path}/{kind}:{ident}", _level_label(child)
-        node = child
+        for child in way:
+            crumbs.append((path, label))
+            path = f"{path}/{child.get('type')}:{child.get('identifier')}"
+            label = _level_label(child)
+        node = way[-1]
 
     entries: list = []
     by_part = node.get("type") in ("part", "subpart")

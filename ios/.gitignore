@@ -1,0 +1,4 @@
+build.nosync/
+DerivedData/
+xcuserdata/
+*.xcuserstate

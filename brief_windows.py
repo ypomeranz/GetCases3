@@ -30,8 +30,10 @@ from text_find import TextFinder
 from view_hosts import secondary_view_host
 from widgets import (
     ACCEL,
+    UI,
     fit_toplevel_geometry,
     install_status_label,
+    serif,
     ui_button,
     ui_frame,
     ui_label,
@@ -73,12 +75,14 @@ class BriefTextWindow:
         for cat, label in (("case", "Cases"), ("statute", "Statutes / Rules"),
                            ("const", "Constitution")):
             tk.Label(legend, text=f" {label} ", background=BRIEF_TINTS[cat],
-                     foreground="#222222").pack(side="left", padx=(8, 0))
+                     foreground=UI["text"]).pack(side="left", padx=(8, 0))
 
         text_frame = ui_frame(win)
         text_frame.pack(fill="both", expand=True, padx=12, pady=8)
-        base = tkfont.Font(family="Georgia", size=reader_font.size())
-        txt = tk.Text(text_frame, wrap="word", font=base, padx=14, pady=10)
+        base = tkfont.Font(family=serif(win), size=reader_font.size())
+        txt = tk.Text(text_frame, wrap="word", font=base, padx=14, pady=10,
+                      relief="flat", borderwidth=0, highlightthickness=0,
+                      spacing2=4)
         self._text = txt
         vsb = ttk.Scrollbar(text_frame, orient="vertical", command=txt.yview)
         txt.configure(yscrollcommand=vsb.set)

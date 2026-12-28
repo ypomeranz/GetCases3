@@ -36,8 +36,8 @@ class FootnoteTip:
             pass
         tk.Label(
             tip, text=note, justify="left", wraplength=460,
-            background="#fffbe6", foreground="#000000",
-            relief="solid", borderwidth=1,
+            background=UI["window"], foreground=UI["text"], borderwidth=0,
+            highlightthickness=1, highlightbackground=UI["float_border"],
             font=(family, max(size - 2, 8)),
             padx=8, pady=5,
         ).pack()
@@ -168,7 +168,7 @@ class CopyPreview:
             "super", font=(fam, max(size - 3, 6)), offset=max(size // 3, 2))
         body.tag_configure("center", justify="center")
         body.tag_configure("indent", lmargin1=18, lmargin2=18, rmargin=18)
-        body.tag_configure("pagenum", foreground="#8e44ad")
+        body.tag_configure("pagenum", foreground=UI["muted"])
         body.tag_configure(
             "elision", foreground=UI["muted"], justify="center")
 

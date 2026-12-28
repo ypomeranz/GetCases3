@@ -27,7 +27,7 @@ from rtf_output import opinion_rtf_from_blocks
 from scan_names import build_default_filename
 from scholar_cases import scholar_item_from_blocks
 from statute_sources import STATUTE_SOURCES
-from widgets import ui_button, ui_frame, ui_label, ui_toplevel
+from widgets import UI, ui_button, ui_frame, ui_label, ui_toplevel
 
 
 def _parse_opinion_blocks_safe(html: str):
@@ -308,7 +308,7 @@ class CompileProgressDialog:
         lvsb.pack(side="right", fill="y")
         self._log.pack(side="left", fill="both", expand=True)
         self._log.tag_configure("ok", foreground="#15803d")
-        self._log.tag_configure("miss", foreground="#a31515")
+        self._log.tag_configure("miss", foreground=UI["danger"])
 
         btnrow = ui_frame(self._win)
         btnrow.pack(fill="x", padx=14, pady=(0, 12))

@@ -48,7 +48,7 @@ def flush_tk_image_graveyard() -> None:
             pass
 
 
-def make_safe_photo(img):
+def make_safe_photo(img, master=None):
     """An ``ImageTk.PhotoImage`` of ``img`` whose finalizer is safe on any
     thread (see the lifecycle note above)."""
     global SAFE_PHOTO_CLS
@@ -72,7 +72,7 @@ def make_safe_photo(img):
                     TK_IMAGE_GRAVEYARD.append((tkapp, name))
 
         SAFE_PHOTO_CLS = _SafePhotoImage
-    return SAFE_PHOTO_CLS(img)
+    return SAFE_PHOTO_CLS(img, **({"master": master} if master else {}))
 
 
 def dispose_photo(photo) -> None:

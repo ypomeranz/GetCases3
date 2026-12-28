@@ -9,6 +9,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.concurrent.Executors
 
 /** The rows of a JSON array of objects. */
@@ -71,7 +72,25 @@ object Engine {
     suspend fun lookUp(kind: String, value: String) = answer("look_up", kind, value)
     suspend fun caseText(ref: JSONObject, again: Boolean, listener: Listener) =
         answer("case_text", ref.toString(), again, listener)
+    /** The links of a long opinion, found after it is shown. */
+    suspend fun caseLinks(links: String) = answer("case_links", links)
+    suspend fun wordDocument(html: String, title: String, to: java.io.File): Boolean = try {
+        ask("word_document", html, title, to.path)
+        true
+    } catch (e: PyException) {
+        android.util.Log.e("GetCases", "word_document", e)
+        false
+    }
+    suspend fun keptScan(url: String): String = ask("kept_scan", url).toString()
+    suspend fun keepScan(url: String, path: String): String = ask("keep_scan", url, path).toString()
     suspend fun caseScan(ref: JSONObject, listener: Listener) = answer("case_scan", ref.toString(), listener)
+    /** What Oyez has of a Supreme Court case, or null. */
+    suspend fun oyez(ref: JSONObject, again: Boolean): JSONObject? =
+        answer("case_oyez", ref.toString(), again).takeIf { it.has("url") }
+    /** The file of a Justice's picture, or null. */
+    suspend fun portrait(url: String): File? = try {
+        ask("portrait", url).toString().let { if (it.isEmpty()) null else File(it) }
+    } catch (_: PyException) { null }
     suspend fun pdf(url: String, listener: Listener) = answer("pdf", url, listener)
     suspend fun statute(kind: String, spec: String) = answer("statute", kind, spec)
     suspend fun neighbors(kind: String, spec: String): List<String> {

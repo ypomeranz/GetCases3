@@ -17,15 +17,16 @@ from typing import Callable, Optional
 
 import widgets
 from app_settings import load_config, save_config
+from justice_faces import JusticeFaces
 from part_rail import PDF_PART_COLORS
-from widgets import screen_text_scale, ui_button
+from widgets import UI, screen_text_scale, serif, ui_mini_button
 
-_LINK_COLOR = "#1a56b0"
+_LINK_COLOR = UI["accent"]
 #: The green Scholar draws its bars in, for how much a case discusses the one
 #: it cites.
-_DEPTH_COLOR = "#3a7d44"
+_DEPTH_COLOR = "#2f7d4f"
 #: What says that a case is no longer the law.
-_WARN_COLOR = "#a61b1b"
+_WARN_COLOR = UI["danger"]
 #: The point size of each of the panel's fonts, before the screen's density
 #: and the reader's own choice are allowed for.
 _FONTS = {
@@ -33,7 +34,8 @@ _FONTS = {
     "title": (9, {"weight": "bold"}),
     "h": (9, {"weight": "bold"}),
     "lbl": (9, {"slant": "italic"}),
-    "ctitle": (11, {"weight": "bold"}),
+    "ctitle": (13, {"weight": "bold"}),       # a case's name, in the serif
+    "role": (8, {}),
 }
 
 # How much larger or smaller than usual the reader has set the panel's text
@@ -91,18 +93,19 @@ class SidePanel:
                        for name, (size, _style) in _FONTS.items()}
         self._fonts = {name: tkfont.Font(family=family, **style)
                        for name, (_size, style) in _FONTS.items()}
+        self._fonts["ctitle"].configure(family=serif(f))
         self._apply_zoom()
 
         self._title = tk.StringVar(master=f)
         header = ttk.Frame(f)
-        header.pack(fill="x", padx=6, pady=(4, 2))
+        header.pack(fill="x", padx=(14, 8), pady=(8, 4))
         ttk.Label(header, textvariable=self._title, anchor="w",
-                  font=self._fonts["title"]).pack(
+                  foreground=UI["muted"], font=self._fonts["title"]).pack(
                       side="left", fill="x", expand=True)
-        ui_button(header, "A+", command=lambda: self.zoom(+1),
-                  width=40).pack(side="right")
-        ui_button(header, "A−", command=lambda: self.zoom(-1),
-                  width=40).pack(side="right", padx=(0, 4))
+        ui_mini_button(header, "A+", command=lambda: self.zoom(+1),
+                       width=32).pack(side="right")
+        ui_mini_button(header, "A−", command=lambda: self.zoom(-1),
+                       width=32).pack(side="right", padx=(0, 4))
 
         self._selector_row = row = ttk.Frame(f)
         modern = widgets.CTK_AVAILABLE
@@ -117,8 +120,9 @@ class SidePanel:
 
         self.text = tk.Text(
             f, width=1, wrap="word", font=self._fonts["body"],
-            state="disabled", padx=8, pady=4, relief="flat",
-            background="#f7f5ef", cursor="")
+            state="disabled", padx=14, pady=6, relief="flat", spacing2=2,
+            borderwidth=0, highlightthickness=0,
+            background=UI["window"], foreground=UI["text"], cursor="")
         # The selector and a view's controls are packed ahead of this, so
         # they span the panel above the text.
         self._scrollbar = ttk.Scrollbar(f, orient="vertical",
@@ -127,6 +131,8 @@ class SidePanel:
         self._scrollbar.pack(side="right", fill="y")
         self.text.pack(side="left", fill="both", expand=True)
         self._configure_tags()
+        self._faces = JusticeFaces(self.text, self._fonts["body"],
+                                   self._fonts["role"], scale)
 
     def _configure_tags(self) -> None:
         """A tag for each style a view's lines may name."""
@@ -134,8 +140,8 @@ class SidePanel:
         body.tag_configure("title", font=fonts["ctitle"], spacing1=2,
                            spacing3=2)
         body.tag_configure("h", font=fonts["h"], spacing1=10)
-        body.tag_configure("lbl", font=fonts["lbl"], foreground="#666666")
-        body.tag_configure("olink", foreground=_LINK_COLOR, underline=True)
+        body.tag_configure("lbl", font=fonts["lbl"], foreground=UI["muted"])
+        body.tag_configure("olink", foreground=_LINK_COLOR)
         body.tag_bind("olink", "<Enter>",
                       lambda _e: body.config(cursor="hand2"))
         body.tag_bind("olink", "<Leave>", lambda _e: body.config(cursor=""))
@@ -164,8 +170,8 @@ class SidePanel:
         body.tag_configure("cwarn", font=fonts["h"], foreground=_WARN_COLOR,
                            spacing1=4)
         body.tag_configure("cdepth", foreground=_DEPTH_COLOR)
-        body.tag_configure("cpass", foreground="#333333", spacing1=3)
-        body.tag_configure("chit", font=fonts["h"], foreground="#1c1d21")
+        body.tag_configure("cpass", foreground=UI["text"], spacing1=3)
+        body.tag_configure("chit", font=fonts["h"], foreground=UI["text"])
         body.tag_configure("cnav", spacing1=14, spacing3=6)
 
     # -- the text's size -----------------------------------------------------
@@ -193,7 +199,7 @@ class SidePanel:
         if self._selector.get() not in self._views:
             self._selector.current(0)
         if len(self._views) > 1 and not self._selector_row.winfo_manager():
-            self._selector_row.pack(fill="x", padx=6, pady=(0, 2),
+            self._selector_row.pack(fill="x", padx=(14, 8), pady=(0, 4),
                                     before=self._scrollbar)
 
     @property
@@ -231,9 +237,14 @@ class SidePanel:
     def write(self, lines: list) -> None:
         """Replace the text.  Each line is ``(style, text)`` or, for a link,
         ``(style, text, target)``: a URL to open in the browser, or something
-        to call."""
+        to call.  ``("faces", text, justices, side)`` shows the Justices'
+        pictures, or *text* where pictures cannot be."""
         body = self.begin()
         for style, text, *target in lines:
+            if style == "faces":
+                if not self._faces.add(*target):
+                    body.insert("end", text + "\n")
+                continue
             tags = (style,) if style else ()
             if target:
                 self.link(text + "\n", target[0], *tags)
@@ -245,6 +256,7 @@ class SidePanel:
         """The text, emptied and open to a view that writes it for itself;
         it must call :meth:`finish`."""
         body = self.text
+        self._faces.clear()
         body.config(state="normal")
         body.delete("1.0", "end")
         for tag in body.tag_names():

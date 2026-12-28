@@ -8,6 +8,7 @@ from tkinter import ttk
 from typing import Optional
 
 from reader_keys import bind_find_keys
+from widgets import UI, ui_mini_button
 
 
 def text_index_key(index: str) -> "tuple[int, int]":
@@ -50,22 +51,22 @@ class TextFinder:
         self._pending: Optional[str] = None  # debounce timer id
         self._tagging: Optional[str] = None  # the next batch of highlights
 
-        txt.tag_configure("findmatch", background="#fff3b0")
-        txt.tag_configure("findcur", background="#ffb347")
+        txt.tag_configure("findmatch", background="#ffe58a")
+        txt.tag_configure("findcur", background="#ff9f43")
         bar = self._bar = ttk.Frame(win)
         ttk.Label(bar, text="Find:").pack(side="left", padx=(8, 4))
         self._var = tk.StringVar()
         self._entry = ttk.Entry(bar, textvariable=self._var, width=28)
         self._entry.pack(side="left")
-        ttk.Button(bar, text="▼", width=2,
-                   command=lambda: self.step(+1)).pack(side="left", padx=2)
-        ttk.Button(bar, text="▲", width=2,
-                   command=lambda: self.step(-1)).pack(side="left")
+        ui_mini_button(bar, "▼", width=28,
+                       command=lambda: self.step(+1)).pack(side="left", padx=2)
+        ui_mini_button(bar, "▲", width=28,
+                       command=lambda: self.step(-1)).pack(side="left")
         self._count_var = tk.StringVar()
         ttk.Label(bar, textvariable=self._count_var,
-                  foreground="gray").pack(side="left", padx=8)
-        ttk.Button(bar, text="✕", width=2,
-                   command=self.close).pack(side="right", padx=(0, 4))
+                  foreground=UI["muted"]).pack(side="left", padx=8)
+        ui_mini_button(bar, "✕", width=28,
+                       command=self.close).pack(side="right", padx=(0, 4))
 
         self._entry.bind("<Return>", lambda _e: self.step(+1))
         self._entry.bind("<Shift-Return>", lambda _e: self.step(-1))

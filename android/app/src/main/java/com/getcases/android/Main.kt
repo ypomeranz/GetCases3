@@ -3,6 +3,7 @@
 package com.getcases.android
 
 import android.view.ViewGroup
+import android.webkit.WebView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,9 +18,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -35,6 +39,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
@@ -68,7 +73,12 @@ fun Main(app: AppState) {
                 is ReadPage -> {}
             }
         }
-        ScholarAsking(app.scholar)
+        PersonAsked(app.scholar.asking, "Google Scholar", "Google wants to know that a person is asking. Answer it " +
+            "to get the case from Google Scholar, or close this to go without.", app.scholar::close)
+        PersonAsked(app.commonLii.asking, "CommonLII", "The English Reports are on CommonLII, which wants to know that " +
+            "a person is asking. Answer it and the case opens here.", app.commonLii::close)
+        SendTextDialog(app)
+        ChooseDialog(app)
     }
 }
 
@@ -104,21 +114,35 @@ private fun Tabs(app: AppState) {
     }
 }
 
-/** Google Scholar's page, when it wants to know that a person is asking. */
+/** Which of several cases a citation is to. */
 @Composable
-private fun ScholarAsking(scholar: ScholarWeb) {
-    val web = scholar.asking ?: return
-    Dialog(scholar::close, DialogProperties(usePlatformDefaultWidth = false)) {
+private fun ChooseDialog(app: AppState) {
+    val asked = app.choosing ?: return
+    AlertDialog({ app.choosing = null }, title = { Text(asked.getString("title")) }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            for (choice in asked.getJSONArray("choices").objects()) {
+                Text(choice.getString("label"), Modifier.fillMaxWidth().clickable {
+                    app.choosing = null
+                    app.open(choice.getJSONObject("target"))
+                }.padding(vertical = 12.dp), style = CaseName)
+            }
+        }
+    }, confirmButton = { TextButton({ app.choosing = null }) { Text("Cancel") } })
+}
+
+/** A site's page, when it wants to know that a person is asking. */
+@Composable
+private fun PersonAsked(web: WebView?, name: String, why: String, close: () -> Unit) {
+    if (web == null) return
+    Dialog(close, DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.safeDrawingPadding()) {
                 Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                        Text("Google Scholar", style = MaterialTheme.typography.titleMedium)
-                        Text("Google wants to know that a person is asking. Answer it to get the case from " +
-                            "Google Scholar, or close this to go without.",
-                            style = MaterialTheme.typography.bodySmall)
+                        Text(name, style = MaterialTheme.typography.titleMedium)
+                        Text(why, style = MaterialTheme.typography.bodySmall)
                     }
-                    IconButton(scholar::close) { Icon(Icons.Filled.Close, "Close") }
+                    IconButton(close) { Icon(Icons.Filled.Close, "Close") }
                 }
                 AndroidView({ web.apply { (parent as? ViewGroup)?.removeView(this) } }, Modifier.fillMaxSize())
             }

@@ -35,6 +35,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
     val library = Library(application)
     val choices = Choices(application)
     val scholar = ScholarWeb(application)
+    val commonLii = CommonLii(application)
     val messages = SnackbarHostState()
     val search = SearchState(this)
     val court = CourtState(this)
@@ -53,6 +54,13 @@ class AppState(application: Application) : AndroidViewModel(application) {
     var warm by mutableStateOf(false)
         private set
     var hasToken by mutableStateOf(true)
+    /** The text the reader is choosing a kind of file for. */
+    var sending by mutableStateOf<TextToSend?>(null)
+    /** A citation that several cases answer to, while one is chosen. */
+    var choosing by mutableStateOf<JSONObject?>(null)
+    /** Asks where a file is to be saved: MainActivity's. */
+    var askWhere: ((Intent) -> Unit)? = null
+    private var saving: File? = null
 
     private val networks = object : ConnectivityManager.NetworkCallback() {
         private var last: Network? = null
@@ -92,6 +100,8 @@ class AppState(application: Application) : AndroidViewModel(application) {
             "unit" -> push(UnitPage(this, target.getString("address"), target.optString("here"),
                 target.optString("label")))
             "pdf" -> push(PdfPage(this, target.getString("url"), target.getString("title")))
+            "engrep" -> target.getJSONObject("case").let { push(PdfPage(this, it.getString("url"), it.getString("name"), it)) }
+            "choose" -> choosing = target
             "lookup" -> push(LookUpPage(this, target.getString("kind"), target.getString("value")))
             "browse" -> browse(target.getString("url"))
             else -> say(target.optString("message", target.optString("error", "There is nowhere to open that.")))
@@ -146,6 +156,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
 
     /** The activity is going: its web views go with it. */
     fun leave() {
+        askWhere = null
         for (page in pages) page.dropWebs()
         context = null
     }
@@ -185,20 +196,71 @@ class AppState(application: Application) : AndroidViewModel(application) {
     fun share(text: String) = send(Intent(Intent.ACTION_SEND).setType("text/plain")
         .putExtra(Intent.EXTRA_TEXT, text))
 
+    /** A file to be sent or saved, named for what it is. */
+    private suspend fun outgoing(title: String, ending: String): File = withContext(Dispatchers.IO) {
+        val folder = File(getApplication<Application>().cacheDir, "shared")
+        folder.deleteRecursively()
+        folder.mkdirs()
+        File(folder, title.replace(Regex("""[\\/:*?"<>|\s]+"""), " ").trim().trimEnd('.').take(120) + ".$ending")
+    }
+
     /** Sends a scan as a file named for its case. */
-    fun share(file: File, title: String) {
+    fun share(file: File, title: String) = pass(file, title, save = false)
+    fun save(file: File, title: String) = pass(file, title, save = true)
+
+    private fun pass(file: File, title: String, save: Boolean) {
         launch {
-            val uri = withContext(Dispatchers.IO) {
-                val folder = File(getApplication<Application>().cacheDir, "shared")
-                folder.deleteRecursively()
-                folder.mkdirs()
-                val name = title.replace(Regex("""[\\/:*?"<>|\s]+"""), " ").trim().take(120)
-                val copy = file.copyTo(File(folder, "$name.pdf"))
-                FileProvider.getUriForFile(getApplication(), "com.getcases.android.files", copy)
+            val copy = outgoing(title, "pdf")
+            withContext(Dispatchers.IO) { file.copyTo(copy) }
+            deliver(copy, TextFormat.PDF.mime, save)
+        }
+    }
+
+    /** Writes a text out as the kind of file chosen, and sends or saves it. */
+    fun send(text: TextToSend, save: Boolean) {
+        val format = choices.textFormat
+        val on = context ?: return
+        sending = null
+        say("Making the ${format.label}…")
+        launch {
+            val file = outgoing(text.title, format.ending)
+            if (writeText(on, text, format, file)) {
+                messages.currentSnackbarData?.dismiss()
+                deliver(file, format.mime, save)
+            } else say("The ${format.label} could not be made.")
+        }
+    }
+
+    private fun deliver(file: File, mime: String, save: Boolean) {
+        if (save) {
+            saving = file
+            askWhere?.invoke(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(mime).putExtra(Intent.EXTRA_TITLE, file.name))
+            return
+        }
+        val uri = FileProvider.getUriForFile(getApplication(), "com.getcases.android.files", file)
+        send(Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .apply { clipData = ClipData.newRawUri(file.name, uri) })
+    }
+
+    /** The reader has said where the file is to go, or, with null, not to. */
+    fun saveAt(uri: Uri?) {
+        val file = saving ?: return
+        saving = null
+        if (uri == null) return
+        launch {
+            val well = withContext(Dispatchers.IO) {
+                try {
+                    getApplication<Application>().contentResolver.openOutputStream(uri, "wt")!!
+                        .use { out -> file.inputStream().use { it.copyTo(out) } }
+                    true
+                } catch (e: Exception) {
+                    android.util.Log.e("GetCases", "save", e)
+                    false
+                }
             }
-            send(Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, uri)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                .apply { clipData = ClipData.newRawUri(title, uri) })
+            say(if (well) "Saved" else "It could not be saved there.")
         }
     }
 

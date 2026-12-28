@@ -18,7 +18,9 @@ import federal_register
 import state_statutes
 import statutes_at_large
 import us_code
+from bylines import PART_KIND_NAMES, part_author
 from google_scholar import educate_quotes
+from opinion_writers import OpinionWriters
 from text_links import scholar_anchors, text_opinion_link_ranges
 
 #: How much of a citation's words go with its link: enough for its name.
@@ -81,9 +83,9 @@ def _styled(span, text: str) -> str:
     return out
 
 
-def block_html(block, ours: list) -> str:
-    """One paragraph.  Its links are cut where its styles change, so that the
-    two nest."""
+def block_inside(block, ours: list) -> str:
+    """The words of one paragraph.  Its links are cut where its styles
+    change, so that the two nest."""
     links = _block_links(block, ours)
     out: list = []
     at = 0
@@ -100,20 +102,78 @@ def block_html(block, ours: list) -> str:
             href = next((h for s, e, h in links if s <= lo and hi <= e), "")
             out.append(f'<a class="c" href="{escape(href)}">{piece}</a>'
                        if href else piece)
+    return "".join(out)
+
+
+def block_html(block, ours: list) -> str:
+    """One paragraph."""
     tag = _TAGS.get(block.kind, "p")
     kind = ' class="center"' if block.kind == "center" else ""
-    return f"<{tag}{kind}>{''.join(out)}</{tag}>"
+    return f"<{tag}{kind}>{block_inside(block, ours)}</{tag}>"
 
 
-def opinion_html(parts: list, *, state_court: bool = False) -> tuple:
+def writer_of(part, writers: OpinionWriters) -> tuple:
+    """``(writer, role)`` of a writing, as the reader lists it: ("Kennedy",
+    "Majority opinion"), ("Breyer, Sotomayor & Kagan", "Dissenting").  The
+    writer is "" where nobody is named."""
+    if part.kind == "majority":
+        said = writers.lead_author(part)
+        role = part.label.partition(" (")[0]
+    else:
+        said = writers.parenthetical(part)
+        role = ""
+    # Up to the last title is who wrote it, and after it what the writer did:
+    # "Roberts, C.J., Thomas & Gorsuch, JJ., concurring in part".
+    m = re.match(r"(?:(?:statement|opinion) of )?(.*\bJJ?\.)(?:, (.*))?$", said)
+    if m:
+        writer = re.sub(r",\s+(?:[A-Z][a-z]?\.\s?)?JJ?\.", "", m.group(1))
+        role = role or m.group(2) or ""
+    else:
+        writer = part_author(said or part.label)
+        if writer == "per curiam":
+            writer = "Per Curiam"
+    role = role or PART_KIND_NAMES.get(part.kind, "")
+    return writer, role[:1].upper() + role[1:].lower()
+
+
+def opinion_blocks(parts: list) -> list:
+    """The paragraphs of an opinion in the order they are set in, which is how
+    the reader's script counts them."""
+    return [block for part in parts
+            for block in (*part.blocks, *part.footnotes)]
+
+
+def links_put_in(parts: list, ranges: dict) -> list:
+    """``[number, words]`` for each paragraph its links change, for an opinion
+    shown before they were found."""
+    out: list = []
+    for number, block in enumerate(opinion_blocks(parts)):
+        ours = ranges.get(id(block))
+        if ours:
+            out.append([number, block_inside(block, ours)])
+    return out
+
+
+def opinion_html(parts: list, *, state_court: bool = False,
+                 scotus: bool = False, court: str = "",
+                 ranges: "dict | None" = None) -> tuple:
     """``(html, sections)``: the opinion, and each of its writings as the
-    reader lists them, ``{"id", "label", "kind"}``."""
-    ranges = text_opinion_link_ranges(parts, state_court=state_court) or {}
+    reader lists them, ``{"id", "label", "kind", "writer", "role"}``.
+    *ranges* are its links, when they have been found (see
+    text_links.text_opinion_link_ranges)."""
+    writers = OpinionWriters(lambda: parts, scotus, lambda: court)
+    writers.label_lead(parts)
+    if ranges is None:
+        ranges = text_opinion_link_ranges(
+            parts, state_court=state_court) or {}
     out: list = []
     sections: list = []
     for i, part in enumerate(parts):
         ident = f"part-{i}"
-        sections.append({"id": ident, "label": part.label, "kind": part.kind})
+        writer, role = (("", "") if part.kind == "header"
+                        else writer_of(part, writers))
+        sections.append({"id": ident, "label": part.label, "kind": part.kind,
+                         "writer": writer, "role": role})
         out.append(f'<section id="{ident}" class="part {part.kind}">')
         if part.kind != "header":
             out.append(f'<div class="label">{escape(part.label)}</div>')

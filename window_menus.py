@@ -8,7 +8,7 @@ from tkinter import ttk
 from typing import Optional
 
 from app_settings import COPY_MODE_LABELS
-from widgets import ACCEL, ui_button, ui_frame, ui_toplevel
+from widgets import ACCEL, UI, ui_button, ui_frame, ui_toplevel
 
 
 #: The most letters of a title a menu lists.
@@ -105,7 +105,7 @@ def ask_name(parent, title: str, prompt: str, initial: str = "",
     entry.select_range(0, "end")
     entry.focus_set()
     problem = tk.StringVar(master=dlg, value="")
-    ttk.Label(frame, textvariable=problem, foreground="#a31515").pack(
+    ttk.Label(frame, textvariable=problem, foreground=UI["danger"]).pack(
         fill="x", pady=(6, 0))
     buttons = ui_frame(frame)
     buttons.pack(fill="x", pady=(10, 0))

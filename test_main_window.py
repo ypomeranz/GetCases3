@@ -154,12 +154,12 @@ class SearchTests(_Case):
         main_window.courtlistener_search_pages.assert_not_called()
         self.app.scholar_fetcher.return_value.search_cases \
             .assert_called_once()
-        self.assertEqual(str(win._search_btn["state"]), "normal")
+        self.assertEqual(str(win._search_btn.cget("state")), "normal")
 
     def test_a_search_that_fails_can_be_made_again(self):
         main_window.courtlistener_search_pages.side_effect = OSError("down")
         win = self.searched()
-        self.assertEqual(str(win._search_btn["state"]), "normal")
+        self.assertEqual(str(win._search_btn.cget("state")), "normal")
         main_window.messagebox.showerror.assert_called_once_with(
             "API Error", "Unexpected error: down")
 
@@ -237,13 +237,13 @@ class SelectionTests(_Case):
             ScholarResult("Kinsman", "u", "388 F. 2d 821", snippet="A ship.")]
         win = self.searched()
         self.select(win._tree, "1")
-        self.assertEqual(str(win._download_btn["state"]), "normal")
+        self.assertEqual(str(win._download_btn.cget("state")), "normal")
         win.read()
         opened = self.app.case_opener.courtlistener_result.call_args
         self.assertEqual(opened.args[0]["cluster_id"], 2)
         self.select(win._scholar_tree, "0")
         self.assertEqual(win._tree.selection(), ())
-        self.assertEqual(str(win._download_btn["state"]), "disabled")
+        self.assertEqual(str(win._download_btn.cget("state")), "disabled")
         self.assertEqual(win._preview_text.get("1.0", "end").strip(),
                          "A ship.")
 

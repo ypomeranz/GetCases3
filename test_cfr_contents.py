@@ -159,6 +159,15 @@ class LoadUnitTests(unittest.TestCase):
 
 
 @unittest.skipIf(courtlistener_gui is None, "courtlistener_gui needs tkinter")
+class WayToTests(unittest.TestCase):
+    def test_a_part_is_found_without_the_units_between(self):
+        way = ecfr._way_to(PART_1614, "part", "1614")
+        self.assertEqual([(u["type"], u["identifier"]) for u in way],
+                         [("subtitle", "B"), ("chapter", "XIV"),
+                          ("part", "1614")])
+        self.assertEqual(ecfr._way_to(PART_1614, "part", "9999"), [])
+
+
 class ViewerTests(unittest.TestCase):
     def test_a_section_goes_up_to_its_unit(self):
         shown = []

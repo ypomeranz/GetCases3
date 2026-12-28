@@ -53,8 +53,30 @@ const reader = {
     }
     at.scrollIntoView({ block: "start" });
     scrollBy(0, -12);
+    if (at.classList.contains("part")) this.wentTo = { id, y: scrollY };
     /* The paragraph a citation pins stands out. */
     if (at.dataset.path !== undefined) at.classList.add("target");
+  },
+
+  /* The part being read: the last to have begun by a quarter of the way down
+     the screen.  One too short to be brought up that far is the one read when
+     it was gone to, or at the very end. */
+  part() {
+    const went = this.wentTo;
+    if (went && Math.abs(scrollY - went.y) < 4) return went.id;
+    const parts = [...document.querySelectorAll(".part")];
+    if (!parts.length) return "";
+    const end = document.documentElement.scrollHeight - innerHeight;
+    if (scrollY > 0 && scrollY >= end - 2) return parts.at(-1).id;
+    const begun = parts.filter(
+      (p) => p.getBoundingClientRect().top <= innerHeight / 4);
+    return (begun.at(-1) || parts[0]).id;
+  },
+
+  /* Tells the app of the part being read, when it is another. */
+  tellPart() {
+    const now = this.part();
+    if (now && now !== this.told) Gc.part(this.told = now);
   },
 
   goPage(number) {
@@ -83,6 +105,30 @@ const reader = {
     if (!at) return;
     const box = at.getBoundingClientRect();
     scrollTo(0, scrollY + box.top + box.height * part);
+  },
+
+  /* The links of a long opinion, found after it was shown: the paragraphs
+     they are in, as [number, words].  One being selected from waits. */
+  relink(changed) {
+    const all = document.querySelectorAll(
+      ".part > p, .part > h3, .part > blockquote,"
+      + " .part > .notes > p, .part > .notes > h3,"
+      + " .part > .notes > blockquote");
+    const put = () => {
+      const sel = getSelection();
+      const until = performance.now() + 12;
+      const held = [];
+      while (changed.length && performance.now() < until) {
+        const one = changed.pop(), at = all[one[0]];
+        if (!at) continue;
+        if (!sel.isCollapsed && sel.containsNode(at, true)) held.push(one);
+        else at.innerHTML = one[1];
+      }
+      changed.push(...held);
+      if (changed.length) setTimeout(put, held.length ? 600 : 0);
+    };
+    changed.reverse();
+    put();
   },
 
   look(dark, size) {
@@ -128,8 +174,14 @@ addEventListener("DOMContentLoaded", () => {
     event.preventDefault();
   });
 
+  reader.tellPart();
   let waiting = 0;
+  let drawing = false;
   addEventListener("scroll", () => {
+    if (!drawing) {
+      drawing = true;
+      requestAnimationFrame(() => { drawing = false; reader.tellPart(); });
+    }
     clearTimeout(waiting);
     waiting = setTimeout(() => Gc.at(reader.place()), 250);
   }, { passive: true });

@@ -8,7 +8,7 @@ import tkinter as tk
 
 import widgets
 from page_images import dispose_photo, make_safe_photo
-from widgets import UI, ctk, ui_font
+from widgets import UI, ctk, serif, ui_font
 
 
 def one_line(text: str) -> str:
@@ -82,13 +82,16 @@ class SpotlightList:
                 self.scale = 1.0
         # The fonts CTkLabel would use (CustomTkinter sizes them in pixels,
         # scaled), so the text matches the rest of the popup exactly.
-        sizes = ({"name": (14, "normal"), "detail": (11, "normal"),
-                  "snippet": (10, "normal"), "court": (11, "bold"),
+        sizes = ({"name": (16, "normal"), "detail": (11, "normal"),
+                  "snippet": (11, "normal"), "court": (11, "bold"),
                   "year": (10, "normal")} if self.modern else
                  {"name": (10, ""), "detail": (8, ""), "snippet": (8, ""),
                   "court": (10, "bold"), "year": (9, "")})
         self.fonts = {key: self._font(size, weight)
                       for key, (size, weight) in sizes.items()}
+        # The case's name is in the serif.
+        name = self.fonts["name"]
+        self.fonts["name"] = (serif(parent), *name[1:])
         self.width = max(1, int(width))
         self.rows: list[dict] = []
         self.selected = -1

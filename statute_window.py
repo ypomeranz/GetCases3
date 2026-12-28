@@ -38,8 +38,10 @@ from statute_tables import (
 from text_find import TextFinder
 from view_hosts import secondary_view_host
 from widgets import (
+    UI,
     ensure_modern_ttk_styles,
     install_status_label,
+    serif,
     ui_button,
     ui_checkbox,
     ui_frame,
@@ -238,10 +240,10 @@ class StatuteWindow:
         win.bind("<Alt-Up>", lambda _e: self._go_up() or "break")
 
         frame = ttk.Frame(win)
-        frame.pack(fill="both", expand=True, padx=8, pady=4)
+        frame.pack(fill="both", expand=True, padx=(12, 4), pady=4)
         self._text_frame = frame
         s = self._base_size
-        fam = "Georgia"
+        fam = serif(win)
         self._fonts = {
             "base": tkfont.Font(family=fam, size=s),
             "bold": tkfont.Font(family=fam, size=s, weight="bold"),
@@ -255,8 +257,13 @@ class StatuteWindow:
                                      weight="bold"),
         }
         txt = tk.Text(frame, wrap="word", font=self._fonts["base"],
-                      padx=14, pady=10)
+                      padx=14, pady=10, relief="flat", borderwidth=0,
+                      highlightthickness=0, background=UI["window"],
+                      foreground=UI["text"],
+                      selectbackground=UI["selection"],
+                      selectforeground=UI["text"])
         self._text = txt
+        self._apply_leading()
         txt.bind("<Configure>", lambda _e: self._fit_tables(), add="+")
         vsb = ttk.Scrollbar(frame, orient="vertical", command=txt.yview)
         txt.configure(yscrollcommand=vsb.set)
@@ -276,11 +283,11 @@ class StatuteWindow:
             "inline-bolditalic", font=self._fonts["bolditalic"],
         )
         txt.tag_configure("credit", font=self._fonts["small"],
-                          foreground="#555555", spacing1=14)
+                          foreground=UI["muted"], spacing1=14)
         txt.tag_configure("notehead", font=self._fonts["bold"],
-                          foreground="#444444", spacing1=14)
+                          foreground=UI["muted"], spacing1=14)
         txt.tag_configure("notebody", font=self._fonts["small"],
-                          foreground="#444444")
+                          foreground=UI["muted"])
         txt.tag_configure("tablehead", font=self._fonts["bold"])
         txt.tag_configure("notetablehead", font=self._fonts["smallbold"])
         for i in range(7):
@@ -298,10 +305,10 @@ class StatuteWindow:
                     f"ind{i}", lmargin1=margin,
                     lmargin2=margin + 22, spacing3=6,
                 )
-        txt.tag_configure("jumpflash", background="#fff2a8")
+        txt.tag_configure("jumpflash", background="#ffe58a")
         # the section a table of contents was opened from
-        txt.tag_configure("herebg", background="#fff2a8")
-        txt.tag_configure("citelink", foreground="#1a56b0")
+        txt.tag_configure("herebg", background=UI["here"])
+        txt.tag_configure("citelink", foreground=UI["accent"])
         txt.tag_bind("citelink", "<Enter>",
                      lambda _e: txt.config(cursor="hand2"))
         txt.tag_bind("citelink", "<Leave>",
@@ -607,7 +614,7 @@ class StatuteWindow:
         for granule, label in crumbs:
             link = ttk.Label(bar, text=us_code.crumb_label(label)
                              if self._doc.kind == "usc" else label,
-                             foreground="#1a56b0", cursor="hand2")
+                             style="Link.TLabel", cursor="hand2")
             link.bind("<Button-1>",
                       lambda _e, g=granule: self._show_unit(g))
             link.pack(side="left")
@@ -1020,6 +1027,11 @@ class StatuteWindow:
         save_rtf(self._win, self._status_var, rtf, default,
                  "Export Statute as RTF")
 
+    def _apply_leading(self) -> None:
+        """Part the lines a paragraph wraps to by a third of the type's
+        size, as the opinions' are."""
+        self._text.configure(spacing2=round(self._base_size / 3))
+
     def _zoom(self, delta: int) -> None:
         new = reader_font.step(self._base_size, delta)
         if new == self._base_size:
@@ -1030,4 +1042,5 @@ class StatuteWindow:
         self._fonts["sechead"].configure(size=new + 2)
         self._fonts["small"].configure(size=max(new - 2, 8))
         self._fonts["smallbold"].configure(size=max(new - 2, 8))
+        self._apply_leading()
         self._fit_tables()

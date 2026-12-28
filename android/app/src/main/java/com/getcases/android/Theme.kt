@@ -6,6 +6,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -42,6 +43,18 @@ private val Dark = darkColorScheme(
 /** How the name of a case is set. */
 val CaseName = TextStyle(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium,
     fontSize = 17.sp, lineHeight = 23.sp)
+
+/** The color of a writing of *kind*, as reader.css has its heading. */
+@Composable
+fun kindColor(kind: String): Color {
+    val dark = MaterialTheme.colorScheme.surface.luminance() < .5f
+    return when (kind) {
+        "majority", "plurality" -> MaterialTheme.colorScheme.primary
+        "concurrence" -> if (dark) Color(0xFF8FD0A8) else Color(0xFF2F7D4F)
+        "dissent" -> if (dark) Color(0xFFEC9A86) else Color(0xFFB3452E)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+}
 
 @Composable
 fun GetCasesTheme(dark: Boolean, content: @Composable () -> Unit) {

@@ -1,0 +1,15 @@
+/* An opinion or a statute on paper, over reader.css. */
+@page { margin: 1in;
+        @bottom-center { content: counter(page); font: 10pt "Noto Serif", serif; } }
+:root { --ink: #000; --paper: #fff; --faint: #555; --link: #000;
+        --rule: #999; }
+body { font-size: 11pt; line-height: 1.45; padding: 0; margin: 0;
+       max-width: none; }
+h1 { font-size: 1.25em; line-height: 1.35; text-align: center;
+     margin: 0 0 1.6em; }
+h2, h3, .label { break-after: avoid; }
+p { orphans: 2; widows: 2; }
+a { color: inherit; }
+.part.header { color: inherit; }
+div.table { overflow: visible; }
+details { display: none; }

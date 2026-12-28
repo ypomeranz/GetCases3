@@ -66,9 +66,7 @@ class CourtPickerDialog:
         pad = 8 if widgets.CTK_AVAILABLE else 0
         self._tree = ttk.Treeview(tree_frame, show="tree", selectmode="none",
                                   style=tree_style)
-        sb_style = "Modern.Vertical.TScrollbar" if widgets.CTK_AVAILABLE else "Vertical.TScrollbar"
-        vsb = ttk.Scrollbar(tree_frame, orient="vertical", command=self._tree.yview,
-                            style=sb_style)
+        vsb = ttk.Scrollbar(tree_frame, orient="vertical", command=self._tree.yview)
         self._tree.configure(yscrollcommand=vsb.set)
         vsb.pack(side="right", fill="y", pady=pad, padx=(0, pad))
         self._tree.pack(side="left", fill="both", expand=True, padx=(pad, 0),

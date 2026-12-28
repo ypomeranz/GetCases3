@@ -217,7 +217,8 @@ def parse_cl_html(html: str, fn_prefix: str = ""):
     _H_TAGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
     _BLOCK_TAGS = _H_TAGS | {
         "p", "div", "blockquote", "center", "pre", "table", "tbody", "thead",
-        "tr", "ul", "ol", "li", "dl", "dt", "dd", "author",
+        "tr", "ul", "ol", "li", "dl", "dt", "dd", "author", "heading",
+        "disposition",
     }
     _CL_OPINION_RE = re.compile(r"/opinion/\d+/")
 
@@ -300,10 +301,23 @@ def parse_cl_html(html: str, fn_prefix: str = ""):
                 break
         cur.append(Span(text="*" + page, pagenum=True))
 
+    # The Supreme Court Reporter's texts have their notes as
+    # <footnotemark>1</footnotemark> … <footnote label="1">, with nothing but
+    # the number, and an asterisk may be used twice: the first mark is the
+    # first note's.
+    marked: dict = {}
+    noted: dict = {}
+
+    def mark_id(label: str, seen: dict) -> str:
+        seen[label] = seen.get(label, 0) + 1
+        return f"fn{label}" + (f"-{seen[label]}" if seen[label] > 1 else "")
+
     def footnote_div(div) -> None:
         """Turn a <div class="footnote" id="fnN" label="N"> into a footnote
         block: a clickable marker span (fndef) followed by the note text."""
         fid = (div.get("id") or "").strip()
+        if div.name == "footnote":
+            fid = mark_id((div.get("label") or "").strip(), noted)
         num = (div.get("label") or re.sub(r"\D", "", fid) or "").strip()
         note: list = []
 
@@ -329,6 +343,11 @@ def parse_cl_html(html: str, fn_prefix: str = ""):
                 ccls = [c.lower() for c in (ch.get("class") or [])]
                 if nm == "a" and "footnote" in ccls:
                     continue  # skip the back-reference number anchor
+                if nm == "page-number":
+                    page = (ch.get("label") or "").strip()
+                    if page:
+                        note.append(Span(text="*" + page, pagenum=True))
+                    continue
                 if nm == "a":
                     href = ch.get("href") or ""
                     if _CL_OPINION_RE.search(href):
@@ -379,7 +398,13 @@ def parse_cl_html(html: str, fn_prefix: str = ""):
             if name == "hr":
                 flush(kind)
                 continue
-            if name == "div" and "footnote" in cls:
+            if name == "footnotemark":
+                marker = child.get_text().strip()
+                if marker:
+                    emit(marker, fmt, sup=True,
+                         fnref=f"{fn_prefix}{mark_id(marker, marked)}")
+                continue
+            if name == "footnote" or name == "div" and "footnote" in cls:
                 # An individual footnote (the container is class "footnotes").
                 flush(kind)
                 footnote_div(child)

@@ -137,6 +137,13 @@ class Choices(context: Context) {
     var scanFirst by mutableStateOf(kept.getBoolean("scanFirst", false))
         private set
 
+    /** The kind of file a text was last saved or shared as. */
+    private var format by mutableStateOf(TextFormat.entries.firstOrNull { it.name == kept.getString("format", "") }
+        ?: TextFormat.PDF)
+    var textFormat
+        get() = format
+        set(value) { format = value; kept.edit().putString("format", value.name).apply() }
+
     fun useTextSize(size: Int) { textSize = size; kept.edit().putInt("textSize", size).apply() }
     fun useTheme(name: String) { theme = name; kept.edit().putString("theme", name).apply() }
     fun openScanFirst(on: Boolean) { scanFirst = on; kept.edit().putBoolean("scanFirst", on).apply() }

@@ -1,7 +1,8 @@
 """What the side panel says, as the lines it writes.
 
 Each function turns what a source answered into a list of ``(style, text)``
-and, for a link, ``(style, text, target)`` (see ``SidePanel.write``).
+and, for a link, ``(style, text, target)``; the Justices on one side of a vote
+are ``("faces", text, justices, side)`` (see ``SidePanel.write``).
 """
 
 from __future__ import annotations
@@ -16,9 +17,9 @@ from court_catalog import COURT_BLUEBOOK
 
 
 def oyez_lines(case) -> list[tuple]:
-    """An ``oyez.OyezCase``: name + citation, a plain-English summary, the
-    majority-vs-dissent line-up (or, when Oyez has no per-justice vote, the
-    opinion authors), and links to the oral-argument recording(s) and the
+    """An ``oyez.OyezCase``: name + citation, the majority-vs-dissent line-up
+    (or, when Oyez has no per-justice vote, the opinion authors), a
+    plain-English summary, and links to the oral-argument recording(s) and the
     full Oyez page."""
     lines: list[tuple] = []
     if case.name:
@@ -27,19 +28,6 @@ def oyez_lines(case) -> list[tuple]:
         lines.append(("lbl", case.citation))
     if case.court:
         lines.append(("lbl", case.court))
-
-    about = case.description or case.question
-    if about:
-        lines.append(("h", "What it's about"))
-        lines.append(("", about))
-    if case.question and case.question != about:
-        lines.append(("h", "Question presented"))
-        lines.append(("", case.question))
-    # Oyez's "Conclusion" answers the question presented (how the Court
-    # resolved it, with the reasoning) — show it directly under the QP.
-    if case.conclusion:
-        lines.append(("h", "Answer"))
-        lines.append(("", case.conclusion))
 
     if case.has_votes:
         decs = case.voted_decisions
@@ -61,13 +49,16 @@ def oyez_lines(case) -> list[tuple]:
             maj, dis, oth = dec.majority, dec.dissent, dec.other
             if maj:
                 lines.append(("h", f"Majority ({len(maj)})"))
-                lines.append(("", ", ".join(j.label for j in maj)))
+                lines.append(("faces", ", ".join(j.label for j in maj),
+                              maj, "majority"))
             if dis:
                 lines.append(("h", f"Dissent ({len(dis)})"))
-                lines.append(("", ", ".join(j.label for j in dis)))
+                lines.append(("faces", ", ".join(j.label for j in dis),
+                              dis, "dissent"))
             if oth:
                 lines.append(("h", "Did not participate"))
-                lines.append(("", ", ".join(j.last for j in oth)))
+                lines.append(("faces", ", ".join(j.last for j in oth),
+                              oth, "separate"))
     elif case.opinions:
         # No per-justice vote recorded — show who *wrote* each opinion.
         for kind, label in (("majority", "Majority opinion"),
@@ -79,6 +70,19 @@ def oyez_lines(case) -> list[tuple]:
                 lines.append(("", ", ".join(o.last for o in ops)))
         lines.append(("lbl", "Opinion authors only — Oyez records no "
                              "per-justice vote for this case."))
+
+    about = case.description or case.question
+    if about:
+        lines.append(("h", "What it's about"))
+        lines.append(("", about))
+    if case.question and case.question != about:
+        lines.append(("h", "Question presented"))
+        lines.append(("", case.question))
+    # Oyez's "Conclusion" answers the question presented (how the Court
+    # resolved it, with the reasoning) — show it directly under the QP.
+    if case.conclusion:
+        lines.append(("h", "Answer"))
+        lines.append(("", case.conclusion))
 
     if case.oral_arguments:
         lines.append(("h", "Oral argument"))

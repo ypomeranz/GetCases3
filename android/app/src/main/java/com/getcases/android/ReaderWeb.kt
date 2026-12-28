@@ -29,6 +29,8 @@ interface ReaderEvents {
     /** The selection is to be looked up as a citation. */
     fun lookUp(words: String) {}
     fun textAt(place: String) {}
+    /** The writing of the opinion being read is another. */
+    fun partAt(id: String) {}
     fun scanAt(page: Int, pages: Int) {}
     fun found(which: Int, of: Int) {}
     fun failed(why: String) {}
@@ -106,13 +108,23 @@ class ReaderWeb(context: Context, private val events: ReaderEvents) : WebView(co
         )
     }
 
-    fun showScan(file: File, at: Int, dark: Boolean) {
+    /** Puts in the links of a long opinion: *changed* is mobile_app.py's. */
+    fun relink(changed: String) {
+        val first = onReady
+        val put = { evaluateJavascript("reader.relink($changed); 0", null) }
+        // Not before the page they go in is there.
+        if (first == null) put() else onReady = { first(); put() }
+    }
+
+    /** *mark*, if any, is looked for in the scan's words, to open at. */
+    fun showScan(file: File, at: Int, dark: Boolean, mark: String = "") {
         page = "scan"
         scan = file
         settings.setSupportZoom(true)
         settings.builtInZoomControls = true
         settings.displayZoomControls = false
-        loadUrl("$HOST/assets/web/pdf.html?file=/scan/${Uri.encode(file.name)}&page=$at&dark=${if (dark) 1 else 0}")
+        loadUrl("$HOST/assets/web/pdf.html?file=/scan/${Uri.encode(file.name)}&page=$at&dark=${if (dark) 1 else 0}" +
+            if (mark.isEmpty()) "" else "&mark=${Uri.encode(mark)}")
     }
 
     /** Calls *name* of the page's own functions. */
@@ -158,6 +170,7 @@ class ReaderWeb(context: Context, private val events: ReaderEvents) : WebView(co
     /** `Gc` in the pages' scripts, called on a thread of the web view's. */
     private inner class Bridge {
         @JavascriptInterface fun at(place: String) { post { events.textAt(place) } }
+        @JavascriptInterface fun part(id: String) { post { events.partAt(id) } }
         @JavascriptInterface fun page(index: Int, of: Int) { post { events.scanAt(index, of) } }
         @JavascriptInterface fun found(which: Int, of: Int) { post { events.found(which, of) } }
         @JavascriptInterface fun failed(why: String) { post { events.failed(why) } }
