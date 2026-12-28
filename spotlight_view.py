@@ -118,8 +118,6 @@ class ResultsView:
         self._canvas = self._list.canvas
         self._scrollbar = ttk.Scrollbar(
             area, orient="vertical", command=self._canvas.yview,
-            style="Modern.Vertical.TScrollbar" if widgets.CTK_AVAILABLE
-            else "Vertical.TScrollbar",
         )
         self._canvas.configure(yscrollcommand=self._scrollbar.set)
         self._canvas.pack(side="left", fill="both", expand=True)

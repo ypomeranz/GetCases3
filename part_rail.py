@@ -9,13 +9,13 @@ from typing import Optional
 
 # The color of each part of an opinion.  The text view takes its headings and
 # part map from these too, so the strip reads identically beside a PDF and
-# beside the CourtListener/Scholar text.
+# beside the CourtListener/Scholar text.  The Android app has the same ones.
 PDF_PART_COLORS = {
-    "syllabus": "#555555",
-    "majority": "#1a3e72",      # dark blue
-    "concurrence": "#1a7a3c",   # dark green
-    "dissent": "#a31515",       # dark red
-    "separate": "#59636f",      # neutral slate: role is not reliably known
+    "syllabus": "#6b665d",
+    "majority": "#1f4e8c",      # blue
+    "concurrence": "#2f7d4f",   # green
+    "dissent": "#b3452e",       # brick red
+    "separate": "#7a7365",      # neutral: role is not reliably known
 }
 
 

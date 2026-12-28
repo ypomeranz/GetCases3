@@ -28,6 +28,7 @@ from widgets import (
     UI,
     fit_toplevel_geometry,
     install_status_label,
+    serif,
     style_ui_button,
     ui_button,
     ui_button_enable,
@@ -120,7 +121,7 @@ class BriefCheckWindow:
         panes = tk.PanedWindow(self._win, orient="horizontal", sashwidth=7,
                                borderwidth=0, background=UI["border"])
         panes.pack(fill="both", expand=True, padx=12, pady=(4, 8))
-        self._brief = self._text(panes, "Georgia", 14)
+        self._brief = self._text(panes, serif(self._win), 14)
         self._found = self._text(panes, "Segoe UI" if os.name == "nt"
                                  else "Helvetica", 16)
         self._panes = panes
@@ -136,7 +137,7 @@ class BriefCheckWindow:
         """A pane of text that is read and not written in."""
         frame = ui_frame(panes)
         text = tk.Text(frame, wrap="word", padx=pad, pady=10, borderwidth=0,
-                       highlightthickness=0, width=20, background="#ffffff",
+                       highlightthickness=0, width=20, background=UI["window"],
                        foreground=UI["text"], state="disabled",
                        font=tkfont.Font(root=self._win, family=family,
                                         size=reader_font.size()))

@@ -19,11 +19,14 @@ from typed_citations import (
     parse_citation_line,
     parse_statute_query,
 )
+import widgets
 from widgets import (
+    UI,
     ensure_modern_ttk_styles,
     fit_toplevel_geometry,
     install_status_label,
     ui_button,
+    ui_button_enable,
     ui_entry,
     ui_frame,
     ui_listbox,
@@ -51,13 +54,15 @@ class LineBox:
         frame.columnconfigure(1, weight=1)
         ttk.Label(frame, text=prompt).grid(row=0, column=0, sticky="w")
         self._typed = tk.StringVar()
-        entry = ttk.Entry(frame, textvariable=self._typed, width=width)
+        entry = ui_entry(frame, textvariable=self._typed)
+        entry.configure(width=width * 8 if widgets.CTK_AVAILABLE else width)
         entry.grid(row=0, column=1, padx=6, sticky="we")
         entry.focus_set()
-        self._button = ttk.Button(frame, text=button, command=self._go)
+        self._button = ui_button(frame, button, command=self._go,
+                                 primary=True, width=84)
         self._button.grid(row=0, column=2)
         self._said = tk.StringVar(value=hint)
-        ttk.Label(frame, textvariable=self._said, foreground="gray").grid(
+        ttk.Label(frame, textvariable=self._said, foreground=UI["muted"]).grid(
             row=1, column=0, columnspan=3, sticky="w", pady=(8, 0))
         entry.bind("<Return>", lambda _e: self._go())
         self._act = go
@@ -76,7 +81,7 @@ class LineBox:
     def busy(self, on: bool) -> bool:
         """Grey the button out, or bring it back; False once closed."""
         try:
-            self._button.config(state="disabled" if on else "normal")
+            ui_button_enable(self._button, not on)
         except tk.TclError:
             return False
         return True
@@ -175,22 +180,26 @@ def open_citation_list(app) -> None:
         frame,
         text="One citation per line — case name optional, pin cite "
              "(page, or page and footnote) after the page number:",
+        wraplength=530,
     ).pack(anchor="w")
     ttk.Label(
-        frame, foreground="gray",
+        frame, foreground=UI["muted"],
         text="e.g.  Monroe v. Pape, 365 U.S. 167, 171 (1961)"
-             "   ·   Monroe v. Pape, 365 U.S. 167, 171 n.4 (1961)",
-    ).pack(anchor="w", pady=(0, 4))
-    typed = tk.Text(frame, height=9, wrap="none", undo=True)
+             "\n       Monroe v. Pape, 365 U.S. 167, 171 n.4 (1961)",
+    ).pack(anchor="w", pady=(4, 8))
+    typed = tk.Text(frame, height=9, wrap="none", undo=True, relief="flat",
+                    padx=8, pady=6, highlightthickness=1,
+                    highlightbackground=UI["border"],
+                    highlightcolor=UI["float_border"])
     typed.pack(fill="both", expand=True)
     row = ttk.Frame(frame)
     row.pack(fill="x", pady=(6, 0))
-    button = ttk.Button(row, text="Open All")
+    button = ui_button(row, "Open All", lambda: go(), primary=True, width=92)
     button.pack(side="left")
     said = tk.StringVar()
-    ttk.Label(row, textvariable=said, foreground="gray").pack(
+    ttk.Label(row, textvariable=said, foreground=UI["muted"]).pack(
         side="left", padx=8, fill="x", expand=True)
-    missed = tk.Text(frame, height=4, foreground="#a31515", state="disabled")
+    missed = tk.Text(frame, height=4, foreground=UI["danger"], state="disabled")
 
     def go() -> None:
         lines = [line.strip() for line in typed.get("1.0", "end").splitlines()
@@ -202,7 +211,7 @@ def open_citation_list(app) -> None:
         if sources == (None, None):
             said.set(_NO_SOURCE)
             return
-        button.config(state="disabled")
+        ui_button_enable(button, False)
         threading.Thread(target=run, args=(lines, sources),
                          daemon=True).start()
 
@@ -230,7 +239,7 @@ def open_citation_list(app) -> None:
 
     def finish(opened: int, failures: list) -> None:
         try:
-            button.config(state="normal")
+            ui_button_enable(button, True)
             missed.config(state="normal")
             missed.delete("1.0", "end")
             missed.insert("1.0", "\n".join(failures))
@@ -244,8 +253,6 @@ def open_citation_list(app) -> None:
         say(f"Opened {opened} of {opened + len(failures)}; "
             f"{len(failures)} not found:" if failures
             else f"Opened all {opened} citation(s).")
-
-    button.config(command=go)
 
 
 # -- the English Reports by name ---------------------------------------------------

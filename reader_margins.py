@@ -23,13 +23,13 @@ from bylines import (
 )
 from part_rail import PDF_PART_COLORS, rail_bands, wash_hex
 from pdf_pane import PdfPane
-from widgets import HoverTip
+from widgets import HoverTip, serif
 
 #: Pages of the U.S. Reports, matched to the text from a scan of them.
 US_PAGE_COLOR = "#087f8c"
-#: The text's own reporter pages: a dark slate rather than black, so that the
+#: The text's own reporter pages: a warm gray rather than black, so that the
 #: margin reads as a margin beside the text.
-PAGE_COLOR = "#4f5762"
+PAGE_COLOR = "#6b665d"
 
 COLUMN_W = 70       # room for both sets of page numbers side by side (px)
 #: Digits a narrow column is cut to hold.  No reporter in ordinary use runs
@@ -44,7 +44,7 @@ COLUMN_W_UNMEASURED = 32
 MAP_W = 104         # the labelled map of the parts (px)
 PART_COLORS = {kind: PDF_PART_COLORS[kind] for kind in
                ("dissent", "concurrence", "separate", "majority")}
-_NOBODYS_COLOR = "#666666"      # a syllabus's or a caption's
+_NOBODYS_COLOR = "#6b665d"      # a syllabus's or a caption's
 
 def short_label(label: str, kind: str) -> str:
     """A compact label for the narrow part-map strip.  For separate
@@ -92,10 +92,10 @@ class PageColumn:
         self._on_width = on_width
         self._size = max(size - 2, 7)
         self.font = tkfont.Font(
-            family="Georgia", size=self._size, weight="bold")
+            family=serif(parent), size=self._size, weight="bold")
         # Its twin, nothing is drawn with, for measuring — see _ruler.
         self._ruler_font = tkfont.Font(
-            family="Georgia", size=self._size, weight="bold")
+            family=serif(parent), size=self._size, weight="bold")
         self._widths: dict[int, int] = {}       # type size → narrow width
         self._items: list[list] = []            # [canvas id, (x, y, …)]
         self._shown: Optional[tuple] = None     # what is drawn (see _paint)

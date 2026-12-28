@@ -16,6 +16,7 @@ from typing import NamedTuple, Optional
 import case_download
 import scholar_access
 import settings_dialogs
+import widgets
 from cite_forms import court_result_label, pick_citation
 from court_catalog import COURT_BLUEBOOK, all_court_ids
 from court_hints import scholar_source_year
@@ -32,19 +33,38 @@ from search_ranking import (
     has_meaning,
     main_view_scotus_order,
 )
-from widgets import HoverTip
+from widgets import (
+    HoverTip,
+    UI,
+    ctk,
+    ensure_modern_theme,
+    ensure_modern_ttk_styles,
+    install_status_label,
+    serif,
+    ui_button,
+    ui_button_enable,
+    ui_checkbox,
+    ui_combobox,
+    ui_entry,
+    ui_font,
+    ui_frame,
+    ui_label,
+)
+
+#: The margin either side of the window, in pixels.
+EDGE = 20
 
 #: CourtListener's columns: key, heading, width, least width, alignment.
 COLUMNS = (
     ("case_name", "Case Name", 310, 150, "w"),
-    ("court", "Court", 70, 50, "center"),
-    ("date_filed", "Date Filed", 85, 70, "center"),
-    ("citation", "Citation", 140, 80, "w"),
-    ("status", "Status", 110, 70, "w"),
+    ("court", "Court", 80, 50, "w"),
+    ("date_filed", "Date Filed", 95, 70, "w"),
+    ("citation", "Citation", 130, 80, "w"),
+    ("status", "Status", 85, 70, "w"),
 )
 SCHOLAR_COLUMNS = (
-    ("case", "Case", 250, 120, "w"),
-    ("source", "Court / Year", 140, 80, "w"),
+    ("case", "Case", 230, 120, "w"),
+    ("source", "Court / Year", 180, 80, "w"),
 )
 #: How many of Google Scholar's results are asked for.
 SCHOLAR_LIMIT = 15
@@ -104,9 +124,15 @@ class MainWindow:
         self._number = 0                    # of the latest search
         self._sorted_by: dict = {}          # tree → (column, reverse)
 
-        ttk.Style().configure("Treeview", rowheight=28)
-        self._build_search(app.root)
-        self._build_results(app.root)
+        ensure_modern_theme()
+        ensure_modern_ttk_styles(app.root)
+        app.root.configure(background=UI["window"])
+        # A frame of its own: a CustomTkinter widget takes over the
+        # configure() of the plain one it is put in.
+        page = tk.Frame(app.root, background=UI["window"])
+        page.pack(fill="both", expand=True)
+        self._build_search(page)
+        self._build_results(page)
 
     def focus(self) -> None:
         self._query_entry.focus_set()
@@ -114,136 +140,163 @@ class MainWindow:
     # -- building it ----------------------------------------------------------
 
     def _build_search(self, root: tk.Misc) -> None:
-        frame = ttk.LabelFrame(root, text="Search", padding=6)
-        frame.pack(fill="x", padx=10, pady=(10, 4))
+        frame = ui_frame(root)
+        frame.pack(fill="x", padx=EDGE, pady=(16, 0))
 
-        row = ttk.Frame(frame)
-        row.pack(fill="x", pady=(0, 4))
-        ttk.Label(row, text="Query:").pack(side="left")
+        # What to search for, in a field like Spotlight's.
+        row = ui_frame(frame)
+        row.pack(fill="x")
         self._query_var = tk.StringVar()
-        self._query_entry = ttk.Entry(row, textvariable=self._query_var)
-        self._query_entry.pack(side="left", padx=6, fill="x", expand=True)
+        self._query_entry = self._search_field(row)
         self._query_entry.bind("<Return>", lambda _e: self.search())
-        self._search_btn = ttk.Button(row, text="Search",
-                                      command=self.search)
-        self._search_btn.pack(side="left", padx=(0, 4))
+        self._search_btn = ui_button(row, "Search", command=self.search,
+                                     primary=True, width=104)
+        self._search_btn.pack(side="left", fill="y", padx=(10, 0))
+
+        row = ui_frame(frame)
+        row.pack(fill="x", pady=(10, 0))
+        self._courts_btn_var = tk.StringVar(value="Courts: All ▾")
+        courts = ui_button(
+            row, self._courts_btn_var.get(), width=120,
+            command=lambda: CourtPickerDialog(self._app.root, self._courts,
+                                              self._courts_picked))
+        courts.configure(textvariable=self._courts_btn_var)
+        courts.pack(side="left", padx=(0, 16))
+        self._date_from_var = self._add_date(row, "Filed from")
+        self._date_to_var = self._add_date(row, "to")
+        ui_label(row, "CourtListener results", muted=True).pack(
+            side="left", padx=(8, 6))
+        self._limit_var = tk.StringVar(value="20")
+        ui_combobox(row, self._limit_var,
+                    ("5", "10", "20", "50", "100", "200", "All")).pack(
+            side="left", padx=(0, 16))
         self._by_meaning_var = tk.BooleanVar(value=False)
-        by_meaning = ttk.Checkbutton(row, text="By meaning",
-                                     variable=self._by_meaning_var)
-        by_meaning.pack(side="left", padx=4)
+        by_meaning = ui_checkbox(row, "By meaning", self._by_meaning_var)
+        by_meaning.pack(side="left")
         HoverTip(by_meaning, lambda: MEANING_TIP)
 
-        row = ttk.Frame(frame)
-        row.pack(fill="x")
-        self._courts_btn_var = tk.StringVar(value="Courts: All ▾")
-        ttk.Button(
-            row, textvariable=self._courts_btn_var,
-            command=lambda: CourtPickerDialog(root, self._courts,
-                                              self._courts_picked),
-        ).pack(side="left", padx=(0, 12))
-        self._date_from_var = self._add_date(row, "Filed from:")
-        self._date_to_var = self._add_date(row, "to:")
-        ttk.Label(row, text="  CourtListener results:").pack(side="left")
-        self._limit_var = tk.StringVar(value="20")
-        ttk.Combobox(
-            row, textvariable=self._limit_var, state="normal", width=5,
-            values=("5", "10", "20", "50", "100", "200", "All"),
-        ).pack(side="left", padx=4)
+    def _search_field(self, row: tk.Misc):
+        """The field the search is typed in, placed in *row*."""
+        if not widgets.CTK_AVAILABLE:
+            entry = ui_entry(row, textvariable=self._query_var)
+            entry.pack(side="left", fill="x", expand=True)
+            return entry
+        box = ctk.CTkFrame(row, corner_radius=12, fg_color=UI["surface"])
+        box.pack(side="left", fill="x", expand=True)
+        ctk.CTkLabel(box, text="⚖", font=ui_font(18), width=24,
+                     text_color=UI["muted"]).pack(side="left", padx=(14, 0))
+        # No placeholder: CustomTkinter shows none in a field with a variable.
+        entry = ctk.CTkEntry(
+            box, textvariable=self._query_var, font=ui_font(16), height=36,
+            border_width=0, fg_color="transparent", text_color=UI["text"])
+        entry.pack(side="left", fill="x", expand=True, padx=(4, 12), pady=4)
+        return entry
 
     @staticmethod
     def _add_date(row: tk.Misc, label: str) -> tk.StringVar:
-        ttk.Label(row, text=label).pack(side="left")
+        ui_label(row, label, muted=True).pack(side="left")
         var = tk.StringVar()
-        ttk.Entry(row, textvariable=var, width=12).pack(side="left", padx=4)
+        entry = ui_entry(row, textvariable=var)
+        entry.configure(width=104 if widgets.CTK_AVAILABLE else 12)
+        entry.pack(side="left", padx=(6, 10))
+        HoverTip(entry, lambda: "A date, as 2015-06-26")
         return var
 
     def _build_results(self, root: tk.Misc) -> None:
-        frame = ttk.LabelFrame(root, text="Results", padding=6)
-        frame.pack(fill="both", expand=True, padx=10, pady=4)
+        frame = ui_frame(root)
+        frame.pack(fill="both", expand=True, padx=EDGE, pady=(14, 12))
 
         # The status line and the buttons are packed first, so that they show
         # however short the window is; above them a strip for the preview.
-        bottom = ttk.Frame(frame)
-        bottom.pack(side="bottom", fill="x", pady=(4, 0))
-        self._download_btn = ttk.Button(
-            bottom, text="Download PDF", state="disabled",
-            command=self.download)
-        self._download_btn.pack(side="right", padx=4)
-        self._read_btn = ttk.Button(
-            bottom, state="disabled", command=self.read,
+        bottom = ui_frame(frame)
+        bottom.pack(side="bottom", fill="x", pady=(10, 0))
+        self._download_btn = ui_button(bottom, "Download PDF", width=120,
+                                       command=self.download)
+        self._read_btn = ui_button(
+            bottom, command=self.read, width=110,
             text="Scholar Text" + ("" if scholar_access.AVAILABLE
                                    else " (needs beautifulsoup4)"))
-        self._read_btn.pack(side="right", padx=4)
-        ttk.Label(bottom, textvariable=self._app._status_var, anchor="w").pack(
-            side="left", fill="x", expand=True)
+        for button in (self._download_btn, self._read_btn):
+            ui_button_enable(button, False)
+            button.pack(side="right", padx=(8, 0))
+        install_status_label(bottom, self._app._status_var, padx=(0, 12))
 
-        preview = ttk.LabelFrame(frame, text="Preview", padding=2)
-        preview.pack(side="bottom", fill="x", pady=(4, 0))
         self._preview_text = tk.Text(
-            preview, wrap="word", height=4, state="disabled",
-            font=("TkDefaultFont", 9), relief="flat", background="#f5f5f5")
-        self._preview_text.pack(fill="x", expand=True)
+            frame, wrap="word", height=4, state="disabled",
+            font=(serif(root), 13), relief="flat", borderwidth=0,
+            highlightthickness=0, padx=14, pady=8, spacing2=3,
+            background=UI["surface"], foreground=UI["text"])
+        self._preview_text.pack(side="bottom", fill="x", pady=(10, 0))
 
-        columns = ttk.PanedWindow(frame, orient="horizontal")
+        columns = tk.PanedWindow(
+            frame, orient="horizontal", sashwidth=17, borderwidth=0,
+            sashrelief="flat", background=UI["window"])
         columns.pack(fill="both", expand=True)
 
-        left = ttk.Frame(columns)
-        columns.add(left, weight=3)
-        self._heading(left, "CourtListener").pack(anchor="w")
-        # A double click opens the text to be read, not a download.  No right
-        # click: a case's citing cases are its window's side panel's to show.
+        left = tk.Frame(columns, background=UI["window"])
+        columns.add(left, stretch="always", minsize=420, width=760)
+        # The orders first, at the foot: a short window shortens the list
+        # above them.  A double click opens the text to be read, not a
+        # download.  No right click: a case's citing cases are its window's
+        # side panel's to show.
+        apart = tk.Frame(left, background=UI["window"])
+        apart.pack(side="bottom", fill="x", pady=(10, 0))
+        self._heading(apart, "Likely minor orders").pack(fill="x")
+        self._orders_tree = self._add_tree(
+            apart, COLUMNS, selected=self._courtlistener_row_selected,
+            opens=self.read, height=3)
+        self._heading(left, "CourtListener").pack(fill="x")
         self._tree = self._add_tree(
             left, COLUMNS, selected=self._courtlistener_row_selected,
             opens=self.read)
-        line = ttk.Frame(left)
-        line.pack(fill="x", pady=(4, 0))
-        ttk.Separator(line, orient="horizontal").pack(fill="x")
-        self._heading(line, "Likely minor orders").pack(
-            anchor="w", pady=(2, 0))
-        self._orders_tree = self._add_tree(
-            left, COLUMNS, selected=self._courtlistener_row_selected,
-            opens=self.read, height=4)
         for tree in (self._tree, self._orders_tree):
             for key, label, *_ in COLUMNS:
                 tree.heading(key, command=lambda t=tree, k=key: self._sort(
                     t, k))
 
-        right = ttk.Frame(columns)
-        columns.add(right, weight=2)
-        header = ttk.Frame(right)
+        right = tk.Frame(columns, background=UI["window"])
+        columns.add(right, stretch="always", minsize=260)
+        header = ui_frame(right)
         header.pack(fill="x")
         self._heading(header, "Google Scholar").pack(side="left")
         self._scholar_status_var = tk.StringVar(value="")
-        ttk.Label(header, textvariable=self._scholar_status_var,
-                  foreground="gray").pack(side="right")
+        ui_label(header, size=12, muted=True,
+                 textvariable=self._scholar_status_var).pack(
+            side="right", padx=(0, 4))
         self._scholar_tree = self._add_tree(
             right, SCHOLAR_COLUMNS, selected=self._scholar_row_selected,
             opens=self.read)
 
     @staticmethod
-    def _heading(parent: tk.Misc, text: str) -> ttk.Label:
-        return ttk.Label(parent, text=text, foreground="gray",
-                         font=("TkDefaultFont", 9, "italic"))
+    def _heading(parent: tk.Misc, text: str):
+        return ui_label(parent, text, size=13, weight="bold", anchor="w")
 
     @staticmethod
     def _add_tree(parent: tk.Misc, columns: tuple, *, selected, opens,
                   height: int = 0) -> ttk.Treeview:
         """A list of results with its scroll bar, *height* rows tall or
-        filling what room there is.  *selected* is told, with the tree, of a
-        row selected in it, and a double click *opens* the row."""
-        frame = ttk.Frame(parent)
+        filling what room there is, under a hairline.  *selected* is told,
+        with the tree, of a row selected in it, and a double click *opens* the
+        row."""
+        tk.Frame(parent, height=1, background=UI["border"]).pack(
+            fill="x", pady=(4, 0))
+        frame = ui_frame(parent)
         frame.pack(fill="x" if height else "both", expand=not height)
         tree = ttk.Treeview(
             frame, columns=[column[0] for column in columns],
             show="headings", selectmode="browse",
+            style="Cases.Modern.Treeview",
             **({"height": height} if height else {}))
         for key, label, width, least, anchor in columns:
-            tree.heading(key, text=label)
-            tree.column(key, width=width, minwidth=least, anchor=anchor)
+            # A heading stands over the start of what it heads.
+            tree.heading(key, text=label, anchor=anchor)
+            # The case's name gives way as the window narrows, and no other.
+            tree.column(key, width=width, minwidth=least, anchor=anchor,
+                        stretch=key == columns[0][0])
         bar = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
         tree.configure(yscrollcommand=bar.set)
-        tree.pack(side="left", fill="x" if height else "both", expand=True)
         bar.pack(side="right", fill="y")
+        tree.pack(side="left", fill="x" if height else "both", expand=True)
         tree.bind("<Double-1>", lambda _e: opens())
         tree.bind("<<TreeviewSelect>>", lambda _e: selected(tree))
         return tree
@@ -274,8 +327,8 @@ class MainWindow:
         if not tree.selection():
             return
         self._select_only_in(tree)
-        self._download_btn.config(state="normal")
-        self._read_btn.config(state="normal")
+        self._download_btn.configure(state="normal")
+        self._read_btn.configure(state="normal")
         item = self._results[int(tree.selection()[0])]
         self._preview(courtlistener_result_snippet(item)
                       or "(No preview available — download PDF for full "
@@ -286,8 +339,8 @@ class MainWindow:
         if result is None:
             return
         self._select_only_in(tree)
-        self._download_btn.config(state="disabled")  # no CourtListener record
-        self._read_btn.config(state="normal")
+        self._download_btn.configure(state="disabled")  # no CourtListener record
+        self._read_btn.configure(state="normal")
         self._preview(result.snippet or "(no snippet on the results page)")
 
     def _selected_on_courtlistener(self) -> Optional[dict]:
@@ -344,7 +397,7 @@ class MainWindow:
     def _busy(self, on: bool) -> None:
         """A case is being fetched, or has been."""
         for button in (self._download_btn, self._read_btn, self._search_btn):
-            button.config(state="disabled" if on else "normal")
+            ui_button_enable(button, not on)
 
     # -- searching ------------------------------------------------------------
 
@@ -403,7 +456,7 @@ class MainWindow:
                 "unavailable.")
             return
         app.say_status("Searching…")
-        self._search_btn.config(state="disabled")
+        self._search_btn.configure(state="disabled")
         self._searching = threading.Thread(
             target=self._ask_courtlistener, args=(client, search),
             daemon=True)
@@ -425,8 +478,8 @@ class MainWindow:
         return app.get_client()
 
     def _clear(self) -> None:
-        self._download_btn.config(state="disabled")
-        self._read_btn.config(state="disabled")
+        self._download_btn.configure(state="disabled")
+        self._read_btn.configure(state="disabled")
         for tree in (self._tree, self._orders_tree, self._scholar_tree):
             tree.delete(*tree.get_children())
         self._results = []
@@ -471,7 +524,7 @@ class MainWindow:
                         values=result_row(item))
             self._results.append(item)
         if done:
-            self._search_btn.config(state="normal")
+            self._search_btn.configure(state="normal")
         self._app.say_status(_progress(
             len(self._results), page.get("count", len(self._results)),
             search.limit, done, exhausted))
@@ -479,7 +532,7 @@ class MainWindow:
     def _search_failed(self, search: Search, message: str) -> None:
         if search.number != self._number:
             return
-        self._search_btn.config(state="normal")
+        self._search_btn.configure(state="normal")
         self._app.say_status(f"Error: {message}")
         messagebox.showerror("API Error", message)
 

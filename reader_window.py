@@ -77,10 +77,13 @@ from text_justify import Justifier
 from text_places import TextPlaces, find_reading_place, reading_place
 from view_hosts import EmbeddedCaseHost, case_view_host
 from widgets import (
+    UI,
     ensure_modern_ttk_styles,
     fit_toplevel_geometry,
     install_status_label,
+    installed_family,
     screen_text_scale,
+    serif,
     set_ui_button_width,
     style_ui_button,
     ui_button,
@@ -213,13 +216,13 @@ class ReaderWindow:
       • a toggle to the CourtListener version of the text.
     """
 
-    _PAGENUM_COLOR = "#8e44ad"   # muted purple — visible but not loud
-    # The page: white, as the scans are, and type a shade off black, which
-    # is easier on the eye over a long opinion than black on white.
-    _READ_BG = "#ffffff"
-    _READ_FG = "#1f2328"
-    _READ_SELECT_BG = "#cfe0f9"          # a selection that leaves the type be
-    _READ_SELECT_BG_IDLE = "#e3ebf7"     # …while the window is not in front
+    _PAGENUM_COLOR = UI["muted"]     # there to be found, not to be read
+    # The page: warm paper, and type a shade off black, which is easier on
+    # the eye over a long opinion than black on white.
+    _READ_BG = UI["window"]
+    _READ_FG = UI["text"]
+    _READ_SELECT_BG = "#cfdff5"          # a selection that leaves the type be
+    _READ_SELECT_BG_IDLE = UI["selection_idle"]  # …the window not in front
     #: The longest line the opinion is set to, in average characters of its
     #: body face — about the measure of the printed reporter, and well within
     #: what reads comfortably at length.  A wider window centres the column.
@@ -229,14 +232,14 @@ class ReaderWindow:
     #: of it they carry already — Century Schoolbook little, Palatino more
     #: — so only the difference is added (see _apply_leading).
     _LINE_HEIGHT = 1.5
-    _LINK_COLOR = "#1a56b0"
+    _LINK_COLOR = UI["accent"]
     # Top-of-window label & RTF headings.
     _DISSENT_COLOR = PDF_PART_COLORS["dissent"]
     _CONCUR_COLOR = PDF_PART_COLORS["concurrence"]
-    _DISSENT_BG = "#fbeeee"      # very light red — full-view box behind a dissent
-    _CONCUR_BG = "#eef7f0"       # very light green — box behind a concurrence
+    _DISSENT_BG = "#fcf2ea"      # very light red — full-view box behind a dissent
+    _CONCUR_BG = "#f3f7ec"       # very light green — box behind a concurrence
     _SEPARATE_COLOR = PDF_PART_COLORS["separate"]
-    _SEPARATE_BG = "#f1f3f5"     # neutral gray: neither assent nor disagreement
+    _SEPARATE_BG = "#f7f3e9"     # neutral: neither assent nor disagreement
     # In the full-opinion view the region behind a concurrence/dissent gets a
     # light background tint; the body text itself stays black and the active
     # part is named, in color, at the top of the window.
@@ -649,14 +652,14 @@ class ReaderWindow:
         )
         self._fonts["fnhead"] = fnhead_font
         txt.tag_configure(
-            "fnhead", font=fnhead_font, foreground="#666666", spacing1=10
+            "fnhead", font=fnhead_font, foreground=UI["muted"], spacing1=10
         )
         # Star-pagination markers are reporter page references the app
         # interleaves into the text, not the Court's prose, so they stay in
         # the default serif even when a SCOTUS body switches to Century
         # Schoolbook.
         pagenum_font = tkfont.Font(
-            family="Georgia", size=max(self._base_size - 1, 8), weight="bold"
+            family=serif(win), size=max(self._base_size - 1, 8), weight="bold"
         )
         self._fonts["pagenum"] = pagenum_font
         txt.tag_configure(
@@ -665,7 +668,7 @@ class ReaderWindow:
         txt.tag_configure("citelink", foreground=self._LINK_COLOR)
         txt.tag_bind("citelink", "<Enter>", self._on_link_enter)
         txt.tag_bind("citelink", "<Leave>", self._on_link_leave)
-        txt.tag_configure("jumpflash", background="#fff2a8")
+        txt.tag_configure("jumpflash", background="#ffe58a")
         # This window shows either the text view or a PDF pane, so the find
         # keys are routed by _find_open/_find_step rather than owned by either.
         self._finder = TextFinder(win, txt, text_frame, bind_keys=False)
@@ -1058,6 +1061,7 @@ class ReaderWindow:
         "Century Schoolbook Std",
         "TeX Gyre Schola",
         "Century",
+        "Charter",      # macOS has none of them, but this book face
     )
     # Non-SCOTUS opinions use Palatino Linotype; the follow-on names cover
     # common Palatino-compatible installs on macOS/Linux before falling back to
@@ -1079,15 +1083,10 @@ class ReaderWindow:
         metrics, with compatible fallbacks for systems that lack the Windows
         font.
         """
-        available = {f.lower() for f in tkfont.families(self._win)}
-        families = (
-            self._SCOTUS_FONT_FAMILIES
-            if self.citation.is_scotus else self._NON_SCOTUS_FONT_FAMILIES
-        )
-        for fam in families:
-            if fam.lower() in available:
-                return fam
-        return families[0]
+        families = self._NON_SCOTUS_FONT_FAMILIES
+        if self.citation.is_scotus:
+            families = self._SCOTUS_FONT_FAMILIES + families
+        return installed_family(families, self._win) or serif(self._win)
 
     # ------------------------------------------------------------------
     # Putting the opinion on screen
@@ -1108,7 +1107,7 @@ class ReaderWindow:
             return
         tags.append(self._font_tag(
             span.italic, span.bold, span.small, span.sup,
-            family="Georgia" if neutral else None,
+            family=serif(txt) if neutral else None,
         ))
         if span.underline:
             tags.append("underline")

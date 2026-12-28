@@ -32,9 +32,11 @@ from scan_reading import read_scan
 from view_hosts import case_view_host, secondary_view_host
 from widgets import (
     ACCEL,
+    UI,
     ensure_modern_ttk_styles,
     fit_toplevel_geometry,
     install_status_label,
+    serif,
     ui_button,
     ui_frame,
     ui_label,
@@ -73,8 +75,9 @@ class SlipTextWindow:
 
         frame = ttk.Frame(win)
         frame.pack(fill="both", expand=True, padx=8, pady=(8, 4))
-        body = tk.Text(frame, wrap="word", font=("Georgia", reader_font.size()),
-                       padx=14, pady=10, undo=False)
+        body = tk.Text(frame, wrap="word", font=(serif(win), reader_font.size()),
+                       padx=18, pady=10, undo=False, relief="flat",
+                       borderwidth=0, highlightthickness=0, spacing2=4)
         vsb = ttk.Scrollbar(frame, orient="vertical", command=body.yview)
         body.configure(yscrollcommand=vsb.set)
         vsb.pack(side="right", fill="y")
@@ -130,13 +133,13 @@ def _parts_strip(parent, sections: list, goto) -> ttk.Frame:
         lbl = tk.Label(
             nav, text=sec.label, anchor="w", justify="left",
             wraplength=150, cursor="hand2",
-            foreground=PDF_PART_COLORS.get(sec.kind, "#333333"),
+            foreground=PDF_PART_COLORS.get(sec.kind, UI["text"]),
             font=("TkDefaultFont", 9, "underline"),
         )
         lbl.pack(fill="x", pady=2)
         lbl.bind("<Button-1>", lambda _e, t=target: goto(*t))
         page_no = tk.Label(nav, text=f"p. {target[0] + 1}",
-                           anchor="w", foreground="#999999",
+                           anchor="w", foreground=UI["muted"],
                            font=("TkDefaultFont", 8))
         page_no.pack(fill="x", padx=(8, 0))
     return nav

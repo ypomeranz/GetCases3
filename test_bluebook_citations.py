@@ -7772,8 +7772,8 @@ class WriterParentheticalTests(unittest.TestCase):
             "(Story, J., separate opinion).",
         )
         self.assertEqual(win._PART_BOX_TAGS["separate"], "box-separate")
-        self.assertEqual(win._PART_LABEL_COLORS["separate"], "#59636f")
-        self.assertEqual(win._SEPARATE_BG, "#f1f3f5")
+        self.assertEqual(win._PART_LABEL_COLORS["separate"], "#7a7365")
+        self.assertEqual(win._SEPARATE_BG, "#f7f3e9")
 
     def test_a_lead_opinion_that_only_announces_the_judgment(self):
         part = self._part(

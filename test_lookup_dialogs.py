@@ -13,7 +13,11 @@ import citation_opener
 import eng_rep
 import lookup_dialogs
 import stored_opinions
+import widgets
 from key_fakes import press
+
+BUTTONS = (ttk.Button, *((widgets.ctk.CTkButton,)
+                         if widgets.CTK_AVAILABLE else ()))
 
 
 def _root():
@@ -66,7 +70,7 @@ class DialogTests(unittest.TestCase):
 
     def look_up(self, typed):
         """Type a line in the dialog open, and press Return."""
-        entry = next(self.widgets(ttk.Entry))
+        entry = next(self.widgets(tk.Entry))
         entry.delete(0, "end")
         entry.insert(0, typed)
         press(entry, "Return")
@@ -89,7 +93,7 @@ class QuickLookupTests(DialogTests):
             year="1961")
         self.assertEqual(self.said(), "Opened 365 U.S. 167.")
         self.assertEqual(
-            str(next(self.widgets(ttk.Button)).cget("state")), "normal")
+            str(next(self.widgets(BUTTONS)).cget("state")), "normal")
 
     def test_one_not_found_is_told_over_the_dialog(self):
         self.app.open_cited_text.return_value = False
@@ -134,7 +138,7 @@ class CitationListTests(DialogTests):
         typed, missed = self.widgets(tk.Text)
         typed.insert("1.0", "Roe v. Wade, 410 U.S. 113 (1973)\nnonsense\n\n"
                             "1 U.S. 999\n")
-        button = next(self.widgets(ttk.Button))
+        button = next(self.widgets(BUTTONS))
         button.invoke()
         self.assertEqual(self.said(), "Opened 1 of 3; 2 not found:")
         self.assertEqual(missed.get("1.0", "end-1c").splitlines(), [

@@ -689,12 +689,13 @@ class ZoomTests(unittest.TestCase):
             "base", "bold", "italic", "bolditalic", "sechead", "small",
             "smallbold")}
         window = SimpleNamespace(_base_size=12, _fonts=fonts,
-                                 _fit_tables=Mock())
+                                 _fit_tables=Mock(), _apply_leading=Mock())
         with patch.object(statute_window.reader_font, "step",
                                return_value=13):
             statute_window.StatuteWindow._zoom(window, 1)
         for style in ("base", "bold", "italic", "bolditalic"):
             fonts[style].configure.assert_called_once_with(size=13)
+        window._apply_leading.assert_called_once_with()
 
 
 if __name__ == "__main__":
