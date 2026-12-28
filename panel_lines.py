@@ -1,7 +1,8 @@
 """What the side panel says, as the lines it writes.
 
 Each function turns what a source answered into a list of ``(style, text)``
-and, for a link, ``(style, text, target)`` (see ``SidePanel.write``).
+and, for a link, ``(style, text, target)``; the Justices on one side of a vote
+are ``("faces", text, justices, side)`` (see ``SidePanel.write``).
 """
 
 from __future__ import annotations
@@ -61,13 +62,16 @@ def oyez_lines(case) -> list[tuple]:
             maj, dis, oth = dec.majority, dec.dissent, dec.other
             if maj:
                 lines.append(("h", f"Majority ({len(maj)})"))
-                lines.append(("", ", ".join(j.label for j in maj)))
+                lines.append(("faces", ", ".join(j.label for j in maj),
+                              maj, "majority"))
             if dis:
                 lines.append(("h", f"Dissent ({len(dis)})"))
-                lines.append(("", ", ".join(j.label for j in dis)))
+                lines.append(("faces", ", ".join(j.label for j in dis),
+                              dis, "dissent"))
             if oth:
                 lines.append(("h", "Did not participate"))
-                lines.append(("", ", ".join(j.last for j in oth)))
+                lines.append(("faces", ", ".join(j.last for j in oth),
+                              oth, "separate"))
     elif case.opinions:
         # No per-justice vote recorded — show who *wrote* each opinion.
         for kind, label in (("majority", "Majority opinion"),

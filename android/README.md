@@ -9,7 +9,11 @@ as text or as its PDF, and go on to what it cites.
   Constitution opens at once, at the page or paragraph cited.
 - **Read** — each case as text (its citations are links, its footnotes open
   where they are called for) or as a PDF with its margins trimmed. Both can be
-  searched, and both open where you left them.
+  searched, and both open where you left them. A menu names the opinion being
+  read, by its writer and in the color of its kind, and goes to the others.
+- **How the Justices voted** — a Supreme Court case shows its vote under the
+  title, where [Oyez](https://www.oyez.org/) has it. Touch it for who was in
+  the majority and who dissented, and for Oyez's summary of the case.
 - **Copy** — select words as anywhere on the phone. Beside *Copy* there is
   *Copy with citation*, which adds the case and the page the words are on
   (the subdivision, for a statute), and *Look up*, in the ⋮ of the same menu.
@@ -68,6 +72,7 @@ root, so a fix made there is in the next Android build; no copy is kept here.
 |---|---|
 | `app/src/main/python/mobile_app.py` | what the screens ask of the desktop's code |
 | `app/src/main/python/page_html.py` | opinions and statutes as HTML |
+| `app/src/main/python/mobile_oyez.py` | the Justices' votes and Oyez's summaries |
 | `app/src/main/python/mobile_scholar.py` | Google Scholar, through a web view |
 | `app/src/main/java/com/getcases/android/` | the screens (Kotlin, Compose) |
 | `app/src/main/assets/web/` | the readers; `pdfjs/` is Mozilla's pdf.js 4.10.38 (Apache 2.0) |

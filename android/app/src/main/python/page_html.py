@@ -18,7 +18,9 @@ import federal_register
 import state_statutes
 import statutes_at_large
 import us_code
+from bylines import PART_KIND_NAMES, part_author
 from google_scholar import educate_quotes
+from opinion_writers import OpinionWriters
 from text_links import scholar_anchors, text_opinion_link_ranges
 
 #: How much of a citation's words go with its link: enough for its name.
@@ -105,15 +107,45 @@ def block_html(block, ours: list) -> str:
     return f"<{tag}{kind}>{''.join(out)}</{tag}>"
 
 
-def opinion_html(parts: list, *, state_court: bool = False) -> tuple:
+def writer_of(part, writers: OpinionWriters) -> tuple:
+    """``(writer, role)`` of a writing, as the reader lists it: ("Kennedy",
+    "Majority opinion"), ("Breyer, Sotomayor & Kagan", "Dissenting").  The
+    writer is "" where nobody is named."""
+    if part.kind == "majority":
+        said = writers.lead_author(part)
+        role = part.label.partition(" (")[0]
+    else:
+        said = writers.parenthetical(part)
+        role = ""
+    # Up to the last title is who wrote it, and after it what the writer did:
+    # "Roberts, C.J., Thomas & Gorsuch, JJ., concurring in part".
+    m = re.match(r"(?:(?:statement|opinion) of )?(.*\bJJ?\.)(?:, (.*))?$", said)
+    if m:
+        writer = re.sub(r",\s+(?:[A-Z][a-z]?\.\s?)?JJ?\.", "", m.group(1))
+        role = role or m.group(2) or ""
+    else:
+        writer = part_author(said or part.label)
+        if writer == "per curiam":
+            writer = "Per Curiam"
+    role = role or PART_KIND_NAMES.get(part.kind, "")
+    return writer, role[:1].upper() + role[1:].lower()
+
+
+def opinion_html(parts: list, *, state_court: bool = False,
+                 scotus: bool = False, court: str = "") -> tuple:
     """``(html, sections)``: the opinion, and each of its writings as the
-    reader lists them, ``{"id", "label", "kind"}``."""
+    reader lists them, ``{"id", "label", "kind", "writer", "role"}``."""
+    writers = OpinionWriters(lambda: parts, scotus, lambda: court)
+    writers.label_lead(parts)
     ranges = text_opinion_link_ranges(parts, state_court=state_court) or {}
     out: list = []
     sections: list = []
     for i, part in enumerate(parts):
         ident = f"part-{i}"
-        sections.append({"id": ident, "label": part.label, "kind": part.kind})
+        writer, role = (("", "") if part.kind == "header"
+                        else writer_of(part, writers))
+        sections.append({"id": ident, "label": part.label, "kind": part.kind,
+                         "writer": writer, "role": role})
         out.append(f'<section id="{ident}" class="part {part.kind}">')
         if part.kind != "header":
             out.append(f'<div class="label">{escape(part.label)}</div>')

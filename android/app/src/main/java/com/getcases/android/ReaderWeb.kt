@@ -29,6 +29,8 @@ interface ReaderEvents {
     /** The selection is to be looked up as a citation. */
     fun lookUp(words: String) {}
     fun textAt(place: String) {}
+    /** The writing of the opinion being read is another. */
+    fun partAt(id: String) {}
     fun scanAt(page: Int, pages: Int) {}
     fun found(which: Int, of: Int) {}
     fun failed(why: String) {}
@@ -158,6 +160,7 @@ class ReaderWeb(context: Context, private val events: ReaderEvents) : WebView(co
     /** `Gc` in the pages' scripts, called on a thread of the web view's. */
     private inner class Bridge {
         @JavascriptInterface fun at(place: String) { post { events.textAt(place) } }
+        @JavascriptInterface fun part(id: String) { post { events.partAt(id) } }
         @JavascriptInterface fun page(index: Int, of: Int) { post { events.scanAt(index, of) } }
         @JavascriptInterface fun found(which: Int, of: Int) { post { events.found(which, of) } }
         @JavascriptInterface fun failed(why: String) { post { events.failed(why) } }

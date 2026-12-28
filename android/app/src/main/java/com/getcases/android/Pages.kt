@@ -96,7 +96,10 @@ abstract class ReadPage(app: AppState) : Page(app), ReaderEvents {
 }
 
 /** A writing in an opinion: the Court's, a dissent. */
-class Part(val id: String, val label: String)
+class Part(val id: String, val kind: String, val writer: String, val role: String) {
+    /** Who wrote it, or what it is where nobody is named. */
+    val name get() = writer.ifEmpty { role }
+}
 
 class CasePage(app: AppState, var ref: JSONObject, mode: String = "") : ReadPage(app) {
     private var text by mutableStateOf<JSONObject?>(null)
@@ -111,6 +114,14 @@ class CasePage(app: AppState, var ref: JSONObject, mode: String = "") : ReadPage
         private set
     var parts by mutableStateOf(emptyList<Part>())
         private set
+    private var partRead by mutableStateOf("")
+    /** The writing being read; over the caption, the first. */
+    val part: Part? get() = parts.find { it.id == partRead } ?: parts.firstOrNull()
+    /** What Oyez has of it, once it has answered. */
+    var oyez by mutableStateOf<Oyez?>(null)
+        private set
+    private var oyezAsked = false
+    var showOyez by mutableStateOf(false)
     var scanPage by mutableStateOf(0 to 0)
         private set
     private var place = ""
@@ -133,7 +144,10 @@ class CasePage(app: AppState, var ref: JSONObject, mode: String = "") : ReadPage
     override val url get() = (if (mode == "scan") scan else text)?.optString("url").orEmpty()
     override val onScan get() = mode == "scan"
     val loading get() = error.isEmpty() && (if (mode == "scan") scan else text) == null
-    val source get() = text?.optString("source").orEmpty()
+    val scotus get() = described.optJSONObject("ref")?.optString("court") == "scotus"
+    /** Where what is on screen is from. */
+    val source get() = if (mode == "scan") scan?.optString("url").orEmpty().let { if (it.isEmpty()) "" else it.host() }
+        else text?.optString("source").orEmpty()
     val scanFile get() = scan?.optString("path")?.let(::File)
 
     init { load() }
@@ -178,6 +192,10 @@ class CasePage(app: AppState, var ref: JSONObject, mode: String = "") : ReadPage
                 key = answer.getString("key")
                 app.library.opened(kept())
             }
+            if (!oyezAsked || again) {
+                oyezAsked = true
+                app.launch { Engine.oyez(ref, again)?.let { oyez = Oyez(it) } }
+            }
             val last = app.library.lastRead(key)
             if (wanted == "scan") {
                 val pinned = ref.has("pin") && answer.optInt("page") > 0
@@ -190,7 +208,8 @@ class CasePage(app: AppState, var ref: JSONObject, mode: String = "") : ReadPage
                     else last?.textPlace.orEmpty()
                 parts = answer.getJSONArray("sections").objects()
                     .filter { it.optString("kind") != "header" }
-                    .map { Part(it.getString("id"), it.getString("label")) }
+                    .map { Part(it.getString("id"), it.optString("kind"), it.optString("writer"),
+                        it.optString("role").ifEmpty { it.getString("label") }) }
                 text = answer
             }
         }
@@ -226,6 +245,8 @@ class CasePage(app: AppState, var ref: JSONObject, mode: String = "") : ReadPage
         this.place = place
         app.library.moved(key) { it.copy(textPlace = place) }
     }
+
+    override fun partAt(id: String) { partRead = id }
 
     override fun scanAt(page: Int, pages: Int) {
         scanPage = page to pages

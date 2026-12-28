@@ -4,15 +4,20 @@ package com.getcases.android
 
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -51,8 +56,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -168,10 +177,9 @@ fun CaseScreen(app: AppState, page: CasePage) {
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     } else if (page.parts.size > 1) PartsMenu(page)
-                    else if (page.source.isNotEmpty()) Text(page.source, Modifier.padding(end = 8.dp),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            if (page.finding == null) SourceRow(page)
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             when {
                 page.error.isNotEmpty() -> Trouble(page.error, again = page::again,
@@ -183,22 +191,54 @@ fun CaseScreen(app: AppState, page: CasePage) {
             }
         }
     }
+    val oyez = page.oyez
+    if (page.showOyez && oyez != null) OyezSheet(app, oyez) { page.showOyez = false }
 }
 
-/** The writings of the opinion, to go to. */
+/** Where the text is from and, in a Supreme Court case, how the Justices voted. */
+@Composable
+private fun SourceRow(page: CasePage) {
+    // Room for the vote before it comes, so that the text does not move then.
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 4.dp)
+        .heightIn(min = if (page.scotus) 48.dp else 32.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(page.source, Modifier.weight(1f).padding(end = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        page.oyez?.let { VoteButton(it) { page.showOyez = true } }
+    }
+}
+
+/** The writings of the opinion, to go to; it names the one being read. */
 @Composable
 private fun PartsMenu(page: CasePage) {
     var open by remember { mutableStateOf(false) }
+    val reading = page.part ?: return
     Box {
-        TextButton({ open = true }) {
-            Text("${page.parts.size} opinions")
-            Icon(Icons.Filled.KeyboardArrowDown, null)
+        TextButton({ open = true }, Modifier.semantics {
+            contentDescription = "Reading ${reading.writer}, ${reading.role}. ${page.parts.size} opinions"
+        }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+            KindDot(reading.kind)
+            Text(reading.name, Modifier.weight(1f, fill = false).padding(start = 8.dp), color = kindColor(reading.kind),
+                style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(Icons.Filled.KeyboardArrowDown, null, tint = kindColor(reading.kind))
         }
         DropdownMenu(open, { open = false }) {
-            for (part in page.parts) DropdownMenuItem({ Text(part.label) }, { open = false; page.go(part) })
+            for (part in page.parts) DropdownMenuItem({
+                Column(Modifier.padding(vertical = 6.dp)) {
+                    Text(part.name, color = kindColor(part.kind),
+                        fontWeight = if (part === reading) FontWeight.Bold else FontWeight.Medium)
+                    if (part.writer.isNotEmpty()) Text(part.role, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }, { open = false; page.go(part) },
+                Modifier.background(if (part === reading) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent),
+                leadingIcon = { KindDot(part.kind) })
         }
     }
 }
+
+@Composable
+private fun KindDot(kind: String) = Box(Modifier.size(10.dp).background(kindColor(kind), CircleShape))
 
 /** The units a section is in, each a way to its table of contents. */
 @Composable

@@ -53,8 +53,30 @@ const reader = {
     }
     at.scrollIntoView({ block: "start" });
     scrollBy(0, -12);
+    if (at.classList.contains("part")) this.wentTo = { id, y: scrollY };
     /* The paragraph a citation pins stands out. */
     if (at.dataset.path !== undefined) at.classList.add("target");
+  },
+
+  /* The part being read: the last to have begun by a quarter of the way down
+     the screen.  One too short to be brought up that far is the one read when
+     it was gone to, or at the very end. */
+  part() {
+    const went = this.wentTo;
+    if (went && Math.abs(scrollY - went.y) < 4) return went.id;
+    const parts = [...document.querySelectorAll(".part")];
+    if (!parts.length) return "";
+    const end = document.documentElement.scrollHeight - innerHeight;
+    if (scrollY > 0 && scrollY >= end - 2) return parts.at(-1).id;
+    const begun = parts.filter(
+      (p) => p.getBoundingClientRect().top <= innerHeight / 4);
+    return (begun.at(-1) || parts[0]).id;
+  },
+
+  /* Tells the app of the part being read, when it is another. */
+  tellPart() {
+    const now = this.part();
+    if (now && now !== this.told) Gc.part(this.told = now);
   },
 
   goPage(number) {
@@ -128,8 +150,14 @@ addEventListener("DOMContentLoaded", () => {
     event.preventDefault();
   });
 
+  reader.tellPart();
   let waiting = 0;
+  let drawing = false;
   addEventListener("scroll", () => {
+    if (!drawing) {
+      drawing = true;
+      requestAnimationFrame(() => { drawing = false; reader.tellPart(); });
+    }
     clearTimeout(waiting);
     waiting = setTimeout(() => Gc.at(reader.place()), 250);
   }, { passive: true });

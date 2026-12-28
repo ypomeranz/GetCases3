@@ -50,6 +50,7 @@ def _no_network(*_args, **_kwargs):
 requests.sessions.Session.request = _no_network
 
 import mobile_app  # noqa: E402
+import mobile_oyez  # noqa: E402
 import mobile_scholar  # noqa: E402
 import page_html  # noqa: E402
 from google_scholar import Block, OpinionPart, Span  # noqa: E402
@@ -97,6 +98,116 @@ class OpinionHtmlTests(unittest.TestCase):
             notes=[[Span("1", fndef="7"), Span(" A note.")]]))
         self.assertIn('id="r-7" href="#n-7"', html)
         self.assertIn('id="n-7" href="#r-7"', html)
+
+
+class WriterTests(unittest.TestCase):
+    """Who the reader's menu says wrote each part of an opinion."""
+
+    @staticmethod
+    def listed(*parts):
+        made = [OpinionPart(label, kind, [Block(spans=[Span(line)])
+                                          for line in lines])
+                for label, kind, *lines in parts]
+        _html, sections = page_html.opinion_html(made, scotus=True)
+        return [(s["writer"], s["role"]) for s in sections]
+
+    def test_the_court_and_the_separate_writings(self):
+        self.assertEqual(self.listed(
+            ("Header", "header", "ROE v. WADE"),
+            ("Majority Opinion", "majority",
+             "MR. JUSTICE BLACKMUN delivered the opinion of the Court."),
+            ("MR. JUSTICE STEWART, concurring.", "concurrence",
+             "MR. JUSTICE STEWART, concurring."),
+            ("MR. JUSTICE REHNQUIST, dissenting.", "dissent",
+             "MR. JUSTICE REHNQUIST, dissenting.")), [
+                ("", ""), ("Blackmun", "Majority opinion"),
+                ("Stewart", "Concurring"), ("Rehnquist", "Dissenting")])
+
+    def test_justices_writing_together_are_all_named(self):
+        byline = ("JUSTICE BREYER, JUSTICE SOTOMAYOR, and JUSTICE KAGAN, "
+                  "dissenting.")
+        self.assertEqual(self.listed((byline, "dissent", byline)),
+                         [("Breyer, Sotomayor & Kagan", "Dissenting")])
+
+    def test_an_unsigned_opinion(self):
+        self.assertEqual(self.listed(
+            ("Majority Opinion", "majority", "PER CURIAM.", "The motion…"),
+            ("Dissent (Justice Stevens)", "dissent", "I dissent.")), [
+                ("Per Curiam", "Majority opinion"),
+                ("Stevens", "Dissenting")])
+
+    def test_the_byline_of_static_case_law(self):
+        # Set on two lines, under a label that names another Justice; and
+        # with the page mark run into the name.
+        for lines in (("Mr. Justice Black",
+                       "delivered the opinion of the Court."),
+                      ("*582Mr. Justice Black delivered the opinion of the "
+                       "Court.",)):
+            with self.subTest(lines):
+                self.assertEqual(self.listed(
+                    ("Opinion (Mr. Justice Frankfurter)", "majority", *lines)),
+                    [("Black", "Opinion")])
+
+
+class OyezTests(unittest.TestCase):
+    REF = json.dumps({"name": "A v. B", "cite": "576 U.S. 644",
+                      "court": "scotus", "dockets": ["14-556"]})
+
+    def setUp(self):
+        mobile_app.clear_kept()
+        self.addCleanup(mobile_app.clear_kept)
+
+    @staticmethod
+    def case(**known):
+        oyez = mobile_oyez.oyez
+        kennedy = oyez.Justice("Anthony M. Kennedy", "majority", "majority")
+        alito = oyez.Justice("Samuel A. Alito, Jr.", "minority",
+                             "coauthored dissent")
+        return oyez.OyezCase(**{
+            "name": "A v. B", "citation": "576 U.S. 644 (2015)",
+            "term": "2014", "docket": "14-556", "web_url": "https://o/1",
+            "description": "Held.", "conclusion": "Yes.",
+            "decisions": [oyez.Decision("Held.", justices=[alito, kennedy])],
+            **known})
+
+    def asked(self, ref=REF, found=None):
+        with patch.object(mobile_oyez.oyez, "lookup",
+                          return_value=found) as lookup:
+            return json.loads(mobile_app.case_oyez(ref)), lookup
+
+    def test_the_vote_and_who_wrote(self):
+        answer, lookup = self.asked(found=self.case())
+        self.assertEqual(lookup.call_args.kwargs["dockets"], ["14-556"])
+        vote, = answer["votes"]
+        self.assertEqual(vote["split"], "1–1")
+        self.assertEqual([(j["last"], j["wrote"]) for j in
+                          vote["majority"] + vote["dissent"]],
+                         [("Kennedy", "majority"), ("Alito", "dissent")])
+        self.assertEqual(answer["conclusion"], "Yes.")
+
+    def test_a_record_read_before_needs_no_connection(self):
+        self.asked(found=self.case())
+        answer, lookup = self.asked()
+        self.assertEqual(answer["name"], "A v. B")
+        lookup.assert_not_called()
+
+    def test_one_with_no_votes_yet_is_asked_for_again(self):
+        self.asked(found=self.case(decisions=[]))
+        answer, _ = self.asked(found=self.case())
+        self.assertEqual(len(answer["votes"]), 1)
+
+    def test_only_the_supreme_courts_cases_are_asked_for(self):
+        ref = json.dumps({"name": "A v. B", "cite": "1 F.3d 1",
+                          "court": "ca2"})
+        answer, lookup = self.asked(ref, self.case())
+        self.assertEqual(answer, {})
+        lookup.assert_not_called()
+
+    def test_a_picture_is_only_fetched_from_oyez(self):
+        with patch.object(mobile_app.oyez, "_get_session") as session:
+            self.assertEqual(mobile_app.portrait("https://example.com/a.png"),
+                             "")
+        session.assert_not_called()
 
 
 class StatuteHtmlTests(unittest.TestCase):

@@ -34,6 +34,7 @@ import eng_rep
 import federal_register
 import legislative_history
 import opinion_db
+import oyez
 import pdf_fetch
 import saved_cases
 import scan_finder
@@ -46,6 +47,7 @@ import source_texts
 import states_index
 import us_reports_pdf
 from bluebook_names import abbreviate_case_name
+from bylines import PART_KIND_NAMES, part_author
 from case_matching import (
     NAME_MATCH_MIN,
     case_signature,
@@ -59,7 +61,7 @@ from case_search import (
     item_from_cluster,
 )
 from case_suggestions import CaseSuggestions
-from citations import HAND_TYPED_CITE_RE
+from citations import HAND_TYPED_CITE_RE, docket_numbers_in
 from cite_forms import (
     bluebook_display_name,
     citation_search_variants,
@@ -77,6 +79,7 @@ from court_hints import (
 )
 from courtlistener import CourtListenerClient
 from load_watch import load_step, reporting_to
+from mobile_oyez import record
 from mobile_scholar import make_fetcher, page_state
 from page_html import opinion_html, star_pages, statute_html, unit_html
 from pdf_fetch import scan_cache_path, shared_pdf_bytes
@@ -692,11 +695,29 @@ def _text_answer(ref: dict, item: dict, parts: list, source: str,
     if pages_of and not normalized_us_cite(pages_of):
         shown["_scan_cite"] = pages_of
         shown.pop("_us_reports_cite", None)
-    html, sections = opinion_html(parts, state_court=_state_court(item))
+    known = _described(ref, item)
+    scotus = _is_scotus(known)
+    html, sections = opinion_html(
+        parts, state_court=_state_court(item), scotus=scotus,
+        court=known.get("court") or "")
+    if scotus:
+        # The numbers its front matter gives: Oyez has the newest cases by
+        # those alone.
+        dockets = docket_numbers_in(" ".join(
+            block.text() for part in parts[:2] for block in part.blocks[:16]))
+        if dockets:
+            known["dockets"] = dockets
     return {"html": html, "sections": sections, "source": source, "url": url,
             "cited_pages": bool(pages_of),
             "first_page": cite_start_page(pages_of) if pages_of else 0,
-            "ref": _described(ref, item), **_citation_pieces(shown)}
+            "ref": known, **_citation_pieces(shown)}
+
+
+def _is_scotus(ref: dict) -> bool:
+    court = ref.get("court")
+    return (court == SCOTUS_COURT_ID if court else any(
+        normalized_us_cite(str(cite)) for cite in
+        filter(None, (ref.get("cite"), *(ref.get("cites") or [])))))
 
 
 def _merged(item: dict, found: dict) -> dict:
@@ -782,6 +803,10 @@ def case_text(ref_json: str, again: bool = False, listener=None) -> str:
     key = case_key(ref)
     kept = None if again else _kept("text", key)
     if kept:
+        for part in kept.get("sections") or []:
+            if "writer" not in part:    # kept before the app named them
+                part["writer"] = part_author(part["label"])
+                part["role"] = PART_KIND_NAMES.get(part["kind"], "")
         return json.dumps(kept)
     with reporting_to(_Watch(listener)):
         answer = _find_text(ref)
@@ -864,6 +889,33 @@ def _find_text(ref: dict) -> "dict | None":
         except Exception as exc:
             print(f"[text] scholar: {exc}")
     return None
+
+
+# ---------------------------------------------------------------------------
+# What Oyez has of a Supreme Court case
+# ---------------------------------------------------------------------------
+
+def case_oyez(ref_json: str, again: bool = False) -> str:
+    """The Justices' votes in a case and Oyez's summary of it (see
+    mobile_oyez.record); "{}" for one it does not have, or another court's."""
+    ref = json.loads(ref_json)
+    if not _is_scotus(ref):
+        return "{}"
+    key = case_key(ref)
+    kept = _kept("oyez", key)
+    # A record is filled in over the months after a decision.
+    if kept and not again and kept["votes"] and kept["conclusion"]:
+        return json.dumps(kept)
+    answer = record(ref)
+    if answer is None:
+        return json.dumps(kept or {})
+    _keep("oyez", key, answer)
+    return json.dumps(answer)
+
+
+def portrait(url: str) -> str:
+    """The path of a Justice's picture, one of case_oyez's; "" without it."""
+    return oyez.portrait_file(url, KEPT / "portraits")
 
 
 # ---------------------------------------------------------------------------

@@ -3,6 +3,8 @@ looked up once and kept, the outline, and what the reader puts on offer."""
 
 import os
 import pathlib
+import tempfile
+import time
 import tkinter as tk
 import unittest
 from types import SimpleNamespace
@@ -11,8 +13,12 @@ from unittest.mock import Mock, patch
 os.environ.setdefault("GETCASES_SKIP_DEPENDENCY_PROMPT", "1")
 
 from citation_fakes import citation, copies
+from PIL import Image
+
+import justice_faces
 import reader_window
 import outline_view
+import oyez
 import side_panel
 from court_hints import SCOTUS_COURT_ID
 from panel_fakes import FakePanel, Now, app_with_token, window_around
@@ -203,6 +209,67 @@ class LookedUpViewTests(unittest.TestCase):
             self.view.show()
             self.view.show()
         started.assert_called_once()
+
+
+class JusticeFacesTests(TkTest):
+    """The Justices of a vote, by their pictures."""
+
+    KAGAN = oyez.Justice("Elena Kagan", "majority", "majority",
+                         oyez.API_HOST + "/kagan.png")
+    ALITO = oyez.Justice("Samuel A. Alito, Jr.", "minority",
+                         "coauthored dissent")
+
+    def setUp(self):
+        self.panel = SidePanel(self.root, 300, Mock())
+        self.addCleanup(self.panel.frame.destroy)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.picture = os.path.join(folder.name, "kagan.png")
+        Image.new("RGBA", (300, 200), "red").save(self.picture)
+
+    def write(self):
+        self.panel.write([
+            ("h", "Majority (1)"),
+            ("faces", "Kagan (opinion)", [self.KAGAN], "majority"),
+            ("h", "Dissent (1)"),
+            ("faces", "Alito (coauthored dissent)", [self.ALITO],
+             "dissent")])
+
+    def words(self):
+        return [[w.cget("text") for w in self.root.nametowidget(face)
+                 .winfo_children()[1:]]
+                for face in self.panel.text.window_names()]
+
+    def test_each_is_named_with_what_was_written(self):
+        self.write()
+        self.assertCountEqual(self.words(),
+                              [["Kagan", "opinion"], ["Alito", "dissent"]])
+
+    def test_the_pictures_come_in_the_letters_place(self):
+        with patch("justice_faces.oyez.portrait_file",
+                   return_value=self.picture) as fetched, \
+                patch("justice_faces.face_image",
+                      wraps=justice_faces.face_image) as drawn:
+            self.write()
+            until = time.monotonic() + 5
+            while (drawn.call_count < 3 and time.monotonic() < until):
+                self.root.update()
+                time.sleep(.01)
+        # Alito's record has no picture to ask for.
+        fetched.assert_called_once_with(self.KAGAN.portrait)
+        self.assertEqual([call.args[:2] for call in drawn.call_args_list],
+                         [("", "K"), ("", "A"), (self.picture, "K")])
+
+    def test_another_view_takes_them_away(self):
+        self.write()
+        self.panel.write([("", "Something else")])
+        self.assertEqual(self.panel.text.window_names(), ())
+        self.assertFalse(self.panel._faces._photos)
+
+    def test_without_pillow_they_are_listed(self):
+        with patch.dict("sys.modules", {"PIL.ImageTk": None}):
+            self.write()
+        self.assertIn("Kagan (opinion)", self.panel.text.get("1.0", "end"))
 
 
 class CaseDetailsTests(unittest.TestCase):

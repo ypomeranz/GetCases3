@@ -288,7 +288,8 @@ def _label_author(label: str) -> tuple[str, str]:
     inner = m.group(1).strip().rstrip(".")
     if re.fullmatch(r"per\s+curiam", inner, re.IGNORECASE):
         return "per curiam", ""
-    m = re.fullmatch(r"(?:(Chief\s+)?Justice\s+)(.+)", inner, re.IGNORECASE)
+    m = re.fullmatch(_MR + r"(Chief\s+)?Justice\s+(.+)", inner,
+                     re.IGNORECASE)
     if m:
         return m.group(2).strip(), "C.J." if m.group(1) else "J."
     name, _, role = inner.partition(",")
@@ -578,8 +579,15 @@ class OpinionWriters:
         the writer signs (Missouri's "Zel M. Fischer, Judge") is read
         there."""
         for k, block in enumerate(part.blocks[:12]):
-            line = _comma_fixed(re.sub(r"\s+", " ", block.text()).strip())
-            line = re.sub(r"^(?:\*\d+\s+)+", "", line)
+            text = block.text()
+            # static.case.law may set the byline on two lines: "Mr. Justice
+            # Black" / "delivered the opinion of the Court." (Youngstown).
+            if k + 1 < len(part.blocks) and re.match(
+                    r"\s*(?:delivered|announced)\b", part.blocks[k + 1].text()):
+                text += " " + part.blocks[k + 1].text()
+            line = _comma_fixed(re.sub(r"\s+", " ", text).strip())
+            # The page mark may run into the name: "*116Mr. Justice Blackmun".
+            line = re.sub(r"^(?:\*\d+\s*)+", "", line)
             # The heading a state court sets before the byline: "OPINION
             # WILLIAM M. BARKER, J., delivered the opinion of the court".
             line = re.sub(r"^OPINION\s+(?=[A-Z])", "", line)

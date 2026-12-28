@@ -53,10 +53,13 @@ any error, so the caller can fall back to its previous behaviour.  Run
 
 from __future__ import annotations
 
+import hashlib
 import html as _html
+import os
 import re
 import threading
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Optional
 
 import requests
@@ -139,10 +142,19 @@ class Justice:
     name: str            # full name, e.g. "Harry A. Blackmun"
     vote: str            # "majority", "minority", or "" (other/recused)
     opinion_type: str    # "majority", "concurrence", "dissent", "none", ...
+    portrait: str = ""   # Oyez's picture of the justice, a small PNG
 
     @property
     def last(self) -> str:
         return _last_name(self.name)
+
+    @property
+    def wrote(self) -> str:
+        """The kind of opinion the justice wrote, "" for one who only joined:
+        "special concurrence" and "coauthored concurrence" are concurrences."""
+        return next((kind for kind in ("majority", "plurality",
+                                       "concurrence", "dissent")
+                     if kind in (self.opinion_type or "").lower()), "")
 
     @property
     def _rank(self) -> int:
@@ -631,6 +643,8 @@ def _build_justices(decision: dict) -> list[Justice]:
             name=name,
             vote=(v.get("vote") or "").strip().lower(),
             opinion_type=(v.get("opinion_type") or "").strip().lower(),
+            portrait=(_as_obj(member.get("thumbnail")) or {}).get("href")
+            or "",
         ))
     return out
 
@@ -814,6 +828,33 @@ def _lookup_uncached(cites: list[str], name: str, year: str,
             return None
         url = f"{API_HOST}/cases/{term}/{docket}"
     return _build_case(_get_json(url))
+
+
+#: Where the justices' pictures are kept once downloaded.
+PORTRAITS_DIR = Path.home() / ".cache" / "getcases_portraits"
+
+
+def portrait_file(url: str, folder: Optional[Path] = None) -> str:
+    """The path of the justice's picture at *url* (``Justice.portrait``),
+    downloaded unless it was before; "" where there is none.  Nothing is
+    fetched from anywhere but Oyez."""
+    if not url.startswith(API_HOST + "/"):
+        return ""
+    folder = folder or PORTRAITS_DIR
+    path = folder / (hashlib.sha1(url.encode()).hexdigest() + ".png")
+    if path.is_file():
+        return str(path)
+    try:
+        answer = _get_session().get(url, timeout=_TIMEOUT)
+        answer.raise_for_status()
+        folder.mkdir(parents=True, exist_ok=True)
+        part = path.with_suffix(f".{threading.get_ident()}.part")
+        part.write_bytes(answer.content)
+        os.replace(part, path)
+    except Exception as exc:
+        print(f"[oyez] portrait: {exc}")
+        return ""
+    return str(path)
 
 
 # ---------------------------------------------------------------------------

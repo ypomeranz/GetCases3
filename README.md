@@ -265,7 +265,7 @@ why. **Stop waiting** abandons that document.
 
 Press **s** (or the panel icon at the right end of the viewer's toolbar) to open
 the case's details in a panel on the right. For a Supreme Court case this is the
-Oyez summary and the Justices' line-up; for other courts, CourtListener's record.
+Oyez summary and the Justices' line-up, with their pictures; for other courts, CourtListener's record.
 The window widens to make room, so the page you are reading is not resized; a
 maximized window takes the room from the page instead.
 

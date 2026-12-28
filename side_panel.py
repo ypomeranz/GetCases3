@@ -17,6 +17,7 @@ from typing import Callable, Optional
 
 import widgets
 from app_settings import load_config, save_config
+from justice_faces import JusticeFaces
 from part_rail import PDF_PART_COLORS
 from widgets import screen_text_scale, ui_button
 
@@ -34,6 +35,7 @@ _FONTS = {
     "h": (9, {"weight": "bold"}),
     "lbl": (9, {"slant": "italic"}),
     "ctitle": (11, {"weight": "bold"}),
+    "role": (8, {}),
 }
 
 # How much larger or smaller than usual the reader has set the panel's text
@@ -127,6 +129,8 @@ class SidePanel:
         self._scrollbar.pack(side="right", fill="y")
         self.text.pack(side="left", fill="both", expand=True)
         self._configure_tags()
+        self._faces = JusticeFaces(self.text, self._fonts["body"],
+                                   self._fonts["role"], scale)
 
     def _configure_tags(self) -> None:
         """A tag for each style a view's lines may name."""
@@ -231,9 +235,14 @@ class SidePanel:
     def write(self, lines: list) -> None:
         """Replace the text.  Each line is ``(style, text)`` or, for a link,
         ``(style, text, target)``: a URL to open in the browser, or something
-        to call."""
+        to call.  ``("faces", text, justices, side)`` shows the Justices'
+        pictures, or *text* where pictures cannot be."""
         body = self.begin()
         for style, text, *target in lines:
+            if style == "faces":
+                if not self._faces.add(*target):
+                    body.insert("end", text + "\n")
+                continue
             tags = (style,) if style else ()
             if target:
                 self.link(text + "\n", target[0], *tags)
@@ -245,6 +254,7 @@ class SidePanel:
         """The text, emptied and open to a view that writes it for itself;
         it must call :meth:`finish`."""
         body = self.text
+        self._faces.clear()
         body.config(state="normal")
         body.delete("1.0", "end")
         for tag in body.tag_names():
