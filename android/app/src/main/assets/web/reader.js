@@ -107,6 +107,30 @@ const reader = {
     scrollTo(0, scrollY + box.top + box.height * part);
   },
 
+  /* The links of a long opinion, found after it was shown: the paragraphs
+     they are in, as [number, words].  One being selected from waits. */
+  relink(changed) {
+    const all = document.querySelectorAll(
+      ".part > p, .part > h3, .part > blockquote,"
+      + " .part > .notes > p, .part > .notes > h3,"
+      + " .part > .notes > blockquote");
+    const put = () => {
+      const sel = getSelection();
+      const until = performance.now() + 12;
+      const held = [];
+      while (changed.length && performance.now() < until) {
+        const one = changed.pop(), at = all[one[0]];
+        if (!at) continue;
+        if (!sel.isCollapsed && sel.containsNode(at, true)) held.push(one);
+        else at.innerHTML = one[1];
+      }
+      changed.push(...held);
+      if (changed.length) setTimeout(put, held.length ? 600 : 0);
+    };
+    changed.reverse();
+    put();
+  },
+
   look(dark, size) {
     const place = this.place();
     document.documentElement.classList.toggle("dark", dark);

@@ -81,7 +81,13 @@ from courtlistener import CourtListenerClient
 from load_watch import load_step, reporting_to
 from mobile_oyez import record
 from mobile_scholar import make_fetcher, page_state
-from page_html import opinion_html, star_pages, statute_html, unit_html
+from page_html import (
+    links_put_in,
+    opinion_html,
+    star_pages,
+    statute_html,
+    unit_html,
+)
 from pdf_fetch import scan_cache_path, shared_pdf_bytes
 from pdf_pages import pdf_link_page_index
 from scholar_cases import (
@@ -92,11 +98,12 @@ from scholar_cases import (
 )
 from spotlight_view import badge_text
 from statute_sources import STATUTE_SOURCES
-from text_links import parsed_opinion
+from text_links import parsed_opinion, text_opinion_link_ranges
 from typed_citations import (
     citation_line_year,
     citation_link_name,
     only_case_cited,
+    parse_cfr_part_query,
     parse_citation_line,
     parse_statute_query,
 )
@@ -106,6 +113,9 @@ from us_code import crumb_label
 KEPT = Path.home() / ".cache" / "getcases_mobile"
 #: How many cases' and statutes' texts are kept: the latest read.
 KEPT_TEXTS = 400
+#: Raised when CourtListener's texts are better read than those kept were: they
+#: are then asked for anew, and the kept ones only shown with no connection.
+TEXTS_READ_AS = 2
 #: How long Google Scholar's text is waited for once another is in hand.
 SCHOLAR_HEAD_START_S = 5.0
 #: How long the reader may take over a CAPTCHA, and a slow site to answer.
@@ -516,6 +526,47 @@ def _case_target(cite: str, name: str = "", pin: str = "", year: str = "",
         **known}.items() if value}}
 
 
+def _engrep_target(value: str, words: str) -> dict:
+    """A case in the English Reports: its scan at CommonLII, or where several
+    begin on the page cited, which of them."""
+    base, pin = eng_rep.split_pin(value)
+    cases = eng_rep.resolve(base)
+    if not cases:
+        return _browse(browser_links.browser_url(("engrep", value), words))
+    found = [{"type": "engrep", "case": _engrep_case(
+        case, pin, nominate=base.startswith("n:"))} for case in cases]
+    if len(found) == 1:
+        return found[0]
+    return {"type": "choose", "title": f"{len(found)} cases begin at "
+            f"{cases[0].er_cite}" if len({c.er_cite for c in cases}) == 1
+            else f"{len(found)} cases are cited so",
+            "choices": [{"label": f"{t['case']['name']} "
+                         f"({t['case']['year']})", "target": t}
+                        for t in found]}
+
+
+#: "Hadley and Another v Baxendale and Others": who else sued is left out of a
+#: case's name in a citation.
+_AND_OTHERS_RE = re.compile(
+    r",?\s+(?:and|&)\s+(?:an)?others?\b\.?", re.IGNORECASE)
+
+
+def _engrep_case(case, pin: str = "", nominate: bool = False) -> dict:
+    name = re.sub(r"\s+(?:v|against)\.?\s+", " v. ",
+                  _AND_OTHERS_RE.sub("", case.name).strip() or case.neutral)
+    page, mark = 0, ""
+    if pin and nominate:
+        mark = pin      # which the reprint marks in brackets
+    elif pin:
+        # A scan is one page of the reprint to a page, from the case's first.
+        page = max(0, int(pin) - case.page)
+    return {"year": case.year, "num": case.num, "name": name,
+            "detail": f"{case.er_cite} ({case.year})",
+            "before": f"{name}, {case.vol} Eng. Rep. {case.page}",
+            "after": f"({case.year})", "url": case.web_url,
+            "pdf": case.pdf_url, "page": page, "mark": mark}
+
+
 def _target(kind: str, value: str, words: str = "") -> dict:
     """What opening the action (*kind*, *value*) shows; asks no site."""
     if kind in STATUTE_SOURCES:
@@ -533,6 +584,8 @@ def _target(kind: str, value: str, words: str = "") -> dict:
                 "title": _plain(words) or ("Statutes at Large"
                                            if kind == "statpdf"
                                            else "Federal Register")}
+    if kind == "engrep":
+        return _engrep_target(value, words)
     if kind in ("recap", "fedcas", "scotus"):
         return {"type": "lookup", "kind": kind, "value": value}
     return _browse(browser_links.browser_url((kind, value), words))
@@ -548,12 +601,24 @@ def resolve(text: str) -> str:
     statute = parse_statute_query(text)
     if statute:
         return json.dumps(_target(*statute, text))
+    part = parse_cfr_part_query(text)
+    if part:
+        title, number, subpart = part
+        return json.dumps({
+            "type": "unit", "address": f"cfr|{title}/part:{number}"
+            + (f"/subpart:{subpart}" if subpart else ""),
+            "label": f"{title} C.F.R. pt. {number}"
+            + (f", subpt. {subpart}" if subpart else "")})
     cited = eng_rep.ER_CITE_RE.search(text)
     if cited:
-        return json.dumps(_target("engrep", eng_rep.cite_spec(cited), text))
+        return json.dumps(_target("engrep", eng_rep.with_pin(
+            eng_rep.cite_spec(cited),
+            eng_rep.pin_after(text, cited.end())[0]), text))
     nominate = eng_rep.iter_nominate_cites(text)
     if nominate:
-        return json.dumps(_target("engrep", nominate[0][2], text))
+        _start, end, spec, _cases = nominate[0]
+        return json.dumps(_target("engrep", eng_rep.with_pin(
+            spec, eng_rep.pin_after(text, end)[0]), text))
     found = only_case_cited(text)
     if found and found[2][0] != "cite":
         return json.dumps(_target(*found[2], text))
@@ -697,9 +762,13 @@ def _text_answer(ref: dict, item: dict, parts: list, source: str,
         shown.pop("_us_reports_cite", None)
     known = _described(ref, item)
     scotus = _is_scotus(known)
-    html, sections = opinion_html(
-        parts, state_court=_state_court(item), scotus=scotus,
-        court=known.get("court") or "")
+    of = {"state_court": _state_court(item), "scotus": scotus,
+          "court": known.get("court") or ""}
+    ranges = text_opinion_link_ranges(
+        parts, state_court=of["state_court"], defer_long=True)
+    html, sections = opinion_html(parts, ranges=ranges or {}, **of)
+    if ranges is None:
+        _find_links_of(html, parts, of)
     if scotus:
         # The numbers its front matter gives: Oyez has the newest cases by
         # those alone.
@@ -710,6 +779,8 @@ def _text_answer(ref: dict, item: dict, parts: list, source: str,
     return {"html": html, "sections": sections, "source": source, "url": url,
             "cited_pages": bool(pages_of),
             "first_page": cite_start_page(pages_of) if pages_of else 0,
+            "read_as": TEXTS_READ_AS,
+            **({"links": str(hash(html))} if ranges is None else {}),
             "ref": known, **_citation_pieces(shown)}
 
 
@@ -718,6 +789,50 @@ def _is_scotus(ref: dict) -> bool:
     return (court == SCOTUS_COURT_ID if court else any(
         normalized_us_cite(str(cite)) for cite in
         filter(None, (ref.get("cite"), *(ref.get("cites") or [])))))
+
+
+#: The links of long opinions shown before they were found, by the text they
+#: are of: a dict once there, and an Event till then.
+_later: dict = {}
+
+
+def _find_links_of(html: str, parts: list, of: dict) -> None:
+    """Reads the citations of an opinion too long to be kept waiting for them,
+    behind it; :func:`case_links` has them.  *of* is what else page_html
+    is told of the opinion."""
+    found = {"ready": threading.Event(), "answer": None}
+    for old in list(_later)[:-3]:
+        _later.pop(old, None)
+    _later[hash(html)] = found
+
+    def run() -> None:
+        try:
+            ranges = text_opinion_link_ranges(
+                parts, state_court=of["state_court"]) or {}
+            found["answer"] = {"changed": links_put_in(parts, ranges),
+                               "html": opinion_html(parts, ranges=ranges, **of)[0]}
+        except Exception as exc:
+            print(f"[links] {type(exc).__name__}: {exc}")
+        finally:
+            found["ready"].set()
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+def case_links(links: str) -> str:
+    """The links of a case's text, for one whose answer says they come later
+    (``links``): ``changed``, the paragraphs they are in as [number, words],
+    and the whole ``html`` with them."""
+    found = _later.get(int(links))
+    if found is None or not found["ready"].wait(LONGEST_WAIT_S) \
+            or not found["answer"]:
+        return json.dumps({"changed": []})
+    for key in found.pop("keys", ()):
+        kept = _kept("text", key)
+        if kept and kept.pop("links", "") == links:
+            kept["html"] = found["answer"]["html"]
+            _keep("text", key, kept)
+    return json.dumps(found["answer"])
 
 
 def _merged(item: dict, found: dict) -> dict:
@@ -795,6 +910,13 @@ def _other_text(ref: dict, item: dict) -> "dict | None":
         source.source_url)
 
 
+def _unfinished(kept: dict) -> bool:
+    """Whether the app was closed before the links of a text it kept were in
+    it."""
+    links = kept.get("links")
+    return bool(links) and int(links) not in _later
+
+
 def case_text(ref_json: str, again: bool = False, listener=None) -> str:
     """The text of a case: ``html``, its ``sections``, ``title``, ``source``
     and the ``ref`` with what was learned of it; or ``error``.  One read
@@ -802,7 +924,9 @@ def case_text(ref_json: str, again: bool = False, listener=None) -> str:
     ref = json.loads(ref_json)
     key = case_key(ref)
     kept = None if again else _kept("text", key)
-    if kept:
+    if kept and not _unfinished(kept) and (
+            kept.get("source") != "CourtListener"
+            or kept.get("read_as") == TEXTS_READ_AS):
         for part in kept.get("sections") or []:
             if "writer" not in part:    # kept before the app named them
                 part["writer"] = part_author(part["label"])
@@ -813,6 +937,7 @@ def case_text(ref_json: str, again: bool = False, listener=None) -> str:
     if answer is None:
         kept = _kept("text", key)
         if kept:
+            kept.pop("links", None)
             return json.dumps(kept)
         missing = ("" if _app.client() is not None else
                    " With a free CourtListener token (Settings), its copy is "
@@ -823,8 +948,11 @@ def case_text(ref_json: str, again: bool = False, listener=None) -> str:
         return json.dumps({"error": "No text of this case could be found."
                            + missing})
     answer["key"] = case_key(answer["ref"])
-    for name in {key, answer["key"]}:
+    keys = {key, answer["key"]}
+    for name in keys:
         _keep("text", name, answer)
+    if answer.get("links"):
+        _later[int(answer["links"])]["keys"] = keys
     return json.dumps(answer)
 
 
@@ -927,7 +1055,7 @@ def _pdf_file(url: str) -> str:
     there is none."""
     plain = url.partition("#")[0]
     kept = scan_cache_path(plain)
-    own = KEPT / "pdf" / (hashlib.sha1(plain.encode()).hexdigest() + ".pdf")
+    own = _own_pdf_path(plain)
     for path in filter(None, (kept, own)):
         if path.is_file():
             return str(path)
@@ -1010,6 +1138,40 @@ def case_scan(ref_json: str, listener=None) -> str:
                     k: v for k, v in item.items()
                     if isinstance(v, (str, int)) or k == "citation"}})
     return json.dumps(answer)
+
+
+def _own_pdf_path(url: str) -> Path:
+    return KEPT / "pdf" / (hashlib.sha1(url.encode()).hexdigest() + ".pdf")
+
+
+def kept_scan(url: str) -> str:
+    """The path of the scan at *url* that :func:`keep_scan` was given, or
+    ""."""
+    path = _own_pdf_path(url)
+    return str(path) if path.is_file() else ""
+
+
+def keep_scan(url: str, path: str) -> str:
+    """Takes the file at *path*, which a web view fetched from *url*, and
+    answers with where it is kept; "" for one that is no PDF."""
+    got = Path(path)
+    try:
+        with got.open("rb") as file:
+            if not file.read(1024).lstrip().startswith(b"%PDF"):
+                return ""
+        own = _own_pdf_path(url)
+        own.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(got, own)
+        return str(own)
+    except OSError as exc:
+        print(f"[pdf] {exc}")
+        return ""
+
+
+def word_document(html: str, title: str, path: str) -> None:
+    """Writes what a reader shows as a Word document at *path*."""
+    from word_file import write_docx
+    write_docx(html, title, path)
 
 
 def pdf(url: str, listener=None) -> str:

@@ -211,9 +211,21 @@ class CasePage(app: AppState, var ref: JSONObject, mode: String = "") : ReadPage
                     .map { Part(it.getString("id"), it.optString("kind"), it.optString("writer"),
                         it.optString("role").ifEmpty { it.getString("label") }) }
                 text = answer
+                if (answer.has("links")) putInLinks(answer)
             }
         }
     }
+
+    /** A long opinion is shown before its citations are read: here they come. */
+    private fun putInLinks(answer: JSONObject) = app.launch {
+        val got = Engine.caseLinks(answer.getString("links"))
+        if (text !== answer || !got.has("html")) return@launch
+        answer.put("html", got.getString("html"))
+        textWeb?.relink(got.getJSONArray("changed").toString())
+    }
+
+    /** What is saved or shared of the text on screen. */
+    fun toSend() = text?.let { TextToSend(it.getString("html"), citation()) }
 
     override fun web(context: Context): ReaderWeb? = if (mode == "scan") {
         scanWeb ?: scan?.let { answer ->
@@ -384,6 +396,8 @@ class StatutePage(app: AppState, val kind: String, spec: String, label: String) 
 
     override fun cite(selection: JSONObject) =
         app.copy("${quoted(selection.getString("text"))} ${citation(selection.optString("path"))}.")
+
+    fun toSend() = answer?.let { TextToSend(it.getString("html"), citation()) }
 }
 
 /** A table of contents: a title of the Code, a part of the C.F.R., a set of rules. */
@@ -422,15 +436,21 @@ class UnitPage(app: AppState, private val address: String, private val here: Str
     override fun cite(selection: JSONObject) = app.copy(selection.getString("text"))
 }
 
-/** A PDF that is no case's: the Statutes at Large, the Federal Register. */
-class PdfPage(app: AppState, override val url: String, override val title: String) : ReadPage(app) {
+/** A PDF of the web's: the Statutes at Large, the Federal Register, or a *case*
+ *  in the English Reports, as mobile_app.py names one. */
+class PdfPage(app: AppState, override val url: String, override val title: String, private val case: JSONObject? = null) :
+    ReadPage(app) {
     private var answer by mutableStateOf<JSONObject?>(null)
     private var web: ReaderWeb? = null
     var at by mutableStateOf(0 to 0)
         private set
     override val key get() = "pdf:$url"
-    override val detail = ""
-    override val target = JSONObject().put("type", "pdf").put("url", url).put("title", title)
+    override val detail = case?.getString("detail").orEmpty()
+    override val target: JSONObject = if (case == null) JSONObject().put("type", "pdf").put("url", url).put("title", title)
+        else JSONObject().put("type", "engrep").put("case", JSONObject(case.toString()).put("page", 0).put("mark", ""))
+    /** Its citation, for a case. */
+    val citation = case?.run { "${getString("before")} ${getString("after")}" }
+    private val pinned = case != null && (case.optInt("page") > 0 || case.optString("mark").isNotEmpty())
     override val onScan = true
     val loading get() = answer == null && error.isEmpty()
     val file get() = answer?.optString("path")?.let(::File)
@@ -443,9 +463,10 @@ class PdfPage(app: AppState, override val url: String, override val title: Strin
 
     private fun load() {
         app.launch {
-            val got = Engine.pdf(url, listener)
+            val got = if (case == null) Engine.pdf(url, listener) else app.commonLii.scan(case, listener)
             if (got.has("error")) { error = got.getString("error"); return@launch }
-            at = (app.library.lastRead(key)?.scanPage?.takeIf { it >= 0 } ?: got.optInt("page")) to 0
+            at = (app.library.lastRead(key)?.scanPage?.takeIf { it >= 0 && !pinned }
+                ?: (case ?: got).optInt("page")) to 0
             app.library.opened(kept())
             answer = got
         }
@@ -454,7 +475,9 @@ class PdfPage(app: AppState, override val url: String, override val title: Strin
     override fun web(context: Context): ReaderWeb? = web ?: answer?.let { got ->
         ReaderWeb(context, this).also {
             web = it
-            it.showScan(File(got.getString("path")), at.first, app.dark)
+            // Come back to, it is where it was left and not at the page cited.
+            it.showScan(File(got.getString("path")), at.first, app.dark,
+                case?.optString("mark").orEmpty().takeIf { at.second == 0 }.orEmpty())
         }
     }
     override fun dropWebs() { web?.drop(); web = null }
@@ -464,7 +487,7 @@ class PdfPage(app: AppState, override val url: String, override val title: Strin
         app.library.moved(key) { it.copy(scanPage = page) }
     }
     override fun failed(why: String) { error = "This file could not be shown: $why" }
-    override fun cite(selection: JSONObject) = app.copy("${quoted(selection.getString("text"))} $title.")
+    override fun cite(selection: JSONObject) = app.copy("${quoted(selection.getString("text"))} ${citation ?: title}.")
 }
 
 private fun JSONArray.pairs() = List(length()) { getJSONArray(it).let { p -> p.getString(0) to p.getString(1) } }

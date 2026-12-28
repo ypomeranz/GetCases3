@@ -17,9 +17,15 @@ as text or as its PDF, and go on to what it cites.
 - **Copy** — select words as anywhere on the phone. Beside *Copy* there is
   *Copy with citation*, which adds the case and the page the words are on
   (the subdivision, for a statute), and *Look up*, in the ⋮ of the same menu.
+- **Save or share** — an opinion's text or a statute's as a PDF or a Word
+  document (with the opinion's own footnotes and the report's page numbers),
+  and any scan as it is.
 - **Supreme Court** — the latest opinions, those relating to orders, and each
   Term's since 2017.
 - **Bookmarks** and **History**, kept on the phone.
+- **The English Reports** — a citation opens the scan from CommonLII, at the
+  page cited. CommonLII may check that a person is asking; its check is shown,
+  never answered by the app.
 - **Statutes** — the U.S. Code, the C.F.R., the federal rules and the
   Constitution, with the section before and after and the tables of contents
   above; those states' statutes the desktop app reads.
@@ -73,6 +79,7 @@ root, so a fix made there is in the next Android build; no copy is kept here.
 | `app/src/main/python/mobile_app.py` | what the screens ask of the desktop's code |
 | `app/src/main/python/page_html.py` | opinions and statutes as HTML |
 | `app/src/main/python/mobile_oyez.py` | the Justices' votes and Oyez's summaries |
+| `app/src/main/python/word_file.py` | that HTML as a Word document |
 | `app/src/main/python/mobile_scholar.py` | Google Scholar, through a web view |
 | `app/src/main/java/com/getcases/android/` | the screens (Kotlin, Compose) |
 | `app/src/main/assets/web/` | the readers; `pdfjs/` is Mozilla's pdf.js 4.10.38 (Apache 2.0) |
@@ -82,12 +89,12 @@ stand-in of the same name in `app/src/main/python` takes its place.
 
 ## What it leaves out
 
-- The brief checker, citing cases, printing and Word export, the browser
-  extension and the desktop's windows.
+- The brief checker, citing cases, the browser extension and the desktop's
+  windows.
 - Supreme Court opinions that exist only inside a bound volume's PDF, which the
   desktop cuts out with PDFium.
-- The Congressional Record, the English Reports, SEC decisions and California's
-  statutes (whose site refuses the app) open in the browser.
+- The Congressional Record, SEC decisions and California's statutes (whose site
+  refuses the app) open in the browser.
 - Google Scholar may ask whether a person is there. The app never answers for
   you: it shows you the question when nothing else has the case. While Google
   refuses a network altogether, the app says so and uses its other sources.

@@ -437,6 +437,14 @@ def ready() -> bool:
     return _index is not None
 
 
+def listed_cite(text: str) -> "Optional[tuple[int, int]]":
+    """The volume and page the Court's own table of a Term gives a case, which
+    it can misprint ("585 U.S.803", "608 U.S 278"); None for one whose page is
+    not settled ("610/1")."""
+    m = re.fullmatch(r"(\d+) ?U\. ?S\.? ?(\d+)", (text or "").strip())
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
 def add_recent(rows: "Iterable") -> int:
     """Put in the cases of the Court's own table of a Term
     (scotus_recent.TermOpinion) that the index does not have; how many."""
@@ -446,11 +454,11 @@ def add_recent(rows: "Iterable") -> int:
     current = index()
     new = []
     for row in rows:
-        m = re.fullmatch(r"(\d+) U\. ?S\. (\d+)", row.citation or "")
-        if not m or current.at(int(m.group(1)), int(m.group(2))):
+        cite = listed_cite(row.citation)
+        if not cite or current.at(*cite):
             continue
-        new.append(Case(int(m.group(1)), int(m.group(2)), row.date, OPINION,
-                        500, bluebook_names.abbreviate_case_name(row.name),
+        new.append(Case(*cite, row.date, OPINION, 500,
+                        bluebook_names.abbreviate_case_name(row.name),
                         (), row.docket, row.name))
     if new:
         with _lock:

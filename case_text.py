@@ -10,6 +10,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
+import court_print
 from case_law_parse import rejoin_narrated_writings, split_embedded_writings
 from cl_parse import parse_cl_html
 
@@ -179,10 +180,18 @@ def combined_parts_cover_typed(opinions: list[dict], parts: list) -> bool:
 
 
 def _case_record(client, item: dict) -> tuple[dict, list[dict]]:
-    """CourtListener's record of the case *item* names, and its opinions, both
-    asked for at once.  Every reading of the text asks the same, so that the
-    second has the first one's answer (see CourtListenerClient)."""
+    """CourtListener's record of the case *item* names, and its opinions."""
     cluster_id = int(item.get("cluster_id") or item.get("id"))
+    cluster, found = _record_as_is(client, cluster_id)
+    if _bare_court_print(found):
+        return _fuller_record(client, cluster_id, cluster, found)
+    return cluster, found
+
+
+def _record_as_is(client, cluster_id: int) -> "tuple[dict, list[dict]]":
+    """One record and its opinions, both asked for at once.  Every reading of
+    the text asks the same, so that the second has the first one's answer
+    (see CourtListenerClient)."""
     with ThreadPoolExecutor(max_workers=1) as aside:
         opinions = aside.submit(
             client.cluster_opinions, cluster_id,
@@ -193,6 +202,76 @@ def _case_record(client, item: dict) -> tuple[dict, list[dict]]:
             fields="case_name,citations,judges,attorneys,syllabus,headnotes,"
                    "headmatter,date_filed,docket")
         return cluster, opinions.result()
+
+
+def _bare_court_print(opinions: "list[dict]") -> bool:
+    """Whether all CourtListener has of a case in these *opinions* is the text
+    of one of the Supreme Court's own PDFs: the slip opinion's, or that of the
+    preliminary print of the U.S. Reports."""
+    return (len(opinions) == 1
+            and "star-pagination" not in _html_of(opinions[0])
+            and court_print.is_court_print(opinions[0].get("plain_text") or ""))
+
+
+def _html_of(opinion: dict) -> str:
+    return opinion.get("html_with_citations") or opinion.get("html") or ""
+
+
+def _length(opinions: "list[dict]") -> int:
+    return sum(len(strip_html(_html_of(op)) or op.get("plain_text") or "")
+               for op in opinions)
+
+
+def _fuller_record(client, cluster_id: int, cluster: dict,
+                   opinions: "list[dict]") -> "tuple[dict, list[dict]]":
+    """The best text CourtListener has of a case it has several records of.
+
+    A new Supreme Court case is there up to three times over: as its slip
+    opinion, as the Supreme Court Reporter prints it, each writing by itself
+    with the reporter's pages, and again, with the case's U.S. citation, as
+    the preliminary print, whose text has letters missing.  The record asked
+    for keeps its name and citations, and gets the others' citations and the
+    best of the texts."""
+    own = opinions[0].get("plain_text") or ""
+    ranked: list = []
+    try:
+        docket = client._get_url(cluster["docket"], {
+            "fields": "court_id,docket_number"})
+        number = str(docket.get("docket_number") or "").strip()
+        day = str(cluster.get("date_filed") or "")
+        if docket.get("court_id") != "scotus" or not number or not day:
+            return cluster, opinions
+        for hit in client.search(
+                f'docketNumber:"{number}"', type="o", court="scotus",
+                date_filed_min=day, date_filed_max=day).get("results") or []:
+            other = int(hit.get("cluster_id") or 0)
+            if not other or other == cluster_id:
+                continue
+            reported = any("S. Ct." in str(c)
+                           for c in hit.get("citation") or [])
+            printed = any(re.search(r"/\d+us\d", str(op.get("download_url")))
+                          for op in hit.get("opinions") or [])
+            if reported or not printed and court_print.is_preliminary(own):
+                # The latest of a slip opinion's revisions.
+                ranked.append((reported, other))
+    except Exception as exc:
+        print(f"[cl-parts] looking for a fuller record: {exc}")
+        return cluster, opinions
+    for _reported, other in sorted(ranked, reverse=True)[:2]:
+        try:
+            theirs, texts = _record_as_is(client, other)
+        except Exception as exc:
+            print(f"[cl-parts] record {other}: {exc}")
+            continue
+        if _length(texts) < len(own) / 2:
+            continue            # a part of it, or nothing
+        merged = {**theirs, **{k: v for k, v in cluster.items() if v}}
+        merged["citations"] = [
+            *(cluster.get("citations") or []),
+            *(c for c in theirs.get("citations") or []
+              if c not in (cluster.get("citations") or []))]
+        return merged, texts
+    return cluster, opinions
 
 
 def assemble_case_parts(client, item: dict) -> tuple:
@@ -302,13 +381,28 @@ def assemble_case_parts(client, item: dict) -> tuple:
     # numbers and pin cites work and the opinion splits into its parts.  This
     # avoids rendering the same text twice (the separate sub-opinions and then
     # the combined version) and reads like a Scholar opinion.
-    combined = pick_combined_opinion(opinions)
+    combined = (opinions[0] if _bare_court_print(opinions)
+                else pick_combined_opinion(opinions))
     if combined is not None:
         html_text = (
             combined.get("html_with_citations") or combined.get("html") or ""
         )
         cblocks = []
         cfootnotes = []
+        printed = ([] if "star-pagination" in html_text else
+                   court_print.read(combined.get("plain_text") or ""))
+        if printed and combined_parts_cover_typed(opinions, printed):
+            # The Court's own file, read page by page.  Who CourtListener has
+            # as its judges is one of them.
+            top = [b for b in header_blocks if not b.text().startswith("Judges:")]
+            if top:
+                parts = [OpinionPart(label="Header", kind="header", blocks=top)]
+                printed = parts + ([hm_part] if hm_part else []) + printed
+            body = [b for p in printed for b in p.blocks]
+            for part in printed:
+                for block in (*part.blocks, *part.footnotes):
+                    finish_block_text(block)
+            return printed, body, blocks_to_text(body), cluster
         try:
             cblocks = parse_opinion_blocks(html_text)
             # ``<pre class="inline">`` CourtListener records are one or two
@@ -405,6 +499,8 @@ def assemble_case_parts(client, item: dict) -> tuple:
 
         # Add author info to label
         author = (op.get("author_str") or "").strip()
+        # "Jackson, Whom, Sotomayor": the writer, then those who joined.
+        author = re.split(r",? whom\b", author, flags=re.IGNORECASE)[0]
         if op.get("per_curiam") and not author:
             author = "Per Curiam"
         if author:
@@ -530,13 +626,12 @@ def assemble_case_text(client, item: dict) -> str:
         label = OPINION_TYPE_LABELS.get(type_code, type_code or "Opinion")
         lines.append(f"--- {label} ---")
         lines.append("")
-        text = (
-            op.get("html_with_citations")
-            or op.get("html")
-            or op.get("plain_text")
-            or ""
-        )
-        if text:
+        text = _html_of(op) or op.get("plain_text") or ""
+        printed = court_print.read(op.get("plain_text") or "")
+        if printed and "star-pagination" not in text:
+            from google_scholar import blocks_to_text
+            lines.extend(blocks_to_text(p.blocks) for p in printed)
+        elif text:
             lines.append(strip_html(text))
         lines.append("")
 
