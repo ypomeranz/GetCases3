@@ -22,6 +22,7 @@ import oyez
 import side_panel
 from court_hints import SCOTUS_COURT_ID
 from panel_fakes import FakePanel, Now, app_with_token, window_around
+from panel_lines import oyez_lines
 from panel_views import CaseDetailsView, LookedUpView, OpenCase
 from scotus_docket import COVER_COLORS
 from side_panel import SidePanel
@@ -270,6 +271,20 @@ class JusticeFacesTests(TkTest):
         with patch.dict("sys.modules", {"PIL.ImageTk": None}):
             self.write()
         self.assertIn("Kagan (opinion)", self.panel.text.get("1.0", "end"))
+
+
+class OyezLinesTests(unittest.TestCase):
+    def test_the_vote_is_above_the_summary(self):
+        case = oyez.OyezCase(
+            "A v. B", "576 U.S. 644 (2015)", "2014", "14-556", "https://o/1",
+            description="Held.", conclusion="Yes.",
+            decisions=[oyez.Decision(majority_count=1, minority_count=0,
+                                     justices=[JusticeFacesTests.KAGAN])],
+            oral_arguments=[oyez.OralArgument("Argued", "https://o/1")])
+        self.assertEqual(
+            [line[1] for line in oyez_lines(case) if line[0] == "h"],
+            ["Decision: 1–0", "Majority (1)", "What it's about", "Answer",
+             "Oral argument"])
 
 
 class CaseDetailsTests(unittest.TestCase):
