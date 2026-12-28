@@ -74,6 +74,9 @@ The finding and reading of cases is the desktop app's own code. At each build
 root, so a fix made there is in the next Android build; no copy is kept here.
 [Chaquopy](https://chaquo.com/chaquopy/) runs them on the phone.
 
+The [iPhone app](../ios/README.md) takes this app's Python and `reader.*` as
+they are: a change to those changes both.
+
 | | |
 |---|---|
 | `app/src/main/python/mobile_app.py` | what the screens ask of the desktop's code |
