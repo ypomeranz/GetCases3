@@ -14,7 +14,9 @@ The cases are those of the three indexes the app ships.  One is left out where
 its citation is also another's there, or where CourtListener has a case at it
 that goes by another name or year: the app then asks.  Where it has the one
 case twice, as it does many, the opinions of both are listed, for some of the
-cases citing it cite the one and some the other.
+cases citing it cite the one and some the other — and so where it has the one
+at the case's U.S. citation and the other at its S. Ct., which only the app's
+index says are one case.
 """
 
 from __future__ import annotations
@@ -158,7 +160,7 @@ def build() -> int:
         if cluster in wanted:
             opinions[cluster].append(int(number))
 
-    why, volumes = Counter(), defaultdict(dict)
+    why, good = Counter(), defaultdict(list)    # each case's own citations
     for key, places in at.items():
         found = clusters.get(key, ())
         numbers = sorted({n for cluster in found for n in opinions[cluster]})
@@ -170,7 +172,13 @@ def build() -> int:
             why["another there"] += 1
         else:
             why["listed twice" if len(found) > 1 else "listed"] += 1
-            reporter, vol, page = key
+            good[places[0]].append((key, numbers))
+    volumes = defaultdict(dict)
+    for some in good.values():
+        numbers = sorted({n for _key, few in some for n in few})
+        why["with another citation's"] += sum(
+            len(few) < len(numbers) for _key, few in some)
+        for (reporter, vol, page), _few in some:
             volumes[reporter, int(vol)][int(page)] = numbers
     text = opinion_numbers.written(volumes)
     # mtime 0: the same list is the same file, whenever it is built.

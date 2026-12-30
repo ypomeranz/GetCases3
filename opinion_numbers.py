@@ -1,7 +1,8 @@
 """The numbers CourtListener has a case's opinions by, at hand offline.
 
-Its searches for the cases citing one go by them, and learning them takes two
-of the requests an account is allowed: one for the citation, one for the case.
+Its searches for the cases citing one go by them, and learning them takes one
+of the requests an account is allowed, for a case whose text and record came
+from elsewhere.
 ``opinion_numbers.tsv.gz`` (built by ``tools/build_opinion_numbers.py``) gives
 them for the cases the app's indexes list.  A line is a volume: the reporter
 (citations.reporter_key), the volume, and for each case its page, counted from
