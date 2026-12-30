@@ -42,17 +42,22 @@ _FILED_RE = re.compile(r'"date_filed": ?"(\d{4})-')
 
 
 class KeptAnswers:
-    """The answers kept in the file at *path*, by request.  One that cannot
-    be read or written keeps nothing, and says so once."""
+    """The answers kept in the file at *path*, by request, *most* bytes of
+    them.  One that cannot be read or written keeps nothing, and says so
+    once."""
 
-    def __init__(self, path: "Path | None" = None) -> None:
+    def __init__(self, path: "Path | None" = None,
+                 most: "int | None" = None) -> None:
         self._path = Path(path or PATH)
+        self._most = most
+        self._passed_till = 0.0         # time.monotonic()
         self._lock = threading.Lock()
         self._db: "sqlite3.Connection | None" = None
         self._broken = False
 
     def get(self, method: str, url: str, asked: str) -> "str | None":
-        if not _KEPT_RE.search(url):
+        if (not _KEPT_RE.search(url)
+                or time.monotonic() < self._passed_till):
             return None
         key, now = _key(method, url, asked), time.time()
 
@@ -81,10 +86,22 @@ class KeptAnswers:
 
         self._do(write)
 
-    @staticmethod
-    def _make_room(db, now: float) -> None:
+    def pass_over(self, seconds: float) -> None:
+        """Answer nothing for so long: the reader wants it asked again."""
+        self._passed_till = time.monotonic() + seconds
+
+    def clear(self) -> None:
+        """Forget them all."""
+        def forget(db):
+            db.execute("DELETE FROM answers")
+
+        self._do(forget)
+        self._do(lambda _db: self._db.execute("VACUUM"))
+
+    def _make_room(self, db, now: float) -> None:
+        most = self._most or _MOST_BYTES
         held = db.execute("SELECT SUM(size) FROM answers").fetchone()[0] or 0
-        if held <= _MOST_BYTES:
+        if held <= most:
             return
         db.execute("DELETE FROM answers WHERE until < ?", (now,))
         rows = db.execute("SELECT key, size FROM answers "
@@ -92,7 +109,7 @@ class KeptAnswers:
         kept = 0
         for key, size in rows:
             kept += size
-            if kept > _MOST_BYTES * _LEFT:
+            if kept > most * _LEFT:
                 db.execute("DELETE FROM answers WHERE key = ?", (key,))
 
     def close(self) -> None:

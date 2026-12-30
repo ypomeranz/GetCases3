@@ -16,8 +16,10 @@ import threading
 import time
 import unittest
 import zipfile
+import zlib
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 from unittest.mock import patch
 from xml.etree import ElementTree
 
@@ -53,6 +55,7 @@ def _no_network(*_args, **_kwargs):
 
 requests.sessions.Session.request = _no_network
 
+import kept_files  # noqa: E402
 import mobile_app  # noqa: E402
 import mobile_oyez  # noqa: E402
 import mobile_scholar  # noqa: E402
@@ -372,8 +375,7 @@ class CopyTests(unittest.TestCase):
                          "410 U.S. 113, 113-15 (1973).")
 
 
-class CitingTests(unittest.TestCase):
-    """The cases citing a case, and what they say became of it."""
+class _CitingCase(unittest.TestCase):
 
     REF = {"name": "Bowers v. Hardwick", "cite": "478 U.S. 186",
            "court": "scotus", "year": "1986",
@@ -383,7 +385,8 @@ class CitingTests(unittest.TestCase):
                   "539 U.S. 558 (2003)", False)]
 
     def setUp(self):
-        mobile_app._citing.clear()
+        mobile_app.clear_kept()
+        self.addCleanup(mobile_app.clear_kept)
         self.asked = []
         # What Scholar's list has on it, and what a search of it finds.
         self.listed, self.warning = [self.on_scholar(1)], []
@@ -425,6 +428,10 @@ class CitingTests(unittest.TestCase):
             json.dumps(self.REF), again, sink))
         self.assertEqual(told[-1], said)
         return said, told
+
+
+class CitingTests(_CitingCase):
+    """The cases citing a case, and what they say became of it."""
 
     def test_a_case_on_scholar_s_list(self):
         page = self.page()
@@ -548,6 +555,178 @@ class CitingTests(unittest.TestCase):
                          ("Doe v. Roe", "In a dissent"))
         self.assertEqual(row["target"]["ref"]["cluster"], 9)
         self.assertEqual(said["exceptions"], "Only a dissent says so.")
+
+
+class KeptCitingTests(_CitingCase):
+    """What the sites said of a case's citing cases, the app opened again."""
+
+    def days_on(self, days):
+        """The app is closed, and opened so many days later."""
+        mobile_app._citing.clear()
+        mobile_app._app.fetcher()._citing_cache.clear()
+        for path in (kept_files.FOLDER / "citing").glob("*.z"):
+            said = json.loads(zlib.decompress(path.read_bytes()))
+            said["kept_at"] -= days * 86400
+            path.write_bytes(zlib.compress(json.dumps(said).encode()))
+        self.asked.clear()
+
+    def test_neither_the_list_nor_its_warnings_are_asked_for_again(self):
+        self.warning = [self.on_scholar(1, self.OVERRULED)]
+        first, warned = self.page(), self.warnings()[0]
+        self.assertTrue(self.asked)
+        self.days_on(0)
+        self.assertEqual((self.page(), self.warnings()[0]), (first, warned))
+        self.assertEqual(self.asked, [])
+
+    def test_it_says_what_day_it_is_of_and_can_be_asked_for_anew(self):
+        self.page()
+        self.warnings()
+        self.days_on(2)
+        then = time.localtime(time.time() - 2 * 86400)
+        day = f"{time.strftime('%B', then)} {then.tm_mday}"
+        page = self.page()
+        self.assertEqual(self.asked, [])
+        self.assertEqual(page["note"], f"As it was on {day}.")
+        self.assertIn(["Look again", "again"], page["actions"])
+
+        self.listed.append(self.on_scholar(2))
+        page = self.page(first="again")
+        self.assertEqual((len(page["rows"]), page["note"]), (2, ""))
+        self.assertNotIn(["Look again", "again"], page["actions"])
+        # And once is enough.
+        self.asked.clear()
+        self.page()
+        self.assertEqual(self.asked, [])
+
+    def test_the_warnings_say_what_day_they_are_of(self):
+        self.warning = [self.on_scholar(1, self.OVERRULED)]
+        self.page()
+        self.warnings()
+        self.days_on(2)
+        self.page()
+        self.assertIn("This is as of ", self.warnings()[0]["caveat"])
+
+    def test_after_a_week_it_is_asked_for(self):
+        self.page()
+        self.days_on(8)
+        self.assertEqual(self.page()["note"], "")
+        self.assertTrue(self.asked)
+
+    def test_that_there_are_none_is_kept_a_day(self):
+        self.page()
+        self.warnings()             # none
+        self.days_on(2)
+        self.page()
+        self.assertEqual(self.asked, [])
+        self.warnings()
+        self.assertTrue(self.asked)
+
+    def test_no_answer_is_not_kept(self):
+        self.refusal = OSError("offline")
+        self.page()
+        self.days_on(0)
+        self.refusal = None
+        self.assertEqual(len(self.page()["rows"]), 1)
+
+    def test_courtlistener_s_searches_are_kept_too(self):
+        client = mock.Mock()
+        client.search.return_value = {"count": 1, "results": [
+            {"caseName": "Doe v. Roe", "cluster_id": 9, "opinions": []}]}
+        self.client, self.listed = client, []
+        with patch("mobile_citing.us_reports_cites.cited_opinion_ids",
+                   return_value=[5]):
+            page = self.page()
+            self.assertEqual(page["rows"][0]["name"], "Doe v. Roe")
+            self.days_on(0)
+            self.assertEqual(self.page(), page)
+        client.search.assert_called_once()
+
+
+class KeptFilesTests(unittest.TestCase):
+    def setUp(self):
+        mobile_app.clear_kept()
+        self.addCleanup(mobile_app.clear_kept)
+
+    def test_a_text_is_kept_smaller(self):
+        kept_files.keep("text", "a", {"html": "the same words " * 1000})
+        path, = (kept_files.FOLDER / "text").iterdir()
+        self.assertLess(path.stat().st_size, 1000)
+        self.assertEqual(kept_files.kept("text", "a")["html"][:14],
+                         "the same words")
+
+    def test_those_kept_before_are_read_and_then_packed(self):
+        folder = kept_files.FOLDER / "text"
+        folder.mkdir(parents=True)
+        for key in "ab":
+            kept_files._path("text", key, ".json").write_text(
+                json.dumps({"html": key, "kept_at": 5}))
+        self.assertEqual(kept_files.kept("text", "a")["html"], "a")
+        os.utime(kept_files._path("text", "b", ".json"), (7, 7))
+        kept_files.pack()
+        self.assertEqual({path.suffix for path in folder.iterdir()}, {".z"})
+        self.assertEqual(kept_files._path("text", "b").stat().st_mtime, 7)
+        self.assertEqual(kept_files.kept("text", "b"),
+                         {"html": "b", "kept_at": 5})
+
+    def test_the_longest_unused_make_room(self):
+        with patch.dict(kept_files._MOST_OF, text=2):
+            for n, key in enumerate("abc"):
+                kept_files.keep("text", key, {"html": key})
+                if key == "b":
+                    os.utime(kept_files._path("text", "a"), (9, 9))
+        self.assertIsNone(kept_files.kept("text", "a"))
+        self.assertIsNotNone(kept_files.kept("text", "b"))
+
+    def test_a_file_that_was_spoiled_is_as_none(self):
+        kept_files.keep("text", "a", {"html": "a"})
+        kept_files._path("text", "a").write_bytes(b"x")
+        self.assertIsNone(kept_files.kept("text", "a"))
+
+
+class KeptAnswersTests(unittest.TestCase):
+    """CourtListener's answers, the app opened again."""
+
+    def setUp(self):
+        mobile_app.clear_kept()
+        self.addCleanup(mobile_app.clear_kept)
+        self.sent = []
+
+        def request(_session, _method, url, **_kwargs):
+            self.sent.append(url)
+            answer = requests.Response()
+            answer.status_code = 200
+            answer._content = b'{"id": 5, "date_filed": "1973-01-22"}'
+            return answer
+
+        patcher = patch.object(requests.sessions.Session, "request", request)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def client(self):
+        app = mobile_app._App()
+        with patch.object(mobile_app.app_settings, "load_saved_token",
+                          return_value="token"):
+            client = app.client()
+        self.addCleanup(app.answers.close)
+        return app, client
+
+    def test_a_case_s_record_is_asked_for_once(self):
+        self.client()[1].get_cluster(5)
+        self.assertEqual(self.client()[1].get_cluster(5)["id"], 5)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_case_got_again_is_asked_for_again(self):
+        self.client()[1].get_cluster(5)
+        app, client = self.client()
+        app.answers.pass_over(60)
+        client.get_cluster(5)
+        self.assertEqual(len(self.sent), 2)
+
+    def test_forgetting_what_is_kept_forgets_them(self):
+        self.client()[1].get_cluster(5)
+        mobile_app.clear_kept()
+        self.client()[1].get_cluster(5)
+        self.assertEqual(len(self.sent), 2)
 
 
 class StatuteHtmlTests(unittest.TestCase):

@@ -19,7 +19,8 @@ as text or as its PDF, and go on to what it cites.
   the years or courts you choose. Over them stand the warnings: the citing
   cases that say this one was overruled, abrogated, superseded or not
   followed, and by what. As on the desktop, **this is not a citator**: finding
-  no warning does not show that a case is still good law.
+  no warning does not show that a case is still good law. A list is kept for
+  a week; one of an earlier day says so, and *Look again* asks anew.
 - **Copy** — select words as anywhere on the phone. Beside *Copy* there is
   *Copy with citation*, which adds the case and the page the words are on
   (the subdivision, for a statute), and *Look up*, in the ⋮ of the same menu.
@@ -40,7 +41,10 @@ as text or as its PDF, and go on to what it cites.
   above; those states' statutes the desktop app reads.
 - Text shared to GetCases from another app is looked up.
 
-What was last read opens without a connection.
+What was last read opens without a connection: the last 1,600 texts are kept,
+compressed, and what CourtListener said of a case is not asked of it again for
+a month (a day, for a recent case), so that it does not count against what
+your token may ask. *Delete saved copies*, in Settings, forgets it all.
 
 ## Installing it
 
@@ -92,6 +96,7 @@ they are: a change to those changes both.
 | `app/src/main/python/page_html.py` | opinions and statutes as HTML |
 | `app/src/main/python/passages.py` | what is copied, and its citation |
 | `app/src/main/python/mobile_citing.py` | the cases citing a case, and their warnings |
+| `app/src/main/python/kept_files.py` | what is kept on the phone |
 | `app/src/main/python/mobile_oyez.py` | the Justices' votes and Oyez's summaries |
 | `app/src/main/python/word_file.py` | that HTML as a Word document |
 | `app/src/main/python/mobile_scholar.py` | Google Scholar, through a web view |

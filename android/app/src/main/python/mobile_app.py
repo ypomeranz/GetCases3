@@ -32,6 +32,7 @@ import case_records
 import courtlistener as cl_api
 import eng_rep
 import federal_register
+import kept_files
 import legislative_history
 import opinion_db
 import oyez
@@ -80,8 +81,9 @@ from court_hints import (
     spotlight_court_priority,
 )
 from courtlistener import CourtListenerClient
+from kept_answers import KeptAnswers
 from load_watch import load_step, reporting_to
-from mobile_citing import Citing
+from mobile_citing import LOOK_AGAIN, Citing
 from mobile_oyez import record
 from mobile_scholar import make_fetcher, page_state
 from page_html import (
@@ -113,10 +115,10 @@ from typed_citations import (
 )
 from us_code import crumb_label
 
-#: What this app has read, to show again at once and with no connection.
-KEPT = Path.home() / ".cache" / "getcases_mobile"
-#: How many cases' and statutes' texts are kept: the latest read.
-KEPT_TEXTS = 400
+#: How much of what CourtListener answered is kept, compressed.
+KEPT_ANSWERS_BYTES = 30_000_000
+#: How long what is kept of them is looked past, a case being got again.
+LOOKED_PAST_S = 60.0
 #: Raised when texts are better read than those kept were: they are then read
 #: anew, and the kept ones only shown with no connection.
 TEXTS_READ_AS = 3
@@ -139,6 +141,7 @@ class _App:
         self._fetcher = None
         self._client = None
         self._token = ""
+        self.answers = KeptAnswers(most=KEPT_ANSWERS_BYTES)
         self._db = None
         self._db_tried = False
         self._lock = threading.RLock()
@@ -187,7 +190,8 @@ class _App:
         with self._lock:
             if token != self._token:
                 self._token = token
-                self._client = CourtListenerClient(token) if token else None
+                self._client = CourtListenerClient(
+                    token, kept=self.answers) if token else None
             return self._client
 
 
@@ -208,6 +212,7 @@ def warm(recent: str = "[]") -> None:
     appeals_index.FILE.index()
     states_index.FILE.index()
     eng_rep.warm()
+    kept_files.pack()
 
 
 def set_token(token: str) -> str:
@@ -254,42 +259,13 @@ class _Watch:
 # What is kept
 # ---------------------------------------------------------------------------
 
-def _kept_path(what: str, key: str) -> Path:
-    name = hashlib.sha1(key.encode("utf-8")).hexdigest()
-    return KEPT / what / f"{name}.json"
-
-
-def _keep(what: str, key: str, answer: dict) -> None:
-    path = _kept_path(what, key)
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        part = path.with_suffix(f".{threading.get_ident()}.part")
-        part.write_text(json.dumps({**answer, "kept_at": time.time()}),
-                        encoding="utf-8")
-        os.replace(part, path)
-        held = sorted(path.parent.glob("*.json"),
-                      key=lambda p: p.stat().st_mtime)
-        for old in held[:-KEPT_TEXTS]:
-            old.unlink(missing_ok=True)
-    except OSError as exc:
-        print(f"[kept] {what}: {exc}")
-
-
-def _kept(what: str, key: str) -> "dict | None":
-    path = _kept_path(what, key)
-    try:
-        answer = json.loads(path.read_text(encoding="utf-8"))
-        os.utime(path)
-        return answer
-    except (OSError, ValueError):
-        return None
-
-
 def clear_kept() -> None:
-    """Forget every text and scan kept to be shown again."""
-    for folder in (KEPT, pdf_fetch.SCAN_CACHE_DIR):
-        if folder is not None:
-            shutil.rmtree(folder, ignore_errors=True)
+    """Forget everything kept to be shown again."""
+    kept_files.clear()
+    _app.answers.clear()
+    _citing.clear()
+    if pdf_fetch.SCAN_CACHE_DIR is not None:
+        shutil.rmtree(pdf_fetch.SCAN_CACHE_DIR, ignore_errors=True)
 
 
 # ---------------------------------------------------------------------------
@@ -830,11 +806,11 @@ def _settle(answer: dict, citation: OpinionCitation, keys: set) -> None:
             ("en banc" if more["en_banc"] else "", more["in_chambers"])))
         with _keeping:
             for key in keys:
-                kept = _kept("text", key)
+                kept = kept_files.kept("text", key)
                 if kept and (kept.get("cited") or {}).get("asked") == mark:
                     kept["cited"].update(
                         facts=facts, name=citation.facts.get("name", ""))
-                    _keep("text", key, {**kept, **shown})
+                    kept_files.keep("text", key, {**kept, **shown})
 
     threading.Thread(target=run, daemon=True).start()
 
@@ -905,10 +881,10 @@ def case_links(links: str) -> str:
         return json.dumps({"changed": []})
     with _keeping:
         for key in found.pop("keys", ()):
-            kept = _kept("text", key)
+            kept = kept_files.kept("text", key)
             if kept and kept.pop("links", "") == links:
                 kept["html"] = found["answer"]["html"]
-                _keep("text", key, kept)
+                kept_files.keep("text", key, kept)
     return json.dumps(found["answer"])
 
 
@@ -1005,7 +981,9 @@ def case_text(ref_json: str, again: bool = False, listener=None) -> str:
     before is shown as it was, unless it is asked for *again*."""
     ref = json.loads(ref_json)
     key = case_key(ref)
-    kept = None if again else _kept("text", key)
+    if again:
+        _app.answers.pass_over(LOOKED_PAST_S)
+    kept = None if again else kept_files.kept("text", key)
     if (kept and not _unfinished(kept)
             and kept.get("read_as") == TEXTS_READ_AS):
         return json.dumps(kept)
@@ -1013,7 +991,7 @@ def case_text(ref_json: str, again: bool = False, listener=None) -> str:
         answer = _saved_text(kept) if kept else None
         answer = answer or _find_text(ref)
     if answer is None:
-        kept = _kept("text", key)
+        kept = kept_files.kept("text", key)
         if kept:
             kept.pop("links", None)
             return json.dumps(_as_kept_before(kept))
@@ -1031,7 +1009,7 @@ def case_text(ref_json: str, again: bool = False, listener=None) -> str:
     if question is not None:
         answer["cited"]["asked"] = f"{answer['key']}@{time.time()}"
     for name in keys:
-        _keep("text", name, answer)
+        kept_files.keep("text", name, answer)
     if answer.get("links"):
         _later[int(answer["links"])]["keys"] = keys
     if question is not None:
@@ -1145,20 +1123,20 @@ def case_oyez(ref_json: str, again: bool = False) -> str:
     if not _is_scotus(ref):
         return "{}"
     key = case_key(ref)
-    kept = _kept("oyez", key)
+    kept = kept_files.kept("oyez", key)
     # A record is filled in over the months after a decision.
     if kept and not again and kept["votes"] and kept["conclusion"]:
         return json.dumps(kept)
     answer = record(ref)
     if answer is None:
         return json.dumps(kept or {})
-    _keep("oyez", key, answer)
+    kept_files.keep("oyez", key, answer)
     return json.dumps(answer)
 
 
 def portrait(url: str) -> str:
     """The path of a Justice's picture, one of case_oyez's; "" without it."""
-    return oyez.portrait_file(url, KEPT / "portraits")
+    return oyez.portrait_file(url, kept_files.FOLDER / "portraits")
 
 
 # ---------------------------------------------------------------------------
@@ -1170,25 +1148,28 @@ def portrait(url: str) -> str:
 _citing: dict = {}
 
 
-def _citing_of(ref_json: str) -> Citing:
+def _citing_of(ref_json: str, again: bool = False) -> Citing:
+    """*again* asks for everything anew, whatever is kept."""
     ref = json.loads(ref_json)
     key = json.dumps(ref, sort_keys=True), _app.client()
     with _keeping:
-        if key not in _citing:
-            for old in list(_citing)[:-7]:
-                del _citing[old]
+        if again or key not in _citing or _citing[key].old:
+            _citing.pop(key, None)
+            for other in list(_citing)[:-7]:
+                del _citing[other]
             _citing[key] = Citing(
                 ref, _known_item(ref), _app, _cl_ref,
-                lambda cite, words: _target("cite", cite, words))
+                lambda cite, words: _target("cite", cite, words), again)
         return _citing[key]
 
 
 def citing_cases(ref_json: str, asked: str = "{}") -> str:
     """A page of the cases citing the case (see mobile_citing.Citing.page),
     ten to a page."""
-    citing = _citing_of(ref_json)
+    asked_for = json.loads(asked)
+    citing = _citing_of(ref_json, asked_for.get("first") == LOOK_AGAIN)
     new_scholar_request(_app.fetcher())
-    return json.dumps(citing.page(json.loads(asked)))
+    return json.dumps(citing.page(asked_for))
 
 
 def citing_warnings(ref_json: str, again: bool = False, sink=None) -> str:
@@ -1247,7 +1228,7 @@ def case_scan(ref_json: str, listener=None) -> str:
     (from 0) and its ``title``; or ``error``."""
     ref = json.loads(ref_json)
     key = case_key(ref)
-    kept = _kept("scan", key)
+    kept = kept_files.kept("scan", key)
     with reporting_to(_Watch(listener)):
         try:
             if ref.get("pdf"):
@@ -1289,14 +1270,15 @@ def case_scan(ref_json: str, listener=None) -> str:
             return json.dumps({"error": _trouble(exc)})
         if "error" not in answer:
             for name in {key, answer["key"]}:
-                _keep("scan", name, {"url": url, "item": {
+                kept_files.keep("scan", name, {"url": url, "item": {
                     k: v for k, v in item.items()
                     if isinstance(v, (str, int)) or k == "citation"}})
     return json.dumps(answer)
 
 
 def _own_pdf_path(url: str) -> Path:
-    return KEPT / "pdf" / (hashlib.sha1(url.encode()).hexdigest() + ".pdf")
+    name = hashlib.sha1(url.encode()).hexdigest()
+    return kept_files.FOLDER / "pdf" / f"{name}.pdf"
 
 
 def kept_scan(url: str) -> str:
@@ -1382,7 +1364,7 @@ def statute(kind: str, spec: str) -> str:
                            f"{source.spec_label(spec)}.", "browse":
                            browser_links.browser_url((kind, spec))})
     except Exception as exc:
-        kept = _kept("statute", key)
+        kept = kept_files.kept("statute", key)
         if kept:
             when = time.strftime("%B %d, %Y", time.localtime(kept["kept_at"]))
             kept["source_note"] = (f"Saved copy, read {when}: the source "
@@ -1402,7 +1384,7 @@ def statute(kind: str, spec: str) -> str:
               "url": doc.url, "source": doc.source_name,
               "source_note": doc.source_note,
               "cite": doc.bluebook_cite()}
-    _keep("statute", key, {**answer, "target": ""})
+    kept_files.keep("statute", key, {**answer, "target": ""})
     return json.dumps(answer)
 
 
@@ -1483,7 +1465,7 @@ def recent_opinions(kept: bool = False) -> str:
     Supreme Court's latest first; or ``error``.  *kept*: as they were when
     last asked for, "" if they never were."""
     if kept:
-        answer = _kept("recent", "latest")
+        answer = kept_files.kept("recent", "latest")
         return json.dumps(answer) if answer else ""
     try:
         decisions, merits, orders = scotus_recent.latest_opinions()
@@ -1508,7 +1490,7 @@ def recent_opinions(kept: bool = False) -> str:
         return json.dumps({"error": "The Supreme Court's site could not be "
                            "reached."})
     answer = {"opinions": rows, "orders": on_orders}
-    _keep("recent", "latest", answer)
+    kept_files.keep("recent", "latest", answer)
     return json.dumps(answer)
 
 
