@@ -144,7 +144,6 @@ class CasePage(app: AppState, var ref: JSONObject, mode: String = "") : ReadPage
     override val url get() = (if (mode == "scan") scan else text)?.optString("url").orEmpty()
     override val onScan get() = mode == "scan"
     val loading get() = error.isEmpty() && (if (mode == "scan") scan else text) == null
-    val scotus get() = described.optJSONObject("ref")?.optString("court") == "scotus"
     /** Where what is on screen is from. */
     val source get() = if (mode == "scan") scan?.optString("url").orEmpty().let { if (it.isEmpty()) "" else it.host() }
         else text?.optString("source").orEmpty()
@@ -267,43 +266,17 @@ class CasePage(app: AppState, var ref: JSONObject, mode: String = "") : ReadPage
 
     override fun failed(why: String) { error = "This scan could not be shown: $why" }
 
-    /** The case's citation, with the *pin* cited in it. */
-    fun citation(pin: String = ""): String {
-        val before = described.optString("before").ifEmpty { whole }
-        val after = described.optString("after")
-        return before + (if (pin.isEmpty()) "" else ", $pin") + (if (after.isEmpty()) "" else " $after")
-    }
+    /** The case's citation, as plain words. */
+    fun citation(): String = listOf(described.optString("before").ifEmpty { whole }, described.optString("after"))
+        .filter { it.isNotEmpty() }.joinToString(" ")
 
-    override fun cite(selection: JSONObject) {
-        val answer = text
-        var pin = ""
-        if (mode == "text" && answer?.optBoolean("cited_pages") == true) {
-            // Before the first number set in the text is the case's first page.
-            val first = answer.optInt("first_page").takeIf { it > 0 }?.toString().orEmpty()
-            pin = pageRange(
-                selection.optString("from").ifEmpty { first }, selection.optString("to").ifEmpty { first })
-        }
-        val notes = when (selection.optInt("notes")) {
-            0 -> ""
-            1 -> " (footnote omitted)"
-            else -> " (footnotes omitted)"
-        }
-        app.copy("${quoted(selection.getString("text"))} ${citation(pin)}$notes.")
-    }
+    /** What its citation is worded from: passages.py's, the text's before
+     *  its scan's. */
+    private val cited get() = (text ?: scan)?.optJSONObject("cited") ?: JSONObject().put("line", citation())
+
+    fun copyCitation() = app.copy(cited)
+    override fun cite(selection: JSONObject) = app.copy(cited, selection)
 }
-
-/** "153–54": the pages of a passage, as the Bluebook writes them. */
-internal fun pageRange(from: String, to: String): String {
-    if (from.isEmpty() || to.isEmpty() || from == to) return from
-    if (from.length != to.length || from.length < 3) return "$from–$to"
-    val same = from.commonPrefixWith(to).length.coerceAtMost(from.length - 2)
-    return "$from–${to.drop(same)}"
-}
-
-/** *text* in quotation marks, its own turned to single ones. */
-internal fun quoted(text: String): String =
-    if ("\n\n" in text) text + "\n\n"
-    else "“" + text.replace('“', '‘').replace('”', '’') + "”"
 
 class StatutePage(app: AppState, val kind: String, spec: String, label: String) : ReadPage(app) {
     var spec = spec
@@ -395,7 +368,7 @@ class StatutePage(app: AppState, val kind: String, spec: String, label: String) 
     }
 
     override fun cite(selection: JSONObject) =
-        app.copy("${quoted(selection.getString("text"))} ${citation(selection.optString("path"))}.")
+        app.copy(JSONObject().put("line", citation(selection.optString("path"))), selection)
 
     fun toSend() = answer?.let { TextToSend(it.getString("html"), citation()) }
 }
@@ -487,10 +460,13 @@ class PdfPage(app: AppState, override val url: String, override val title: Strin
         app.library.moved(key) { it.copy(scanPage = page) }
     }
     override fun failed(why: String) { error = "This file could not be shown: $why" }
-    override fun cite(selection: JSONObject) = app.copy("${quoted(selection.getString("text"))} ${citation ?: title}.")
+    /** What passages.py words its citation from. */
+    private val cited get() = case ?: JSONObject().put("line", title)
+    fun copyCitation() = app.copy(cited)
+    override fun cite(selection: JSONObject) = app.copy(cited, selection)
 }
 
-private fun JSONArray.pairs() = List(length()) { getJSONArray(it).let { p -> p.getString(0) to p.getString(1) } }
+internal fun JSONArray.pairs() = List(length()) { getJSONArray(it).let { p -> p.getString(0) to p.getString(1) } }
 
 /** The page number of the PDF an address opens at is no part of its name. */
 internal fun String.host(): String = Uri.parse(this).host.orEmpty().removePrefix("www.")

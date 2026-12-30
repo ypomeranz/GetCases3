@@ -6,6 +6,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -151,7 +152,7 @@ fun CaseScreen(app: AppState, page: CasePage) {
                 val file = page.scanFile.takeIf { page.mode == "scan" }
                 MoreMenu(buildList {
                     if (!page.loading && page.error.isEmpty()) add("Find in ${if (page.onScan) "PDF" else "text"}" to { page.find("") })
-                    add("Copy citation" to { app.copy(page.citation()) })
+                    add("Copy citation" to page::copyCitation)
                     if (file != null) {
                         add("Share PDF" to { app.share(file, page.citation()) })
                         add("Save PDF" to { app.save(file, page.citation()) })
@@ -184,7 +185,7 @@ fun CaseScreen(app: AppState, page: CasePage) {
                     } else if (page.parts.size > 1) PartsMenu(page)
                 }
             }
-            if (page.finding == null) SourceRow(page)
+            if (page.finding == null) SourceRow(app, page)
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             when {
                 page.error.isNotEmpty() -> Trouble(page.error, again = page::again,
@@ -200,15 +201,16 @@ fun CaseScreen(app: AppState, page: CasePage) {
     if (page.showOyez && oyez != null) OyezSheet(app, oyez) { page.showOyez = false }
 }
 
-/** Where the text is from and, in a Supreme Court case, how the Justices voted. */
+/** Where the text is from, the way to the cases citing it and, in a Supreme
+ *  Court case, how the Justices voted. */
 @Composable
-private fun SourceRow(page: CasePage) {
-    // Room for the vote before it comes, so that the text does not move then.
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 4.dp)
-        .heightIn(min = if (page.scotus) 48.dp else 32.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Text(page.source, Modifier.weight(1f).padding(end = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+private fun SourceRow(app: AppState, page: CasePage) {
+    // Room for the buttons before they come, so that the text does not move then.
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 4.dp).heightIn(min = 48.dp),
+        Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        Text(page.source, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (page.key.isNotEmpty()) CitingButton { app.openCiting(page) }
         page.oyez?.let { VoteButton(it) { page.showOyez = true } }
     }
 }
@@ -341,7 +343,7 @@ fun PdfScreen(app: AppState, page: PdfPage) {
                 MoreMenu(buildList {
                     val name = page.citation ?: page.title
                     if (file != null) add("Find in PDF" to { page.find("") })
-                    if (page.citation != null) add("Copy citation" to { app.copy(name) })
+                    if (page.citation != null) add("Copy citation" to page::copyCitation)
                     if (file != null) {
                         add("Share PDF" to { app.share(file, name) })
                         add("Save PDF" to { app.save(file, name) })

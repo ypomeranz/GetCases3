@@ -1,13 +1,15 @@
 import UIKit
 import WebKit
 
-/// What is selected and where it is: the report's pages it begins and ends
-/// on, or a statute's subdivision (see reader.js).
+/// What is selected, and all that reader.js says of it: its styles, the
+/// report's pages it is on, the notes in it, or a statute's subdivision.
 struct Selection {
-    var text = ""
-    /// How many notes were called for in it.
-    var notes = 0
-    var from = "", to = "", path = ""
+    let said: Record
+    var text: String { said.string("text") }
+
+    init(_ said: Record) { self.said = said }
+    /// The words of a scan, of which nothing more is known.
+    init(text: String) { said = Record(["text": text]) }
 }
 
 /// What a reader tells the page it is on.
@@ -154,8 +156,7 @@ final class TextReader: WKWebView, Reader {
     func selected(_ then: @escaping (Selection) -> Void) {
         evaluateJavaScript("JSON.stringify(reader.selection())") { said, _ in
             guard let json = said as? String, let got = Record(json: json) else { return }
-            then(Selection(text: got.string("text"), notes: got.int("notes"), from: got.string("from"),
-                           to: got.string("to"), path: got.string("path")))
+            then(Selection(got))
         }
     }
 

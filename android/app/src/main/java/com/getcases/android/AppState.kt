@@ -134,6 +134,9 @@ class AppState(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** The cases citing the one *page* shows. */
+    fun openCiting(page: CasePage) = push(CitingPage(this, page.target.getJSONObject("ref"), page.title))
+
     private fun push(page: Page) {
         pages += page
         // The readers furthest back are made again when come back to.
@@ -186,9 +189,21 @@ class AppState(application: Application) : AndroidViewModel(application) {
         say("Bookmark removed", "Undo") { library.restoreBookmark(entry, index) }
     }
 
-    fun copy(text: String) {
-        val clipboard = getApplication<Application>().getSystemService(ClipboardManager::class.java)
-        clipboard.setPrimaryClip(ClipData.newPlainText("GetCases", text))
+    /** Copies the citation of what *cited* describes, after the *passage*
+     *  selected in it if there is one: the name in italics, where what it is
+     *  pasted into has them. */
+    fun copy(cited: JSONObject, passage: JSONObject? = null) {
+        launch {
+            val made = Engine.copied(cited, passage)
+            if (made.has("error")) say(made.getString("error"))
+            else copy(ClipData.newHtmlText("GetCases", made.getString("plain"), made.getString("html")))
+        }
+    }
+
+    fun copy(text: String) = copy(ClipData.newPlainText("GetCases", text))
+
+    private fun copy(clip: ClipData) {
+        getApplication<Application>().getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
         // Since Android 13 the phone shows what was copied itself.
         if (Build.VERSION.SDK_INT < 33) say("Copied")
     }

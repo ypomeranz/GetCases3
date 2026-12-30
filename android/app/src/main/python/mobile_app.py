@@ -35,6 +35,7 @@ import federal_register
 import legislative_history
 import opinion_db
 import oyez
+import passages
 import pdf_fetch
 import saved_cases
 import scan_finder
@@ -47,6 +48,7 @@ import source_texts
 import states_index
 import us_reports_pdf
 from bluebook_names import abbreviate_case_name
+from bluebook_parentheticals import join_parentheticals
 from bylines import PART_KIND_NAMES, part_author
 from case_matching import (
     NAME_MATCH_MIN,
@@ -79,6 +81,7 @@ from court_hints import (
 )
 from courtlistener import CourtListenerClient
 from load_watch import load_step, reporting_to
+from mobile_citing import Citing
 from mobile_oyez import record
 from mobile_scholar import make_fetcher, page_state
 from page_html import (
@@ -89,6 +92,7 @@ from page_html import (
     unit_html,
 )
 from pdf_fetch import scan_cache_path, shared_pdf_bytes
+from opinion_citation import OpinionCitation
 from pdf_pages import pdf_link_page_index
 from scholar_cases import (
     new_scholar_request,
@@ -113,9 +117,9 @@ from us_code import crumb_label
 KEPT = Path.home() / ".cache" / "getcases_mobile"
 #: How many cases' and statutes' texts are kept: the latest read.
 KEPT_TEXTS = 400
-#: Raised when CourtListener's texts are better read than those kept were: they
-#: are then asked for anew, and the kept ones only shown with no connection.
-TEXTS_READ_AS = 2
+#: Raised when texts are better read than those kept were: they are then read
+#: anew, and the kept ones only shown with no connection.
+TEXTS_READ_AS = 3
 #: How long Google Scholar's text is waited for once another is in hand.
 SCHOLAR_HEAD_START_S = 5.0
 #: How long the reader may take over a CAPTCHA, and a slow site to answer.
@@ -710,9 +714,17 @@ def _cite_of_pages(cites: list, parts: list) -> str:
     return ""
 
 
+def _halves(title: str, more: str = "") -> dict:
+    """A citation, whole and in the two halves a page goes between: "Roe v.
+    Wade, 410 U.S. 113" and "(1973)".  *more* follows the date."""
+    m = re.fullmatch(r"(.*?)\s*(\([^()]*\d{4}\)(?: \(No\. .*\))?)", title)
+    before, after = m.groups() if m else (title, "")
+    return {"title": title, "before": before, "after": (after + more).strip()}
+
+
 def _citation_pieces(item: dict) -> dict:
-    """The case's citation, whole and in the two halves a page goes between:
-    "Roe v. Wade, 410 U.S. 113" and "(1973)"."""
+    """The citation of a case by its record alone, and what goes with a
+    passage copied from it."""
     title = bluebook_display_name(item)
     if (not pick_citation(item.get("citation") or [])
             and item.get("court_id") == SCOTUS_COURT_ID):
@@ -720,12 +732,11 @@ def _citation_pieces(item: dict) -> dict:
         docket, day = docket_cite(item, []), decision_date_paren(item, [])
         if docket and day:
             name = re.sub(r"\s*\([^()]*\d{4}\)$", "", title)
-            before, after = f"{name}, {docket}", f"(U.S. {day})"
-            return {"title": f"{before} {after}", "before": before,
-                    "after": after}
-    m = re.fullmatch(r"(.*?)\s*(\([^()]*\d{4}\))", title)
-    return {"title": title, "before": m.group(1) if m else title,
-            "after": m.group(2) if m else ""}
+            title = f"{name}, {docket} (U.S. {day})"
+    halves = _halves(title)
+    name = re.match(r"(.*?)(?:, (?=\d|No\. ).*)?$", halves["before"]).group(1)
+    return {**halves, "cited": {"name": name, "before": halves["before"],
+                                "after": halves["after"]}}
 
 
 def _described(ref: dict, item: dict) -> dict:
@@ -756,10 +767,6 @@ def _text_answer(ref: dict, item: dict, parts: list, source: str,
     cites = [_plain(c) for c in item.get("citation") or []]
     pages_of = _cite_of_pages(
         [c for c in [pick_citation(cites), *cites] if c], parts)
-    shown = dict(item)
-    if pages_of and not normalized_us_cite(pages_of):
-        shown["_scan_cite"] = pages_of
-        shown.pop("_us_reports_cite", None)
     known = _described(ref, item)
     scotus = _is_scotus(known)
     of = {"state_court": _state_court(item), "scotus": scotus,
@@ -776,12 +783,81 @@ def _text_answer(ref: dict, item: dict, parts: list, source: str,
             block.text() for part in parts[:2] for block in part.blocks[:16]))
         if dockets:
             known["dockets"] = dockets
+    citation = OpinionCitation(
+        [block for part in parts for block in part.blocks], item, url)
     return {"html": html, "sections": sections, "source": source, "url": url,
             "cited_pages": bool(pages_of),
             "first_page": cite_start_page(pages_of) if pages_of else 0,
             "read_as": TEXTS_READ_AS,
             **({"links": str(hash(html))} if ranges is None else {}),
-            "ref": known, **_citation_pieces(shown)}
+            "ref": known, **_worded(citation, parts),
+            # What it leaves open of its citation: for case_text to ask.
+            "question": citation if citation.lookup().needed() else None}
+
+
+def _worded(citation: OpinionCitation, parts: list) -> dict:
+    """The case's citation as its own text gives it, and what goes with a
+    passage copied from it (see passages.cited)."""
+    cited = passages.cited(parts, citation.facts)
+    more = ("en banc" if cited["en_banc"] else "", cited["in_chambers"])
+    return {**_halves(citation.automatic(), join_parentheticals(more)),
+            "cited": {**cited, "name": citation.facts.get("name", "")}}
+
+
+def _settle(answer: dict, citation: OpinionCitation, keys: set) -> None:
+    """Looks up, behind the text shown, the court or the year it does not give
+    (see citation_lookup).  :func:`copied` words citations by it from then on,
+    and the text kept has it the next time."""
+    mark = answer["cited"]["asked"]
+
+    def run() -> None:
+        fetcher = _app.fetcher()
+        try:
+            with fetcher.unseen():
+                learned = citation.lookup().run(
+                    _app.client(), fetcher, answer["url"])
+        except Exception as exc:
+            print(f"[citation] {type(exc).__name__}: {exc}")
+            return
+        if learned is None:
+            return
+        citation.learn(learned)
+        facts = {key: citation.facts.get(key) or ""
+                 for key in answer["cited"]["facts"]}
+        _learned[mark] = facts
+        more = answer["cited"]
+        shown = _halves(citation.automatic(), join_parentheticals(
+            ("en banc" if more["en_banc"] else "", more["in_chambers"])))
+        with _keeping:
+            for key in keys:
+                kept = _kept("text", key)
+                if kept and (kept.get("cited") or {}).get("asked") == mark:
+                    kept["cited"].update(
+                        facts=facts, name=citation.facts.get("name", ""))
+                    _keep("text", key, {**kept, **shown})
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+#: The facts found since of citations being shown, by their ``asked``.
+_learned: dict = {}
+#: Held while a kept text is changed: its links and its citation may come at
+#: once.
+_keeping = threading.Lock()
+
+
+def copied(cited: str, passage: str = "") -> str:
+    """What is put on the clipboard, as ``plain`` text, ``html`` and ``rtf``:
+    the *passage* a reader's script says is selected with its citation, or
+    without one the citation alone.  *cited* is what a text's answer says of
+    it, or for a statute its citation as a ``line`` (see passages.citation).
+    """
+    of = json.loads(cited)
+    facts = _learned.get(of.get("asked"))
+    if facts:
+        of["facts"] = facts
+    return json.dumps(passages.copied(
+        of, json.loads(passage) if passage else None))
 
 
 def _is_scotus(ref: dict) -> bool:
@@ -827,11 +903,12 @@ def case_links(links: str) -> str:
     if found is None or not found["ready"].wait(LONGEST_WAIT_S) \
             or not found["answer"]:
         return json.dumps({"changed": []})
-    for key in found.pop("keys", ()):
-        kept = _kept("text", key)
-        if kept and kept.pop("links", "") == links:
-            kept["html"] = found["answer"]["html"]
-            _keep("text", key, kept)
+    with _keeping:
+        for key in found.pop("keys", ()):
+            kept = _kept("text", key)
+            if kept and kept.pop("links", "") == links:
+                kept["html"] = found["answer"]["html"]
+                _keep("text", key, kept)
     return json.dumps(found["answer"])
 
 
@@ -869,7 +946,12 @@ def _scholar_text(ref: dict, item: dict) -> "dict | None":
             got = None
     if not got:
         return None
-    url, html = got
+    return _read_scholar(ref, item, *got)
+
+
+def _read_scholar(ref: dict, item: dict, url: str, html: str) -> dict:
+    """The text on Google Scholar's page."""
+    name, cites = item.get("caseName", ""), item.get("citation") or []
     blocks, parts = parsed_opinion(html)
     found = scholar_item_from_blocks(blocks, name, cites[0] if cites else "")
     return _text_answer({**ref, "scholar": url}, _merged(item, found), parts,
@@ -924,21 +1006,17 @@ def case_text(ref_json: str, again: bool = False, listener=None) -> str:
     ref = json.loads(ref_json)
     key = case_key(ref)
     kept = None if again else _kept("text", key)
-    if kept and not _unfinished(kept) and (
-            kept.get("source") != "CourtListener"
-            or kept.get("read_as") == TEXTS_READ_AS):
-        for part in kept.get("sections") or []:
-            if "writer" not in part:    # kept before the app named them
-                part["writer"] = part_author(part["label"])
-                part["role"] = PART_KIND_NAMES.get(part["kind"], "")
+    if (kept and not _unfinished(kept)
+            and kept.get("read_as") == TEXTS_READ_AS):
         return json.dumps(kept)
     with reporting_to(_Watch(listener)):
-        answer = _find_text(ref)
+        answer = _saved_text(kept) if kept else None
+        answer = answer or _find_text(ref)
     if answer is None:
         kept = _kept("text", key)
         if kept:
             kept.pop("links", None)
-            return json.dumps(kept)
+            return json.dumps(_as_kept_before(kept))
         missing = ("" if _app.client() is not None else
                    " With a free CourtListener token (Settings), its copy is "
                    "looked for too.")
@@ -949,11 +1027,48 @@ def case_text(ref_json: str, again: bool = False, listener=None) -> str:
                            + missing})
     answer["key"] = case_key(answer["ref"])
     keys = {key, answer["key"]}
+    question = answer.pop("question", None)
+    if question is not None:
+        answer["cited"]["asked"] = f"{answer['key']}@{time.time()}"
     for name in keys:
         _keep("text", name, answer)
     if answer.get("links"):
         _later[int(answer["links"])]["keys"] = keys
+    if question is not None:
+        _settle(answer, question, keys)
     return json.dumps(answer)
+
+
+def _saved_text(kept: dict) -> "dict | None":
+    """A text of Google Scholar's that was *kept*, read anew from its page,
+    which the app has saved, so that nobody is asked for it again."""
+    ref, saved = kept.get("ref") or {}, _app.get()
+    if kept.get("source") != "Google Scholar" or saved is None:
+        return None
+    try:
+        got = saved.get_by_url(ref.get("scholar") or "")
+        return got and got.get("html") and _read_scholar(
+            ref, _known_item(ref), got.get("url") or ref["scholar"],
+            got["html"])
+    except Exception as exc:
+        print(f"[text] saved: {type(exc).__name__}: {exc}")
+        return None
+
+
+def _as_kept_before(kept: dict) -> dict:
+    """A text *kept* by an older app, with what this one asks of a text."""
+    for part in kept.get("sections") or []:
+        if "writer" not in part:
+            part["writer"] = part_author(part["label"])
+            part["role"] = PART_KIND_NAMES.get(part["kind"], "")
+    if "cited" not in kept:
+        before = kept.get("before") or kept.get("title") or ""
+        kept["cited"] = {
+            "name": re.match(r"(.*?)(?:, (?=\d|No\. ).*)?$", before).group(1),
+            "before": before, "after": kept.get("after") or "",
+            "paged": bool(kept.get("cited_pages")),
+            "first_page": kept.get("first_page") or None}
+    return kept
 
 
 def _find_text(ref: dict) -> "dict | None":
@@ -1044,6 +1159,46 @@ def case_oyez(ref_json: str, again: bool = False) -> str:
 def portrait(url: str) -> str:
     """The path of a Justice's picture, one of case_oyez's; "" without it."""
     return oyez.portrait_file(url, KEPT / "portraits")
+
+
+# ---------------------------------------------------------------------------
+# The cases citing a case
+# ---------------------------------------------------------------------------
+
+#: The lists lately looked at, which keep what they have read, by the case
+#: and by whether CourtListener could be asked.
+_citing: dict = {}
+
+
+def _citing_of(ref_json: str) -> Citing:
+    ref = json.loads(ref_json)
+    key = json.dumps(ref, sort_keys=True), _app.client()
+    with _keeping:
+        if key not in _citing:
+            for old in list(_citing)[:-7]:
+                del _citing[old]
+            _citing[key] = Citing(
+                ref, _known_item(ref), _app, _cl_ref,
+                lambda cite, words: _target("cite", cite, words))
+        return _citing[key]
+
+
+def citing_cases(ref_json: str, asked: str = "{}") -> str:
+    """A page of the cases citing the case (see mobile_citing.Citing.page),
+    ten to a page."""
+    citing = _citing_of(ref_json)
+    new_scholar_request(_app.fetcher())
+    return json.dumps(citing.page(json.loads(asked)))
+
+
+def citing_warnings(ref_json: str, again: bool = False, sink=None) -> str:
+    """What the citing cases say became of the case, given to
+    ``sink.rows(json)`` as each source answers (see mobile_citing.Citing.said)
+    and answered when all have; asked for once the list's first page is in."""
+    citing = _citing_of(ref_json)
+    citing.warnings(bool(again), lambda said: sink is not None
+                    and sink.rows(json.dumps(said)))
+    return json.dumps(citing.said())
 
 
 # ---------------------------------------------------------------------------

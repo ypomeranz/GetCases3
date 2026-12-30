@@ -14,9 +14,18 @@ as text or as its PDF, and go on to what it cites.
 - **How the Justices voted** — a Supreme Court case shows its vote under the
   title, where [Oyez](https://www.oyez.org/) has it. Touch it for who was in
   the majority and who dissented, and for Oyez's summary of the case.
+- **Citing cases** — touch it under the title for the cases that cite this one,
+  each with the passage where it does, by relevance or newest first, and of
+  the years or courts you choose. Over them stand the warnings: the citing
+  cases that say this one was overruled, abrogated, superseded or not
+  followed, and by what. As on the desktop, **this is not a citator**: finding
+  no warning does not show that a case is still good law.
 - **Copy** — select words as anywhere on the phone. Beside *Copy* there is
   *Copy with citation*, which adds the case and the page the words are on
   (the subdivision, for a statute), and *Look up*, in the ⋮ of the same menu.
+  The case's name is in italics, and the citation says what the desktop's does:
+  the notes the words are from, whose dissent or concurrence, that it was per
+  curiam, en banc or only a plurality's, that a footnote was left out.
 - **Save or share** — an opinion's text or a statute's as a PDF or a Word
   document (with the opinion's own footnotes and the report's page numbers),
   and any scan as it is.
@@ -81,6 +90,8 @@ they are: a change to those changes both.
 |---|---|
 | `app/src/main/python/mobile_app.py` | what the screens ask of the desktop's code |
 | `app/src/main/python/page_html.py` | opinions and statutes as HTML |
+| `app/src/main/python/passages.py` | what is copied, and its citation |
+| `app/src/main/python/mobile_citing.py` | the cases citing a case, and their warnings |
 | `app/src/main/python/mobile_oyez.py` | the Justices' votes and Oyez's summaries |
 | `app/src/main/python/word_file.py` | that HTML as a Word document |
 | `app/src/main/python/mobile_scholar.py` | Google Scholar, through a web view |
@@ -92,8 +103,7 @@ stand-in of the same name in `app/src/main/python` takes its place.
 
 ## What it leaves out
 
-- The brief checker, citing cases, the browser extension and the desktop's
-  windows.
+- The brief checker, the browser extension and the desktop's windows.
 - Supreme Court opinions that exist only inside a bound volume's PDF, which the
   desktop cuts out with PDFium.
 - The Congressional Record, SEC decisions and California's statutes (whose site

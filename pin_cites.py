@@ -14,45 +14,16 @@ import re
 import tkinter as tk
 from typing import Optional
 
-from cite_forms import CITE_PARSE_RE
 from latex_output import tk_ix
 from opinion_notes import Note, OpinionNotes
-
-_PARAGRAPH_MARK_RE = re.compile(r"(?:¶\s*|\[\s*¶\s*)(\d{1,5})\s*\]?")
-
-
-def first_page(cite: str) -> Optional[int]:
-    """The page a report begins on, by its citation."""
-    match = CITE_PARSE_RE.match(cite or "")
-    return int(match.group(3)) if match else None
-
-
-def first_page_cited(bb: dict) -> Optional[int]:
-    """The first page of the report the citation *bb* names — the page a pin
-    falls back on where no star page comes before the passage.
-
-    The citation's own form, which can name another report than the one its
-    pages are counted in: a copy without star pages is cited to the official
-    reports its header prints, though read against the regional one — and a
-    pin to 519 A.2d 820's first page after "105 N.J. 95" cites a page of
-    another book.  A citation of several reports at once (Wisconsin's
-    public-domain form) leaves that to the one its pages are counted in."""
-    for cite in (bb.get("display_cite") or "", bb.get("cite") or ""):
-        page = first_page(cite) if "," not in cite else None
-        if page is not None:
-            return page
-    return None
-
-
-def page_range(first: int, last: int) -> str:
-    """"120", "120-21", "99-103": repeated digits dropped but for the last
-    two."""
-    if last <= first:
-        return str(first)
-    a, b = str(first), str(last)
-    if len(a) == len(b) > 2 and a[:-2] == b[:-2]:
-        b = b[-2:]
-    return f"{a}-{b}"
+from pin_numbers import (
+    PARAGRAPH_MARK_RE,
+    first_page,
+    first_page_cited,
+    page_range,
+    paragraph_range,
+    with_notes,
+)
 
 
 def page_at(text: tk.Text, marks: dict[int, str],
@@ -122,14 +93,13 @@ class StarPages:
         reporter's page in their place, where the jurisdiction wants
         paragraphs."""
         before = self._text.get("1.0", start)
-        passed = _PARAGRAPH_MARK_RE.findall(before)
-        through = _PARAGRAPH_MARK_RE.findall(
+        passed = PARAGRAPH_MARK_RE.findall(before)
+        through = PARAGRAPH_MARK_RE.findall(
             before + self._text.get(start, end))
         if not through:
             return None
-        first = int(passed[-1] if passed else through[0])
-        last = int(through[-1])
-        return f"¶ {first}" if last <= first else f"¶¶ {first}–{last}"
+        return paragraph_range(int(passed[-1] if passed else through[0]),
+                               int(through[-1]))
 
 
 class ScanPages:
@@ -218,19 +188,6 @@ class SlipPages:
         return page_range(first.number, last.number)
 
 
-def note_numbers(numbers: list[str]) -> str:
-    """"n.4", "nn.4-5" for notes in a row, "nn.4 & 6"."""
-    runs: list[list[str]] = []
-    for number in numbers:
-        if (runs and number.isdigit() and runs[-1][-1].isdigit()
-                and int(number) == int(runs[-1][-1]) + 1):
-            runs[-1].append(number)
-        else:
-            runs.append([number])
-    return ("nn." if len(numbers) > 1 else "n.") + " & ".join(
-        f"{run[0]}-{run[-1]}" if len(run) > 1 else run[0] for run in runs)
-
-
 def pin_cite(text: tk.Text, notes: OpinionNotes, pages,
              start: str, end: str) -> Optional[str]:
     """The pin for the passage of *text* from *start* to *end*, by *pages*, one
@@ -241,25 +198,11 @@ def pin_cite(text: tk.Text, notes: OpinionNotes, pages,
     if not quoted:
         return pages.pin(start, end)
 
-    # The notes by the page they are cited to, in the order they stand in.
-    on_page: dict[Optional[int], list[str]] = {}
-    for note in quoted:
-        on_page.setdefault(pages.note_page(note), []).append(note.number)
     cited = []
-    for page, numbers in on_page.items():
-        page = page if page is not None else pages.first
-        note_cite = note_numbers(numbers)
-        cited.append((page, note_cite))
-    note_pin = ", ".join(f"{page} {note_cite}" if page is not None
-                         else note_cite for page, note_cite in cited)
-
+    for note in quoted:
+        page = pages.note_page(note)
+        cited.append((page if page is not None else pages.first, note.number))
     first_note = quoted[0].start
-    if not (text.compare(start, "<", first_note)
-            and text.get(start, first_note).strip()):
-        return note_pin
-    text_pin = pages.pin(start, first_note)
-    if text_pin is None:
-        return note_pin
-    if len(cited) == 1 and text_pin == str(cited[0][0]):
-        return f"{text_pin} & {cited[0][1]}"
-    return f"{text_pin}, {note_pin}"
+    before = (text.compare(start, "<", first_note)
+              and text.get(start, first_note).strip())
+    return with_notes(pages.pin(start, first_note) if before else None, cited)

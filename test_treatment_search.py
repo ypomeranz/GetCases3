@@ -440,7 +440,7 @@ class WarningsTests(unittest.TestCase):
         warnings = self.look(client)
         client.error, client.answers = None, [[result(1, OVERRULED)]]
         with patch("citing_warnings.threading.Thread", Now):
-            warnings._again()
+            warnings.again()
         self.assertIn("was overruled", self.written(warnings))
 
     def test_without_either_source(self):
@@ -500,7 +500,7 @@ class WarningsTests(unittest.TestCase):
             ts.COURTLISTENER: source("courtlistener")})
         with patch("citing_warnings.threading.Thread", Now):
             warnings.look()
-            warnings._again()
+            warnings.again()
         # A CAPTCHA may be put to the reader only for the last.
         self.assertEqual(asked, [("scholar", False), ("courtlistener", False),
                                  ("scholar", True)])

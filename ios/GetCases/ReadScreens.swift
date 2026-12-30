@@ -58,10 +58,9 @@ private struct FindButton: View {
 }
 
 private struct CitationButtons: View {
-    @Environment(AppState.self) private var app
     let page: ReadPage
     var body: some View {
-        Button("Copy citation", systemImage: "quote.opening") { app.copy(page.citation()) }
+        Button("Copy citation", systemImage: "quote.opening", action: page.copyCitation)
         ShareLink("Share citation", item: page.sharedText)
     }
 }
@@ -141,7 +140,10 @@ struct CaseScreen: View {
     private var source: some View {
         Text(page.source).font(.caption).foregroundStyle(.faint).lineLimit(1)
     }
-    @ViewBuilder private var vote: some View {
+    /// The way to the cases citing it and, in a Supreme Court case, how the
+    /// Justices voted.
+    @ViewBuilder private var buttons: some View {
+        if !page.key.isEmpty { CitingButton { app.openCiting(page) } }
         if let oyez = page.oyez { VoteButton(oyez: oyez) { showOyez = true } }
     }
 
@@ -155,7 +157,7 @@ struct CaseScreen: View {
                 .pickerStyle(.segmented).fixedSize()
                 if low { source.padding(.leading, 8) }
                 Spacer(minLength: 12)
-                if low { vote.padding(.trailing, 8) }
+                if low { HStack(spacing: 8) { buttons }.padding(.trailing, 8) }
                 if page.onScan { PageNumber(at: page.scanPage.at, of: page.scanPage.of) }
                 else if page.parts.count > 1 { PartsMenu(page: page) }
             }
@@ -165,10 +167,10 @@ struct CaseScreen: View {
                 HStack {
                     source
                     Spacer(minLength: 8)
-                    vote
+                    buttons
                 }
-                // Room for the vote before it comes, so that the text does not move then.
-                .frame(minHeight: page.scotus ? 44 : 30)
+                // Room for the buttons before they come, so that the text does not move then.
+                .frame(minHeight: 44)
                 .padding(.horizontal, 16)
             }
             Rule()

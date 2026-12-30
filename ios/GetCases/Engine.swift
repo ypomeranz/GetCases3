@@ -182,6 +182,11 @@ final class Engine: NSObject, PythonHost {
     func pdf(_ url: String, telling: @escaping Telling) async -> Record {
         await answer("pdf", [url], telling: telling)
     }
+    /// The citation of what *cited* describes, with the *passage* it is of, to
+    /// be copied: "plain", "html" and "rtf".
+    func copied(_ cited: Record, _ passage: Record?) async -> Record {
+        await answer("copied", [cited.json, passage?.json ?? ""])
+    }
     /// Writes what a reader shows as a Word document; says whether it could.
     func wordDocument(_ html: String, _ title: String, to file: URL) async -> Bool {
         (try? await ask("word_document", [html, title, file.path])) != nil
@@ -195,6 +200,16 @@ final class Engine: NSObject, PythonHost {
     func oyez(_ ref: Record, again: Bool) async -> Record? {
         let got = await answer("case_oyez", [ref.json, again])
         return got.has("url") ? got : nil
+    }
+    /// A page of the cases citing a case, as *asked* for.
+    func citingCases(_ ref: Record, _ asked: Record) async -> Record {
+        await answer("citing_cases", [ref.json, asked.json])
+    }
+    /// What those cases say became of it, told as each source answers.
+    func citingWarnings(_ ref: Record, again: Bool, told: @escaping @MainActor (Record) -> Void) async {
+        _ = await answer("citing_warnings", [ref.json, again]) { what, said in
+            if what == "rows", let said = Record(json: said.first as? String ?? "") { told(said) }
+        }
     }
     /// The file of a Justice's picture, or nil.
     func portrait(_ url: String) async -> String? {
