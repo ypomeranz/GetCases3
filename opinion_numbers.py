@@ -50,21 +50,27 @@ def written(volumes: dict) -> str:
     return "".join(lines)
 
 
+def line_starting(filename: str, start: str) -> str:
+    """The first line of one of the app's lists to begin with *start*, or
+    "" where none does or the list is not there."""
+    base = getattr(sys, "_MEIPASS", "") or os.path.dirname(
+        os.path.abspath(__file__))
+    try:
+        with gzip.open(os.path.join(base, filename), "rt",
+                       encoding="ascii") as lines:
+            return next((line.rstrip("\n") for line in lines
+                         if line.startswith(start)), "")
+    except (OSError, EOFError, ValueError) as exc:
+        print(f"[lists] {filename}: {exc}")
+        return ""
+
+
 @functools.lru_cache(maxsize=16)
 def _volume(reporter: str, volume: str) -> "dict[int, tuple[int, ...]]":
     """The cases of a volume, by page."""
-    base = getattr(sys, "_MEIPASS", "") or os.path.dirname(
-        os.path.abspath(__file__))
     start = f"{reporter}\t{volume}\t"
-    try:
-        with gzip.open(os.path.join(base, FILENAME), "rt",
-                       encoding="ascii") as lines:
-            line = next((line for line in lines if line.startswith(start)), "")
-    except (OSError, EOFError, ValueError) as exc:
-        print(f"[opinion-numbers] {exc}")
-        return {}
     pages, page, last = {}, 0, 0
-    for case in line[len(start):].split():
+    for case in line_starting(FILENAME, start)[len(start):].split():
         step, _, steps = case.partition(":")
         page += int(step)
         numbers = []

@@ -35,6 +35,7 @@ from citations import reporter_key
 from court_catalog import COURT_BLUEBOOK, court_id_named
 from opinion_copies import scholar_copy
 from opinion_location import parse_reporter_cite
+from parallel_cites import parallel_cite
 from pdf_text import extract_pdf_text_and_style
 from statute_sources import STATUTE_SOURCES
 
@@ -245,7 +246,9 @@ class Library:
     def _in_the_report(cite: str) -> Optional[Record]:
         """What static.case.law's file of the case says."""
         there, data = [], None
-        for form in dict.fromkeys([cite, *official_series_cites(cite)]):
+        other = parallel_cite(cite)
+        for form in dict.fromkeys(
+                [other] if other else [cite, *official_series_cites(cite)]):
             there = case_law_files.case_law_page_cases(form)
             data = case_law_files.case_law_metadata(form)
             if data or there:
@@ -266,8 +269,10 @@ class Library:
             elif named in COURT_BLUEBOOK:
                 record.courts = [named]
         try:
-            if len(there) <= 1 and case_law_files.case_law_reprint_case(
-                    case_law_files.case_law_json_url(cite) or "") is None:
+            if not other and len(there) <= 1 and (
+                    case_law_files.case_law_reprint_case(
+                        case_law_files.case_law_json_url(cite) or "")
+                    is None):
                 first = int(data.get("first_page"))
                 last = int(data.get("last_page"))
                 begun = parse_reporter_cite(cite)
@@ -340,9 +345,11 @@ class Library:
         if source is None:
             return None
         if source.parts:
+            # Its pages may be those of a report the brief does not cite.
             return quote_match.copy_of_parts(
                 source.parts, "static.case.law",
-                _pages_followed(source.blocks, {}, reports), rough=True,
+                _pages_followed(source.blocks, {}, [
+                    *reports, *source.item["citation"][:1]]), rough=True,
                 url=source.source_url)
         return quote_match.Copy("static.case.law", source.text, rough=True,
                                 url=source.source_url)

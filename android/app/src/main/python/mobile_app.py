@@ -919,8 +919,13 @@ def _scholar_text(ref: dict, item: dict) -> "dict | None":
     got = None
     if ref.get("scholar"):
         got = fetcher.fetch_by_url(ref["scholar"])
-    for cite in cites[:2]:
+    # As it was cited, and failing that by another report; not if Scholar did
+    # not answer.
+    asked = _known_item(ref).get("citation") or []
+    for cite in list(dict.fromkeys([*asked[:1], *cites]))[:2]:
         got = got or fetcher.fetch_by_citation(cite, name, year)
+        if not got and not fetcher.last_fetch_absent():
+            break
     if not got and name and cites:
         got = scholar_named_hit(fetcher, name, cites[0], year,
                                 lambda: (cites, year, ""))

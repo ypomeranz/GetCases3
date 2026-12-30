@@ -391,6 +391,23 @@ class RaceLaneTests(unittest.TestCase):
             with self.subTest(cite=cite):
                 self.assertTrue(self._race(cite, year=year)._scholar_cites())
 
+    def test_the_case_s_other_citation_is_asked_for_second(self):
+        for absent, asked in (
+                (True, ["546 N.Y.S.2d 234", "154 A.D.2d 456"]),
+                (False, ["546 N.Y.S.2d 234"])):     # it did not answer
+            fetcher = self._fetcher()
+            fetcher.last_fetch_absent = lambda absent=absent: absent
+            race = self._race("546 N.Y.S.2d 234", "Smith v. Jones", "1989",
+                              fetcher=fetcher)
+            race.GRACE_S = 0
+            with self.subTest(absent=absent), \
+                    mock.patch.object(case_race, "parallel_cite",
+                                      return_value="154 A.D.2d 456"), \
+                    mock.patch.object(case_race, "citation_search_variants",
+                                      return_value=("546 N.Y.S.2d 234",)):
+                race._run_scholar()
+                self.assertEqual([c[0] for c in fetcher.calls], asked)
+
     def test_one_quick_hop_is_granted_for_the_case(self):
         fetcher = self._fetcher(found=PAGE)
         race = self._race("365 U.S. 167", "Monroe v. Pape", fetcher=fetcher)

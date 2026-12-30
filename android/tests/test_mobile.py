@@ -955,6 +955,22 @@ class CaseTextTests(unittest.TestCase):
                          "479 (1965)")
         self.assertTrue(got["cited_pages"])
 
+    def test_scholar_is_asked_by_another_citation_if_it_lacks_the_first(self):
+        item = {"caseName": "A v. B", "citation": ["154 A.D.2d 456",
+                                                   "546 N.Y.S.2d 234"]}
+        for absent, asked in (
+                (True, ["546 N.Y.S.2d 234", "154 A.D.2d 456"]),
+                (False, ["546 N.Y.S.2d 234"])):     # it did not answer
+            fetcher = mock.Mock()
+            fetcher.fetch_by_citation.return_value = None
+            fetcher.last_fetch_absent.return_value = absent
+            with patch.object(mobile_app._app, "fetcher", lambda: fetcher), \
+                    patch.object(mobile_app, "scholar_named_hit",
+                                 return_value=None):
+                mobile_app._scholar_text({"cite": "546 N.Y.S.2d 234"}, item)
+            self.assertEqual([call.args[0] for call in
+                              fetcher.fetch_by_citation.call_args_list], asked)
+
     def test_a_text_read_before_needs_no_connection(self):
         def fails(*_args):
             raise requests.ConnectionError("down")

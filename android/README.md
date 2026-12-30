@@ -55,7 +55,10 @@ Copy [`GetCases.apk`](GetCases.apk) to the phone and open it; Android asks once 
 installing from that app. It needs Android 8 or later.
 
 A free CourtListener token (Settings) is not required, but adds its cases to
-the search and its texts to those that can be read.
+the search and its texts to those that can be read. Without one, a case cited
+to a reporter that static.case.law did not scan (N.Y.S.2d, the first N.E.) is
+found there, and on Google Scholar, by its other citation, from a list the app
+carries.
 
 ## Building it
 

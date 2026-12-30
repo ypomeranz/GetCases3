@@ -55,6 +55,7 @@ FILES = (
     "kept_files.py",
     "kept_searches.py",
     "opinion_numbers.py",
+    "parallel_cites.py",
     "scholar_numbers.py",
     "reader_font.py",
     "spotlight_hotkey.py",

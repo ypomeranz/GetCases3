@@ -672,6 +672,7 @@ with a `data` folder beside it, as earlier versions made, goes on using that.
 | The list of state opinions (`states_index.tsv.gz`) | Names, citations, courts and years of about 510,000 opinions, to about 2018, built by `tools/build_states_index.py` from the Caselaw Access Project |
 | The list of federal appeals opinions (`appeals_index.tsv.gz`) | Names, citations, courts and years of about 443,000 published opinions, 1880 to 2026, built by `tools/build_appeals_index.py` from the Caselaw Access Project (F., F.2d, and F.3d to volume 935) and CourtListener (since) |
 | CourtListener's numbers for opinions (`opinion_numbers.tsv.gz`) | What it calls the opinions of most cases in those three lists, for its searches of the cases citing one, built by `tools/build_opinion_numbers.py` from the data it publishes |
+| Cases' other citations (`parallel_cites.tsv.gz`) | Where the Caselaw Access Project has a case that was cited to a reporter it did not scan (N.Y.S.2d, the first N.E.), built by `tools/build_parallel_cites.py` from the data CourtListener publishes |
 | [Oyez](https://www.oyez.org/) | Supreme Court case summaries and line-ups |
 | [SCOTUSblog](https://www.scotusblog.com/) | Supreme Court docket briefs |
 | [Office of the Law Revision Counsel](https://uscode.house.gov/) | The U.S. Code |
@@ -736,7 +737,9 @@ automatic matching that can go wrong. In particular:
   sent anywhere.
 - **CourtListener's limits.** An account may make only so many requests, 125 a
   day for a new one. So GetCases first looks a case up in its own index of the
-  Supreme Court's opinions and on static.case.law, which has no limit, and asks
+  Supreme Court's opinions and on static.case.law, which has no limit (by the
+  case's other citation, where static.case.law did not scan the reporter it was
+  cited to: 154 A.D.2d for a case cited to N.Y.S.2d), and asks
   CourtListener where those don't say for certain which case it is. What
   CourtListener says of a case is kept on your computer for up to a month
   (`~/.cache/courtlistener_answers.db`, at most 150 MB, safe to delete).

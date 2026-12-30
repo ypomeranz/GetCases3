@@ -41,6 +41,7 @@ from cite_forms import (
 )
 from court_catalog import state_of_court
 from load_watch import in_parallel
+from parallel_cites import parallel_cite
 from pdf_fetch import shared_pdf_answer
 
 
@@ -744,8 +745,12 @@ def official_series_for(cite: str, name: str = "", year: str = "") -> list:
     whose case answers to *name*, or failing that was decided in *year*,
     leads; a candidate naming another case is dropped once one answers to
     the name.  Each candidate's case is read from static.case.law, and only
-    when the reporter is ambiguous."""
-    cites = official_series_cites(cite)
+    when the reporter is ambiguous.
+
+    Of a citation to a reporter static.case.law did not scan, it is the same
+    case's to one that it did (see :mod:`parallel_cites`)."""
+    cites = official_series_cites(cite) or list(
+        filter(None, [parallel_cite(cite)]))
     name = (name or "").strip()
     year = str(year or "")[:4]
     if len(cites) < 2 or not (name or year):
