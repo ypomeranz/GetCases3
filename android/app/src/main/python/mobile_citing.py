@@ -111,8 +111,10 @@ class _Scholar:
         def ask() -> dict:
             # Its own copy, held as long as the app is open, may be older.
             self._fetcher._citing_cache.pop(url, None)
-            return asdict(self._fetcher.citing_page(
-                cites_id, quiet=quiet, **options))
+            page = self._fetcher.citing_page(cites_id, quiet=quiet, **options)
+            if self._fetcher.numbers is not None:
+                self._fetcher.numbers.learn(page.results)
+            return asdict(page)
 
         if url is None:                 # no court it was asked for is there
             return self._fetcher.citing_page(cites_id, quiet=quiet, **options)
@@ -170,9 +172,10 @@ class Citing:
             return citing_cases.CourtListenerTarget(
                 client, ids, [*cites, name] if name else cites) if ids else None
 
+        numbers = (scholar_ids(ref.get("scholar") or "", app.get(), name,
+                               cites) or app.numbers.ids(name, cites))
         self.lookup = CitingLookup(
-            scholar=_Scholar(app.fetcher(), self._kept), scholar_ids=scholar_ids(
-                ref.get("scholar") or "", app.get(), name, cites),
+            scholar=_Scholar(app.fetcher(), self._kept), scholar_ids=numbers,
             citation=cite, name=name, year=year,
             courtlistener=target if client is not None else None)
         self._warnings = self._new_warnings(

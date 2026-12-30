@@ -57,6 +57,7 @@ requests.sessions.Session.request = _no_network
 
 import kept_files  # noqa: E402
 import mobile_app  # noqa: E402
+import scholar_numbers  # noqa: E402
 import mobile_oyez  # noqa: E402
 import mobile_scholar  # noqa: E402
 import page_html  # noqa: E402
@@ -66,6 +67,7 @@ from google_scholar import (  # noqa: E402
     CitingResult,
     GoogleScholarFetcher,
     OpinionPart,
+    ScholarResult,
     Span,
 )
 
@@ -640,6 +642,85 @@ class KeptCitingTests(_CitingCase):
             self.days_on(0)
             self.assertEqual(self.page(), page)
         client.search.assert_called_once()
+
+
+class ScholarNumbersTests(unittest.TestCase):
+    """A case Google Scholar has shown is opened by its number."""
+
+    ROE = "https://scholar.google.com/scholar_case?case=12334123945835207673"
+
+    def setUp(self):
+        mobile_app.clear_kept()
+        self.addCleanup(mobile_app.clear_kept)
+        self.numbers = mobile_app._app.numbers
+        self.asked, self.pages = [], {}
+
+        def get(url, *_args, **_kwargs):
+            self.asked.append(url)
+            for part, page in self.pages.items():
+                if part in url:
+                    return mock.Mock(text=page, url=url)
+            raise OSError("offline")
+
+        self.fetcher = mobile_app.make_fetcher(None)
+        self.fetcher.numbers = self.numbers
+        patcher = patch.object(self.fetcher, "_get", get)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def learn(self, words, url=ROE):
+        self.numbers.learn_links([Block(spans=[
+            Span("See "), Span(words[:3], italic=True, link=url),
+            Span(words[3:], link=url)])])
+
+    def page(self, name):
+        return (f'<html><div id="gs_opinion"><center><b>410 U.S. 113 (1973)'
+                f'</b></center><center><h3 id="gsl_case_name">{name}</h3>'
+                f"</center><p>{'The judgment is affirmed. ' * 40}</p></div>"
+                "</html>")
+
+    def test_one_an_opinion_linked_to(self):
+        self.learn("Roe v. Wade, 410 U.S. 113, 153, 93 S.Ct. 705 (1973)")
+        self.pages["case=12334"] = self.page("Roe v. Wade")
+        for cite in ("410 U.S. 113", "93 S. Ct. 705"):
+            url, html = self.fetcher.fetch_by_citation(
+                cite, "Roe v. Wade", "1973")
+            self.assertEqual(url, self.ROE)
+            self.assertIn("affirmed", html)
+        self.assertFalse([url for url in self.asked if "/scholar?" in url])
+
+    def test_one_a_search_listed(self):
+        self.numbers.learn([ScholarResult(
+            "Roe v. Wade", self.ROE, "410 US 113 - Supreme Court, 1973")])
+        self.assertEqual(self.numbers.ids("Roe v. Wade", ["410 U.S. 113"]),
+                         ["12334123945835207673"])
+
+    def test_not_by_a_page_inside_it_or_no_name(self):
+        self.learn("Roe v. Wade, 410 U.S. at 153, 93 S.Ct. 705")
+        self.learn("410 U.S. 113")
+        self.assertEqual(self.numbers.bearing("410 U.S. 113"), [])
+        self.assertEqual(self.numbers.bearing("93 S. Ct. 705"), [])
+
+    def test_another_case_on_the_page_is_searched_for(self):
+        self.learn("Roe v. Wade, 410 U.S. 113 (1973)")
+        self.assertIsNone(self.fetcher.fetch_by_citation(
+            "410 U.S. 113", "Smith v. Jones", "1973"))
+        self.assertTrue(all("/scholar?" in url for url in self.asked))
+
+    def test_the_longest_unseen_make_room(self):
+        numbers = scholar_numbers.ScholarNumbers(
+            kept_files.FOLDER / "few.db", most=2)
+        self.addCleanup(numbers.close)
+        for n in (1, 2, 1, 3):
+            numbers.learn([ScholarResult(
+                f"Doe v. Roe {n}", self.ROE + str(n), f"{n} U.S. 5")])
+        self.assertEqual([len(numbers.bearing(f"{n} U.S. 5"))
+                          for n in (1, 2, 3)], [1, 0, 1])
+
+    def test_forgetting_what_is_kept_forgets_them(self):
+        self.learn("Roe v. Wade, 410 U.S. 113 (1973)")
+        mobile_app.clear_kept()
+        self.assertEqual(self.numbers.bearing("410 U.S. 113"), [])
 
 
 class KeptFilesTests(unittest.TestCase):

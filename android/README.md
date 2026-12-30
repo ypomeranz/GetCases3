@@ -44,7 +44,10 @@ as text or as its PDF, and go on to what it cites.
 What was last read opens without a connection: the last 1,600 texts are kept,
 compressed, and what CourtListener said of a case is not asked of it again for
 a month (a day, for a recent case), so that it does not count against what
-your token may ask. *Delete saved copies*, in Settings, forgets it all.
+your token may ask. The app also remembers Google Scholar's own number for each
+case an opinion or a list has linked to, some 10,000 citations of them, and
+opens such a case without searching for it. *Delete saved copies*, in
+Settings, forgets it all.
 
 ## Installing it
 
@@ -97,6 +100,7 @@ they are: a change to those changes both.
 | `app/src/main/python/passages.py` | what is copied, and its citation |
 | `app/src/main/python/mobile_citing.py` | the cases citing a case, and their warnings |
 | `app/src/main/python/kept_files.py` | what is kept on the phone |
+| `app/src/main/python/scholar_numbers.py` | Google Scholar's numbers for the cases it has shown |
 | `app/src/main/python/mobile_oyez.py` | the Justices' votes and Oyez's summaries |
 | `app/src/main/python/word_file.py` | that HTML as a Word document |
 | `app/src/main/python/mobile_scholar.py` | Google Scholar, through a web view |

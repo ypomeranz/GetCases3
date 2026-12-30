@@ -2500,6 +2500,10 @@ class GoogleScholarFetcher:
         its runtime is installed.
     """
 
+    #: The numbers of the cases it has shown, from one session to the next,
+    #: where the app keeps them (the phones do: see scholar_numbers).
+    numbers = None
+
     def __init__(
         self,
         cache_path: Path = _CACHE_PATH,
@@ -2840,6 +2844,10 @@ class GoogleScholarFetcher:
             return self._open_cited_pick(pick, seen, case_name, key,
                                          named_key)
 
+        opened = self._open_numbered(citation, case_name, year, named_key)
+        if opened is not None or self._post_search_failure:
+            return opened or fallback
+
         # Wrap the citation in double quotes so Scholar treats it as an exact
         # phrase. (repr() here produced *single* quotes, which Scholar does not
         # treat as a phrase operator -- that returned arbitrary cases from the
@@ -2866,6 +2874,7 @@ class GoogleScholarFetcher:
         bearing = self._cited_results(resp.text, citation)
         if _RESULTS_PAGE_RE.search(resp.text):
             self._cited_search_cache[citation] = bearing
+            self._learn(bearing)
         # Several cases begin on the page and nothing came with the citation
         # to say which: handed back for the reader to choose (see
         # take_page_mates) rather than guessed at.
@@ -2900,6 +2909,30 @@ class GoogleScholarFetcher:
                         and bears_citation(result, citation)):
                     seen[result.url] = result
         return list(seen.values())
+
+    def _learn(self, results: list) -> None:
+        if self.numbers is not None:
+            self.numbers.learn(results)
+
+    def _open_numbered(self, citation: str, case_name: str, year: str,
+                       named_key: str) -> Optional[tuple[str, str]]:
+        """The case at *citation* by the number Scholar has shown it under
+        before, if one is kept that surely is its — a name must say so, for
+        others may begin on the page that Scholar has not shown."""
+        if self.numbers is None or not case_name:
+            return None
+        pick = self._pick_cited(self.numbers.bearing(citation), case_name,
+                                year)
+        if pick is None or self._verdict(self._name_closeness(
+                case_name, pick.title)) != _NAME_MATCH:
+            return None
+        print(f"[scholar] {citation!r} is known to be {pick.url} "
+              f"({pick.title!r})")
+        opened = self._open_cited_pick(pick, [], case_name, "", named_key)
+        if opened is None and self.last_fetch_absent():
+            self.numbers.forget(pick.url)
+            self._note_absent(False)
+        return opened
 
     def _open_cited_pick(self, pick: "ScholarResult",
                          bearing: list["ScholarResult"], case_name: str,
@@ -3403,6 +3436,7 @@ class GoogleScholarFetcher:
             # the words may yet find an opinion.
             return shown(results)[:limit]
         self._search_cache[key] = results
+        self._learn(results)
         return shown(results)[:limit]
 
     def citing_page(self, cites_id: str, *, by_date: bool = False,

@@ -357,6 +357,8 @@ class CourtListenerClient:
         self._cache.put(key, response.text)
         if self._kept is not None:
             self._kept.put(*key, response.text)
+        if url.endswith("/citation-lookup/"):
+            self._hold_clusters(response.text)
         return response.text
 
     @staticmethod
@@ -516,7 +518,40 @@ class CourtListenerClient:
             Cluster object with nested ``sub_opinions`` and ``citations``.
         """
         params = self._clean_params({"fields": fields})
+        whole = self._whole_cluster(cluster_id) if fields else {}
+        if whole and all(field in whole for field in fields.split(",")):
+            return {field: whole[field] for field in fields.split(",")}
         return self._get(f"clusters/{cluster_id}/", params or None)
+
+    @staticmethod
+    def _cluster_key(cluster_id: int) -> tuple:
+        """What asking for the whole of a cluster is held under."""
+        return ("GET", urljoin(BASE_URL, f"clusters/{cluster_id}/"),
+                json.dumps({"params": None}))
+
+    def _whole_cluster(self, cluster_id: int) -> dict:
+        """The whole of a cluster if it is in hand, else {}: no part of it
+        need then be asked for."""
+        key = self._cluster_key(cluster_id)
+        held = self._cache.get(key)
+        if held is None and self._kept is not None:
+            held = self._kept.get(*key)
+        return case_law_reprints.read(json.loads(held)) if held else {}
+
+    def _hold_clusters(self, answer: str) -> None:
+        """Hold the clusters a citation lookup answers with, which are
+        whole, as if each had been asked for."""
+        try:
+            clusters = [cluster for entry in json.loads(answer)
+                        for cluster in entry.get("clusters") or []
+                        if cluster.get("id")]
+        except (ValueError, AttributeError, TypeError):
+            return
+        for cluster in clusters:
+            key, text = self._cluster_key(cluster["id"]), json.dumps(cluster)
+            self._cache.put(key, text)
+            if self._kept is not None:
+                self._kept.put(*key, text)
 
     def list_clusters(
         self,

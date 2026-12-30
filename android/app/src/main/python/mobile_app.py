@@ -102,6 +102,7 @@ from scholar_cases import (
     scholar_named_hit,
     scholar_result_cite,
 )
+from scholar_numbers import ScholarNumbers
 from spotlight_view import badge_text
 from statute_sources import STATUTE_SOURCES
 from text_links import parsed_opinion, text_opinion_link_ranges
@@ -142,6 +143,7 @@ class _App:
         self._client = None
         self._token = ""
         self.answers = KeptAnswers(most=KEPT_ANSWERS_BYTES)
+        self.numbers = ScholarNumbers()
         self._db = None
         self._db_tried = False
         self._lock = threading.RLock()
@@ -182,6 +184,7 @@ class _App:
             if self._fetcher is None:
                 self._fetcher = make_fetcher(
                     self.web, self.get(), name_match_score, NAME_MATCH_MIN)
+                self._fetcher.numbers = self.numbers
             return self._fetcher
 
     def client(self):
@@ -261,6 +264,7 @@ class _Watch:
 
 def clear_kept() -> None:
     """Forget everything kept to be shown again."""
+    _app.numbers.close()
     kept_files.clear()
     _app.answers.clear()
     _citing.clear()
@@ -929,6 +933,7 @@ def _read_scholar(ref: dict, item: dict, url: str, html: str) -> dict:
     """The text on Google Scholar's page."""
     name, cites = item.get("caseName", ""), item.get("citation") or []
     blocks, parts = parsed_opinion(html)
+    _app.numbers.learn_links(blocks)
     found = scholar_item_from_blocks(blocks, name, cites[0] if cites else "")
     return _text_answer({**ref, "scholar": url}, _merged(item, found), parts,
                         "Google Scholar", url)
