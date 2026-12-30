@@ -22,6 +22,7 @@ from case_records import (
 from citations import docket_numbers_in
 from court_catalog import is_federal_court
 from court_hints import SCOTUS_COURT_ID, scholar_court_id
+from kept_searches import KeptCourtListener, KeptSearches
 from panel_lines import (
     authorship_lines,
     courtlistener_lines,
@@ -263,6 +264,7 @@ class RelatedCasesView(LookedUpView):
                  open_case: Callable) -> None:
         super().__init__(panel, around)
         self._open_case = open_case
+        self._anew = False
 
     def prepare(self) -> Callable[[], tuple]:
         # Asked for by name, so without a token the app may say it needs one.
@@ -272,6 +274,8 @@ class RelatedCasesView(LookedUpView):
             return lambda: (self.TITLE, [
                 ("lbl", "Related cases need a CourtListener API token.")])
         item = case.item
+        kept = KeptSearches(self._anew)
+        client = KeptCourtListener(client, kept)
 
         def look_up() -> tuple:
             import case_lineage
@@ -287,9 +291,18 @@ class RelatedCasesView(LookedUpView):
                 docket_number=str(item.get("docketNumber")
                                   or item.get("docket_number") or ""),
                 opinion_text=case.text)
-            return self.TITLE, related_lines(lineage, self._open_case)
+            lines, day = related_lines(lineage, self._open_case), kept.day()
+            if day:
+                lines += [("", ""), ("lbl", f"As it was on {day}."),
+                          ("", "Look again", self._look_again)]
+            return self.TITLE, lines
 
         return look_up
+
+    def _look_again(self) -> None:
+        """Ask CourtListener anew, whatever is kept."""
+        self._anew, self._found = True, None
+        self.show()
 
 
 class RecapDocketView:

@@ -740,11 +740,16 @@ automatic matching that can go wrong. In particular:
   CourtListener where those don't say for certain which case it is. What
   CourtListener says of a case is kept on your computer for up to a month
   (`~/.cache/courtlistener_answers.db`, at most 150 MB, safe to delete).
-  Searches by name, **Citing cases** and the search for overruled cases always
-  need it.
+  What it and Google Scholar say of a case's **Citing cases**, and the search
+  for its **Related cases**, is kept for a week (`~/.cache/getcases_kept`): a
+  list of an earlier day says what day it is of, and **Look again** asks anew.
+  Searches by name, and the search of a brief for overruled cases, always need
+  it.
 - **Google Scholar pacing.** GetCases spaces direct requests apart and pauses
   when Scholar refuses a request or sends a retry delay. The pause survives
-  an app restart. Browser access is described under [Firefox](#firefox).
+  an app restart. The number Scholar has each case under is remembered from
+  the opinions you have read and the lists it has shown, so that such a case is
+  opened without being searched for. Browser access is described under [Firefox](#firefox).
 - **Where your data is kept:** your settings, token, history and bookmarks are in
   `~/.config/courtlistener/` (a folder in your home folder); downloaded caches are
   there and in `~/.cache/`. The local opinion database is `data/opinions.jsonl` in

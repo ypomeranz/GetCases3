@@ -2501,7 +2501,7 @@ class GoogleScholarFetcher:
     """
 
     #: The numbers of the cases it has shown, from one session to the next,
-    #: where the app keeps them (the phones do: see scholar_numbers).
+    #: where the app keeps them (see scholar_numbers).
     numbers = None
 
     def __init__(
@@ -2909,6 +2909,10 @@ class GoogleScholarFetcher:
                         and bears_citation(result, citation)):
                     seen[result.url] = result
         return list(seen.values())
+
+    def forget_citing_page(self, url: str) -> None:
+        """Have a page of citing cases asked for anew."""
+        self._citing_cache.pop(url, None)
 
     def _learn(self, results: list) -> None:
         if self.numbers is not None:
@@ -3466,6 +3470,7 @@ class GoogleScholarFetcher:
             raise ScholarError("Google Scholar sent no results page")
         page = parse_citing_page(resp.text, start)
         self._citing_cache[url] = page
+        self._learn(page.results)
         return page
 
     def find_citing_id(self, citation: str, case_name: str = "",
@@ -4867,6 +4872,8 @@ class GoogleScholarFetcher:
 
         html = str(opinion_div)
         print(f"[scholar] extracted {len(html):,} chars of opinion HTML")
+        if self.numbers is not None:
+            self.numbers.learn_page(html)
         if not once:
             self._store_opinion(url, html)
         return (url, html)

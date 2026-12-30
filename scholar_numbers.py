@@ -8,22 +8,27 @@ without the search that would find it.
 
 from __future__ import annotations
 
+import html as _html
+import json
 import re
 import sqlite3
 import threading
+import time
 from pathlib import Path
 
 import google_scholar
 import kept_files
 from case_matching import NAME_MATCH_MIN, name_match_score
 from case_records import caption_in_link
-from text_links import scholar_anchors
-from opinion_db import scholar_id_from_url
+from opinion_db import record_html, scholar_id_from_url
 
 #: The most citations kept: those longest unseen make room.
 MOST = 10_000
 #: "281 Md. at 297": a page of the case, and not where it begins.
 _PINNED_RE = re.compile(r"\bat \*?\d")
+_LINK_RE = re.compile(
+    r"""<a\b[^>]*\bhref=["']([^"']*scholar_case\?case=\d+[^"']*)["'][^>]*>"""
+    r"(.*?)</a>", re.DOTALL)
 
 
 class ScholarNumbers:
@@ -45,15 +50,35 @@ class ScholarNumbers:
                     google_scholar._byline_year(result.source))
                    for result in results)
 
-    def learn_links(self, blocks) -> None:
+    def learn_page(self, html: str) -> None:
         """The cases an opinion of Scholar's links to, where it names them
         and gives their citations in full."""
-        said = (link for block in blocks
-                for link in scholar_anchors(block.spans))
+        links = ((href, re.sub(r"\s+", " ", _html.unescape(
+            re.sub(r"<[^>]+>", "", words))))
+            for href, words in _LINK_RE.findall(html))
         self._keep((href, caption_in_link(words), words,
                     google_scholar._byline_year(words.rpartition("(")[2]))
-                   for _start, _end, href, words in said
-                   if not _PINNED_RE.search(words))
+                   for href, words in links if not _PINNED_RE.search(words))
+
+    def learn_saved(self, path) -> None:
+        """The cases linked to in the opinions saved before any numbers were
+        kept, in the file at *path* (opinion_db), once."""
+        if self._do(lambda db: db.execute("PRAGMA user_version")
+                    .fetchone()) != (0,):
+            return
+        try:
+            with open(path, "rb") as saved:
+                for line in saved:
+                    try:
+                        page = record_html(json.loads(line))
+                    except (ValueError, AttributeError):
+                        continue
+                    self.learn_page(page)
+                    time.sleep(0.005)       # there may be thousands
+        except OSError as exc:
+            print(f"[scholar-numbers] {exc}")
+            return
+        self._do(lambda db: db.execute("PRAGMA user_version = 1"))
 
     def _keep(self, cases) -> None:
         rows = []

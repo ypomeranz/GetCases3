@@ -116,6 +116,8 @@ from typed_citations import (
 )
 from us_code import crumb_label
 
+#: The folder of the apps before there was one for the desktop's.
+kept_files.FOLDER = Path.home() / ".cache" / "getcases_mobile"
 #: How much of what CourtListener answered is kept, compressed.
 KEPT_ANSWERS_BYTES = 30_000_000
 #: How long what is kept of them is looked past, a case being got again.
@@ -216,6 +218,9 @@ def warm(recent: str = "[]") -> None:
     states_index.FILE.index()
     eng_rep.warm()
     kept_files.pack()
+    saved = _app.get()
+    if saved is not None:
+        _app.numbers.learn_saved(saved.jsonl_path)
 
 
 def set_token(token: str) -> str:
@@ -933,7 +938,6 @@ def _read_scholar(ref: dict, item: dict, url: str, html: str) -> dict:
     """The text on Google Scholar's page."""
     name, cites = item.get("caseName", ""), item.get("citation") or []
     blocks, parts = parsed_opinion(html)
-    _app.numbers.learn_links(blocks)
     found = scholar_item_from_blocks(blocks, name, cites[0] if cites else "")
     return _text_answer({**ref, "scholar": url}, _merged(item, found), parts,
                         "Google Scholar", url)

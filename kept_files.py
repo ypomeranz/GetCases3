@@ -1,5 +1,5 @@
-"""What the phone apps have read and keep, to show again at once and with no
-connection: each answer a small compressed file, the latest used of its kind.
+"""What has been read and is kept, to show again at once and with nothing
+asked: each answer a small compressed file, the latest used of its kind.
 
 A text shrinks to about a quarter, so four times as many are kept as could be
 as they are."""
@@ -15,7 +15,8 @@ import time
 import zlib
 from pathlib import Path
 
-FOLDER = Path.home() / ".cache" / "getcases_mobile"
+#: Where they are; the phones have a folder of their own (mobile_app).
+FOLDER = Path.home() / ".cache" / "getcases_kept"
 #: How many of a kind are kept, where it is not MOST: cases' texts, at some
 #: 26 KB each, and pages of citing cases, at a few.
 MOST = 400

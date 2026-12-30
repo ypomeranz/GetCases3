@@ -99,8 +99,6 @@ they are: a change to those changes both.
 | `app/src/main/python/page_html.py` | opinions and statutes as HTML |
 | `app/src/main/python/passages.py` | what is copied, and its citation |
 | `app/src/main/python/mobile_citing.py` | the cases citing a case, and their warnings |
-| `app/src/main/python/kept_files.py` | what is kept on the phone |
-| `app/src/main/python/scholar_numbers.py` | Google Scholar's numbers for the cases it has shown |
 | `app/src/main/python/mobile_oyez.py` | the Justices' votes and Oyez's summaries |
 | `app/src/main/python/word_file.py` | that HTML as a Word document |
 | `app/src/main/python/mobile_scholar.py` | Google Scholar, through a web view |

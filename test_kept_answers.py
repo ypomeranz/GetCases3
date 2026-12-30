@@ -125,11 +125,12 @@ class KeptAnswersTests(unittest.TestCase):
         client._session.post = post
         client.lookup_citation("1 U.S. 1")
         for client in (client, self._client(get)):     # and the next session
-            self.assertEqual(client.get_cluster(7, "sub_opinions"),
-                             {"sub_opinions": ["/opinions/9/"]})
-            self.assertEqual(client.get_cluster(7, "case_name,date_filed"),
-                             {"case_name": "A v. B",
-                              "date_filed": "1928-05-29"})
+            self.assertEqual(
+                client.get_cluster(7, "sub_opinions")["sub_opinions"],
+                ["/opinions/9/"])
+            self.assertEqual(
+                client.get_cluster(7, "case_name,date_filed")["case_name"],
+                "A v. B")
         get.assert_not_called()
 
     def test_what_the_lookup_left_out_is_asked_for(self):

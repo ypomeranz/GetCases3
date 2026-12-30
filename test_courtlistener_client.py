@@ -2,6 +2,7 @@
 account's allowance."""
 
 import json
+import threading
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -46,6 +47,58 @@ class ClientTests(unittest.TestCase):
         self.client.get_cluster(7, fields="citations")
         self.client.get_cluster(7, fields="docket")
         self.assertEqual(self.get.call_count, 2)
+
+    def test_the_parts_of_a_case_are_one_question(self):
+        self.get.return_value = _answer({
+            "id": 7, "citations": [], "docket": "d", "sub_opinions": []})
+        for fields in ("citations", "docket,citations", "sub_opinions"):
+            self.assertEqual(
+                self.client.get_cluster(7, fields=fields)["docket"], "d")
+        self.get.assert_called_once()
+
+    def test_so_are_a_docket_s(self):
+        self.get.return_value = _answer({
+            "court_id": "ca9", "docket_number": "71-1"})
+        self.client.get_docket(9, fields="docket_number,court_id")
+        self.client._get_url(courtlistener.BASE_URL + "dockets/9/",
+                             {"fields": "court_id"})
+        self.get.assert_called_once()
+        self.client.get_docket(9, fields="date_terminated")
+        self.assertEqual(self.get.call_count, 2)
+
+    def test_where_the_files_are_comes_with_the_text(self):
+        self.get.return_value = _answer({"next": None, "results": [
+            {"type": "020lead", "local_path": "a.pdf"}]})
+        files = "ordering_key,type,download_url,local_path"
+        self.client.cluster_opinions(7, files)      # by itself, only them
+        self.assertEqual(self.get.call_args.kwargs["params"]["fields"], files)
+        self.client.cluster_opinions(8, courtlistener.OPINION_TEXT_FIELDS)
+        found = self.client.cluster_opinions(8, files)
+        self.assertEqual(found[0]["local_path"], "a.pdf")
+        self.assertEqual(self.get.call_count, 2)
+
+    def test_two_who_ask_at_once_are_answered_together(self):
+        asked, answer = threading.Event(), threading.Event()
+
+        def get(*_args, **_kwargs):
+            asked.set()
+            answer.wait(5)
+            return _answer({"id": 7})
+
+        self.client._session.get = mock.Mock(side_effect=get)
+        found = []
+        threads = [threading.Thread(
+            target=lambda: found.append(self.client.get_cluster(7)))
+            for _ in range(3)]
+        for thread in threads:
+            thread.start()
+        asked.wait(5)
+        answer.set()
+        for thread in threads:
+            thread.join(5)
+        self.assertEqual(found, [{"id": 7}] * 3)
+        self.client._session.get.assert_called_once()
+        self.assertEqual(self.client._asking._locks, {})
 
     def test_an_answer_is_not_kept_for_good(self):
         self.client.get_cluster(7)

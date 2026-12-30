@@ -28,6 +28,7 @@ from citing_rows import (
 )
 from court_catalog import COURT_BLUEBOOK, all_court_ids, court_id_named
 from court_picker import CourtPickerDialog
+from kept_searches import KeptCourtListener, KeptScholar, KeptSearches
 from panel_views import CaseWindow
 from scholar_cases import scholar_source_cite
 from side_panel import SidePanel
@@ -49,6 +50,7 @@ class CitingView:
         self._filters = citing_cases.Filters()
         self._page: Optional[citing_cases.CitingPage] = None
         self._loading = False
+        self._kept = KeptSearches()
         self._asked = 0         # which request for a page is the latest
         self._bar: Optional[ttk.Frame] = None
 
@@ -68,7 +70,12 @@ class CitingView:
         cites = case.every_cite()
         cite = cites[0] if cites else ""
         name = case.name or case.record_name()
-        client = around.client()
+        client, scholar = around.client(), self._scholar()
+        # What they said within the week is not asked of them again.
+        if client is not None:
+            client = KeptCourtListener(client, self._kept)
+        if scholar is not None:
+            scholar = KeptScholar(scholar, self._kept)
 
         def target() -> Optional[citing_cases.CourtListenerTarget]:
             ids = us_reports_cites.cited_opinion_ids(
@@ -80,7 +87,7 @@ class CitingView:
                 cites + [n for n in (name, case.record_name()) if n])
 
         return citing_cases.CitingLookup(
-            scholar=self._scholar(),
+            scholar=scholar,
             scholar_ids=scholar_ids(
                 case.scholar_url, around.app.opinions.get(wait=False),
                 name, cites),
@@ -158,6 +165,11 @@ class CitingView:
             self._around.post(self._take, asked, page)
 
         threading.Thread(target=run, daemon=True).start()
+
+    def _look_again(self) -> None:
+        """Ask for the list and its warnings anew, whatever is kept."""
+        self._kept, self._lookup = KeptSearches(anew=True), None
+        self._load(0)
 
     def _take(self, asked: int, page) -> None:
         """Take a page read on the worker — unless the reader has since asked
@@ -313,6 +325,11 @@ class CitingView:
         if page is not None:
             note(heading(page))
             note(page.note)
+            day = self._kept.day()
+            if day and not self._loading and not page.failed:
+                note(f"As it was on {day}.")
+                panel.link("Look again", self._look_again)
+                body.insert("end", "\n")
             scholars = page.source == citing_cases.SCHOLAR
             if page.failed:
                 offer("Try again", page.index)

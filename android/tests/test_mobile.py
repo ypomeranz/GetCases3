@@ -669,9 +669,9 @@ class ScholarNumbersTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def learn(self, words, url=ROE):
-        self.numbers.learn_links([Block(spans=[
-            Span("See "), Span(words[:3], italic=True, link=url),
-            Span(words[3:], link=url)])])
+        self.numbers.learn_page(
+            f'<p>See <a href="{url.partition(".com")[2]}&amp;q=x">'
+            f"<i>{words[:3]}</i>{words[3:]}</a></p>")
 
     def page(self, name):
         return (f'<html><div id="gs_opinion"><center><b>410 U.S. 113 (1973)'

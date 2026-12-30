@@ -27,6 +27,7 @@ import re
 import threading
 import time
 from collections import OrderedDict
+from contextlib import contextmanager
 from typing import Any, Optional
 from urllib.parse import urlencode, urljoin, urlsplit
 
@@ -44,6 +45,14 @@ except ImportError as exc:
 
 
 BASE_URL = "https://www.courtlistener.com/api/rest/v4/"
+
+#: What the text of a case is made of, and where its opinions' files are: one
+#: request for whoever wants the one or the other.
+OPINION_TEXT_FIELDS = (
+    "ordering_key,type,author_str,per_curiam,html_with_citations,html,"
+    "plain_text,download_url,local_path")
+#: What the app ever wants of a docket's own record.
+_DOCKET_FIELDS = ("court_id", "docket_number", "docket_number_core")
 
 #: Seconds after a CourtListener API request was sent at which, still
 #: unanswered, a copy of it goes out.  Its server answers most requests in
@@ -258,6 +267,28 @@ class _AnswerCache:
                 self._held.popitem(last=False)
 
 
+class _OneAtATime:
+    """Holds up a thread asking what another is asking already."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._locks: "dict[tuple, list]" = {}   # each with how many want it
+
+    @contextmanager
+    def of(self, key: tuple):
+        with self._lock:
+            held = self._locks.setdefault(key, [threading.Lock(), 0])
+            held[1] += 1
+        try:
+            with held[0]:
+                yield
+        finally:
+            with self._lock:
+                held[1] -= 1
+                if not held[1]:
+                    del self._locks[key]
+
+
 class CourtListenerClient:
     """
     Client for the CourtListener REST API v4.
@@ -277,6 +308,7 @@ class CourtListenerClient:
         self._session.headers.update({"Authorization": f"Token {api_token}"})
         self._timeout = timeout
         self._cache = _AnswerCache()
+        self._asking = _OneAtATime()
         self._kept = kept
         self._limited_until = 0.0       # time.monotonic(), after a 429
         self._trouble = ""              # with the last request
@@ -297,6 +329,15 @@ class CourtListenerClient:
     # Internal helpers
     # ------------------------------------------------------------------
 
+    def _held(self, key: tuple) -> "str | None":
+        """The answer to a request, if it is in hand."""
+        held = self._cache.get(key)
+        if held is None and self._kept is not None:
+            held = self._kept.get(*key)
+            if held is not None:
+                self._cache.put(key, held)
+        return held
+
     def _get(self, endpoint: str, params: dict[str, Any] | None = None) -> dict:
         """Perform a GET request and return parsed JSON — its citations of a
         volume CourtListener files by a reprint's pages put by the
@@ -304,7 +345,11 @@ class CourtListenerClient:
         return self._get_url(urljoin(BASE_URL, endpoint.lstrip("/")), params)
 
     def _get_url(self, url: str, params: dict[str, Any] | None = None) -> dict:
-        """Perform a GET request against an absolute URL (for pagination)."""
+        """Perform a GET request against an absolute URL (for pagination).
+        What is asked of a docket is asked for together (_DOCKET_FIELDS)."""
+        if (re.search(r"/dockets/\d+/$", url) and list(params or ()) == ["fields"]
+                and set(params["fields"].split(",")) <= set(_DOCKET_FIELDS)):
+            params = {"fields": ",".join(_DOCKET_FIELDS)}
         return case_law_reprints.read(json.loads(
             self._request("GET", url, params=params)))
 
@@ -319,14 +364,13 @@ class CourtListenerClient:
         is sent again; a longer one is an error that says how long, and until
         it is over nothing more is sent."""
         key = (method, url, json.dumps(kwargs, sort_keys=True, default=str))
-        held = self._cache.get(key)
+        with self._asking.of(key):      # another thread's answer will do
+            return self._answer(key, method, url, **kwargs)
+
+    def _answer(self, key: tuple, method: str, url: str, **kwargs: Any) -> str:
+        held = self._held(key)
         if held is not None:
             return held
-        if self._kept is not None:
-            held = self._kept.get(*key)
-            if held is not None:
-                self._cache.put(key, held)
-                return held
         for attempt in range(2):
             wait = self._limited_until - time.monotonic()
             if wait > _SHORT_PAUSE_S:
@@ -515,12 +559,16 @@ class CourtListenerClient:
         Returns
         -------
         dict
-            Cluster object with nested ``sub_opinions`` and ``citations``.
+            Cluster object with nested ``sub_opinions`` and ``citations``:
+            the *fields*, and whatever else is in hand of it.
         """
         params = self._clean_params({"fields": fields})
-        whole = self._whole_cluster(cluster_id) if fields else {}
-        if whole and all(field in whole for field in fields.split(",")):
-            return {field: whole[field] for field in fields.split(",")}
+        if fields:
+            # The whole record is one request, and each part of it would be
+            # another: a case being opened is asked after from many places.
+            whole = self._get(f"clusters/{cluster_id}/")
+            if all(field in whole for field in fields.split(",")):
+                return whole
         return self._get(f"clusters/{cluster_id}/", params or None)
 
     @staticmethod
@@ -528,15 +576,6 @@ class CourtListenerClient:
         """What asking for the whole of a cluster is held under."""
         return ("GET", urljoin(BASE_URL, f"clusters/{cluster_id}/"),
                 json.dumps({"params": None}))
-
-    def _whole_cluster(self, cluster_id: int) -> dict:
-        """The whole of a cluster if it is in hand, else {}: no part of it
-        need then be asked for."""
-        key = self._cluster_key(cluster_id)
-        held = self._cache.get(key)
-        if held is None and self._kept is not None:
-            held = self._kept.get(*key)
-        return case_law_reprints.read(json.loads(held)) if held else {}
 
     def _hold_clusters(self, answer: str) -> None:
         """Hold the clusters a citation lookup answers with, which are
@@ -645,8 +684,17 @@ class CourtListenerClient:
         those without one last, by what they are — a lead opinion ahead of a
         dissent — and of one opinion's versions the latest first.  Ask for
         ``ordering_key`` and ``type`` to have them so."""
-        page = self._get("opinions/", {
-            "cluster": cluster_id, "fields": fields, "page_size": 20})
+        def asked(fields: str) -> dict:
+            return {"cluster": cluster_id, "fields": fields, "page_size": 20}
+
+        if set(fields.split(",")) < set(OPINION_TEXT_FIELDS.split(",")):
+            # Its text, if that has been read, came with them.
+            url, params = urljoin(BASE_URL, "opinions/"), asked(
+                OPINION_TEXT_FIELDS)
+            if self._held(("GET", url, json.dumps(
+                    {"params": params}, sort_keys=True))) is not None:
+                fields = OPINION_TEXT_FIELDS
+        page = self._get("opinions/", asked(fields))
         opinions = list(page.get("results") or [])
         while page.get("next"):
             page = self._get_url(page["next"])

@@ -10,15 +10,11 @@ list says what day it is of, and can be asked for anew."""
 
 from __future__ import annotations
 
-import json
 import threading
 import time
-from dataclasses import asdict
 from typing import Callable, Optional
 
 import citing_cases
-import google_scholar
-import kept_files
 import treatment_search
 import us_reports_cites
 from case_treatment import NamedCase
@@ -45,6 +41,7 @@ from court_hints import (
     scholar_source_to_court_id,
     scholar_source_year,
 )
+from kept_searches import KeptCourtListener, KeptScholar, KeptSearches
 from scholar_cases import scholar_source_cite
 
 #: What the reader is told to do on the desktop, and here.
@@ -52,98 +49,9 @@ _TOKEN = (" (Settings ▸ API Token…)", " (Settings)")
 #: Asks for everything anew: one of a page's ``actions``.
 LOOK_AGAIN = "again"
 
-_DAY_S = 86400.0
-#: How long an answer is kept, and that there is nothing: there may be
-#: tomorrow.
-_KEPT_S, _NONE_KEPT_S = 7 * _DAY_S, _DAY_S
-
 
 def _here(text: str) -> str:
     return text.replace(*_TOKEN)
-
-
-class _Kept:
-    """The sites' answers about one case's citing cases, from this phone where
-    it has them.  *anew* takes none from before now."""
-
-    def __init__(self, anew: bool) -> None:
-        self._from = time.time() if anew else 0.0
-        #: When the oldest of what has been answered was asked.
-        self.since = time.time()
-
-    def answer(self, asked: list, ask: Callable, some: Callable):
-        """What ``ask()`` says to *asked*, as JSON has it; ``some(answer)`` is
-        whether there is anything in it.  What it raises is not kept."""
-        key = json.dumps(asked, sort_keys=True)
-        kept = kept_files.kept("citing", key)
-        if kept is not None:
-            at, said = kept["kept_at"], kept["said"]
-            if (at >= self._from and time.time() - at
-                    < (_KEPT_S if some(said) else _NONE_KEPT_S)):
-                self.since = min(self.since, at)
-                return said
-        said = ask()
-        kept_files.keep("citing", key, {"said": said})
-        return said
-
-    @property
-    def old(self) -> bool:
-        return time.time() - self.since > _KEPT_S
-
-    def day(self) -> str:
-        """The day it is all as of, "December 23"; "" for today."""
-        then, now = time.localtime(self.since), time.localtime()
-        return ("" if then[:3] == now[:3]
-                else f"{time.strftime('%B', then)} {then.tm_mday}")
-
-
-class _Scholar:
-    """The Google Scholar fetcher, as CitingLookup and treatment_search ask
-    it, answering from *kept* where that can."""
-
-    def __init__(self, fetcher, kept: _Kept) -> None:
-        self._fetcher, self._kept = fetcher, kept
-
-    def citing_page(self, cites_id: str, *, quiet: bool = False,
-                    **options) -> google_scholar.CitingPage:
-        url = google_scholar.citing_url(cites_id, **options)
-
-        def ask() -> dict:
-            # Its own copy, held as long as the app is open, may be older.
-            self._fetcher._citing_cache.pop(url, None)
-            page = self._fetcher.citing_page(cites_id, quiet=quiet, **options)
-            if self._fetcher.numbers is not None:
-                self._fetcher.numbers.learn(page.results)
-            return asdict(page)
-
-        if url is None:                 # no court it was asked for is there
-            return self._fetcher.citing_page(cites_id, quiet=quiet, **options)
-        said = self._kept.answer(["scholar", url], ask,
-                                 lambda page: page["results"])
-        return google_scholar.CitingPage(**{**said, "results": [
-            google_scholar.CitingResult(**case) for case in said["results"]]})
-
-    def find_citing_id(self, *of) -> str:
-        return self._kept.answer(
-            ["scholar id", *of], lambda: self._fetcher.find_citing_id(*of),
-            bool)
-
-
-class _CourtListener:
-    """CourtListener's client, its searches answered from *kept* where that
-    can (the rest it keeps itself: see kept_answers)."""
-
-    def __init__(self, client, kept: _Kept) -> None:
-        self._client, self._kept = client, kept
-
-    def __getattr__(self, name: str):
-        return getattr(self._client, name)
-
-    def search(self, query: str, **options) -> dict:
-        return self._kept.answer(
-            ["courtlistener", query, options],
-            lambda: self._client.search(query, **options),
-            lambda said: said.get("results"))
 
 
 class Citing:
@@ -160,10 +68,10 @@ class Citing:
         cite = cites[0] if cites else ""
         name = item.get("caseName") or ""
         year = str(ref.get("year") or item.get("dateFiled") or "")[:4]
-        self._kept = _Kept(anew)
+        self._kept = KeptSearches(anew)
         client = app.client()
         if client is not None:
-            client = _CourtListener(client, self._kept)
+            client = KeptCourtListener(client, self._kept)
         self._court = str(ref.get("court") or "")
 
         def target() -> Optional[citing_cases.CourtListenerTarget]:
@@ -175,7 +83,7 @@ class Citing:
         numbers = (scholar_ids(ref.get("scholar") or "", app.get(), name,
                                cites) or app.numbers.ids(name, cites))
         self.lookup = CitingLookup(
-            scholar=_Scholar(app.fetcher(), self._kept), scholar_ids=numbers,
+            scholar=KeptScholar(app.fetcher(), self._kept), scholar_ids=numbers,
             citation=cite, name=name, year=year,
             courtlistener=target if client is not None else None)
         self._warnings = self._new_warnings(

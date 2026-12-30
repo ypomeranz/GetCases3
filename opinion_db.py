@@ -762,7 +762,7 @@ def extract_record(
     }
 
 
-def _record_html(record: dict) -> str:
+def record_html(record: dict) -> str:
     packed = str(record.get("html_gz") or "")
     return _gz_unpack(packed) if packed else str(record.get("html") or "")
 
@@ -775,7 +775,7 @@ def _record_dockets(record: dict) -> set[str]:
     }
     if stored:
         return stored
-    markup = _record_html(record)
+    markup = record_html(record)
     return set(_header_dockets(_blocks(markup))) if markup else set()
 
 
@@ -787,7 +787,7 @@ def _revision_shingles(record: dict, width: int = 7) -> set[tuple[str, ...]]:
     version therefore stays high for a true revision and very low for a
     different order or separate writing from the same docket.
     """
-    markup = _record_html(record)
+    markup = record_html(record)
     if not markup:
         return set()
     text = _html.unescape(re.sub(r"<[^>]+>", " ", markup))
