@@ -52,6 +52,7 @@ FILES = (
     "cited_cases_download.py",
     "gc_timer.py",
     "kept_answers.py",
+    "opinion_numbers.py",
     "reader_font.py",
     "spotlight_hotkey.py",
     "settings_dialogs.py",

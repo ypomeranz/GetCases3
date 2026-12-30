@@ -671,6 +671,7 @@ with a `data` folder beside it, as earlier versions made, goes on using that.
 | The list of Supreme Court opinions (`scotus_index.tsv.gz`) | Names, citations and dates of about 29,000 opinions, built by `tools/build_scotus_index.py` from the Caselaw Access Project, GovInfo and the Court's own tables |
 | The list of state opinions (`states_index.tsv.gz`) | Names, citations, courts and years of about 510,000 opinions, to about 2018, built by `tools/build_states_index.py` from the Caselaw Access Project |
 | The list of federal appeals opinions (`appeals_index.tsv.gz`) | Names, citations, courts and years of about 443,000 published opinions, 1880 to 2026, built by `tools/build_appeals_index.py` from the Caselaw Access Project (F., F.2d, and F.3d to volume 935) and CourtListener (since) |
+| CourtListener's numbers for opinions (`opinion_numbers.tsv.gz`) | What it calls the opinions of most cases in those three lists, for its searches of the cases citing one, built by `tools/build_opinion_numbers.py` from the data it publishes |
 | [Oyez](https://www.oyez.org/) | Supreme Court case summaries and line-ups |
 | [SCOTUSblog](https://www.scotusblog.com/) | Supreme Court docket briefs |
 | [Office of the Law Revision Counsel](https://uscode.house.gov/) | The U.S. Code |
