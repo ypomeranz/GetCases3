@@ -83,6 +83,11 @@ another computer will not install over it.
 python android\tests\test_mobile.py
 ```
 
+GitHub builds it too, when something in this folder changes or when asked to
+(*Actions ▸ Android ▸ Run workflow*), and keeps it under the run's *Artifacts*
+for two weeks. Each of those is signed with a key of its own, so an app
+installed before has to be uninstalled first.
+
 ## How it is made
 
 The finding and reading of cases is the desktop app's own code. At each build
