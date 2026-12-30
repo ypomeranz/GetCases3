@@ -1,5 +1,6 @@
 import Network
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum Tab: String, CaseIterable, Identifiable {
     case search = "Search", court = "Supreme Court", bookmarks = "Bookmarks", history = "History"
@@ -85,6 +86,11 @@ final class AppState {
     }
 
     private func push(_ page: Page) { set((pages[tab] ?? []) + [page], in: tab) }
+
+    /// The cases citing the one *page* shows.
+    func openCiting(_ page: CasePage) {
+        push(CitingPage(self, ref: page.target.record("ref"), of: page.title))
+    }
 
     /// Shows what a *target* of mobile_app.py's names.
     func open(_ target: Record, mode: String = "") {
@@ -175,6 +181,27 @@ final class AppState {
     func copy(_ text: String) {
         UIPasteboard.general.string = text
         say("Copied")
+    }
+
+    /// Copies the citation of what *cited* describes, after the *selection*
+    /// in it if there is one: the name in italics, where what it is pasted
+    /// into has them.
+    func copy(_ cited: Record, of selection: Selection?) {
+        Task {
+            let made = await Engine.shared.copied(cited, selection?.said)
+            if made.has("error") { say(made.string("error")); return }
+            UIPasteboard.general.setItems([Self.copied(made)])
+            say("Copied")
+        }
+    }
+
+    /// What goes on the clipboard of passages.py's: each app takes the kind
+    /// it knows.
+    static func copied(_ made: Record) -> [String: Any] {
+        [UTType.utf8PlainText.identifier: made.string("plain"),
+         UTType.rtf.identifier: Data(made.string("rtf").utf8),
+         // Without its encoding said, it is read as another's.
+         UTType.html.identifier: Data("<meta charset=\"utf-8\">\(made.string("html"))".utf8)]
     }
 
     /// Writes a text out as the kind of file chosen, to be saved or shared.

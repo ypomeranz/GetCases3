@@ -5,6 +5,7 @@ import tkinter as tk
 import unittest
 
 import pin_cites
+import pin_numbers
 from opinion_notes import OpinionNotes
 
 
@@ -195,13 +196,13 @@ class PinTests(TkTest):
         for first, last, said in ((120, 121, "120-21"), (99, 103, "99-103"),
                                   (12, 13, "12-13"), (5, 5, "5"),
                                   (1199, 1201, "1199-1201")):
-            self.assertEqual(pin_cites.page_range(first, last), said)
+            self.assertEqual(pin_numbers.page_range(first, last), said)
 
     def test_note_numbers(self):
         for numbers, said in ((["4"], "n.4"), (["4", "5"], "nn.4-5"),
                               (["4", "6"], "nn.4 & 6"),
                               (["*", "1", "2"], "nn.* & 1-2")):
-            self.assertEqual(pin_cites.note_numbers(numbers), said)
+            self.assertEqual(pin_numbers.note_numbers(numbers), said)
 
 
 if __name__ == "__main__":

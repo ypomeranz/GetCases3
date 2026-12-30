@@ -2,20 +2,21 @@ import PDFKit
 import XCTest
 @testable import GetCases
 
-/// How passages are cited, as the Android app does it (Pages.kt).
+/// What is copied of a passage and its citation (passages.py's tests are the
+/// Android app's).
+@MainActor
 final class CitingTests: XCTestCase {
-    func testPagesAreGivenAsTheBluebookGivesThem() {
-        XCTAssertEqual(pageRange("153", "154"), "153–54")
-        XCTAssertEqual(pageRange("153", "153"), "153")
-        XCTAssertEqual(pageRange("99", "101"), "99–101")
-        XCTAssertEqual(pageRange("1199", "1201"), "1199–201")
-        XCTAssertEqual(pageRange("12", "14"), "12–14")
-        XCTAssertEqual(pageRange("", "14"), "")
-    }
-
-    func testQuotedWordsHaveTheirOwnQuotationMarksMadeSingle() {
-        XCTAssertEqual(quoted("the “right” to"), "“the ‘right’ to”")
-        XCTAssertEqual(quoted("One.\n\nTwo."), "One.\n\nTwo.\n\n")
+    func testTheNameIsCopiedInItalics() async throws {
+        let roe = Record(["name": "Roe v. Wade", "before": "Roe v. Wade, 410 U.S. 113", "after": "(1973)"])
+        let made = await Engine.shared.copied(roe, Selection(text: "the “right” to").said)
+        XCTAssertEqual(made.string("plain"), "“the ‘right’ to” Roe v. Wade, 410 U.S. 113 (1973).")
+        let items = AppState.copied(made)
+        let rtf = try XCTUnwrap(items["public.rtf"] as? Data)
+        let read = try NSAttributedString(data: rtf, options: [.documentType: NSAttributedString.DocumentType.rtf],
+                                          documentAttributes: nil)
+        let at = (read.string as NSString).range(of: "Roe v. Wade")
+        let font = try XCTUnwrap(read.attribute(.font, at: at.location, effectiveRange: nil) as? UIFont)
+        XCTAssertTrue(font.fontDescriptor.symbolicTraits.contains(.traitItalic))
     }
 
     func testAWordDividedBetweenTheLinesOfAScanIsPutTogether() {
@@ -38,6 +39,15 @@ final class RecordTests: XCTestCase {
         XCTAssertEqual(said.string("none"), "")
         XCTAssertEqual(said.string("missing"), "")
         XCTAssertNil(Record(json: ""))
+    }
+
+    func testACitingCaseIsRead() throws {
+        let said = try XCTUnwrap(Record(json: #"{"name": "A v. B", "where": "Cal.", "depth": 9, "warning": "","#
+            + #" "passage": [["Roe", true], [", 410 U.S.", false]], "target": null}"#))
+        let citing = CitingCase(said)
+        XCTAssertEqual(String(citing.passage.characters), "Roe, 410 U.S.")
+        XCTAssertEqual(citing.depth, 3)
+        XCTAssertNil(citing.target)
     }
 
     func testDividedVotesAreNotGivenAsOne() {

@@ -28,6 +28,7 @@ from case_matching import (
 from case_search import cases_bearing_citation, cl_item_for_citation
 from cite_forms import SCT_CITE_RE, US_CITE_RE, normalized_us_cite
 from court_hints import SCOTUS_COURT_ID
+from opinion_numbers import opinion_numbers
 
 
 def cases_beginning_at(client, cite: str) -> list[dict]:
@@ -225,6 +226,14 @@ def cited_opinion_ids(
         key=lambda op: type_priority.get(str(op.get("type") or ""), 9),
     ):
         add(opinion)
+
+    cited = item.get("citation") or []
+    known = opinion_numbers(
+        [sct_cite, *(cited if isinstance(cited, list) else [cited])])
+    if known:
+        for number in known:
+            add(number)
+        return ids
 
     cluster_id = item.get("cluster_id")
     if not cluster_id:

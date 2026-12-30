@@ -68,6 +68,5 @@ share, which is in the Android app's folder:
 
 The project lists no files: whatever is in `GetCases/` is built.
 
-A change to `mobile_app.py`, `page_html.py`, `word_file.py`, `reader.*` or
-`print.css` changes both apps.
+A change to that Python, `reader.*` or `print.css` changes both apps.
 What the Android app leaves out, this one does too.

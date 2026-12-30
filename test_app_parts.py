@@ -69,14 +69,17 @@ class ScholarAccessTests(unittest.TestCase):
             fetcher = scholar.fetcher()
             self.assertIs(scholar.fetcher(), fetcher)
         made.assert_called_once()
-        scholar.opinions_opened("db")
-        fetcher.set_opinion_db.assert_called_once_with("db")
+        scholar._numbers, db = mock.Mock(), mock.Mock()
+        scholar.opinions_opened(db)
+        fetcher.set_opinion_db.assert_called_once_with(db)
+        scholar._numbers.learn_saved.assert_called_once_with(db.jsonl_path)
 
     def test_nothing_is_made_only_to_be_closed(self):
         scholar = scholar_access.ScholarAccess(mock.Mock())
         with mock.patch.object(scholar_access, "GoogleScholarFetcher") as made:
             scholar.new_request()
-            scholar.opinions_opened("db")
+            scholar._numbers = mock.Mock()
+            scholar.opinions_opened(mock.Mock())
             scholar.close()
         made.assert_not_called()
 

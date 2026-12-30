@@ -66,6 +66,7 @@ fun Main(app: AppState) {
                 is StatutePage -> StatuteScreen(app, page)
                 is UnitPage -> UnitScreen(app, page)
                 is PdfPage -> PdfScreen(app, page)
+                is CitingPage -> CitingScreen(app, page)
                 is SettingsPage -> SettingsScreen(app)
                 is LookUpPage -> Scaffold(topBar = { ReadBar(app, page.title, "") }) {
                     Loading("", null, Modifier.padding(it))

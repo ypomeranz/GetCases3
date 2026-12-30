@@ -185,6 +185,13 @@ class CitingOpinionPaginationTests(unittest.TestCase):
         "opinions": [{"id": 900, "type": "combined-opinion"}],
     }
 
+    def setUp(self):
+        # Its made-up number, and not those the app has for the case.
+        patcher = mock.patch.object(
+            us_reports_cites, "opinion_numbers", return_value=())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_checks_each_batch_newest_first(self):
         results = [
             _citing_result(1, "2024-01-01"),

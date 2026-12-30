@@ -101,6 +101,7 @@ private struct PageScreen: View {
         case let page as StatutePage: StatuteScreen(page: page)
         case let page as UnitPage: UnitScreen(page: page)
         case let page as PdfPage: PdfScreen(page: page)
+        case let page as CitingPage: CitingScreen(page: page)
         default: Loading().navigationTitle(page.title).navigationBarTitleDisplayMode(.inline)
         }
     }

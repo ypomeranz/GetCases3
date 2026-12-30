@@ -16,7 +16,8 @@ from unittest.mock import Mock, patch
 
 import citing_cases as cc
 import google_scholar as gs
-from citing_view import CitingView, heading, scholar_ids
+from citing_rows import heading, scholar_ids
+from citing_view import CitingView
 from court_catalog import all_court_ids
 from panel_fakes import FakePanel, Now, app_with_token, window_around
 from panel_views import OpenCase

@@ -74,6 +74,10 @@ object Engine {
         answer("case_text", ref.toString(), again, listener)
     /** The links of a long opinion, found after it is shown. */
     suspend fun caseLinks(links: String) = answer("case_links", links)
+    /** The citation of what *cited* describes, with the *passage* it is of, to
+     *  be copied: "plain" and "html". */
+    suspend fun copied(cited: JSONObject, passage: JSONObject?) =
+        answer("copied", cited.toString(), passage?.toString().orEmpty())
     suspend fun wordDocument(html: String, title: String, to: java.io.File): Boolean = try {
         ask("word_document", html, title, to.path)
         true
@@ -87,6 +91,17 @@ object Engine {
     /** What Oyez has of a Supreme Court case, or null. */
     suspend fun oyez(ref: JSONObject, again: Boolean): JSONObject? =
         answer("case_oyez", ref.toString(), again).takeIf { it.has("url") }
+    /** A page of the cases citing a case, as *asked* for. */
+    suspend fun citingCases(ref: JSONObject, asked: JSONObject) =
+        answer("citing_cases", ref.toString(), asked.toString())
+    /** What those cases say became of it: *tell* is told on Python's own
+     *  thread, as each source answers. */
+    suspend fun citingWarnings(ref: JSONObject, again: Boolean, tell: (JSONObject) -> Unit) {
+        answer("citing_warnings", ref.toString(), again, object : RowSink {
+            override fun rows(json: String) = tell(JSONObject(json))
+            override fun note(text: String) {}
+        })
+    }
     /** The file of a Justice's picture, or null. */
     suspend fun portrait(url: String): File? = try {
         ask("portrait", url).toString().let { if (it.isEmpty()) null else File(it) }

@@ -1,6 +1,7 @@
 """Files are made without holding up the windows: on a thread of their own,
 and giving way to the windows whenever they draw a page."""
 
+import gc
 import inspect
 import threading
 import time
@@ -25,7 +26,14 @@ class _TkCase(unittest.TestCase):
         except tk.TclError as exc:
             raise unittest.SkipTest("no display") from exc
         self.root.withdraw()
-        self.addCleanup(self.root.destroy)
+        self.addCleanup(self._let_go)
+
+    def _let_go(self):
+        # Here, and not whenever a later test's worker happens to: Tcl ends
+        # the program when another thread lets go of an interpreter.
+        self.root.destroy()
+        self.root = None
+        gc.collect()
 
     def wait(self, until):
         # A worker can only reach a window whose main loop is running.

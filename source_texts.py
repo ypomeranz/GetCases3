@@ -33,6 +33,7 @@ from cite_forms import (
     normalized_us_cite,
     US_CITE_RE,
 )
+from parallel_cites import parallel_cite
 from pdf_fetch import shared_pdf_bytes
 from pdf_text import extract_pdf_text_and_style
 from scan_names import case_law_reporter_cite, scan_printed_cite
@@ -175,7 +176,12 @@ def case_law_text_source(
             continue
         if record is not None and record.text.strip():
             print(f"[case.law-text] using static.case.law for {cite!r}")
-            return case_law_source_from_record(record)
+            source = case_law_source_from_record(record)
+            # Its record does not know of the reporter it did not scan.
+            source.item["citation"] += [
+                c for c in plain_cites(cites) if parallel_cite(c) == cite
+                and c not in source.item["citation"]]
+            return source
     return None
 
 
@@ -510,6 +516,7 @@ def scan_urls_for_cite(cite: str, name: str = "",
         loc = (us_reports_scans.us_reports_loc_url(us)
                if m and int(m.group(1)) <= LOC_PREFERRED_MAX else None)
         return [loc] if loc else list(us_reports_scans.us_reports_govinfo_url(us) or ())
+    cite = parallel_cite(cite) or cite
     url = static_case_law_url(cite)
     if url:
         url = case_law_named_url(cite, case_law_files.case_law_listed_url(cite, url), name)

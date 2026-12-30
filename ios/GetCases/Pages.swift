@@ -53,7 +53,10 @@ class ReadPage: Page, ReaderEvents {
     /// The view on screen, made if need be, or nil with nothing to show.
     func reader() -> (any Reader)? { nil }
     func again() {}
-    func citation(_ pin: String = "") -> String { title }
+    func citation(_ path: String = "") -> String { title }
+    /// What passages.py words the citation from that is copied, of the
+    /// *selection* or by itself.
+    func cited(_ selection: Selection?) -> Record { Record(["line": citation(selection?.said.string("path") ?? "")]) }
 
     fileprivate func telling(_ what: String, _ said: [Any]) {
         if what == "step" {
@@ -70,7 +73,8 @@ class ReadPage: Page, ReaderEvents {
 
     func follow(_ kind: String, _ value: String, _ words: String) { app.follow(kind, value, words) }
     func lookUp(_ words: String) { app.lookUp(words) }
-    func cite(_ selection: Selection) { app.copy("\(quoted(selection.text)) \(citation()).") }
+    func cite(_ selection: Selection) { app.copy(cited(selection), of: selection) }
+    func copyCitation() { app.copy(cited(nil), of: nil) }
     func textAt(_ place: String) {}
     func partAt(_ id: String) {}
     func scanAt(_ page: Int, of pages: Int) {}
@@ -138,7 +142,6 @@ final class CasePage: ReadPage {
     override var url: String { (onScan ? scan : text)?.string("url") ?? "" }
     var onScan: Bool { mode == "scan" }
     override var loading: Bool { error.isEmpty && (onScan ? scanDocument == nil : text == nil) }
-    var scotus: Bool { described.record("ref").string("court") == "scotus" }
     /// Where what is on screen is from.
     var source: String { onScan ? host(scan?.string("url") ?? "") : text?.string("source") ?? "" }
     /// The scan as a file named for its case.
@@ -271,41 +274,17 @@ final class CasePage: ReadPage {
         app.library.moved(key) { $0.scanPage = page }
     }
 
-    /// The case's citation, with the *pin* cited in it.
-    override func citation(_ pin: String = "") -> String {
+    /// The case's citation, as plain words.
+    override func citation(_ path: String = "") -> String {
         let before = described.string("before"), after = described.string("after")
-        return (before.isEmpty ? whole : before) + (pin.isEmpty ? "" : ", \(pin)") + (after.isEmpty ? "" : " \(after)")
+        return [before.isEmpty ? whole : before, after].filter { !$0.isEmpty }.joined(separator: " ")
     }
 
-    override func cite(_ selection: Selection) {
-        var pin = ""
-        if !onScan, let text, text.bool("cited_pages") {
-            // Before the first number set in the text is the case's first page.
-            let first = text.int("first_page") > 0 ? text.string("first_page") : ""
-            pin = pageRange(selection.from.isEmpty ? first : selection.from,
-                            selection.to.isEmpty ? first : selection.to)
-        }
-        let notes = switch selection.notes {
-        case 0: ""
-        case 1: " (footnote omitted)"
-        default: " (footnotes omitted)"
-        }
-        app.copy("\(quoted(selection.text)) \(citation(pin))\(notes).")
+    /// The text's before its scan's.
+    override func cited(_ selection: Selection?) -> Record {
+        let said = (text ?? scan)?.record("cited") ?? Record()
+        return said.fields.isEmpty ? super.cited(selection) : said
     }
-}
-
-/// "153–54": the pages of a passage, as the Bluebook writes them.
-func pageRange(_ from: String, _ to: String) -> String {
-    if from.isEmpty || to.isEmpty || from == to { return from }
-    if from.count != to.count || from.count < 3 { return "\(from)–\(to)" }
-    let same = min(from.commonPrefix(with: to).count, from.count - 2)
-    return "\(from)–\(to.dropFirst(same))"
-}
-
-/// *text* in quotation marks, its own turned to single ones.
-func quoted(_ text: String) -> String {
-    if text.contains("\n\n") { return text + "\n\n" }
-    return "“" + text.replacing("“", with: "‘").replacing("”", with: "’") + "”"
 }
 
 func host(_ address: String) -> String {
@@ -420,9 +399,6 @@ final class StatutePage: ReadPage {
         guard let dated = whole.wholeMatch(of: #/(.*?)( \([^()]*\))/#) else { return whole + path }
         return dated.1 + path + dated.2
     }
-    override func cite(_ selection: Selection) {
-        app.copy("\(quoted(selection.text)) \(citation(selection.path)).")
-    }
 }
 
 /// A table of contents: a title of the Code, a part of the C.F.R., a set of rules.
@@ -504,8 +480,12 @@ final class PdfPage: ReadPage {
         return Record(["type": "engrep", "case": `case`.fields.merging(["page": 0, "mark": ""]) { _, now in now }])
     }
     var isCase: Bool { `case` != nil }
-    override func citation(_ pin: String = "") -> String {
+    override func citation(_ path: String = "") -> String {
         `case`.map { "\($0.string("before")) \($0.string("after"))" } ?? name
+    }
+    override func cited(_ selection: Selection?) -> Record {
+        if let `case` { return `case` }
+        return super.cited(selection)
     }
     override var loading: Bool { document == nil && error.isEmpty }
     var sharedScan: SharedScan? { document == nil ? nil : SharedScan(path: path, title: citation()) }

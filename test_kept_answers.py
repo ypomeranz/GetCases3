@@ -113,6 +113,36 @@ class KeptAnswersTests(unittest.TestCase):
         for file in self.path.parent.iterdir():
             self.assertNotIn(b"secret-token", file.read_bytes())
 
+    def test_a_case_found_by_its_citation_is_not_asked_for_by_number(self):
+        """The lookup gives the whole of its record."""
+        found = SimpleNamespace(
+            status_code=200, ok=True, headers={}, text=json.dumps([{
+                "status": 200, "clusters": [{
+                    "id": 7, "date_filed": "1928-05-29", "case_name": "A v. B",
+                    "sub_opinions": ["/opinions/9/"]}]}]))
+        post, get = mock.Mock(return_value=found), mock.Mock()
+        client = self._client(get)
+        client._session.post = post
+        client.lookup_citation("1 U.S. 1")
+        for client in (client, self._client(get)):     # and the next session
+            self.assertEqual(
+                client.get_cluster(7, "sub_opinions")["sub_opinions"],
+                ["/opinions/9/"])
+            self.assertEqual(
+                client.get_cluster(7, "case_name,date_filed")["case_name"],
+                "A v. B")
+        get.assert_not_called()
+
+    def test_what_the_lookup_left_out_is_asked_for(self):
+        get = mock.Mock(return_value=SimpleNamespace(
+            status_code=200, ok=True, headers={},
+            text='{"headmatter": "<p>Argued</p>"}'))
+        client = self._client(get)
+        client._hold_clusters('[{"clusters": [{"id": 7, "case_name": "A"}]}]')
+        self.assertEqual(client.get_cluster(7, "case_name,headmatter"),
+                         {"headmatter": "<p>Argued</p>"})
+        get.assert_called_once()
+
     def test_a_client_keeps_nothing_unless_told_to(self):
         self.assertIsNone(CourtListenerClient("t")._kept)
 

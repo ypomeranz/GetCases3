@@ -13,6 +13,7 @@ from typing import Optional
 import court_print
 from case_law_parse import rejoin_narrated_writings, split_embedded_writings
 from cl_parse import parse_cl_html
+from courtlistener import OPINION_TEXT_FIELDS
 
 
 OPINION_TYPE_LABELS: dict[str, str] = {
@@ -194,9 +195,7 @@ def _record_as_is(client, cluster_id: int) -> "tuple[dict, list[dict]]":
     (see CourtListenerClient)."""
     with ThreadPoolExecutor(max_workers=1) as aside:
         opinions = aside.submit(
-            client.cluster_opinions, cluster_id,
-            "ordering_key,type,author_str,per_curiam,html_with_citations,"
-            "html,plain_text")
+            client.cluster_opinions, cluster_id, OPINION_TEXT_FIELDS)
         cluster = client.get_cluster(
             cluster_id,
             fields="case_name,citations,judges,attorneys,syllabus,headnotes,"

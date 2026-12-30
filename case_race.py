@@ -24,6 +24,7 @@ from cite_forms import (
 )
 from court_hints import SCOTUS_COURT_ID
 from load_watch import reporting_to
+from parallel_cites import parallel_cite
 from scholar_cases import (
     new_scholar_request,
     scholar_named_hit,
@@ -439,7 +440,12 @@ class CaseOpenRace:
                 name, year = case_name_and_year(self.cl_item(), "")
                 year = self.year or year
             lookups = cites[:1] if self.quick else cites
-            for lookup in lookups:
+            other = "" if self.quick else parallel_cite(self.cite)
+            for lookup in [*lookups, *filter(None, [other])]:
+                # By the case's other citation only once Scholar has said
+                # that it has none by this one.
+                if lookup == other and not absent:
+                    break
                 result = fetcher.fetch_by_citation(
                     lookup, case_name=name, year=year)
                 self.scholar_mates = take_page_mates(fetcher)

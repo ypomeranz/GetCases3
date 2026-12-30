@@ -19,6 +19,7 @@ from scholar_cases import new_scholar_request
 
 try:
     from google_scholar import SCHOLAR_ROUTES, GoogleScholarFetcher
+    from scholar_numbers import ScholarNumbers
     AVAILABLE = True
 except ImportError:
     AVAILABLE = False
@@ -26,6 +27,8 @@ except ImportError:
 #: The least time between two starts of its browser, in seconds: one left
 #: idle for longer has closed its connections.
 WARM_EVERY_S = 60.0
+#: How many citations its numbers are kept for: some 5 MB.
+NUMBERS_KEPT = 50_000
 
 
 class ScholarAccess:
@@ -36,6 +39,9 @@ class ScholarAccess:
     def __init__(self, opinions) -> None:
         self._opinions = opinions
         self._fetcher: "GoogleScholarFetcher | None" = None
+        #: Its numbers for the cases it has shown (see scholar_numbers).
+        self._numbers = (ScholarNumbers(most=NUMBERS_KEPT) if AVAILABLE
+                         else None)
         self._making = threading.Lock()
         self._warmed_at = float("-inf")
         #: Called, on any thread, when Google is first found to be blocking
@@ -63,19 +69,23 @@ class ScholarAccess:
                     db=db, name_scorer=name_match_score,
                     name_min=NAME_MATCH_MIN, routes=self.routes())
                 self._fetcher.on_blocked = self.on_blocked
+                self._fetcher.numbers = self._numbers
             elif db is not None:
                 self._fetcher.set_opinion_db(db)
         return self._fetcher
 
     def opinions_opened(self, db) -> None:
         """The saved opinions have been read: a fetcher already made is given
-        them."""
-        if self._fetcher is None:
-            return
-        try:
-            self._fetcher.set_opinion_db(db)
-        except Exception as exc:
-            print(f"[db] attaching opinion database to Scholar failed: {exc}")
+        them.  The cases they link to are learned, the first time, on the
+        thread this runs on."""
+        if self._fetcher is not None:
+            try:
+                self._fetcher.set_opinion_db(db)
+            except Exception as exc:
+                print("[db] attaching opinion database to Scholar failed: "
+                      f"{exc}")
+        if self._numbers is not None:
+            self._numbers.learn_saved(db.jsonl_path)
 
     def new_request(self) -> None:
         """The reader has asked for something: see

@@ -30,6 +30,7 @@ from cite_forms import (
 )
 from court_catalog import COURT_BLUEBOOK, court_id_named
 from court_hints import SCOTUS_COURT_ID
+from parallel_cites import parallel_cite
 from search_ranking import courtlistener_opinion_preview
 
 #: On a record: the citation it was found by here, CourtListener unasked.
@@ -63,7 +64,10 @@ def printed_record(cite: str, name: str = "", year: str = "",
     try:
         record = _supreme_courts(cite, name)
         if record is None:
-            record = _case_laws(cite, name)
+            other = parallel_cite(cite)
+            record = _case_laws(other or cite, name)
+            if record is not None and other:
+                record["citation"].append(cite)
     except Exception as exc:
         print(f"[printed] looking up {cite!r} failed: {exc}")
         return None

@@ -12,10 +12,14 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import zipfile
+import zlib
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 from unittest.mock import patch
 from xml.etree import ElementTree
 
@@ -51,11 +55,21 @@ def _no_network(*_args, **_kwargs):
 
 requests.sessions.Session.request = _no_network
 
+import kept_files  # noqa: E402
 import mobile_app  # noqa: E402
+import scholar_numbers  # noqa: E402
 import mobile_oyez  # noqa: E402
 import mobile_scholar  # noqa: E402
 import page_html  # noqa: E402
-from google_scholar import Block, OpinionPart, Span  # noqa: E402
+from google_scholar import (  # noqa: E402
+    Block,
+    CitingPage,
+    CitingResult,
+    GoogleScholarFetcher,
+    OpinionPart,
+    ScholarResult,
+    Span,
+)
 
 CASE = "https://scholar.google.com/scholar_case?case=123"
 
@@ -212,6 +226,590 @@ class OyezTests(unittest.TestCase):
         session.assert_not_called()
 
 
+class CopyTests(unittest.TestCase):
+    """What "Copy with citation" puts on the clipboard."""
+
+    ITEM = {"caseName": "Grutter v. Bollinger", "citation": ["539 U.S. 306"],
+            "dateFiled": "2003-06-23", "court_id": "scotus"}
+    NAME = "<i>Grutter v. Bollinger</i>, 539 U.S. 306"
+
+    @staticmethod
+    def parts(*parts):
+        return [OpinionPart(label, kind, [Block(spans=[Span(line)])
+                                          for line in lines])
+                for label, kind, *lines in parts]
+
+    def cited(self, parts, item=None, paged=True):
+        if paged:
+            parts[-1].blocks.append(Block(spans=[Span("*310", pagenum=True)]))
+        answer = mobile_app._text_answer({}, item or self.ITEM, parts, "", "")
+        return answer["cited"]
+
+    def copied(self, cited, passage=None):
+        if passage is not None:
+            passage = json.dumps({"part": "part-0", "text": "Held.",
+                                  **passage})
+        return json.loads(mobile_app.copied(json.dumps(cited), passage or ""))
+
+    def opinion(self):
+        return self.cited(self.parts(
+            ("Majority Opinion", "majority",
+             "JUSTICE O'CONNOR delivered the opinion of the Court."),
+            ("x", "dissent", "JUSTICE SCALIA, with whom THE CHIEF JUSTICE "
+             "joins, dissenting.")))
+
+    def test_the_name_is_in_italics_and_the_page_is_given(self):
+        got = self.copied(self.opinion(), {
+            "runs": [[["We ", ""], ["granted", "i"], [" “cert.”", ""]]],
+            "from": "", "to": "312"})
+        self.assertEqual(got["html"], "“We <i>granted</i> ‘cert.’” "
+                         f"{self.NAME}, 306-12 (2003).")
+        self.assertEqual(got["plain"], "“We granted ‘cert.’” Grutter v. "
+                         "Bollinger, 539 U.S. 306, 306-12 (2003).")
+        self.assertIn("{\\i Grutter v. Bollinger}, 539", got["rtf"])
+
+    def test_the_citation_alone(self):
+        self.assertEqual(self.copied(self.opinion())["html"],
+                         f"{self.NAME} (2003)")
+
+    def test_a_dissent_says_whose_it_is_and_that_a_note_was_left_out(self):
+        got = self.copied(self.opinion(), {
+            "part": "part-1", "from": "346", "to": "347", "notes": 1})
+        self.assertTrue(got["html"].endswith(
+            f"{self.NAME}, 346-47 (2003) (Scalia, J., dissenting) "
+            "(footnote omitted)."))
+
+    def test_an_opinion_of_nobodys(self):
+        cited = self.cited(self.parts(
+            ("Opinion", "majority", "PER CURIAM.", "The motion is denied.")))
+        self.assertTrue(self.copied(cited, {"from": "307", "to": "307"})
+                        ["html"].endswith(", 307 (2003) (per curiam)."))
+
+    def test_a_part_that_only_a_plurality_joined(self):
+        cited = self.cited(self.parts(
+            ("Majority Opinion", "majority",
+             "JUSTICE ALITO announced the judgment of the Court and delivered "
+             "the opinion of the Court with respect to Parts I and II, and an "
+             "opinion with respect to Part III.", "I", "One.", "II", "Two.",
+             "III", "Three.")))
+        self.assertEqual(self.copied(cited, {"block": 4, "from": "307",
+                                             "to": "307"})["plain"][-11:],
+                         "307 (2003).")
+        self.assertIn("307 (2003) (plurality opinion).", self.copied(
+            cited, {"block": 6, "from": "307", "to": "307"})["plain"])
+
+    def test_a_decision_en_banc(self):
+        cited = self.cited(self.parts(
+            ("Header", "header", "123 F.3d 300 (1997)", "ROE v. DOE",
+             "United States Court of Appeals, Seventh Circuit.",
+             "Argued En Banc May 1, 1997."),
+            ("Opinion", "majority", "Before POSNER, Chief Judge, and FLAUM, "
+             "EASTERBROOK, RIPPLE, MANION, KANNE, ROVNER, WOOD, and EVANS, "
+             "Circuit Judges.", "FLAUM, Circuit Judge.")),
+            {"caseName": "Roe v. Doe", "citation": ["123 F.3d 300"],
+             "court_id": "ca7", "dateFiled": "1997-08-01"})
+        self.assertEqual(self.copied(cited)["html"],
+                         "<i>Roe v. Doe</i>, 123 F.3d 300 (7th Cir. 1997) "
+                         "(en banc)")
+
+    def test_a_footnote_is_cited_on_the_page_that_calls_it(self):
+        note = {"number": "4", "page": "312"}
+        got = self.copied(self.opinion(), {"body": False, "quoted": [note]})
+        self.assertIn("539 U.S. 306, 312 n.4 (2003).", got["plain"])
+        got = self.copied(self.opinion(), {"from": "312", "to": "312",
+                                           "quoted": [note]})
+        self.assertIn("539 U.S. 306, 312 & n.4 (2003).", got["plain"])
+
+    def test_a_long_passage_is_a_block_quotation(self):
+        got = self.copied(self.opinion(), {
+            "runs": [[["One “a.”", ""]], [["Two.", ""]]], "from": "310",
+            "to": "311"})
+        self.assertEqual(got["html"], "<p>One “a.”</p><p>Two.</p><p>"
+                         f"{self.NAME}, 310-11 (2003).</p>")
+
+    def test_words_of_a_scan_have_no_page(self):
+        got = self.copied(self.opinion(), {"part": "", "text": "A & B"})
+        self.assertEqual(got["html"], f"“A &amp; B” {self.NAME} (2003).")
+
+    def test_a_statute_has_no_name(self):
+        got = self.copied({"line": "42 U.S.C. § 1983"}, {"text": "Every."})
+        self.assertEqual(got["html"], "“Every.” 42 U.S.C. § 1983.")
+
+    def test_a_scan_alone_is_cited_by_its_record(self):
+        cited = mobile_app._citation_pieces(self.ITEM)["cited"]
+        self.assertEqual(self.copied(cited)["html"], f"{self.NAME} (2003)")
+
+    def test_what_the_text_leaves_out_is_looked_up_behind_it(self):
+        mobile_app.clear_kept()
+        self.addCleanup(mobile_app.clear_kept)
+        self.addCleanup(mobile_app._learned.clear)
+        item = {"caseName": "Roe v. Doe", "citation": ["123 F.3d 300"],
+                "dateFiled": "1997-08-01"}
+        answer = mobile_app._text_answer(
+            {}, item, self.parts(("Opinion", "majority", "Held.")), "", "")
+        found = mobile_app.source_texts
+        asked = threading.Event()
+
+        def court(*_args, **_kwargs):
+            asked.set()
+            return "ca7", ""
+
+        def now(target, **_kwargs):
+            return SimpleNamespace(start=target)
+
+        with (patch.object(mobile_app, "_find_text", return_value=answer),
+              patch.object(found, "cl_court_and_year", court),
+              patch.object(mobile_app._App, "client", return_value=object()),
+              patch.object(mobile_app.threading, "Thread", now)):
+            shown = json.loads(mobile_app.case_text('{"cite":"123 F.3d 300"}'))
+            again = json.loads(mobile_app.case_text('{"cite":"123 F.3d 300"}'))
+        self.assertTrue(asked.is_set())
+        self.assertEqual(shown["after"], "(1997)")
+        self.assertIn("(7th Cir. 1997)", self.copied(shown["cited"])["plain"])
+        self.assertEqual(again["after"], "(7th Cir. 1997)")
+
+    def test_a_text_kept_by_an_older_app(self):
+        kept = mobile_app._as_kept_before({
+            "before": "Roe v. Wade, 410 U.S. 113", "after": "(1973)",
+            "cited_pages": True, "first_page": 113})
+        got = self.copied(kept["cited"], {"from": "", "to": "115"})
+        self.assertEqual(got["html"], "“Held.” <i>Roe v. Wade</i>, "
+                         "410 U.S. 113, 113-15 (1973).")
+
+
+class _CitingCase(unittest.TestCase):
+
+    REF = {"name": "Bowers v. Hardwick", "cite": "478 U.S. 186",
+           "court": "scotus", "year": "1986",
+           "scholar": "https://scholar.google.com/scholar_case?case=77"}
+    OVERRULED = [("Bowers v. Hardwick", True),
+                 (", 478 U.S. 186 (1986), overruled by Lawrence v. Texas, "
+                  "539 U.S. 558 (2003)", False)]
+
+    def setUp(self):
+        mobile_app.clear_kept()
+        self.addCleanup(mobile_app.clear_kept)
+        self.asked = []
+        # What Scholar's list has on it, and what a search of it finds.
+        self.listed, self.warning = [self.on_scholar(1)], []
+        self.refusal = None
+        for at, name, new in (
+                (mobile_app._App, "client", lambda _app: self.client),
+                (GoogleScholarFetcher, "citing_page", self.citing_page),
+                (GoogleScholarFetcher, "find_citing_id", lambda *_a: "")):
+            patcher = patch.object(at, name, new)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.client = None
+
+    @staticmethod
+    def on_scholar(n, passage=(), url=True):
+        return CitingResult(
+            title=f"SMITH {n} v. JONES", source=f"{n} F.3d 5 - Court of "
+            "Appeals, 9th Circuit, 2001", passage=list(passage),
+            url=f"https://scholar.google.com/scholar_case?case={n}"
+            if url else "", depth=3, depth_label="Discusses cited case at "
+            "length", cited_by=12)
+
+    def citing_page(self, cites_id, *, words="", **options):
+        self.asked.append((cites_id, words, options))
+        if self.refusal:
+            raise self.refusal
+        found = self.warning if words else self.listed
+        return CitingPage(found, total=len(found),
+                          has_next=not words and len(found) == 10)
+
+    def page(self, **asked):
+        return json.loads(mobile_app.citing_cases(json.dumps(self.REF),
+                                                  json.dumps(asked)))
+
+    def warnings(self, again=False):
+        told = []
+        sink = SimpleNamespace(rows=lambda said: told.append(json.loads(said)))
+        said = json.loads(mobile_app.citing_warnings(
+            json.dumps(self.REF), again, sink))
+        self.assertEqual(told[-1], said)
+        return said, told
+
+
+class CitingTests(_CitingCase):
+    """The cases citing a case, and what they say became of it."""
+
+    def test_a_case_on_scholar_s_list(self):
+        page = self.page()
+        self.assertEqual(self.asked[0][0], "77")
+        self.assertEqual(page["heading"],
+                         "Google Scholar · about 1 citing case")
+        row, = page["rows"]
+        self.assertEqual(
+            (row["name"], row["where"], row["depth"], row["note"]),
+            ("Smith 1 v. Jones", "1 F.3d 5 · 9th Cir. · 2001", 3,
+             "Discusses it at length · Cited by 12"))
+        self.assertEqual(row["target"], {"type": "case", "ref": {
+            "name": "Smith 1 v. Jones", "cite": "1 F.3d 5", "year": "2001",
+            "court": "ca9", "scholar":
+            "https://scholar.google.com/scholar_case?case=1"}})
+
+    def test_one_that_says_it_was_overruled_is_marked(self):
+        self.listed = [self.on_scholar(1, self.OVERRULED)]
+        row, = self.page()["rows"]
+        self.assertEqual(row["warning"], "Says it was overruled by Lawrence "
+                         "v. Texas, 539 U.S. 558 (2003)")
+        self.assertEqual(row["passage"][0], ["Bowers v. Hardwick", True])
+
+    def test_it_is_narrowed_and_ordered_as_the_reader_asks(self):
+        self.page(years=10, court="circuits", newest=True, index=1)
+        options = self.asked[-1][2]
+        self.assertEqual(options["year_from"], time.localtime().tm_year - 10)
+        self.assertIn("ca9", options["courts"])
+        self.assertTrue(options["by_date"])
+        self.assertEqual(options["start"], 10)
+
+    def test_the_courts_offered_are_those_near_the_case(self):
+        ref = {"name": "A v. B", "cite": "1 P.3d 2", "court": "calctapp"}
+        citing = mobile_app._citing_of(json.dumps(ref))
+        self.assertEqual(citing.courts()[-1], ("calctapp",
+                                               "California courts"))
+        self.assertEqual(citing._narrowed("calctapp"),
+                         {"cal", "calctapp"})
+
+    def test_none_found(self):
+        self.page()
+        self.listed = []
+        self.assertEqual(self.page(years=5)["none"],
+                         "No citing cases in the years or courts chosen.")
+
+    def test_without_a_list_or_a_token_it_says_what_is_wanted(self):
+        self.listed = []
+        page = self.page()
+        self.assertEqual(page["rows"], [])
+        self.assertIn("API token (Settings).", page["note"])
+
+    def test_scholar_not_answering_can_be_tried_again(self):
+        self.refusal = OSError("offline")
+        self.assertIn(["Try Google Scholar again", "scholar"],
+                      self.page()["actions"])
+        self.refusal = None
+        self.assertEqual(len(self.page(first="scholar")["rows"]), 1)
+
+    def test_a_list_that_breaks_off_offers_courtlistener_s(self):
+        self.page()
+        self.refusal = OSError("offline")
+        page = self.page(index=1)
+        self.assertTrue(page["failed"])
+        self.assertEqual([first for _label, first in page["actions"]],
+                         ["", "courtlistener"])
+
+    def test_the_warnings(self):
+        self.warning = [self.on_scholar(n, self.OVERRULED)
+                        for n in range(1, 6)]
+        self.page()
+        said, told = self.warnings()
+        self.assertIn("Asking Google Scholar", told[0]["asking"])
+        self.assertTrue(said["grave"])
+        self.assertEqual(said["line"],
+                         "5 citing cases say that it was overruled")
+        self.assertEqual(said["cause"],
+                         "Lawrence v. Texas, 539 U.S. 558 (2003)")
+        self.assertEqual(said["cause_target"]["ref"]["cite"], "539 U.S. 558")
+        self.assertEqual(len(said["rows"]), 5)
+        self.assertIn("not a citator", said["caveat"])
+
+    def test_no_warning_is_not_called_good_law(self):
+        self.page()
+        said, _told = self.warnings()
+        self.assertEqual((said["line"], said["rows"]), ("", []))
+        self.assertIn("does not show that it is still good law",
+                      said["caveat"])
+
+    def test_warnings_that_could_not_be_looked_for_can_be_again(self):
+        self.page()
+        self.refusal = OSError("offline")
+        said, _told = self.warnings()
+        self.assertTrue(said["again"])
+        self.assertIn("could not be made", said["trouble"])
+        self.assertEqual(said["caveat"], "")
+        self.refusal = None
+        self.assertFalse(self.warnings(again=True)[0]["again"])
+
+    def test_the_warnings_of_courtlistener(self):
+        class Client:
+            def search(self, *_args, **_options):
+                return {"results": [{
+                    "caseName": "Doe v. Roe", "cluster_id": 9,
+                    "court_id": "ca6", "citation": ["9 F.3d 1"],
+                    "dateFiled": "2005-01-02", "opinions": [{
+                        "id": 90, "type": "dissent", "cites": [5],
+                        "snippet": "<mark>Bowers v. Hardwick</mark>, 478 "
+                        "U.S. 186 (1986), overruled by Lawrence v. Texas, "
+                        "539 U.S. 558 (2003)"}]}]}
+
+            def get_opinion_text(self, _id):
+                return ""
+
+        self.client = Client()
+        with patch("mobile_citing.us_reports_cites.cited_opinion_ids",
+                   return_value=[5]):
+            self.page()
+            said, _told = self.warnings()
+        row, = said["rows"]
+        self.assertEqual((row["name"], row["note"]),
+                         ("Doe v. Roe", "In a dissent"))
+        self.assertEqual(row["target"]["ref"]["cluster"], 9)
+        self.assertEqual(said["exceptions"], "Only a dissent says so.")
+
+
+class KeptCitingTests(_CitingCase):
+    """What the sites said of a case's citing cases, the app opened again."""
+
+    def days_on(self, days):
+        """The app is closed, and opened so many days later."""
+        mobile_app._citing.clear()
+        mobile_app._app.fetcher()._citing_cache.clear()
+        for path in (kept_files.FOLDER / "citing").glob("*.z"):
+            said = json.loads(zlib.decompress(path.read_bytes()))
+            said["kept_at"] -= days * 86400
+            path.write_bytes(zlib.compress(json.dumps(said).encode()))
+        self.asked.clear()
+
+    def test_neither_the_list_nor_its_warnings_are_asked_for_again(self):
+        self.warning = [self.on_scholar(1, self.OVERRULED)]
+        first, warned = self.page(), self.warnings()[0]
+        self.assertTrue(self.asked)
+        self.days_on(0)
+        self.assertEqual((self.page(), self.warnings()[0]), (first, warned))
+        self.assertEqual(self.asked, [])
+
+    def test_it_says_what_day_it_is_of_and_can_be_asked_for_anew(self):
+        self.page()
+        self.warnings()
+        self.days_on(2)
+        then = time.localtime(time.time() - 2 * 86400)
+        day = f"{time.strftime('%B', then)} {then.tm_mday}"
+        page = self.page()
+        self.assertEqual(self.asked, [])
+        self.assertEqual(page["note"], f"As it was on {day}.")
+        self.assertIn(["Look again", "again"], page["actions"])
+
+        self.listed.append(self.on_scholar(2))
+        page = self.page(first="again")
+        self.assertEqual((len(page["rows"]), page["note"]), (2, ""))
+        self.assertNotIn(["Look again", "again"], page["actions"])
+        # And once is enough.
+        self.asked.clear()
+        self.page()
+        self.assertEqual(self.asked, [])
+
+    def test_the_warnings_say_what_day_they_are_of(self):
+        self.warning = [self.on_scholar(1, self.OVERRULED)]
+        self.page()
+        self.warnings()
+        self.days_on(2)
+        self.page()
+        self.assertIn("This is as of ", self.warnings()[0]["caveat"])
+
+    def test_after_a_week_it_is_asked_for(self):
+        self.page()
+        self.days_on(8)
+        self.assertEqual(self.page()["note"], "")
+        self.assertTrue(self.asked)
+
+    def test_that_there_are_none_is_kept_a_day(self):
+        self.page()
+        self.warnings()             # none
+        self.days_on(2)
+        self.page()
+        self.assertEqual(self.asked, [])
+        self.warnings()
+        self.assertTrue(self.asked)
+
+    def test_no_answer_is_not_kept(self):
+        self.refusal = OSError("offline")
+        self.page()
+        self.days_on(0)
+        self.refusal = None
+        self.assertEqual(len(self.page()["rows"]), 1)
+
+    def test_courtlistener_s_searches_are_kept_too(self):
+        client = mock.Mock()
+        client.search.return_value = {"count": 1, "results": [
+            {"caseName": "Doe v. Roe", "cluster_id": 9, "opinions": []}]}
+        self.client, self.listed = client, []
+        with patch("mobile_citing.us_reports_cites.cited_opinion_ids",
+                   return_value=[5]):
+            page = self.page()
+            self.assertEqual(page["rows"][0]["name"], "Doe v. Roe")
+            self.days_on(0)
+            self.assertEqual(self.page(), page)
+        client.search.assert_called_once()
+
+
+class ScholarNumbersTests(unittest.TestCase):
+    """A case Google Scholar has shown is opened by its number."""
+
+    ROE = "https://scholar.google.com/scholar_case?case=12334123945835207673"
+
+    def setUp(self):
+        mobile_app.clear_kept()
+        self.addCleanup(mobile_app.clear_kept)
+        self.numbers = mobile_app._app.numbers
+        self.asked, self.pages = [], {}
+
+        def get(url, *_args, **_kwargs):
+            self.asked.append(url)
+            for part, page in self.pages.items():
+                if part in url:
+                    return mock.Mock(text=page, url=url)
+            raise OSError("offline")
+
+        self.fetcher = mobile_app.make_fetcher(None)
+        self.fetcher.numbers = self.numbers
+        patcher = patch.object(self.fetcher, "_get", get)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def learn(self, words, url=ROE):
+        self.numbers.learn_page(
+            f'<p>See <a href="{url.partition(".com")[2]}&amp;q=x">'
+            f"<i>{words[:3]}</i>{words[3:]}</a></p>")
+
+    def page(self, name):
+        return (f'<html><div id="gs_opinion"><center><b>410 U.S. 113 (1973)'
+                f'</b></center><center><h3 id="gsl_case_name">{name}</h3>'
+                f"</center><p>{'The judgment is affirmed. ' * 40}</p></div>"
+                "</html>")
+
+    def test_one_an_opinion_linked_to(self):
+        self.learn("Roe v. Wade, 410 U.S. 113, 153, 93 S.Ct. 705 (1973)")
+        self.pages["case=12334"] = self.page("Roe v. Wade")
+        for cite in ("410 U.S. 113", "93 S. Ct. 705"):
+            url, html = self.fetcher.fetch_by_citation(
+                cite, "Roe v. Wade", "1973")
+            self.assertEqual(url, self.ROE)
+            self.assertIn("affirmed", html)
+        self.assertFalse([url for url in self.asked if "/scholar?" in url])
+
+    def test_one_a_search_listed(self):
+        self.numbers.learn([ScholarResult(
+            "Roe v. Wade", self.ROE, "410 US 113 - Supreme Court, 1973")])
+        self.assertEqual(self.numbers.ids("Roe v. Wade", ["410 U.S. 113"]),
+                         ["12334123945835207673"])
+
+    def test_not_by_a_page_inside_it_or_no_name(self):
+        self.learn("Roe v. Wade, 410 U.S. at 153, 93 S.Ct. 705")
+        self.learn("410 U.S. 113")
+        self.assertEqual(self.numbers.bearing("410 U.S. 113"), [])
+        self.assertEqual(self.numbers.bearing("93 S. Ct. 705"), [])
+
+    def test_another_case_on_the_page_is_searched_for(self):
+        self.learn("Roe v. Wade, 410 U.S. 113 (1973)")
+        self.assertIsNone(self.fetcher.fetch_by_citation(
+            "410 U.S. 113", "Smith v. Jones", "1973"))
+        self.assertTrue(all("/scholar?" in url for url in self.asked))
+
+    def test_the_longest_unseen_make_room(self):
+        numbers = scholar_numbers.ScholarNumbers(
+            kept_files.FOLDER / "few.db", most=2)
+        self.addCleanup(numbers.close)
+        for n in (1, 2, 1, 3):
+            numbers.learn([ScholarResult(
+                f"Doe v. Roe {n}", self.ROE + str(n), f"{n} U.S. 5")])
+        self.assertEqual([len(numbers.bearing(f"{n} U.S. 5"))
+                          for n in (1, 2, 3)], [1, 0, 1])
+
+    def test_forgetting_what_is_kept_forgets_them(self):
+        self.learn("Roe v. Wade, 410 U.S. 113 (1973)")
+        mobile_app.clear_kept()
+        self.assertEqual(self.numbers.bearing("410 U.S. 113"), [])
+
+
+class KeptFilesTests(unittest.TestCase):
+    def setUp(self):
+        mobile_app.clear_kept()
+        self.addCleanup(mobile_app.clear_kept)
+
+    def test_a_text_is_kept_smaller(self):
+        kept_files.keep("text", "a", {"html": "the same words " * 1000})
+        path, = (kept_files.FOLDER / "text").iterdir()
+        self.assertLess(path.stat().st_size, 1000)
+        self.assertEqual(kept_files.kept("text", "a")["html"][:14],
+                         "the same words")
+
+    def test_those_kept_before_are_read_and_then_packed(self):
+        folder = kept_files.FOLDER / "text"
+        folder.mkdir(parents=True)
+        for key in "ab":
+            kept_files._path("text", key, ".json").write_text(
+                json.dumps({"html": key, "kept_at": 5}))
+        self.assertEqual(kept_files.kept("text", "a")["html"], "a")
+        os.utime(kept_files._path("text", "b", ".json"), (7, 7))
+        kept_files.pack()
+        self.assertEqual({path.suffix for path in folder.iterdir()}, {".z"})
+        self.assertEqual(kept_files._path("text", "b").stat().st_mtime, 7)
+        self.assertEqual(kept_files.kept("text", "b"),
+                         {"html": "b", "kept_at": 5})
+
+    def test_the_longest_unused_make_room(self):
+        with patch.dict(kept_files._MOST_OF, text=2):
+            for n, key in enumerate("abc"):
+                kept_files.keep("text", key, {"html": key})
+                if key == "b":
+                    os.utime(kept_files._path("text", "a"), (9, 9))
+        self.assertIsNone(kept_files.kept("text", "a"))
+        self.assertIsNotNone(kept_files.kept("text", "b"))
+
+    def test_a_file_that_was_spoiled_is_as_none(self):
+        kept_files.keep("text", "a", {"html": "a"})
+        kept_files._path("text", "a").write_bytes(b"x")
+        self.assertIsNone(kept_files.kept("text", "a"))
+
+
+class KeptAnswersTests(unittest.TestCase):
+    """CourtListener's answers, the app opened again."""
+
+    def setUp(self):
+        mobile_app.clear_kept()
+        self.addCleanup(mobile_app.clear_kept)
+        self.sent = []
+
+        def request(_session, _method, url, **_kwargs):
+            self.sent.append(url)
+            answer = requests.Response()
+            answer.status_code = 200
+            answer._content = b'{"id": 5, "date_filed": "1973-01-22"}'
+            return answer
+
+        patcher = patch.object(requests.sessions.Session, "request", request)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def client(self):
+        app = mobile_app._App()
+        with patch.object(mobile_app.app_settings, "load_saved_token",
+                          return_value="token"):
+            client = app.client()
+        self.addCleanup(app.answers.close)
+        return app, client
+
+    def test_a_case_s_record_is_asked_for_once(self):
+        self.client()[1].get_cluster(5)
+        self.assertEqual(self.client()[1].get_cluster(5)["id"], 5)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_case_got_again_is_asked_for_again(self):
+        self.client()[1].get_cluster(5)
+        app, client = self.client()
+        app.answers.pass_over(60)
+        client.get_cluster(5)
+        self.assertEqual(len(self.sent), 2)
+
+    def test_forgetting_what_is_kept_forgets_them(self):
+        self.client()[1].get_cluster(5)
+        mobile_app.clear_kept()
+        self.client()[1].get_cluster(5)
+        self.assertEqual(len(self.sent), 2)
+
+
 class StatuteHtmlTests(unittest.TestCase):
     DOC = SimpleNamespace(kind="rule", set_key="frcp", title="frcp", paras=[
         ("sechead", 0, "Rule 12. Defenses"),
@@ -356,6 +954,22 @@ class CaseTextTests(unittest.TestCase):
         self.assertEqual(got["title"], "Griswold v. Connecticut, 381 U.S. "
                          "479 (1965)")
         self.assertTrue(got["cited_pages"])
+
+    def test_scholar_is_asked_by_another_citation_if_it_lacks_the_first(self):
+        item = {"caseName": "A v. B", "citation": ["154 A.D.2d 456",
+                                                   "546 N.Y.S.2d 234"]}
+        for absent, asked in (
+                (True, ["546 N.Y.S.2d 234", "154 A.D.2d 456"]),
+                (False, ["546 N.Y.S.2d 234"])):     # it did not answer
+            fetcher = mock.Mock()
+            fetcher.fetch_by_citation.return_value = None
+            fetcher.last_fetch_absent.return_value = absent
+            with patch.object(mobile_app._app, "fetcher", lambda: fetcher), \
+                    patch.object(mobile_app, "scholar_named_hit",
+                                 return_value=None):
+                mobile_app._scholar_text({"cite": "546 N.Y.S.2d 234"}, item)
+            self.assertEqual([call.args[0] for call in
+                              fetcher.fetch_by_citation.call_args_list], asked)
 
     def test_a_text_read_before_needs_no_connection(self):
         def fails(*_args):
