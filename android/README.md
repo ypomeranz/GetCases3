@@ -51,7 +51,7 @@ Settings, forgets it all.
 
 ## Installing it
 
-Copy `app-release.apk` to the phone and open it; Android asks once to allow
+Copy [`GetCases.apk`](GetCases.apk) to the phone and open it; Android asks once to allow
 installing from that app. It needs Android 8 or later.
 
 A free CourtListener token (Settings) is not required, but adds its cases to
