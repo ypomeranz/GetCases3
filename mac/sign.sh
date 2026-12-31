@@ -10,7 +10,14 @@ key=$1 app=$2
 work=$(mktemp -d)
 keychain="$work/signing.keychain-db"
 password=$(uuidgen)
+# The keychains macOS looks in, which codesign goes by whatever it is told.
+looked_in=()
+while IFS= read -r line; do
+    line=${line#*\"}
+    looked_in+=("${line%\"*}")
+done < <(security list-keychains -d user)
 finish() {
+    security list-keychains -d user -s "${looked_in[@]+"${looked_in[@]}"}" || true
     security delete-keychain "$keychain" 2> /dev/null || true
     rm -rf "$work"
 }
@@ -18,10 +25,11 @@ trap finish EXIT
 
 umask 077
 tr -d ' \r\n' < "$key" | openssl base64 -d -A > "$work/key.p12"
-# A keychain of its own, gone again after: yours is not touched.
+# A keychain of its own, gone again after: what is in yours is not touched.
 security create-keychain -p "$password" "$keychain"
 security set-keychain-settings "$keychain"
 security unlock-keychain -p "$password" "$keychain"
+security list-keychains -d user -s "$keychain" "${looked_in[@]+"${looked_in[@]}"}"
 security import "$work/key.p12" -k "$keychain" -P getcases -T /usr/bin/codesign > /dev/null || {
     echo "$key is not the text mac/make_key.sh made: copy it again, all of it."
     exit 1
