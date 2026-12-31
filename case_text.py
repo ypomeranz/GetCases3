@@ -198,7 +198,7 @@ def _record_as_is(client, cluster_id: int) -> "tuple[dict, list[dict]]":
             client.cluster_opinions, cluster_id, OPINION_TEXT_FIELDS)
         cluster = client.get_cluster(
             cluster_id,
-            fields="case_name,citations,judges,attorneys,syllabus,headnotes,"
+            fields="case_name,citations,attorneys,syllabus,headnotes,"
                    "headmatter,date_filed,docket")
         return cluster, opinions.result()
 
@@ -330,18 +330,14 @@ def assemble_case_parts(client, item: dict) -> tuple:
             Span(text=", ".join(cite_parts)),
         ]))
 
-    for field_name, label in [
-        ("judges", "Judges"),
-        ("attorneys", "Attorneys"),
-    ]:
-        val = (cluster.get(field_name) or "").strip()
-        if val:
-            val = strip_html(val)
-        if val:
-            header_blocks.append(Block(kind="para", spans=[
-                Span(text=f"{label}: ", bold=True),
-                Span(text=val),
-            ]))
+    # Not the judges CourtListener lists, who are often some of them only, or
+    # not this case's: the opinion's own text says who they were.
+    attorneys = strip_html((cluster.get("attorneys") or "").strip())
+    if attorneys:
+        header_blocks.append(Block(kind="para", spans=[
+            Span(text="Attorneys: ", bold=True),
+            Span(text=attorneys),
+        ]))
 
     # The CAP ``headmatter`` — everything printed before the opinion
     # (headnotes, the arguments of counsel, procedural summaries) — becomes
@@ -391,12 +387,8 @@ def assemble_case_parts(client, item: dict) -> tuple:
         printed = ([] if "star-pagination" in html_text else
                    court_print.read(combined.get("plain_text") or ""))
         if printed and combined_parts_cover_typed(opinions, printed):
-            # The Court's own file, read page by page.  Who CourtListener has
-            # as its judges is one of them.
-            top = [b for b in header_blocks if not b.text().startswith("Judges:")]
-            if top:
-                parts = [OpinionPart(label="Header", kind="header", blocks=top)]
-                printed = parts + ([hm_part] if hm_part else []) + printed
+            # The Court's own file, read page by page.
+            printed = parts + printed
             body = [b for p in printed for b in p.blocks]
             for part in printed:
                 for block in (*part.blocks, *part.footnotes):
@@ -568,7 +560,6 @@ def assemble_case_text(client, item: dict) -> str:
       Case name
       Citations
       (blank line)
-      Judges: …        ← only if the cluster has data
       Attorneys: …     ← only if the cluster has data
       Syllabus: …      ← only if the cluster has data
       Headnotes: …     ← only if the cluster has data
@@ -607,7 +598,6 @@ def assemble_case_text(client, item: dict) -> str:
 
     # --- Metadata sections ---
     for field, label in [
-        ("judges", "Judges"),
         ("attorneys", "Attorneys"),
         ("syllabus", "Syllabus"),
         ("headnotes", "Headnotes"),

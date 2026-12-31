@@ -126,7 +126,7 @@ KEPT_ANSWERS_BYTES = 30_000_000
 LOOKED_PAST_S = 60.0
 #: Raised when texts are better read than those kept were: they are then read
 #: anew, and the kept ones only shown with no connection.
-TEXTS_READ_AS = 3
+TEXTS_READ_AS = 4
 #: How long Google Scholar's text is waited for once another is in hand.
 SCHOLAR_HEAD_START_S = 5.0
 #: The same for a case opened off Google Scholar's own list, before anybody

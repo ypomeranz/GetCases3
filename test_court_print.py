@@ -195,6 +195,19 @@ _REPORTED = (
 
 
 class RecordTests(unittest.TestCase):
+    def test_the_judges_courtlistener_lists_are_not_shown(self):
+        typed = {3: ([], [{"type": "020lead", "author_str": "Alito",
+                           "html": "<p>We affirm.</p>"}], None)}
+        with mock.patch("builtins.print"):
+            for client, item in ((_Client({}), {"cluster_id": 1}),
+                                 (_Client(typed), {"cluster_id": 3})):
+                _parts, _blocks, plain, _cluster = (
+                    case_text.assemble_case_parts(client, item))
+                for text in (plain, case_text.assemble_case_text(client,
+                                                                 item)):
+                    self.assertIn("Park Service v. Trust", text)
+                    self.assertNotIn("John G. Roberts", text)
+
     def _parts(self, others):
         with mock.patch("builtins.print"):
             return case_text.assemble_case_parts(
