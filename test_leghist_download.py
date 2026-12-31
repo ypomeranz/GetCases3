@@ -110,8 +110,9 @@ class DownloadTests(unittest.TestCase):
 
     def test_and_no_other_copy_is_looked_for(self):
         spec = {"src": "rpt", "ch": "s", "cong": 95, "num": 797}
-        with mock.patch.object(lf, "_get_pdf",
-                               side_effect=lf.Unavailable("stopped")), \
+        with mock.patch.object(lf, "_ask_link", return_value=("https://x/a.pdf", False)), \
+                mock.patch.object(lf, "_get_pdf",
+                                  side_effect=lf.Unavailable("stopped")), \
                 mock.patch.object(lf, "stopped", lambda: True), \
                 mock.patch.object(lf, "_internet_archive") as archive, \
                 self.assertRaises(lf.Unavailable):

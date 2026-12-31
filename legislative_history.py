@@ -620,7 +620,7 @@ RPT_RE = re.compile(
     r"(?P<conf>Conf(?:erence)?\.?\s*)?"
     r"(?:Rep(?:t|ort)?s?\.?|Rpt\.?)\s*(?P<no>No(?:s)?\.?|Number)?\s*"
     r"(?:(?P<cong>\d{1,3})\s*" + _D + r"\s*(?P<num>\d{1,5})|(?P<num2>\d{1,5}))(?![\d\w])"
-    r"(?:\s*\((?P<partp>[IVX]{1,4}|\d)\))?"
+    r"(?:\s*\((?P<partp>[IVX]{1,4}|\d|1{2,3})\))?"
 )
 DOC_RE = re.compile(
     r"(?:" + _CH + r"\s*)?"
@@ -630,15 +630,25 @@ DOC_RE = re.compile(
     r"(?P<partp>)"
 )
 _TAIL_CONF_RE = re.compile(r"\s*\((?:Conf(?:erence)?\.?\s*Rep(?:ort|t)?\.?)\)")
-_TAIL_PART_RE = re.compile(r",?\s*(?:pt\.|Pt\.|[Pp]art)\s*(?P<part>\d{1,2}|[IVX]{1,4})\b")
+# ", supra", ", supra note 46"
+_SUPRA = r"(?:,?\s*supra(?:,?\s*(?:note|n\.)\s*\d{1,3})?(?=,?\s*(?:at|pp?\.|pt\.)\s*\d))?"
+# ", pt. 2", " (Part I)", ", supra note 46, pt. 1"
+_TAIL_PART_RE = re.compile(
+    _SUPRA + r",?\s*(?P<paren>\()?(?:pt\.|Pt\.|[Pp]art)\s*(?P<part>\d{1,2}|[IVX]{1,4})\b(?(paren)\))")
 # "S. Rep. No. 626, on S. 3151, 70th Cong." — the bill it reports on.
 _TAIL_BILL_RE = re.compile(
     r",?\s*(?:on|to\s+accompany)\s+(?:S\.|H\.\s?R\.|H\.\s?J\.\s?Res\.|S\.\s?J\.\s?Res\.)\s*\d{1,5}")
 _TAIL_CONG_RE = re.compile(
-    r",?\s*(?P<cong>\d{1,3})\s?" + _ORD + r"\s+Cong(?:ress)?\.?"
+    r",?\s*(?P<cong>\d{1,3})(?:\s?" + _ORD + r"\s+Cong(?:ress)?\.?|\s+Cong\.)"
     r"(?:,?\s*(?P<sess>\d)\s?" + _ORD + r"\s+[Ss]ess(?:ion)?\.?)?")
+# "74th Cong., 1st Sess., Senate Report 944": the Congress given first.
+_LEAD_CONG_RE = re.compile(
+    r"(?<![\d.])(?P<cong>\d{1,3})\s?" + _ORD + r"\s+Cong(?:ress)?\.?,?\s*"
+    r"\d\s?" + _ORD + r"\s+[Ss]ess(?:ion)?\.?,?\s*\Z")
+# "H. R. Rep. No. 45 and S. Rep. No. 868, 77th Cong.": one Congress for both.
+_AND_RE = re.compile(r"(?:,\s*and|,|\s+and|\s*&)\s*")
 _TAIL_PIN_RE = re.compile(
-    r",?\s*(?:supra,?\s*)?(?:(?P<how>at|p\.|pp\.|Pp\.)\s*)?(?P<pin>\d{1,4})(?!\d)"
+    _SUPRA + r",?\s*(?:supra,?\s*)?(?:(?P<how>at|p\.|pp\.|Pp\.)\s*)?(?P<pin>\d{1,4})(?!\d)"
     r"(?:\s*" + _D + r"\s*\d{1,4})?(?!\s*" + _ORD + r"\b)(?!\s+[A-Z][A-Za-z]*\.)")
 _TAIL_YEAR_RE = re.compile(r"\s*\((?P<year>1[789]\d\d|20\d\d)\)")
 # "(hereinafter House Report)", after up to two other parentheticals.
@@ -710,6 +720,31 @@ def _report_tail(text: str, pos: int) -> tuple[dict, int, int]:
     return info, link_end, pos
 
 
+def _shared_congress(text: str, start: int, end: int, tail: dict) -> int:
+    """The Congress of a report cited without one, at *start*..*end*, from
+    what stands beside it: the Congress and session before it, or the report
+    named with it and followed by theirs.  *tail* is what follows its
+    number, a page there ending its citation.  0 where neither gives one."""
+    m = _LEAD_CONG_RE.search(text, max(0, start - 45), start)
+    if m:
+        return int(m.group("cong"))
+    for _ in range(3):
+        if tail.get("pin"):
+            return 0
+        sep = _AND_RE.match(text, end)
+        beside = sep and RPT_RE.match(text, sep.end())
+        if not beside:
+            return 0
+        if beside.group("cong"):
+            return 0
+        tail, _link_end, end = _report_tail(text, beside.end())
+        if tail.get("cong"):
+            return tail["cong"]
+        if tail.get("year"):
+            return 0
+    return 0
+
+
 def _alias_re(alias: str) -> "re.Pattern | None":
     """The pattern of a report's "hereinafter" name used as a short form:
     "House Report, at 53", "S. Rep. 20", "H. R. Rep., supra, at 27"."""
@@ -737,6 +772,7 @@ def _paper_cites(text: str) -> list[Cite]:
         events.append(("doc", m))
     events.sort(key=lambda t: (t[1].start(), -t[1].end()))
     known: dict[tuple, int] = {}
+    parts: dict[tuple, set] = {}
     fulls: list[tuple[int, dict]] = []          # (end, spec fields) in order
     aliases: list[tuple[int, re.Pattern, dict]] = []
     out: list[Cite] = []
@@ -750,13 +786,6 @@ def _paper_cites(text: str) -> list[Cite]:
         num = int(m.group("num") or m.group("num2"))
         cong = int(m.group("cong")) if m.group("cong") else 0
         tail, link_end, read_end = _report_tail(text, m.end())
-        # A number is a report's only with its "No.", its Congress ("95-797")
-        # or its Congress after it: "S. Rep. 20" is page 20 of a report the
-        # opinion named "S. Rep.", and "1998 Senate Report 43-44" pages.
-        if not (m.group("no") or tail.get("cong")
-                or (cong and not spelled)):
-            continue
-        cong = cong or tail.get("cong", 0)
         if kind == "rpt":
             fields = dict(src="rpt", ch=ch, exec=bool(m.group("exec")),
                           conf=bool(m.group("conf")) or tail.get("conf", False))
@@ -769,6 +798,15 @@ def _paper_cites(text: str) -> list[Cite]:
                 ch = "s"
             fields = dict(src="doc", ch=ch, type=dtype)
             key = ("doc", ch, dtype, num)
+        if not (cong or tail.get("cong") or tail.get("year") or key in known):
+            tail["cong"] = _shared_congress(text, m.start(), read_end, tail)
+        # A number is a report's only with its "No.", its Congress ("95-797")
+        # or its Congress after it: "S. Rep. 20" is page 20 of a report the
+        # opinion named "S. Rep.", and "1998 Senate Report 43-44" pages.
+        if not (m.group("no") or tail.get("cong")
+                or (cong and not spelled)):
+            continue
+        cong = cong or tail.get("cong", 0)
         year = tail.get("year", 0)
         if not cong:
             cong = known.get(key, 0)
@@ -787,7 +825,15 @@ def _paper_cites(text: str) -> list[Cite]:
         part = tail.get("part", 0)
         if m.group("partp"):
             p = m.group("partp")
-            part = int(p) if p.isdigit() else _roman(p)
+            # "102-40(11)", as a scan reads "(II)"
+            part = (len(p) if p in ("11", "111") else int(p) if p.isdigit()
+                    else _roman(p))
+        # Cited by one part only, it is that part a short form goes back to.
+        cited = parts.setdefault((*key, cong), set())
+        if part or m.group("no") and tail.get("cong") or year:
+            cited.add(part)
+        elif len(cited) == 1:
+            part = next(iter(cited))
         whole = dict(cong=cong, num=num, part=part, year=year, **fields)
         spec = make_spec(pin=tail.get("pin", ""), **whole)
         out.append(Cite(m.start(), link_end, spec))

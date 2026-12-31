@@ -6,10 +6,12 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import threading
 import tkinter as tk
 import webbrowser
 
 import browser_links
+import leghist_fetch
 import sec_decisions
 
 
@@ -67,7 +69,16 @@ def open_citation_in_browser(action: tuple[str, str], text: str = "") -> None:
     with the browser extension: a Supreme Court case to its official scan,
     other cases to Google Scholar's case-law search, statutes and rules to
     their official pages, link-out actions to their URL."""
-    url = browser_links.browser_url(action, text)
+    if action[0] == "leghist":
+        # GovInfo's link to a report it has in parts, or not at all, is an
+        # error page: which of its pages to open has to be asked.
+        threading.Thread(target=lambda: _open_in_browser(
+            leghist_fetch.web_url(action[1])), daemon=True).start()
+        return
+    _open_in_browser(browser_links.browser_url(action, text))
+
+
+def _open_in_browser(url: str) -> None:
     if not url:
         return
     try:

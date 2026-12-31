@@ -525,10 +525,10 @@ class LegislativeHistorySourcesTests(unittest.TestCase):
         steps = []
         spec = lh.make_spec(src="rpt", ch="s", cong=95, num=797)
         with mock.patch.object(leghist_fetch, "on_step", steps.append), \
-                mock.patch.object(leghist_fetch, "_get_pdf",
-                                  side_effect=leghist_fetch.Unavailable("x")), \
+                mock.patch.object(leghist_fetch, "_ask_link",
+                                  return_value=("", False)), \
                 mock.patch.object(leghist_fetch, "_internet_archive",
-                                  return_value=None), \
+                                  return_value=()), \
                 mock.patch.object(leghist_fetch, "_hathitrust",
                                   return_value=""):
             with self.assertRaises(leghist_fetch.Unavailable):

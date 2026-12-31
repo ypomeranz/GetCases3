@@ -921,6 +921,27 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual(len(target["choices"]), 3)
         self.assertEqual(target["choices"][0]["target"]["type"], "engrep")
 
+    def test_a_committee_report_is_looked_for(self):
+        # GovInfo's link to a report in parts, or one it lacks, is an error.
+        target = self.opens("H.R. Rep. No. 104-469, at 123 (1995)")
+        self.assertEqual((target["type"], target["label"]),
+                         ("lookup", "H.R. Rep. No. 104-469, at 123 (1995)"))
+        find = "leghist_fetch.find"
+        with patch(find, return_value=SimpleNamespace(
+                url="https://a/b.pdf#page=123", title="H.R. Rep.")):
+            got = json.loads(mobile_app.look_up("leghist", target["value"]))
+        self.assertEqual(got, {"type": "pdf", "title": "H.R. Rep.",
+                               "url": "https://a/b.pdf#page=123"})
+        with patch(find, side_effect=mobile_app.leghist_fetch.Unavailable(
+                "No free copy.", "https://hathi/")):
+            got = json.loads(mobile_app.look_up("leghist", target["value"]))
+        self.assertEqual((got["type"], got["title"]), ("choose", "No free copy."))
+        self.assertEqual([c["target"]["type"] for c in got["choices"]],
+                         ["browse", "browse"])
+        with patch(find, side_effect=mobile_app.leghist_fetch.Unasked("Offline.")):
+            got = json.loads(mobile_app.look_up("leghist", target["value"]))
+        self.assertEqual(got, {"type": "none", "message": "Offline."})
+
     def test_a_name_is_not_a_citation(self):
         self.assertIsNone(self.opens("Roe v. Wade"))
 

@@ -355,8 +355,8 @@ class FetchTests(unittest.TestCase):
 
     def test_a_report_govinfo_lacks_is_looked_for_elsewhere(self):
         spec = lh.make_spec(src="rpt", ch="h", cong=94, num=1476, pin="66")
-        with patch.object(leghist_fetch, "_get_pdf", side_effect=leghist_fetch.Unavailable("HTTP 400")), \
-                patch.object(leghist_fetch, "_internet_archive", return_value=None) as ia, \
+        with patch.object(leghist_fetch, "_ask_link", return_value=("", False)), \
+                patch.object(leghist_fetch, "_internet_archive", return_value=()) as ia, \
                 patch.object(leghist_fetch, "_hathitrust",
                              return_value="https://babel.hathitrust.org/cgi/pt?id=osu.1"):
             with self.assertRaises(leghist_fetch.Unavailable) as ctx:
@@ -370,10 +370,10 @@ class FetchTests(unittest.TestCase):
 
         def get(url, **_kw):
             urls.append(url)
-            raise leghist_fetch.Unavailable("HTTP 400")
+            return "", False
 
-        with patch.object(leghist_fetch, "_get_pdf", side_effect=get), \
-                patch.object(leghist_fetch, "_internet_archive", return_value=None), \
+        with patch.object(leghist_fetch, "_ask_link", side_effect=get), \
+                patch.object(leghist_fetch, "_internet_archive", return_value=()), \
                 patch.object(leghist_fetch, "_hathitrust", return_value=""):
             with self.assertRaises(leghist_fetch.Unavailable):
                 leghist_fetch.fetch(spec)
@@ -396,8 +396,8 @@ class FetchTests(unittest.TestCase):
 
     def test_a_report_nobody_has_leaves_a_search_naming_its_chamber(self):
         spec = lh.make_spec(src="rpt", ch="s", cong=95, num=797, pin="5")
-        with patch.object(leghist_fetch, "_get_pdf", side_effect=leghist_fetch.Unavailable("HTTP 400")), \
-                patch.object(leghist_fetch, "_internet_archive", return_value=None), \
+        with patch.object(leghist_fetch, "_ask_link", return_value=("", False)), \
+                patch.object(leghist_fetch, "_internet_archive", return_value=()), \
                 patch.object(leghist_fetch, "_hathitrust", return_value=""):
             with self.assertRaises(leghist_fetch.Unavailable) as ctx:
                 leghist_fetch.fetch(spec)
@@ -458,8 +458,8 @@ class FetchTests(unittest.TestCase):
 
     def test_the_report_opens_at_its_pin(self):
         data = _pdf(["1", "2", "3", "4", "5", "6", "7"])
-        pages = leghist_fetch._at_pin(data, {"src": "rpt", "ch": "s", "cong": 95,
-                                             "num": 797, "pin": "5"}, "GovInfo", "u")
+        pages = leghist_fetch._at_pin(data, leghist_fetch.Copy("u", "GovInfo", "u", {"src": "rpt", "ch": "s", "cong": 95,
+                                             "num": 797, "pin": "5"}))
         self.assertEqual(pages.index, 4)
 
 

@@ -9,7 +9,8 @@
   earlier daily-edition page — the bound edition's record of the same day
   and chamber, where it appears under another page number;
 * a committee report or document — GovInfo's link service (from 1995, and
-  the digitized Serial Set before), else a scan on the Internet Archive;
+  the digitized Serial Set before), or where that finds several under one
+  number the part cited or paged so, else a scan on the Internet Archive;
   failing both, where HathiTrust holds it, for the browser;
 * the Annals of Congress, the Register of Debates and the Congressional
   Globe — the cited page and a few around it, cut out of the Library of
@@ -64,6 +65,11 @@ class Unavailable(Exception):
     def __init__(self, message: str, browser_url: str = ""):
         super().__init__(message)
         self.browser_url = browser_url
+
+
+class Unasked(Unavailable):
+    """The source that would have it could not be asked, so whether there is
+    a free copy isn't known."""
 
 
 _SESSION = None
@@ -552,62 +558,223 @@ _DOC_TYPES = {("h", "doc"): "hdoc", ("s", "doc"): "sdoc", ("s", "treaty"): "tdoc
               ("h", "misc"): "hmdoc", ("s", "misc"): "smdoc"}
 
 
-def _paper_urls(s: dict, cong: int) -> list[str]:
-    num, part = int(s.get("num") or 0), int(s.get("part") or 0)
+def _series(s: dict) -> tuple[str, str]:
+    """GovInfo's names for the collection and series *s* is numbered in."""
     if s.get("src") == "rpt":
-        kind = "erpt" if s.get("exec") else _RPT_TYPES[s.get("ch", "h")]
-        urls = [f"{GOVINFO_LINK}/crpt/{cong}/{kind}/{num}?link-type=pdf"]
-        if cong >= 104:
-            pkg = f"CRPT-{cong}{kind}{num}" + (f"-pt{part}" if part else "")
-            urls.append(f"{lh.GOVINFO_PKG}{pkg}/pdf/{pkg}.pdf")
-        return urls
-    kind = _DOC_TYPES.get((s.get("ch", "h"), s.get("type", "doc")), "hdoc")
-    urls = [f"{GOVINFO_LINK}/cdoc/{cong}/{kind}/{num}?link-type=pdf"]
+        return "crpt", "erpt" if s.get("exec") else _RPT_TYPES[s.get("ch", "h")]
+    return "cdoc", _DOC_TYPES.get((s.get("ch", "h"), s.get("type", "doc")), "hdoc")
+
+
+def _paper_link(s: dict, cong: int) -> str:
+    """The link service's address for *s*, whose parts it knows nothing of."""
+    return f"{GOVINFO_LINK}/{'/'.join(map(str, _numbered(s, cong)))}"
+
+
+def _numbered(s: dict, cong: int) -> tuple:
+    collection, series = _series(s)
+    return collection, cong, series, int(s.get("num") or 0)
+
+
+def _package(s: dict, cong: int) -> str:
+    """What GovInfo files *s* under, all its parts together: "CRPT-104hrpt469"."""
+    collection, *rest = _numbered(s, cong)
+    return f"{collection.upper()}-{''.join(map(str, rest))}"
+
+
+@dataclass
+class Copy:
+    """Where a report or document can be read whole: its PDF at *url*, and
+    the *page_url* a browser shows it on."""
+    url: str
+    source: str
+    page_url: str
+    spec: dict               # the citation, with the part this one is
+    note: str = ""
+    file: tuple = ()         # the Internet Archive's item, and the PDF in it
+
+    @property
+    def title(self) -> str:
+        return lh.spec_label(self.spec)
+
+
+def _part_of(url: str) -> int:
+    """The part of a report GovInfo's PDF at *url* is — 1 for
+    ".../CRPT-104hrpt469-pt1.pdf" and ".../SERIALSET-14193_00_00-009-0008-0001.pdf"
+    — or 0, one not divided."""
+    m = re.search(r"(?:-pt(\d+)|/SERIALSET-[\w-]+-(\d{4}))\.pdf", url)
+    return int(m.group(1) or m.group(2)) if m else 0
+
+
+def _ask_link(link: str) -> tuple[str, bool]:
+    """What GovInfo's link service answers: the PDF it leads to, or "" and
+    whether that is because more than one goes by the number.  Answered from
+    the cache for a file fetched before."""
+    key = "whole:" + link
+    final = _cached_meta(key).get("final")
+    if final and _cache_path(key).is_file():
+        return final, False
+    r = _session().get(link, timeout=TIMEOUT, allow_redirects=False)
+    if r.status_code in (301, 302, 303, 307, 308):
+        final = urllib.parse.urljoin(link, r.headers.get("Location") or "")
+        return (final if ".pdf" in final else ""), False
+    if r.status_code in (400, 404):
+        return "", "more than one" in r.text.lower()
+    raise Unavailable(f"GovInfo answered HTTP {r.status_code}")
+
+
+#: How GovInfo's list of the Serial Set names each series.
+_SERIES_RES = {"rpt": r"Rept\.", "doc": r"Doc\.", "exec": r"Ex(?:ec)?\. Doc\.",
+               "misc": r"Misc?\. Doc\."}
+
+
+def _parts(s: dict, cong: int) -> list[tuple[str, str]]:
+    """The PDFs GovInfo has under one report's number, each with what it is
+    listed as: the parts of H.R. Rep. No. 104-469, which four committees
+    each reported on, or the two reports numbered 74 of a House that began
+    its numbers again each session.  The link service opens none of them."""
     if cong >= 104:
-        pkg = f"CDOC-{cong}{kind}{num}"
-        urls.append(f"{lh.GOVINFO_PKG}{pkg}/pdf/{pkg}.pdf")
-    return urls
+        pkg = _package(s, cong)
+        r = _session().get(f"https://www.govinfo.gov/metadata/pkg/{pkg}/mods.xml",
+                           timeout=TIMEOUT)
+        urls = re.findall(rf"{re.escape(lh.GOVINFO_PKG)}{pkg}/pdf/[\w.-]+?\.pdf", r.text)
+        found = [(u, "") for u in dict.fromkeys(urls) if "ERRATA" not in u]
+    else:
+        series = _SERIES_RES.get("rpt" if s.get("src") == "rpt" else s.get("type", "doc"))
+        if series is None or s.get("exec"):
+            return []
+        r = _session().post(
+            "https://www.govinfo.gov/wssearch/search", timeout=TIMEOUT, json={
+                "historical": True, "offset": 0, "pageSize": 100, "sortBy": "2",
+                "query": f"collection:SERIALSET and congress:{cong} and docnum:{s.get('num')}",
+                "facetToExpand": "", "facets": {}, "filterOrder": []})
+        named = re.compile(rf"{'H' if s.get('ch') == 'h' else 'S'}\. {series} "
+                           rf"{cong}-{s.get('num')}(?!\d)")
+        found = []
+        for row in r.json().get("resultSet") or []:
+            url = (row.get("fieldMap") or {}).get("url") or ""
+            if named.match(row.get("line1") or "") and url.endswith(".pdf"):
+                found.append((url, f"{row['line1']} {row.get('line2') or ''}"))
+    return sorted(found, key=lambda f: (_part_of(f[0]), f[0]))
 
 
-def _paper(s: dict) -> Pages:
+def _long_enough(url: str, pin: str) -> bool:
+    """Whether the PDF at *url* has the page cited; it does where its length
+    can't be learned."""
+    try:
+        return pdf_range.open_url(url, session=_session(),
+                                  timeout=TIMEOUT).page_count() >= int(pin)
+    except Exception as exc:
+        print(f"[leghist] the length of {url}: {exc}")
+        return True
+
+
+def _govinfo(s: dict, cong: int) -> Optional[Copy]:
+    """GovInfo's copy of the report, or None where it has none; raises where
+    it could not be asked."""
+    link = _paper_link(s, cong) + "?link-type=pdf"
+    part = int(s.get("part") or 0)
+    url, several = _ask_link(link)
+    if url and (not part or _part_of(url) in (0, part)):
+        return Copy(link, "GovInfo", url.split("#")[0], s)
+    if not (url or several or cong >= 104):
+        return None
+    # Several, or a part that isn't the one cited: the link service gives the
+    # first of H.R. Rep. No. 103-8 to who asks for its second.
+    found = _parts(s, cong)
+    if part:
+        found = ([f for f in found if _part_of(f[0]) == part]
+                 or [f for f in found if not _part_of(f[0])])
+    year = str(s.get("year") or "")
+    if len(found) > 1 and year:
+        found = [f for f in found if year in f[1]] or found
+    if not found:
+        return None
+    pin = str(s.get("pin") or "")
+    chosen = found[0]
+    if len(found) > 1 and pin.isdigit():
+        chosen = next((f for f in found if _long_enough(f[0], pin)), chosen)
+    url, words = chosen
+    note = ""
+    if len(found) > 1:
+        its = _part_of(url)
+        if its:
+            s = dict(s, part=its)
+            count = len({_part_of(f[0]) for f in found})
+            note = f"GovInfo has this in {count} parts. This is part {its}."
+        else:
+            note = f"GovInfo has {len(found)} of that number. This is {words}"
+    return Copy(url, "GovInfo", url, s, note)
+
+
+def _copies(s: dict):
+    """Each free copy of a report or document in turn, the best first;
+    raises :class:`Unavailable` when there is no other."""
     congs = [int(s["cong"])] if s.get("cong") else [
         int(c) for c in str(s.get("congs") or "").split(",") if c.strip()]
-    tried = []
+    specs = [dict(s, cong=cong) for cong in congs]
+    for spec in specs:
+        spec.pop("congs", None)
     _tell(on_step, "Asking GovInfo for it…")
-    for cong in congs:
-        spec = dict(s, cong=cong)
-        spec.pop("congs", None)
-        for url in _paper_urls(spec, cong):
-            tried.append(url)
-            try:
-                data, final = _get_pdf(url)
-            except Exception as exc:
-                print(f"[leghist] {url}: {exc}")
-                if _stopped():
-                    raise       # given up on: no other copy is wanted
-                continue
-            return _at_pin(data, spec, "GovInfo", final.split("#")[0])
+    unasked = None
+    for spec in specs:
+        try:
+            copy = _govinfo(spec, spec["cong"])
+        except Exception as exc:
+            print(f"[leghist] asking GovInfo: {exc}")
+            unasked = exc
+            continue
+        if copy is not None:
+            yield copy
     _tell(on_step, "Searching the Internet Archive…")
-    for cong in congs:
-        spec = dict(s, cong=cong)
-        spec.pop("congs", None)
-        found = _internet_archive(spec)
-        if found is not None:
-            return found
-    label = lh.spec_label(dict(s, cong=congs[0] if congs else 0), with_pin=False)
+    for spec in specs:
+        yield from _internet_archive(spec)
+    first = specs[0] if specs else dict(s, cong=0)
+    label = lh.spec_label(first, with_pin=False)
+    if unasked is not None:
+        # Nothing said of whether it is there.
+        raise Unasked(f"GovInfo could not be reached for {label}. Try again "
+                      "in a moment.", browser_url(first)) from unasked
     _tell(on_step, "Searching HathiTrust's catalogue…")
-    hathi = _hathitrust(dict(s, cong=congs[0] if congs else 0))
+    hathi = _hathitrust(first)
     if hathi:
         raise Unavailable(
             f"No free copy of {label} could be fetched. HathiTrust has it — "
             "open it there in your browser.", hathi)
     raise Unavailable(f"No free copy of {label} could be found online.",
-                      _hathitrust_search_url(dict(s, cong=congs[0] if congs else 0)))
+                      _hathitrust_search_url(first))
 
 
-def _at_pin(data: bytes, s: dict, source: str, url: str) -> Pages:
-    title = lh.spec_label(s)
-    pin = str(s.get("pin") or "")
+def _paper(s: dict) -> Pages:
+    for copy in _copies(s):
+        try:
+            return (_ia_pages(copy) if copy.file else
+                    _at_pin(_get_pdf(copy.url)[0], copy))
+        except Exception as exc:
+            print(f"[leghist] {copy.url}: {exc}")
+            if _stopped():
+                raise       # given up on: no other copy is wanted
+    raise Unavailable("No free copy could be found online.")
+
+
+def find(spec: "str | dict") -> Copy:
+    """Where a report or document can be read, with nothing of it fetched:
+    what a phone opens, and the browser.  Worker thread: this waits on the
+    network.  Raises :class:`Unavailable` when no free copy can be had."""
+    copy = next(_copies(lh.parse_spec(spec)))
+    pin = str(copy.spec.get("pin") or "")
+    if not copy.file:
+        copy.url = copy.page_url
+    if pin.isdigit():
+        leaf = _ia_leaf(*copy.file, pin) if copy.file else None
+        page = int(pin) if leaf is None else leaf + 1
+        # A part can begin at page 1103, where the one before left off.
+        if page < 300 or _long_enough(copy.url, str(page)):
+            copy.url += f"#page={page}"
+    return copy
+
+
+def _at_pin(data: bytes, copy: Copy) -> Pages:
+    pin = str(copy.spec.get("pin") or "")
     index = 0
     if pin.isdigit():
         total = _page_count(data)
@@ -615,7 +782,7 @@ def _at_pin(data: bytes, s: dict, source: str, url: str) -> Pages:
         guess = min(max(0, want - 1), total - 1)
         found = _find_printed_page(data, want, guess, total)
         index = found if found is not None and 0 <= found < total else guess
-    return Pages(data, index, title, source, url)
+    return Pages(data, index, copy.title, copy.source, copy.page_url, copy.note)
 
 
 def _ia_search(query: str, rows: int = 15) -> list[dict]:
@@ -668,10 +835,11 @@ def _ia_rank(title: str, s: dict) -> int:
     return rank
 
 
-def _internet_archive(s: dict) -> Optional[Pages]:
+def _internet_archive(s: dict):
+    """The Internet Archive's copies of the report, the surest first."""
     cong, num = s.get("cong"), s.get("num")
     if not cong or not num:
-        return None
+        return
     found = _ia_search(f'"{cong}-{num}" AND mediatype:texts')
     # The title must name the report: a bill's or a hearing's entry can
     # mention the report's number too.
@@ -689,34 +857,35 @@ def _internet_archive(s: dict) -> Optional[Pages]:
         pdfs = [f["name"] for f in files if f.get("name", "").lower().endswith(".pdf")]
         if not pdfs:
             continue
-        pdf_url = f"https://archive.org/download/{ident}/{urllib.parse.quote(pdfs[0])}"
-        pin = str(s.get("pin") or "")
-        leaf = _ia_leaf(ident, files, pin) if pin.isdigit() else None
-        title = lh.spec_label(s)
-        page_url = f"https://archive.org/details/{ident}"
-        if leaf is not None:
-            first = max(0, leaf - BEFORE)
-            try:
-                data, _total = _cut(pdf_url, first, leaf + AFTER)
-                return Pages(data, leaf - first, title, "Internet Archive", page_url)
-            except Exception as exc:
-                print(f"[leghist] Internet Archive pages failed: {exc}")
+        # H.R. Rep. No. 101-485 is there in four files, "14010_hrp485-2_…"
+        # its second part.
+        part = rf"(?<!\d){num}-{s.get('part') or 1}(?!\d)"
+        name = next((p for p in pdfs if re.search(part, p)), pdfs[0])
+        pdf_url = f"https://archive.org/download/{ident}/{urllib.parse.quote(name)}"
+        yield Copy(pdf_url, "Internet Archive",
+                   f"https://archive.org/details/{ident}", s,
+                   file=(ident, name))
+
+
+def _ia_pages(copy: Copy) -> Pages:
+    """The page cited and a few around it, or the whole where the Archive
+    doesn't say which page that is."""
+    pin = str(copy.spec.get("pin") or "")
+    leaf = _ia_leaf(*copy.file, pin) if pin.isdigit() else None
+    if leaf is not None:
+        first = max(0, leaf - BEFORE)
         try:
-            data, _final = _get_pdf(pdf_url)
+            data, _total = _cut(copy.url, first, leaf + AFTER)
+            return Pages(data, leaf - first, copy.title, copy.source, copy.page_url)
         except Exception as exc:
-            print(f"[leghist] {pdf_url}: {exc}")
-            continue
-        return _at_pin(data, s, "Internet Archive", page_url)
-    return None
+            print(f"[leghist] Internet Archive pages failed: {exc}")
+    return _at_pin(_get_pdf(copy.url)[0], copy)
 
 
-def _ia_leaf(ident: str, files: list, pin: str) -> Optional[int]:
-    """The PDF page (0-based) printed *pin*, from the item's page-number
-    file."""
-    name = next((f["name"] for f in files
-                 if f.get("name", "").endswith("_page_numbers.json")), None)
-    if not name:
-        return None
+def _ia_leaf(ident: str, pdf: str, pin: str) -> Optional[int]:
+    """The page (0-based) printed *pin* of an item's PDF, from the file of
+    its page numbers beside it."""
+    name = re.sub(r"(?i)\.pdf$", "_page_numbers.json", pdf)
     try:
         data = _session().get(f"https://archive.org/download/{ident}/{name}",
                               timeout=TIMEOUT).json()
@@ -812,6 +981,28 @@ def _hathitrust_search_url(s: dict) -> str:
             + "&q1=" + urllib.parse.quote(query))
 
 
+def google_books_url(s: dict) -> str:
+    """A search of Google Books for the report by its number."""
+    cong, num = int(s.get("cong") or 0), s.get("num")
+    word = "Report" if s.get("src") == "rpt" else "Document"
+    named = (f'"{word} No. {cong}-{num}"' if cong >= 91 else
+             f'"{word} No. {num}"' + (f' "{lh.ordinal(cong)} Congress"' if cong else ""))
+    return ("https://www.google.com/search?tbm=bks&q="
+            + urllib.parse.quote(f"{named} {_chamber_word(s)}".strip()))
+
+
+def web_url(spec: "str | dict") -> str:
+    """The web page to open for *spec*: for a report or document, found by
+    asking for it.  Worker thread: this waits on the network."""
+    s = lh.parse_spec(spec)
+    if s.get("src") not in ("rpt", "doc"):
+        return browser_url(s)
+    try:
+        return find(s).url
+    except Unavailable as exc:
+        return exc.browser_url or browser_url(s)
+
+
 # ---------------------------------------------------------------------------
 # Everything
 # ---------------------------------------------------------------------------
@@ -856,6 +1047,10 @@ def browser_url(spec: "str | dict") -> str:
         return f"{hit.url}#page={hit.index + 1}" if hit.url else hit.image
     if src in ("rpt", "doc"):
         cong = s.get("cong") or (str(s.get("congs") or "").split(",") or [""])[0]
+        if cong and int(cong) >= 104:
+            # Its page lists its parts, any of which the link service would
+            # turn a reader away from.
+            return f"https://www.govinfo.gov/app/details/{_package(s, int(cong))}"
         if cong:
-            return _paper_urls(dict(s, cong=int(cong)), int(cong))[0].split("?")[0]
+            return _paper_link(s, int(cong))
     return ""

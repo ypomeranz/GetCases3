@@ -148,7 +148,7 @@ private struct OpenRow: View {
         case "choose": "one of \(target.records("choices").count) cases cited so"
         case "pdf": target.string("title")
         case "browse": host(target.string("url"))
-        case "lookup": "this case"
+        case "lookup": target.string("label").isEmpty ? "this case" : target.string("label")
         default: ""
         }
     }

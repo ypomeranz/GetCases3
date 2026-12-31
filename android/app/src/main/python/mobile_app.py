@@ -33,6 +33,7 @@ import courtlistener as cl_api
 import eng_rep
 import federal_register
 import kept_files
+import leghist_fetch
 import legislative_history
 import opinion_db
 import oyez
@@ -589,6 +590,10 @@ def _target(kind: str, value: str, words: str = "") -> dict:
         return _engrep_target(value, words)
     if kind in ("recap", "fedcas", "scotus"):
         return {"type": "lookup", "kind": kind, "value": value}
+    if (kind == "leghist" and legislative_history.parse_spec(value).get("src")
+            in ("rpt", "doc")):
+        return {"type": "lookup", "kind": kind, "value": value,
+                "label": legislative_history.spec_label(value)}
     return _browse(browser_links.browser_url((kind, value), words))
 
 
@@ -639,10 +644,32 @@ def follow(kind: str, value: str, words: str = "") -> str:
     return json.dumps(_target(kind, value, words))
 
 
+def _report_target(spec: str) -> dict:
+    """A House or Senate report or document: its PDF, or where the reader
+    might find it.  GovInfo has every report since 1995, and of those before
+    about one in three that opinions cite; its own page for one it hasn't,
+    or has in several parts, is an error."""
+    try:
+        copy = leghist_fetch.find(spec)
+    except leghist_fetch.Unasked as exc:
+        return {"type": "none", "message": str(exc)}
+    except leghist_fetch.Unavailable as exc:
+        look = {"HathiTrust": exc.browser_url,
+                "Google Books": leghist_fetch.google_books_url(
+                    legislative_history.parse_spec(spec))}
+        return {"type": "choose", "title": str(exc), "choices": [
+            {"label": f"Look on {name}", "target": _browse(url)}
+            for name, url in look.items() if url]}
+    return {"type": "pdf", "url": copy.url, "title": copy.title}
+
+
 def look_up(kind: str, value: str) -> str:
     """What a "lookup" target is, once the sites that know are asked: an
     unpublished opinion on CourtListener's RECAP archive, a Federal Cases
-    case by its number, or a Supreme Court decision by its docket."""
+    case by its number, a Supreme Court decision by its docket, or a
+    committee report wherever there is a free copy."""
+    if kind == "leghist":
+        return json.dumps(_report_target(value))
     spec = json.loads(value)
     name = _plain(spec.get("name"))
     client = _app.client()

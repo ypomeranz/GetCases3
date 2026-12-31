@@ -150,7 +150,7 @@ private fun OpenRow(target: org.json.JSONObject, onClick: () -> Unit) {
         "statute", "unit" -> target.getString("label")
         "pdf" -> target.getString("title")
         "browse" -> target.getString("url").host()
-        "lookup" -> "this case"
+        "lookup" -> target.optString("label").ifEmpty { "this case" }
         "engrep" -> target.getJSONObject("case").getString("before")
         "choose" -> "one of ${target.getJSONArray("choices").length()} cases cited so"
         else -> return
