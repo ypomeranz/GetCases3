@@ -2346,6 +2346,49 @@ _RELATED_CASE_NOTE_RE = re.compile(
     r"\s*\(\s*(?:in\s+)?re[:.\s][^()]*\)[.,;]?", re.IGNORECASE)
 
 
+# The bankruptcy a dispute between parties arose in, set after their names:
+# "Penrod v. Arone (In re Penrod)".
+_IN_MATTER_RE = re.compile(
+    r"(?P<case>\S.*?\sv\.\s+\S.*?),?\s*\((?P<matter>(?:in\s+re|(?:in\s+the\s+)?"
+    r"matter\s+of)\b(?:(?!\sv\.\s)[^()]|\([^()]*\))+)\)\s*[.,;]?\s*",
+    re.IGNORECASE)
+# …or set ahead of them, as the caption has it: "In re Richard J. PENROD,
+# Debtor. Richard J. PENROD, Movant, v. Frank A. ARONE, Respondent".
+_BANKRUPT_FIRST_RE = re.compile(
+    r"(?P<matter>(?:in\s+re|(?:in\s+the\s+)?matter\s+of)\b(?:(?!\sv\.\s).)+?"
+    r"[\s,(](?-i:(?:Reorganized\s+|REORGANIZED\s+)?(?:Debtor|Bankrupt|DEBTOR|"
+    r"BANKRUPT)(?:s|S|\(s\)|\(S\))?)(?:[\s-]+in[\s-]+possession)?)\)?"
+    r"\s*[.,;:]*\s*(?:<br\s*/?>\s*)*"
+    r"(?P<case>(?:(?-i:[A-Z0-9“\"])|in\s+(?:re|the\s+matter)\b)"
+    r".*?\sv\.\s+\S.*)", re.IGNORECASE)
+
+
+def case_and_matter(name: str) -> tuple[str, str]:
+    """The case between parties a *name* or a caption has, and the bankruptcy
+    it is part of, however the two are set: "Penrod v. Arone (In re Penrod)"
+    is ("Penrod v. Arone", "In re Penrod").  Rule 10.2.1(a) cites the
+    parties' names first and the bankruptcy's in parentheses after them, as
+    the courts do.  (*name*, "") for a name with only the one."""
+    text = re.sub(r"\s+", " ", name or "").strip()
+    if not re.search(r"\b(?:re|matter)\b", text, re.IGNORECASE):
+        return name, ""
+    m = _IN_MATTER_RE.fullmatch(text)
+    if m and not _PROCEDURAL_PREFIX_RE.match(text):
+        return m["case"], m["matter"]
+    m = _BANKRUPT_FIRST_RE.fullmatch(text)
+    if not m:
+        return name, ""
+    matter, case = m["matter"], m["case"]
+    # Several bankruptcies heard together, and the first is the matter: "In
+    # the Matter of DANIELE LAUNDRIES, INC., Debtor. in the Matter of DANIELE
+    # LINEN SUPPLY, INC., Debtor. BEST MANUFACTURING, INC. …".
+    while (again := _BANKRUPT_FIRST_RE.fullmatch(case)):
+        case = again["case"]
+    if _PROCEDURAL_PREFIX_RE.match(case):
+        return name, ""
+    return case, matter
+
+
 # A certified question's caption leads with the court that certified it:
 # "CERTIFICATION FROM THE UNITED STATES DISTRICT COURT FOR THE WESTERN
 # DISTRICT OF WASHINGTON IN MICHAEL O. BRADLEY, ET AL, Plaintiffs, v. …".
@@ -2807,6 +2850,60 @@ _LIST_CLOSING_DESIGNATORS = frozenset({
 })
 
 
+# A department of a county's, named straight after one of the state's.
+_NEXT_DEPARTMENT_RE = re.compile(
+    r"\b(?:Department|Dep't|Dept\.?)\s+of\s.*?(?=\s+[A-Z][a-z]+\s+(?:County|"
+    r"Cnty\.)\s+(?:Department|Dep't|Dept\.?|Board|Bd\.)\s+of\b)")
+# "Lehman, John J., Individually": the surname first, as a docket has it.
+_SURNAME_FIRST_RE = re.compile(
+    r"(?P<last>[A-Z][\w'’-]+),\s+(?P<given>[A-Z][a-z]+)\s+[A-Z]\.(?=,|$)")
+
+
+def _before_the_next(side: str) -> str:
+    """One *side* of a caption up to the second of the parties it lists with
+    nothing between them, as CourtListener has the Fourth Circuit's
+    unpublished cases: "Centralina Council of Governments James Lentz Ralph
+    Austin C. David Ward Thomas Loudermilk Frances L. Murdock" is the
+    Council.  A middle initial somewhere shows that they are people."""
+    m = _SURNAME_FIRST_RE.match(side)
+    if m and is_given_name(m["given"]):
+        return m["last"]
+    m = _NEXT_DEPARTMENT_RE.search(side)
+    if m:
+        side = side[:m.end()]
+    words = side.split(",")[0].split()
+    if len(words) < 6 or re.search(r"\bex\s+(?:rel|dem)\b", side):
+        return side
+
+    def person(k: int) -> bool:
+        """Whether a person's name begins at the *k*th word."""
+        return (k + 1 < len(words) and words[k][-1:].isalpha()
+                and is_given_name(words[k])
+                and words[k + 1][:1].isupper()
+                and not (k and words[k - 1].lower() in _NAME_CONTINUATIONS
+                         | {"&", "by"})
+                and (k + 2 < len(words)
+                     or not re.fullmatch(r"[A-Z]\.", words[k + 1])))
+
+    starts: list[int] = []
+    for k in range(len(words)):
+        # (A surname may be a given name too: "Merlin J. Harris Margaret R.
+        # Harris" is two people, not three.)
+        if person(k) and not (starts and k < starts[-1] + 2) and not (
+                k and re.fullmatch(r"[A-Z]\.", words[k - 1])):
+            starts.append(k)
+    full = [k for k in starts if re.fullmatch(r"[A-Z]\.", words[k + 1])]
+    later = [k for k in starts if k >= 2]
+    if not full or not later or {"and", "&"} & set(
+            words[starts[0]:later[0]]):
+        return side
+    # One person alone after an institution, and the last thing named.
+    alone = (len(starts) == 1 and later[0] + 3 == len(words)
+             and _names_institution(" ".join(words[:later[0]])))
+    return (" ".join(words[:later[0]]).rstrip(" ,")
+            if len(starts) > 1 or alone else side)
+
+
 def _first_listed_party(side: str) -> str:
     """The first party named on one side of an adversary caption (rule
     10.2.1(a)).  A caption separates the parties it lists with semicolons
@@ -2816,7 +2913,7 @@ def _first_listed_party(side: str) -> str:
     list, and its caller leaves it alone ("In re MCP No. 165, … Rule:
     Covid-19 Vaccination & Testing; Emergency Temp. Standard")."""
     side = _INTERVENER_AFTER_RE.sub("", cut_description(side.split(";", 1)[0]))
-    side = _CLERKS_TRADES_RE.sub(r"\1", side)
+    side = _before_the_next(_CLERKS_TRADES_RE.sub(r"\1", side))
     m = _NAMED_TWICE_RE.match(side)
     if m:
         # (Its last period may end an abbreviation: "Corp. Electronic …".)
@@ -3957,6 +4054,11 @@ def _spouses(matter: str) -> str:
     if not m:
         return matter
     one, other = m.group("one").split(), m.group("other").split()
+    # One surname between them says so, whatever their given names:
+    # "Matthew R. Severin and Bouaphan S. Severin".
+    if (len(one) > 1 and len(other) > 1 and is_given_name(one[0])
+            and one[-1].lower() == other[-1].lower()):
+        return f"{m.group('kind')} {other[-1]}"
     if len(other) < 2 or not is_given_name(other[0]):
         return matter
     last = _strip_given_names(m.group("other").strip(), relaxed=False)
@@ -4710,6 +4812,10 @@ def _drop_redundant_entity(name: str) -> str:
     first_firm = firm_idxs[0]
     kept: list[str] = []
     for i, (w, n) in enumerate(zip(words, norm)):
+        # "Ritz-Craft Corp. of PA, Inc." is Pennsylvania's.
+        if n == "pa" and words[i - 1] == "of":
+            kept.append("Pa.")
+            continue
         if i > first_firm and n in _REDUNDANT_ENTITY_TERMS:
             if kept and kept[-1].endswith(","):
                 kept[-1] = kept[-1][:-1]
@@ -5250,6 +5356,31 @@ def _clean_caption(name: str) -> str:
     # "Triestina Di Carlo (a Minor)".
     name = re.sub(r"\s*\(\s*an?\s+[^)]{0,40}\)", "", name, flags=re.IGNORECASE)
     name = _OFFICE_AFTER_NAME_RE.sub(r"\1", name)
+    # The capacity a party sues in, its comma lost: "Jeanorah Williams
+    # Individually and as Personal Representative and Next Friend to …"; whom
+    # a bank holds for: "Bank of the Ozarks for the Registered Owners of …".
+    name = re.sub(r"(?<!,)\s+individually\s+(?:and|&)\s+as\s.*?(?=\s+vs?\.\s|$)",
+                  ", individually", name, flags=re.IGNORECASE)
+    name = re.sub(r"\s+for\s+the\s+registered\s+(?:owners|holders)\s+of\s.*?"
+                  r"(?=\s+vs?\.\s|$)", "", name, flags=re.IGNORECASE)
+    # "James Rowland and his successor in Office James H. Gomez".
+    name = re.sub(r",?\s+(?:and|&)\s+(?:his|her|their)\s+successors?\s+in\s"
+                  r".*?(?=\s+vs?\.\s|$)", "", name, flags=re.IGNORECASE)
+    # Iowa's marriages, and who asked: "In re the Marriage of Matthew R.
+    # Severin and Bouaphan S. Severin Upon the Petition of Matthew R. Severin".
+    name = re.sub(r"(?<=\S),?\s+upon\s+the\s+petition\s+of\s.*$", "", name,
+                  flags=re.IGNORECASE) if re.match(
+                      r"in\s+(?:re|the)\b", name, re.IGNORECASE) else name
+    # Oregon's workers' claims, whose parties a caption goes on to name: "In
+    # the Matter of the Compensation of Lois J. Schoch, Claimant. Lois J.
+    # SCHOCH, Petitioner, v. LUEPOLD & STEVENS".
+    name = re.sub(r"^(?:in\s+re|(?:in\s+the\s+)?matter\s+of)\s+(?:the\s+)?"
+                  r"comp(?:ensation|\.)\s+of\s+[^,]+,\s*claimants?\b[.,]?\s+"
+                  r"(?=\S.*\sv\.\s)", "", name, flags=re.IGNORECASE)
+    # A number the clerk or the grand jury gave the matter, and the parties
+    # named after it: "…, (Gjp-86-2) Norman Perl, Richard Hunegs and …".
+    if re.match(r"in\s+re\b", name, re.IGNORECASE):
+        name = re.sub(r",?\s+\([A-Za-z]{2,4}-\d\d-\d+\)\s+[A-Z].*$", "", name)
     # Others who sue as a body, and what the body is: "FINN AND OTHERS AS
     # RAILROAD COMMISSION OF KENTUCKY".
     name = re.sub(r",?\s+(?:and|&)\s+others,?\s+as\s.*?(?=\s+vs?\.\s|$)", "",
@@ -5362,6 +5493,14 @@ def abbreviate_case_name(name: str, *, court_state: str = "",
                                         body_text=body_text, textual=textual)
         finally:
             _IN_REM_RES.reset(marked)
+    # A dispute inside a bankruptcy is cited by its parties, the bankruptcy
+    # in parentheses after them.
+    case, matter = case_and_matter(name)
+    if matter:
+        case, matter = (abbreviate_case_name(
+            part, court_state=court_state, body_text=body_text,
+            textual=textual) for part in (case, matter))
+        return f"{case} ({matter})" if matter.startswith("In re ") else case
     name = _clean_caption(name)
     if not name:
         return name

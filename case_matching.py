@@ -45,6 +45,18 @@ def abbreviation_words() -> dict:
     return words
 
 
+_MATTER_AFTER_RE = re.compile(
+    r"\s*\((?:in\s+re|(?:in\s+the\s+)?matter\s+of)\b"
+    r"(?:(?!\svs?\.?\s).)*$", re.IGNORECASE | re.DOTALL)
+
+
+def without_matter(name: str) -> str:
+    """A case's *name* less the bankruptcy it is part of, which another
+    source's name for it may leave out: "Arrol v. Broach (In re Arrol)" is
+    CourtListener's "Arrol v. Broach"."""
+    return _MATTER_AFTER_RE.sub("", name or "")
+
+
 def party_word_choices(side: str) -> list:
     """The words that identify one side of a case name, each as the set of
     spellings it may take: lowercased, and a Bluebook abbreviation with the
@@ -53,7 +65,7 @@ def party_word_choices(side: str) -> list:
     filler and designators go."""
     out = []
     table = abbreviation_words()
-    for raw in re.findall(r"[A-Za-z][A-Za-z'’.]*", side or ""):
+    for raw in re.findall(r"[A-Za-z][A-Za-z'’.]*", without_matter(side)):
         word = re.sub(r"[^a-z]", "", raw.lower())
         if word not in table and re.search(r"['’]", raw):
             # "O'Connor", "Children's": the piece a search's index keeps.
@@ -222,7 +234,7 @@ def name_parties(name: str) -> list[set[str]]:
     that is just the United States abbreviation becomes {united, states} (see
     :data:`US_PARTY_RE`)."""
     out: list[set[str]] = []
-    for side in NAME_PARTY_SPLIT_RE.split(name or "", maxsplit=1):
+    for side in NAME_PARTY_SPLIT_RE.split(without_matter(name), maxsplit=1):
         toks = {"united", "states"} if US_PARTY_RE.match(side) else set(name_tokens(side))
         if toks:
             out.append(toks)

@@ -120,6 +120,12 @@ def byline_writers(head: str) -> "list[tuple[str, bool]]":
             writers += pending
             pending = []
             continue
+        # A comma the printer dropped, "Wilson, Chief Justice Lockwood and
+        # Browne, Justices": the title is the name's before it.
+        lost = re.match(r"Chief\s+Justice\s+(?=[A-Z])", seg)
+        if lost and len(pending) == 1 and not any(pending[0][1:]):
+            writers.append([pending.pop()[0], True, False])
+            seg = seg[lost.end():]
         for piece in re.split(r"\s+(?:and|&)\s+", seg, flags=re.IGNORECASE):
             m = re.fullmatch(r"(?:(?:MR|MRS|MS)\.\s+)?(?:(THE\s+)?(CHIEF\s+)?"
                              r"(JUSTICE)\s+)?([A-Z][\w.'’-]*(?:\s+[A-Z][\w.'’-]*)*)",

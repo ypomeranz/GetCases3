@@ -63,6 +63,7 @@ from court_catalog import (
 from scholar_caption import caption_text, res_heading, scholar_caption_name
 from bluebook_names import (
     abbreviate_case_name,
+    case_and_matter,
     collective_case_name,
     cut_companion_cases,
     first_party_in_capitals,
@@ -603,6 +604,10 @@ def _caption_name(blocks: list) -> str:
         if getattr(b, "kind", None) not in ("center", "heading"):
             continue
         t = re.sub(r"\s+", " ", caption_text(b)).strip()
+        # A dispute inside a bankruptcy: the parties, and the bankruptcy
+        # after them.
+        if case_and_matter(t)[1]:
+            return scholar_caption_name([b])
         # An Alabama-style "(Re <underlying case>)" cross-reference carries
         # its own " v. " and would masquerade as this case's caption.
         t = strip_related_case_note(t)
@@ -680,7 +685,7 @@ def parties_from_name(name: str) -> list[str]:
     single party string."""
     if not name:
         return []
-    sides = re.split(r"(?i)\s+vs?\.\s+", name, maxsplit=1)
+    sides = re.split(r"(?i)\s+vs?\.\s+", case_and_matter(name)[0], maxsplit=1)
     return [p for p in (_norm_party_side(s) for s in sides) if p]
 
 

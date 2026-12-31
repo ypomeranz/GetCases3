@@ -1170,10 +1170,12 @@ class StoredCaptionTests(unittest.TestCase):
             ("In re Nexium Antitrust Litigation. AstraZeneca AB v. United "
              "Food & Commercial Workers Unions",
              "In re Nexium Antitrust Litig."),
-            # The companion goes, and the debtors' role with it (rule
-            # 10.2.1(a), (b)).
+            # A dispute inside a bankruptcy is no companion of it: the
+            # parties' names come first, the bankruptcy's after them (rule
+            # 10.2.1(a)).
             ("In re Rhodium Encore LLC, Debtors. 345 Partners SPV2 LLC, "
-             "Plaintiffs, v. Nichols", "In re Rhodium Encore LLC"),
+             "Plaintiffs, v. Nichols",
+             "345 Partners SPV2 LLC v. Nichols (In re Rhodium Encore LLC)"),
             ("In re MCP No. 165, Emergency Temporary Standard, 86 Fed. Reg. "
              "61402. Massachusetts Building Trades Council v. OSHA",
              "In re MCP No. 165, Emergency Temp. Standard, 86 Fed. Reg. "
@@ -5452,7 +5454,8 @@ class TrialCourtParentheticalTests(unittest.TestCase):
         from google_scholar import parse_opinion_blocks
         item = scholar_item_from_blocks(parse_opinion_blocks(self.GILL))
         self.assertEqual(bluebook_display_name(item),
-                         "In re Gill, 93 B.R. 684 (Bankr. W.D. Mo. 1988)")
+                         "Beck Motors, Inc. v. Gill (In re Gill), 93 B.R. "
+                         "684 (Bankr. W.D. Mo. 1988)")
 
     def test_so_does_the_saved_record(self):
         from opinion_db import extract_record

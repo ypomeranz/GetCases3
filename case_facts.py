@@ -17,6 +17,7 @@ import fed_cas
 import name_corrections
 import scotus_index
 from bluebook_names import (
+    case_and_matter,
     EjectmentNames,
     abbreviate_case_name,
     caption_case_reference_tokens,
@@ -49,7 +50,13 @@ from court_catalog import court_as_of, state_of_court
 from court_hints import scholar_court_id, scholar_trial_court
 from google_scholar import Block, Span
 from opinion_db import decision_year_from_blocks
-from scholar_caption import scholar_body_text, scholar_caption_name
+from scholar_caption import (
+    matter_name,
+    scholar_body_text,
+    scholar_caption_name,
+    slip_matter,
+    with_matter,
+)
 
 # The CourtListener metadata header can put all parallels on one centered
 # comma-separated line.  Scan each field rather than recognizing only its
@@ -462,7 +469,7 @@ _NO_PARTY_RE = re.compile(
     r"(?:non)?precedent(?:ial)?|unpublished|summary\s+calendar|slip\s+opinion|"
     r"in\s+the\s+(?:united\s+states|u\.\s?s\.|supreme|court)|"
     r"(?:court\s+of\s+appeals|circuit|clerk)\s+filed|cayce|"
-    r"trial\s+court\s+(?:no|case)|document|page|"
+    r"trial\s+court\s+(?:no|case)|filed\s+in|document|page|"
     r"decision\s+(?:&|and)\s+judgment|published|opinion\s+(?:by|of))\b"
     r"|_{3,}|-{5,}|\*\s*\*|\*{3}|\b(?:Case|Doc|Pg|NOTE|NOTICE|Filed):"
     r"|\bCase\s+No\b", re.IGNORECASE)
@@ -537,6 +544,7 @@ def _full_caption(full: str, record: str, blocks: list = ()) -> str:
         *(b for b in blocks if b.kind not in ("center", "heading"))])
     if not name or len(name) > 160 or not _reads_as_name(name, record or full):
         return ""
+    name = case_and_matter(name)[0]
     if record and not party_overlap(set(name_tokens(name)),
                                     set(name_tokens(record))):
         return ""
@@ -581,6 +589,11 @@ def _side_by_the_record(own: str, record: str, full: str) -> str:
                 or len(mine) == 1 and re.search(r"\s(?:&|and)\s", rest)
                 and " v. " not in rest):
             return record
+    # The first of two firms, which nothing in the caption tells apart:
+    # "National Westminster Bank USA and Q-C Circuits Corp.".
+    if len(theirs) >= 2 and re.match(re.escape(record) + r"\s+(?:and|&)\s", own,
+                                     re.IGNORECASE):
+        return record
     if len(theirs) >= 2 and not _FIRM_WORD_RE.search(record.replace("of", "")):
         if (own.lower().startswith(record.lower() + " of ")
                 or re.match(re.escape(record) + r",(?!\s*(?:Inc|Ltd|LLC|"
@@ -649,6 +662,9 @@ def _pared(record: str, caption: str) -> str:
                        for s in (mine, read))
         if " ex rel. " in mine or " ex rel. " in read:
             return mine
+        if re.fullmatch(re.escape(read) + r",?\s+(?:N\.A|Inc|L\.?L\.?C|Ltd|"
+                        r"L\.?L\.?P|L\.P)\.?", mine):
+            return mine
         if (len(set(words)) < len(set(have)) and not _OFFICE_OR_STATE_RE.match(read)
                 and any(have[k:k + len(words)] == words
                         for k in range(len(have) - len(words) + 1))):
@@ -664,13 +680,54 @@ def _pared(record: str, caption: str) -> str:
 
 
 def _caption(blocks: list, record: str, full: str = "") -> str:
+    """The case's caption (:func:`_caption_read`), a dispute inside a
+    bankruptcy with the bankruptcy after it — as the opinion or the *full*
+    caption names that, before the *record*, whose "Penrod v. Arone (In Re
+    Arone)" is the bankruptcy of Penrod."""
+    # A name the record lost the end of — "Steven D'Agostino v." — is
+    # whatever the full caption or the opinion's own has it.
+    if re.search(r"\sv\.\s*$", record or ""):
+        whole = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", full or "")).strip()
+        if re.search(r"\S\sv\.\s+\S", whole):
+            record = whole
+        else:
+            record = (slip_matter(blocks)
+                      or re.sub(r",?\s+v\.\s*$", "", record))
+        blocks = [b for b in blocks if b.kind not in ("center", "heading")]
+    # Two names on either side of a pair of strokes: "Elness Swenson Graham
+    # Architects, Inc.// RLJ II-C Austin Air, LP … v. RLJ II-C Austin Air, LP
+    # …// Elness Swenson Graham Architects, Inc." is one appeal and the cross.
+    record = re.sub(r"\s*//.*?(?=\sv\.\s|$)", "", record or "")
+    recorded, matter = case_and_matter(record)
+    name, own = case_and_matter(_caption_read(blocks, recorded, full))
+    if (own or matter) and not re.search(r"\sv\.\s", name):
+        # The opinion's first lines gave the bankruptcy alone.
+        if re.search(r"\sv\.\s", recorded):
+            name, own = recorded, own or name
+    return with_matter(name, _matter_named(full) or own or matter)
+
+
+def _matter_named(full: str) -> str:
+    """The bankruptcy CourtListener's *full* caption opens with, or ""."""
+    matter = case_and_matter(re.sub(r"<[^>]+>", "", full or ""))[1]
+    return matter_name(matter).replace("’", "'")
+
+
+def _caption_read(blocks: list, record: str, full: str) -> str:
     """The case's caption.  The opened opinion owns it: the *record*'s name,
     a search result's or the API's, is only a fallback where none can be read
     from the opinion itself — or where what was read is not one.  A court's
     PDF taken down as plain text runs its heading, the clerk's stamp and the
     notice about citing it into the parties; and an opinion printed without a
     caption can open on a sentence that names another case."""
-    own = scholar_caption_name(blocks)
+    own, matter = case_and_matter(scholar_caption_name(blocks))
+    if matter:
+        return with_matter(_caption_of(own, blocks, record, full), matter)
+    return _caption_of(own, blocks, record, full)
+
+
+def _caption_of(own: str, blocks: list, record: str, full: str) -> str:
+    """:func:`_caption_read`, with *own* the name read from the opinion."""
     from_full = _full_caption(full, record, blocks)
     known = from_full or record
     if not own:
@@ -678,7 +735,8 @@ def _caption(blocks: list, record: str, full: str = "") -> str:
     # The heading the app itself set over a text that came without one: the
     # record's name, and no caption.
     if from_full and any(
-            re.sub(r"\W", "", b.text()) == re.sub(r"\W", "", record)
+            re.sub(r"\W", "", case_and_matter(b.text())[0])
+            == re.sub(r"\W", "", record)
             for b in blocks[:2] if b.kind == "center"):
         return _by_the_record(_pared(own, from_full), record, full)
     if not record or not re.search(r"[A-Za-z]", record):

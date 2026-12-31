@@ -45,6 +45,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
+from case_matching import without_matter
 from court_catalog import (
     CIRCUIT_COURTS,
     CIRCUIT_OF_DISTRICT,
@@ -175,7 +176,7 @@ def _name_tokens(part: str) -> frozenset:
 
 
 def _name_sides(name: str) -> list[frozenset]:
-    parts = re.split(r"\bv(?:s?\.|\b)", name or "", maxsplit=1,
+    parts = re.split(r"\bv(?:s?\.|\b)", without_matter(name), maxsplit=1,
                      flags=re.IGNORECASE)
     sides = [_name_tokens(p) for p in parts]
     return [s for s in sides if s]

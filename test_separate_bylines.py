@@ -4,6 +4,7 @@ it."""
 import unittest
 
 import separate_bylines as sb
+from bylines import byline_writers
 from google_scholar import Block, OpinionPart, Span, segment_blocks
 from opinion_writers import OpinionWriters
 
@@ -105,6 +106,15 @@ class WriterTests(unittest.TestCase):
                  "Marshall, C.J., dissenting")):
             with self.subTest(texts[0]):
                 self.assertEqual(_writer(*texts), writer)
+
+    def test_a_comma_the_printer_dropped(self):
+        # The title is Wilson's, whose comma is there, and not Lockwood's.
+        self.assertEqual(byline_writers(
+            "Wilson, Chief Justice Lockwood and Browne, Justices"),
+            [("Wilson", True), ("Lockwood", False), ("Browne", False)])
+        self.assertEqual(byline_writers(
+            "JUSTICE KAGAN, CHIEF JUSTICE ROBERTS"),
+            [("KAGAN", False), ("ROBERTS", True)])
 
     def test_reasons_are_no_part_of_the_role(self):
         self.assertEqual(

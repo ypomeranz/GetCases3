@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 
 from bluebook_names import (
+    case_and_matter,
     county_board_joined,
     cut_description,
     cut_in_re_companions,
@@ -573,6 +574,48 @@ def caption_text(block) -> str:
     return first_case_lines(text)
 
 
+def matter_name(caption: str) -> str:
+    """The name of the matter an "In re" *caption* heads — "In re Scott Jay
+    GILL & Jane Phyllis Gill, Debtors" is In re Gill — or ""."""
+    if not caption:
+        return ""
+    caption = re.sub(r",?\s+a/?k/?a/?\s.*?(?=,\s*Debtor|$)", "", caption,
+                     flags=re.IGNORECASE)
+    named = in_re_caps_name(caption)
+    return _titlecase_caps(named or trim_procedural_caption(
+        _cut_companion_cases(cut_in_re_companions(caption))).strip())
+
+
+def with_matter(name: str, matter: str) -> str:
+    """The parties' *name* with the bankruptcy it is part of after it (rule
+    10.2.1(a)): "Beck Motors, Inc. v. Gill (In re Gill)"."""
+    return f"{name} ({matter})" if name and matter else name
+
+
+_DEBTOR_RE = re.compile(r"\W*(?:Reorganized\s+)?(?:Debtors?|Bankrupts?)\b"
+                        r"(?!\W+(?:Appell|Plaintiff|Defendant))", re.IGNORECASE)
+
+
+def slip_matter(blocks, bankrupt: bool = False) -> str:
+    """The matter a slip opinion's caption opens with, on a line of its own:
+    "IN RE: CALEB L. MCGILLVARY," / "Petitioner" is In re McGillvary.  With
+    *bankrupt*, only a debtor's."""
+    paras = [re.sub(r"\s+", " ", b.text()).strip() for b in list(blocks)[:14]]
+    paras = [p for p in paras if p]
+    for p, after in zip(paras, paras[1:] + [""]):
+        m = re.match(r"(?:in\s+re\b|in\s+the\s+matter\s+of\b)\s*:?\s*(?=\S)", p,
+                     re.IGNORECASE)
+        if not m or len(p) > 160 or re.search(r"\sv\.\s", p):
+            continue
+        inside = re.search(r",\s*(?=(?:Reorganized\s+)?(?:Debtor|Bankrupt))", p)
+        if bankrupt and not (inside or _DEBTOR_RE.match(after)):
+            continue
+        head = p[m.end():inside.start() if inside else None].strip(" ,;._")
+        head = re.sub(r"\b(INC|CORP|CO|LTD)$", r"\1.", head, flags=re.IGNORECASE)
+        return "In re " + _titlecase_caps(caption_party(head) or head)
+    return ""
+
+
 def scholar_caption_name(blocks) -> str:
     """Bluebook case name derived from the Scholar page's party caption."""
 
@@ -599,6 +642,11 @@ def scholar_caption_name(blocks) -> str:
         # the name.
         t = re.sub(r"^[*†‡]+\s*", "", t)
         t = without_looseleaf_cites(t)
+        # A dispute inside a bankruptcy goes by its own parties, with the
+        # bankruptcy after them: "In re Scott Jay GILL, Debtor. BECK MOTORS,
+        # INC., Plaintiff, v. Scott Jay GILL" is Beck Motors, Inc. v. Gill
+        # (In re Gill).
+        t, matter = case_and_matter(t)
         # An Alabama-style "(Re <underlying case>)" cross-reference carries
         # its own " v. " and would masquerade as this case's caption.
         t = strip_related_case_note(t)
@@ -674,7 +722,8 @@ def scholar_caption_name(blocks) -> str:
             sides[1] = _cut_companion_cases(sides[1])
             left, right = caption_party(sides[0]), caption_party(sides[1])
             if left and right:
-                return refine(f"{left} v. {right}")
+                return with_matter(refine(f"{left} v. {right}"),
+                                   refine(matter_name(matter)))
         # A single-party caption ("HAYBURN'S CASE.", "THE AMISTAD.") has no
         # separator to split on; without this branch the cite line would
         # become the case name downstream.  Court, date, and docket lines
@@ -700,7 +749,11 @@ def scholar_caption_name(blocks) -> str:
             return refine(
                 _titlecase_caps(_cut_companion_cases(t).split(",")[0].strip()))
     slip = slip_caption_name(blocks)
-    return refine(slip) if slip else ""
+    if not slip:
+        return ""
+    matter = (slip_matter(blocks, bankrupt=True)
+              if re.search(r"\sv\.\s", slip) else "")
+    return with_matter(refine(slip), refine(matter) if matter else "")
 
 
 # The parties' roles a court's own caption sets after each of them.
@@ -797,6 +850,11 @@ def slip_caption_name(blocks) -> str:
                           r"Calendar\)",
                           " ", text, flags=re.IGNORECASE)
             text = re.sub(r"\s:(?=\s)", " ", text)
+            # …and the court's name, broken over the column: "MICHAEL HILL :
+            # IN THE SUPERIOR COURT OF : PENNSYLVANIA Appellant".
+            text = re.sub(r"(?<=\S)\s+IN\s+THE\s+(?:SUPERIOR|COMMONWEALTH|"
+                          r"SUPREME)\s+COURT\s+OF\s+PENNSYLVANIA\b,?",
+                          ",", text)
         text = re.sub(r"\bOPINION\b", " ", text)
         text = re.sub(r"\s+", " ", text)
         text = _SLIP_DOCKET_TAIL_RE.sub("", text)
