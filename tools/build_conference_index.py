@@ -214,43 +214,143 @@ class Remote(io.RawIOBase):
         return done
 
 
-def printed(text: str, num: int) -> int:
-    """How surely a page of the Record begins the conference report."""
-    if re.search(r"(?i)for (?:the )?(?:text of (?:the )?)?conference report,? see", text):
+_MET_RE = re.compile(r"(?i)committee [o0]f\s?conf\s?er\s?ence\W{0,2} [o0]n the dis")
+# What a report goes on to say, where it is printed and not just presented:
+# "do recommend to their respective Houses as follows: That the Senate recede …"
+_TERMS_RE = re.compile(r"(?i)respective houses,? as f|recedes? from (?:its|their) (?:dis\W{0,2})?a"
+                       r"|and agree to the same|in lieu of the matter|unable to agree")
+# "(The conference report is printed in the RECORD of March 23, 1976
+# beginning at page 7677.)", "(For conference report, see House proceedings
+# of tomorrow.)", "… printed in today's House proceedings on pages 28935-28946"
+_ELSEWHERE_RE = re.compile(
+    r"(?i)(?:for (?:the )?(?:text of (?:the )?)?(?:conference )?report[^.]{0,40}see|"
+    r"report[^.]{0,30} (?:is|was|are|will be) printed)(?P<where>.{0,150})")
+
+
+def heading(num: int) -> "re.Pattern":
+    """The report's title as the Record prints it: "CONFERENCE REPORT
+    (H. REPT. No. 94-1733)", as a scan has it."""
+    return re.compile(
+        rf"(?i)c[o0]nference rep[o0]rt\W{{0,5}}(?:\(|<|\[|C|no)?\W{{0,2}}(?:[hs8~]\W{{0,3}})?"
+        rf"(?:r[ec][ep][tfl]?\w?|report|no)?\W{{0,4}}(?:no\W{{0,3}})?(?:\d\d\d?\W{{1,3}})?{num}(?!\d)")
+
+
+def printed(text: str, over: str, num: int) -> int:
+    """How surely the page *text*, and *over* the next, begins the report: 5
+    where its title does, 4 where its terms do, 2 where a scan is too poor
+    to tell."""
+    met = _MET_RE.search(text)
+    title = heading(num).search(text)
+    if not met and not title:
         return 0
-    score = 0
-    if re.search(rf"(?i)c[o0]nference rep[o0]rt\W{{0,5}}(?:\(|<|\[|C|no)?\W{{0,2}}(?:[hs8]\W{{0,3}})?"
-                 rf"(?:r[ec][ep][tfl]?\w?|report|no)?\W{{0,4}}(?:no\W{{0,3}})?(?:\d\d\d?\W{{1,3}})?{num}(?!\d)", text):
-        score += 3
-    if re.search(r"(?i)committee [o0]f conference [o0]n the disagreeing v[o0]tes", text):
-        score += 2
-    if re.search(r"(?i)the conference report and (?:accompanying )?(?:joint )?(?:explanatory )?"
-                 r"statement (?:is|are|was) as f|following conference report and statement"
-                 r"|having met,? after full and free", text):
-        score += 2
-    return score
+    after = text[(met or title).start():] + " " + over
+    terms = _TERMS_RE.search(after[:2500])
+    if _ELSEWHERE_RE.search(after[:2000]) and not terms:
+        return 0
+    if terms:
+        return 5 if title else 4
+    return 0 if re.search(r"(?i)this report,? signed|submitted a rep", after[:1500]) else 2
+
+
+def elsewhere(text: str, vol: int, date: str) -> list:
+    """Where a page that only presents the report says it is printed: [a
+    page], or the day, as a date."""
+    out = []
+    for m in _ELSEWHERE_RE.finditer(text):
+        where = m["where"]
+        page = re.search(r"(?i)pages?\W{1,3}(?:H\W{0,2})?(\d{1,2},?\d{3})", where)
+        if page and lh.crecb_granule(vol, int(page[1].replace(",", ""))):
+            out.append(int(page[1].replace(",", "")))
+        day = datetime.date.fromisoformat(date)
+        named = re.search(r"(?i)\b(jan|feb|mar|apr|may|june?|july?|aug|sep|oct|nov|dec)\w*\.? (\d{1,2})\b", where)
+        if named:
+            month = "jan feb mar apr may jun jul aug sep oct nov dec".split().index(named[1][:3].lower()) + 1
+            try:
+                out.append(day.replace(month=month, day=int(named[2])).isoformat())
+            except ValueError:
+                pass
+        elif re.search(r"(?i)tomorrow", where):
+            out.append((day + datetime.timedelta(1)).isoformat())
+        elif re.search(r"(?i)yesterday", where):
+            out.append((day - datetime.timedelta(1)).isoformat())
+        elif re.search(r"(?i)today", where):
+            out.append(date)
+    return out
+
+
+def naming(key: tuple) -> list:
+    """The House's days, three at most, on which the Record's text has the
+    report's number."""
+    try:
+        rows = requests.post("https://www.govinfo.gov/wssearch/search", timeout=90, json={
+            "historical": True, "offset": 0, "pageSize": 20, "sortBy": "2",
+            "query": f'collection:CRECB and congress:{key[0]} and "Rept" and "{key[0]}-{key[2]}"',
+            "facetToExpand": "", "facets": {}, "filterOrder": []}).json().get("resultSet") or []
+    except (requests.RequestException, ValueError):
+        return []
+    files = {row["fieldMap"]["url"].partition("/pkg/")[2] for row in rows}
+    return [g for vol in range(FIRST_VOL, LAST_VOL + 1) for g in lh._crecb().get(vol) or []
+            if g.kind == "H" and g.path in files][:3]
 
 
 def look(args: tuple) -> tuple:
-    """The page that prints a report, of those named for it and the page
-    after each: (key, vol, page, granule, score)."""
+    """The page that prints a report, of those named for it, the page after
+    each, and those they send the reader to: (key, (score, volume, page,
+    granule))."""
     key, places = args
-    best = (0, 0, 0, None)
-    docs = {}
-    for vol, page, g in places:
+    best, docs, sent = (0, 0, 0, None), {}, []
+
+    def words(g, i):
+        doc = docs.get(g.path)
+        if doc is None:
+            doc = docs[g.path] = pdfium.PdfDocument(Remote(g.url))
+        return plain([doc[i].get_textpage().get_text_range()]) if 0 <= i < len(doc) else ""
+
+    def judge(vol, g, i, text, over):
+        nonlocal best
+        score = printed(text, over, key[2])
+        if score > best[0]:
+            best = (score, vol, g.first + i, g)
+
+    def at(vol, page, g):
+        i = page - g.first
+        here, over = words(g, i), words(g, i + 1)
+        judge(vol, g, i, here, over)
+        sent.extend((vol, w) for w in elsewhere(here + " " + over, vol, g.date))
+        if best[0] < SURE and over:
+            judge(vol, g, i + 1, over, words(g, i + 2))
+
+    def through(vol, g):
+        """Every page of a day, for the report's title."""
+        if g is None:
+            return
+        doc = pdfium.PdfDocument(requests.get(g.url, timeout=120).content)
+        pages = [plain([doc[i].get_textpage().get_text_range()]) for i in range(len(doc))]
+        for i, text in enumerate(pages):
+            if heading(key[2]).search(text):
+                judge(vol, g, i, text, pages[i + 1] if i + 1 < len(pages) else "")
+
+    def attempt(what, *args):
         try:
-            doc = docs.get(g.path) or docs.setdefault(g.path, pdfium.PdfDocument(Remote(g.url)))
-            for i in (page - g.first, page - g.first + 1):
-                if 0 <= i < len(doc):
-                    score = printed(plain([doc[i].get_textpage().get_text_range()]), key[2])
-                    if score > best[0]:
-                        best = (score, vol, g.first + i, g)
-                    if score >= SURE:
-                        break
+            what(*args)
         except Exception as exc:
-            print(f"  {key} {g.path}: {exc}", flush=True)
+            print(f"  {key} {args}: {exc}", flush=True)
+
+    for place in places:
+        attempt(at, *place)
         if best[0] >= SURE:
-            break
+            return key, best
+    sent = list(dict.fromkeys(sent))
+    for vol, where in sent:
+        if isinstance(where, int) and best[0] < SURE:
+            attempt(at, vol, where, lh.crecb_granule(vol, where, chamber="H"))
+    for vol, where in sent[:4]:
+        if isinstance(where, str) and best[0] < SURE:
+            attempt(through, vol, lh.crecb_day(vol, where, "H"))
+    if best[0] < SURE and key[0] >= 91:         # "94-1733" is no other report's
+        for g in naming(key):
+            if best[0] < SURE:
+                attempt(through, g.vol, g)
     return key, best
 
 

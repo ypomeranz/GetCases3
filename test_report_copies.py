@@ -6,6 +6,7 @@ four parts, one from each committee that reported; its link service answers
 It leads who asks for the second part of H.R. Rep. No. 103-8 to its first.
 """
 
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -231,6 +232,43 @@ class RecordTests(unittest.TestCase):
     def test_the_senates_report_of_the_number_is_another(self):
         self.assertIsNone(lh.conference_page(dict(src="rpt", ch="s", cong=94, num=1733)))
         self.assertIsNone(lh.conference_page(dict(src="doc", ch="h", cong=94, num=1733)))
+
+
+class IndexTests(unittest.TestCase):
+    """How tools/build_conference_index.py reads the Record."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+        cls.addClassCleanup(sys.path.pop, 0)
+        import build_conference_index
+        cls.build = build_conference_index
+
+    def test_a_history_says_where_a_report_was_submitted(self):
+        said = ("Conferees appointed, 31274.-Conf erence re-\n port <H. Rept. 94-1733), "
+                "submitted in the House and agreed to, 33658, 34225.-Conference report "
+                "submitted in the Senate and agreed to, 33813.-Examined and signed, 35079.")
+        self.assertEqual(self.build.entries(122, [said]),
+                         [(94, "h", 1733, [33658, 34225, 33813])])
+        self.assertEqual(self.build.entries(102, [
+            "Conference report (No. 2287) submitted in House and agreed to, 11640.-Exa"]),
+            [(0, "h", 2287, [11640])])
+
+    def test_the_page_that_prints_it_has_its_terms(self):
+        met = ("CONFERENCE REPORT (H. REPT. No. 94-1733) The committee of conference on "
+               "the disagreeing votes of the two Houses having met, have agreed to recommend "
+               "and do recommend to their respective Houses ")
+        self.assertEqual(self.build.printed(met + "as follows: That the House", "", 1733), 5)
+        self.assertEqual(self.build.printed(met + "as follows: That the House", "", 648), 4)
+        # A page that presents it, and says where it is.
+        read = met + ("this report, signed by all of the conferees. (The conference report "
+                      "is printed in the RECORD of March 23, 1976 beginning at page 7677.)")
+        self.assertEqual(self.build.printed(read, "", 1733), 0)
+        self.assertEqual(self.build.elsewhere(read, 122, "1976-03-25"),
+                         [7677, "1976-03-23"])
+        self.assertEqual(self.build.elsewhere(
+            "(For conference report, see House proceedings of tomorrow).", 102, "1956-07-24"),
+            ["1956-07-25"])
 
 
 class BrowserTests(unittest.TestCase):
