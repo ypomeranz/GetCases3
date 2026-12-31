@@ -21,6 +21,7 @@ from tkinter import messagebox
 import app_files
 import app_settings
 import installation
+import mac_update
 from app_settings import load_config, save_config
 
 TITLE = "Check for Updates"
@@ -68,7 +69,8 @@ def _newer_release() -> dict:
     with open(app_files.program(), "rb") as file:
         own = "sha256:" + hashlib.file_digest(file, "sha256").hexdigest() \
             if hasattr(hashlib, "file_digest") else ""
-    return {} if own in release["programs"] else release
+    return {} if own and own in [
+        file["digest"] for file in release["files"]] else release
 
 
 def _checked_release(app, found: dict) -> None:
@@ -78,6 +80,8 @@ def _checked_release(app, found: dict) -> None:
     elif not found:
         app._status_var.set("GetCases is up to date.")
         messagebox.showinfo(TITLE, "You're running the latest version.")
+    elif mac_update.running_app() and mac_update.published(found):
+        _offer_mac_update(app, found)
     elif messagebox.askyesno(
             "Update Available",
             f"A newer GetCases was published on {found['published'][:10]}."
@@ -87,6 +91,67 @@ def _checked_release(app, found: dict) -> None:
                "Once it has downloaded, open it: it takes this one's place. ")
             + "Your settings and saved opinions are kept."):
         webbrowser.open(found["url"])
+
+
+def _offer_mac_update(app, found: dict) -> None:
+    """GetCases.app, where it can be replaced, replaces itself."""
+    program, file = mac_update.running_app(), mac_update.published(found)
+    if not messagebox.askyesno(
+            "Update Available",
+            f"A newer GetCases was published on {found['published'][:10]}."
+            f"\n\nInstall it now? GetCases will download it "
+            f"({max(1, round(file['size'] / 1e6))} MB), close its windows "
+            "and open again. Your settings and saved opinions are kept."):
+        app._status_var.set("")
+        return
+
+    def came(percent: int) -> None:
+        app.post_root(app._status_var.set,
+                      f"Downloading the new GetCases… {percent}%"
+                      if percent < 100 else "Checking the new GetCases…")
+
+    def run() -> None:
+        try:
+            new = mac_update.fetch(file, came)
+        except Exception as exc:
+            app.post_root(_mac_update_failed, app, str(exc), found["url"])
+        else:
+            app.post_root(_swap_mac_app, app, program, new)
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+def _swap_mac_app(app, program: Path, new: Path) -> None:
+    app._status_var.set("Update downloaded — restarting…")
+    try:
+        mac_update.swap_when_closed(program, new)
+    except OSError as exc:
+        _mac_update_failed(app, str(exc))
+    else:
+        app.root.destroy()
+
+
+def _mac_update_failed(app, why: str, url: str = "") -> None:
+    app._status_var.set("Update failed.")
+    if messagebox.askyesno(
+            "Update Failed",
+            f"The new GetCases was not installed:\n\n{why}\n\nThis one is as "
+            "it was. Open the page to download the new one yourself?"):
+        webbrowser.open(url or mac_update.RELEASES)
+
+
+def say_if_mac_update_failed(app) -> bool:
+    """GetCases was opened again after its new version could not be put in
+    its place: say so.  False where that did not happen."""
+    why = mac_update.take_failure() if sys.platform == "darwin" else ""
+    if not why:
+        return False
+    if "not permitted" in why:
+        why = ("macOS did not let GetCases replace itself. Turn on GetCases "
+               "under System Settings → Privacy & Security → App Management, "
+               "then check for updates again.")
+    _mac_update_failed(app, why)
+    return True
 
 
 def offer_to_replace(app) -> None:

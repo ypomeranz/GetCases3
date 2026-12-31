@@ -3,6 +3,10 @@
 # Pushing a tag like v2026.12.24 builds them and publishes them as that
 # release.  A change to how they are built only tries the build: its files are
 # under the run's Artifacts for two weeks.
+#
+# The Mac app is signed with the key in the repository's secret
+# MAC_SIGNING_KEY, so that the copies people have take it for their next
+# version; without that secret it is signed with none.
 name: Build
 
 on:
@@ -12,6 +16,7 @@ on:
       - .github/workflows/build.yml
       - GetCases.spec
       - mac/**
+      - mac_update.py
       - requirements.txt
     tags: ["v*"]
   workflow_dispatch:
@@ -87,7 +92,21 @@ jobs:
           pkgutil --check-signature "$RUNNER_TEMP/python.pkg" | grep "Python Software Foundation"
           sudo installer -pkg "$RUNNER_TEMP/python.pkg" -target /
           echo /Library/Frameworks/Python.framework/Versions/3.14/bin >> "$GITHUB_PATH"
+      - name: Try signing and updating
+        run: python3 -m unittest -v test_mac_update mac/test_updating_itself.py
+      - name: Get the signing key
+        env:
+          KEY: ${{ secrets.MAC_SIGNING_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::warning::There is no MAC_SIGNING_KEY secret: this app is not signed with GetCases' key, and the copies people have will not install it by themselves."
+            exit 0
+          fi
+          mkdir -m 700 ~/.getcases
+          printf '%s\n' "$KEY" > ~/.getcases/MAC_SIGNING_KEY.txt
       - run: mac/build.sh
+      - if: always()
+        run: rm -rf ~/.getcases
       - name: Open it as a new user would
         run: |
           app="$HOME/Library/Caches/GetCases-mac/dist/GetCases.app"
@@ -113,6 +132,8 @@ jobs:
           ls "$HOME/Library/Application Support/GetCases/data/opinions.jsonl"
           echo "::notice::Windows on screen: $(cat windows.txt)"
           if ! grep -q GetCases windows.txt; then echo "::error::Set Up GetCases did not open"; exit 1; fi
+      - name: Have it update itself
+        run: GETCASES_APP="$HOME/Library/Caches/GetCases-mac/dist/GetCases.app" python3 -m unittest -v mac/test_updating_itself.py
       - name: Pack it
         run: ditto -c -k --keepParent "$HOME/Library/Caches/GetCases-mac/dist/GetCases.app" GetCases-mac-${{ matrix.arch }}.zip
       - uses: actions/upload-artifact@v4

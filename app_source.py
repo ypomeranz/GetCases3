@@ -36,6 +36,7 @@ FILES = (
     "spotlight_search.py",
     "spotlight_window.py",
     "mac_panel.py",
+    "mac_update.py",
     "case_suggestions.py",
     "open_windows.py",
     "lookup_dialogs.py",

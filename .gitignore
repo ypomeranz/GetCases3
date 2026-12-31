@@ -58,5 +58,8 @@ _states_build/
 # opinion_numbers.tsv.gz, are tracked.
 _opinions_build/
 
+# The key GetCases.app is signed with: never to be here.
+MAC_SIGNING_KEY*
+
 # What tools/build_sct_pages.py fetched.
 _sct_build/

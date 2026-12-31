@@ -242,7 +242,7 @@ class ReleaseTests(_Config):
         self.package()
         with patch.object(updater, "latest_release", return_value={
                 "published": published, "url": "u", "version": version,
-                "programs": list(programs)}):
+                "files": [{"digest": digest} for digest in programs]}):
             return app_updates._newer_release().get("url")
 
     def test_a_later_one_is_offered(self):
@@ -268,12 +268,14 @@ class ReleaseTests(_Config):
     def test_only_a_program_for_this_kind_of_computer_counts(self):
         release = {"tag_name": "v2027.1.2", "published_at": "p",
                    "html_url": "u", "assets": [
-                       {"name": "GetCases.exe", "digest": "sha256:w"}]}
+                       {"name": "GetCases.exe", "digest": "sha256:w",
+                        "size": 7, "browser_download_url": "d"}]}
         with patch.object(updater, "_api_get_json", return_value=release):
             with patch.object(updater.sys, "platform", "win32"):
                 self.assertEqual(updater.latest_release(), {
                     "published": "p", "version": (2027, 1, 2), "url": "u",
-                    "programs": ["sha256:w"]})
+                    "files": [{"name": "GetCases.exe", "url": "d",
+                               "size": 7, "digest": "sha256:w"}]})
             with patch.object(updater.sys, "platform", "darwin"):
                 self.assertIsNone(updater.latest_release())
 

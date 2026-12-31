@@ -91,6 +91,13 @@ def _ssl_context() -> ssl.SSLContext:
 # GitHub queries
 # ---------------------------------------------------------------------------
 
+def opened(url: str):
+    """The answer to *url*, to be read and closed."""
+    return urllib.request.urlopen(
+        urllib.request.Request(url, headers={"User-Agent": _UA}),
+        timeout=_TIMEOUT, context=_ssl_context())
+
+
 def _api_get_json(url: str) -> dict:
     req = urllib.request.Request(url, headers={
         "User-Agent": _UA,
@@ -130,10 +137,11 @@ def latest_commit() -> dict:
 
 
 def latest_release() -> Optional[dict]:
-    """``{'published', 'version', 'url', 'programs'}`` of the newest release
+    """``{'published', 'version', 'url', 'files'}`` of the newest release
     on GitHub, for a packaged GetCases; None where it has no program for this
     kind of computer.  The version is its tag's, as numbers ("v2026.12.24" is
-    (2026, 12, 24)), or (); the programs are by their SHA-256 ("sha256:…")."""
+    (2026, 12, 24)), or (); each file is a program for it, by its 'name',
+    'url', 'size' and 'digest' ("sha256:…")."""
     try:
         data = _api_get_json(f"{_API}/repos/{REPO_SLUG}/releases/latest")
     except urllib.error.HTTPError as exc:
@@ -149,7 +157,11 @@ def latest_release() -> Optional[dict]:
     return {"published": data.get("published_at") or "",
             "version": version_numbers(data.get("tag_name") or ""),
             "url": data.get("html_url") or "",
-            "programs": [asset.get("digest") or "" for asset in programs]}
+            "files": [{"name": asset.get("name") or "",
+                       "url": asset.get("browser_download_url") or "",
+                       "size": asset.get("size") or 0,
+                       "digest": asset.get("digest") or ""}
+                      for asset in programs]}
 
 
 def version_numbers(version: str) -> tuple:
@@ -248,10 +260,7 @@ def download_and_stage(dest_dir: Optional[Path] = None) -> Path:
     dest_dir = dest_dir or Path(tempfile.mkdtemp(prefix="getcases_update_"))
     tar_path = dest_dir / "main.tar.gz"
     url = f"https://codeload.github.com/{REPO_SLUG}/tar.gz/refs/heads/{BRANCH}"
-    req = urllib.request.Request(url, headers={"User-Agent": _UA})
-    with urllib.request.urlopen(req, timeout=_TIMEOUT,
-                                context=_ssl_context()) as resp, \
-            open(tar_path, "wb") as fh:
+    with opened(url) as resp, open(tar_path, "wb") as fh:
         shutil.copyfileobj(resp, fh)
     extract_dir = dest_dir / "extract"
     extract_dir.mkdir(exist_ok=True)

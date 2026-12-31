@@ -586,12 +586,13 @@ class CourtListenerGUI:
     def greet(self) -> None:
         """Started by hand: put something on screen.  With an older GetCases
         installed, that is whether this one should take its place."""
-        if installation.possible():
+        if app_files.packaged():
             threading.Thread(target=self._renew_extension,
                              daemon=True).start()
-            if installation.replaces_installed():
-                app_updates.offer_to_replace(self)
-                return
+        if installation.possible() and installation.replaces_installed():
+            app_updates.offer_to_replace(self)
+            return
+        app_updates.say_if_mac_update_failed(self)
         self.open_first_window()
 
     def open_first_window(self) -> None:

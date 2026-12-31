@@ -30,7 +30,22 @@ echo "Building. This takes a few minutes..."
 "$python" -m PyInstaller --noconfirm --log-level WARN \
     --distpath "$made/dist" --workpath "$made/work" mac/GetCases-mac.spec
 rm -rf "$made/dist/GetCases"        # a step on the way to the app
-codesign --verify --deep --strict "$made/dist/GetCases.app"
+app="$made/dist/GetCases.app"
+# With GetCases' key, where this Mac has it (see BUILDING.md).
+key="${MAC_SIGNING_KEY_FILE:-$HOME/.getcases/MAC_SIGNING_KEY.txt}"
+if [ -f "$key" ]; then
+    mac/sign.sh "$key" "$app"
+    codesign --verify "-R=$("$python" mac_update.py)" "$app" || {
+        echo "It is signed with another key than CERTIFICATE in mac_update.py,"
+        echo "so the copies people have would not take it for an update."
+        exit 1
+    }
+    echo "Signed with GetCases' key."
+else
+    codesign --verify --deep --strict "$app"
+    echo "NOT signed with GetCases' key, which is not at $key:"
+    echo "copies people have will not install this one by themselves."
+fi
 
 echo "Built $made/dist/GetCases.app"
 echo "Drag it to Applications. To see it in Finder:"
