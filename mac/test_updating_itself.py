@@ -100,7 +100,7 @@ class UpdateTests(unittest.TestCase):
                     ["codesign", "-d", "-r-", app], text=True,
                     capture_output=True)
                 wanted.append((said.stdout + said.stderr).split(
-                    "designated =>")[1].strip())
+                    "designated =>")[1].splitlines()[0].strip())
             self.assertEqual(wanted[0], wanted[1])
             self.assertIn(self.keys[key][1], wanted[0].lower())
         self.assertNotIn("signing.keychain",

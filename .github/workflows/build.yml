@@ -184,7 +184,7 @@ jobs:
           Nothing else needs to be installed. GetCases is not signed by a registered company, so the first time you open it:
 
           - **Windows** says *Windows protected your PC*: click **More info**, then **Run anyway**.
-          - **Mac**: open the zip, drag GetCases to **Applications** and open it. When macOS says it can't check it, go to **System Settings → Privacy & Security**, click **Open Anyway**, and open it again.
+          - **Mac**: open the zip, drag GetCases to **Applications** and open it. When macOS says it can't check it, go to **System Settings → Privacy & Security**, click **Open Anyway**, and open it again. That is once only: **Settings → Check for Updates…** installs later versions by itself.
           NOTES
           # The release is there already if the tag was made by publishing one.
           if gh release view "$TAG" > /dev/null 2>&1; then

@@ -762,7 +762,7 @@ automatic matching that can go wrong. In particular:
   `US Reports` folder; GetCases.exe keeps both in `%LOCALAPPDATA%\GetCases`.
 - **Updating:** **Settings → Check for Updates…** installs the latest version
   and keeps your saved opinions (GetCases.exe opens the page to download the
-  new one). It updates the Chrome extension's folder too;
+  new one; the Mac app, in Applications, puts the new one in its own place). It updates the Chrome extension's folder too;
   click its reload arrow in `chrome://extensions` afterwards.
 - **The Chrome extension** sends a page's text only to GetCases, on your own
   computer, and only while GetCases is running. The cookies it reads are

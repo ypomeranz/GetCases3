@@ -23,6 +23,10 @@ does: whoever is given it has them. It copies them to
 `~/Library/Application Support/GetCases` the first time and keeps its own from
 then on. Settings and bookmarks are shared with GetCases run from its source.
 
+Signed with GetCases' key, which `mac/build.sh` does where the Mac has it, it is
+what a GetCases already out takes for its next version: see [The key it is
+signed with](../BUILDING.md#the-key-it-is-signed-with).
+
 ## Starting it
 
 It starts in the background with no window (but for Set Up GetCases, until that

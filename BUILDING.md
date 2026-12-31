@@ -110,8 +110,38 @@ files; the name above says which is which.
    Privacy & Security → Accessibility** and **Input Monitoring**, then quit and
    reopen it. A new build may have to be allowed again.
 
-To avoid step 2, join the Apple Developer Program (paid each year), then sign the
-app with a Developer ID certificate and have Apple notarize it.
+Step 2 is for the first GetCases only: **Settings → Check for Updates…**
+downloads each later one and puts it in this one's place, which macOS does not
+ask about. That takes a GetCases in **Applications**, or another folder its
+reader can write to, and new versions signed with the same key (next). Where it
+can't, it opens the page to download the new one, and step 2 comes again.
+
+To avoid step 2 for new readers too, join the Apple Developer Program (paid each
+year), then sign the app with a Developer ID certificate and have Apple notarize
+it.
+
+### The key it is signed with
+
+A GetCases installs a new version by itself only if that is signed with
+GetCases' own key, wherever it was built. The key is one file of text,
+`MAC_SIGNING_KEY.txt`:
+
+- **On GitHub:** *Settings ▸ Secrets and variables ▸ Actions ▸ New repository
+  secret*, named `MAC_SIGNING_KEY`, its value all the text in the file.
+- **On a Mac that builds it:** with the file in Downloads, in Terminal:
+
+  ```bash
+  mkdir -p ~/.getcases && mv ~/Downloads/MAC_SIGNING_KEY.txt ~/.getcases/
+  ```
+
+`mac/build.sh` then says *Signed with GetCases' key*. Without the key a build
+still works, but copies already out won't install it by themselves.
+
+Keep a copy where only you can get at it, and never in this repository, which is
+public: whoever has it, and can publish a release here, can put a program on
+your readers' Macs. If it is lost, make another (`mac/make_key.sh`) and put the
+number that prints in `mac_update.py`, as `CERTIFICATE`; everyone then downloads
+the next version by hand, once.
 
 ### What to check on the first Mac build
 
@@ -150,13 +180,19 @@ A push that changes how they are built tries the build without publishing it. Th
 programs, and a picture of each just after it started, are under that run's
 **Artifacts**.
 
+Mac programs built without the `MAC_SIGNING_KEY` secret are published all the
+same, with a warning on the run's page (see [The key it is signed
+with](#the-key-it-is-signed-with)).
+
 ### By hand
 
 1. On GitHub, open the project and choose **Releases → Draft a new release**.
 2. Give it the tag `v` and the build's date, without extra zeros: `v2026.12.24`,
    `v2027.1.5`. Packaged programs compare this with their own date.
 3. Drag in `dist\GetCases.exe`, the Mac zip or zips, or both. Keep the endings:
-   Windows programs look for an `.exe`, Mac ones for a `.zip` or `.dmg`.
+   Windows programs look for an `.exe`, Mac ones for a `.zip` or `.dmg`. Keep the
+   Mac zips' whole names too: a Mac installs by itself only the one named for its
+   kind of processor.
 4. Publish.
 
 The README's download link then works, and **Settings → Check for Updates…** in
