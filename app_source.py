@@ -40,6 +40,7 @@ FILES = (
     "case_suggestions.py",
     "neutral_cites.py",
     "slip_text.py",
+    "separate_bylines.py",
     "open_windows.py",
     "lookup_dialogs.py",
     "stored_opinions.py",

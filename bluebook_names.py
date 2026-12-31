@@ -2817,6 +2817,13 @@ def _first_listed_party(side: str) -> str:
     Covid-19 Vaccination & Testing; Emergency Temp. Standard")."""
     side = _INTERVENER_AFTER_RE.sub("", cut_description(side.split(";", 1)[0]))
     side = _CLERKS_TRADES_RE.sub(r"\1", side)
+    m = _NAMED_TWICE_RE.match(side)
+    if m:
+        # (Its last period may end an abbreviation: "Corp. Electronic …".)
+        side = side[:m.end("party") + (side[m.end("party")] == ".")]
+    m = _AFTER_DESIGNATOR_RE.search(side)
+    if m:
+        side = side[:m.end()].rstrip()
     union = union_name(side)
     if union:
         return union
@@ -3529,7 +3536,7 @@ _CAPS_RUN_SMALL_WORDS = frozenset({
 # re Estate and Guardianship of TRIESTINA DI CARLO").
 _IN_RE_KIND_RE = re.compile(
     r"(?:the\s+)?((?:estate|marriage|adoption|guardianship|custody|welfare|"
-    r"parentage|paternity|conservatorship|dependency)"
+    r"parentage|paternity|conservatorship|dependency|detention|commitment)"
     r"(?:\s+(?:and|&)\s+(?:the\s+)?[A-Za-z]+)?\s+of)",
     re.IGNORECASE)
 # …and what goes: what "In re" already says (rule 10.2.1(b)).
@@ -3565,6 +3572,11 @@ def _caps_run_sentence_end(token: str) -> bool:
                 or core.lower() in _TABLE_ABBREVIATIONS)
 
 
+_ALIAS_CLAUSE_RE = re.compile(
+    r",?\s+(?:[adfnpt]/k?/?[aw](?:/k/a)?)\s.*?(?=,?\s+Debtors?\b|\.\s+(?-i:[A-Z])|"
+    r"\s+v\.\s|$)", re.IGNORECASE)
+
+
 def in_re_caps_name(caption: str) -> str | None:
     """The name of a mixed-case "In re" (or "Ex parte") caption whose matter
     Scholar set in capitals — "In re WESTERN LIQUID ASPHALT CASES" — with
@@ -3574,7 +3586,21 @@ def in_re_caps_name(caption: str) -> str | None:
     if not m:
         return None
     prefix = _PROCEDURAL_CANON.get(re.sub(r"\s+", " ", m.group(1).lower()))
-    tokens = caption[m.end():].split()
+    # Another name the same party goes by is not its name: "In re Carl T.
+    # MITCHELL, P/K/A Twista, Debtor".
+    body = _ALIAS_CLAUSE_RE.sub("", caption[m.end():])
+    # The kind of matter in capitals with the name, the given names between in
+    # ordinary case: "In re the DETENTION OF Donald HENRICKSON".
+    kind = _IN_RE_KIND_RE.match(body)
+    if (kind and kind.group(1).split()[0].isupper()
+            and re.match(r"\s+(?:[A-Z][a-z][\w'’-]*\s+|[A-Z]\.\s*)+[A-Z]{2}",
+                         body[kind.end():])):
+        lead = re.sub(r"\bOf\b", "of", re.sub(r"\bAnd\b", "and",
+                                              kind.group(1).title()))
+        rest = re.sub(r"^\s+(?:[A-Z][a-z][\w'’-]*\s+|[A-Z]\.\s*)+", " ",
+                      body[kind.end():])
+        body = lead + rest
+    tokens = body.split()
     # A lone initial opens no name: "Felix M. PALACIOS" is Palacios.
     start = next((i for i, t in enumerate(tokens) if _caps_run_word(t)
                   and len(re.sub(r"[^A-Za-z]", "", t)) >= 2), None)
@@ -3918,6 +3944,56 @@ _PROCEDURAL_PARTY_END_RE = re.compile(
     re.IGNORECASE)
 
 
+_SPOUSES_RE = re.compile(
+    r"(?P<kind>(?:the\s+)?marriage\s+of)\s+(?P<one>[^,&]+?),?\s+(?:and|&)\s+"
+    r"(?P<other>[^,&]+)$", re.IGNORECASE)
+
+
+def _spouses(matter: str) -> str:
+    """A "Marriage of" two people by the surname they share, or by each one's:
+    "Marriage of Gloria Loucille and Robert William Brown" is the Marriage of
+    Brown."""
+    m = _SPOUSES_RE.fullmatch(matter.strip())
+    if not m:
+        return matter
+    one, other = m.group("one").split(), m.group("other").split()
+    if len(other) < 2 or not is_given_name(other[0]):
+        return matter
+    last = _strip_given_names(m.group("other").strip(), relaxed=False)
+    if last is None:
+        return matter
+    if one[-1].lower() == other[-1].lower() or (
+            is_given_name(one[0])
+            and (len(one) == 1 or not _strip_given_names(
+                m.group("one").strip(), relaxed=False)
+                 or is_given_name(one[-1]))):
+        return f"{m.group('kind')} {last}"
+    first = _strip_given_names(m.group("one").strip(), relaxed=False)
+    return f"{m.group('kind')} {first} & {last}" if first else matter
+
+
+def _first_of_firms(matter: str) -> str:
+    """The first of the firms an "In re" caption lists as petitioners — "In re
+    Burlington Northern, Inc., Burlington Northern Railroad Co., Union
+    Pacific Corp., …" (822 F.2d 518) — and not a title that runs on past a
+    firm's name to say what the matter is ("In re Enron Corp. Securities
+    Litigation")."""
+    if re.search(r"\b(?:litig(?:ation|\.)?|cases?|proceedings?|rules?|"
+                 r"investigation|arbitration|between|sec(?:urities|\.)|antitrust|liab(?:ility|\.)|"
+                 r"patents?|claims?|derivative|bankr(?:uptcy|\.)?)\b", matter,
+                 re.IGNORECASE):
+        return matter
+    for m in _ENTITY_LIST_BREAK_RE.finditer(matter):
+        before = _word_key(matter[:m.start()].rsplit(None, 1)[-1])
+        after = [_word_key(w) for w in matter[m.end():].split()]
+        if (before in _LIST_CLOSING_DESIGNATORS and after
+                and after[0] not in _APPOSITIVE_ENTITY_TERMS
+                and (any(w in _LIST_CLOSING_DESIGNATORS for w in after)
+                     or re.fullmatch(r"\s*(?:[A-Z]\.\s?)+", matter[m.end():]))):
+            return matter[:m.start()]
+    return matter
+
+
 def _format_procedural(party: str, *, recognize_initials: bool,
                        names: _OpinionNames | None = None) -> str | None:
     """Canonicalize a procedural-phrase prefix and abbreviate the party that
@@ -3955,6 +4031,7 @@ def _format_procedural(party: str, *, recognize_initials: bool,
         rest = rest[proceeding.end():]
     if not rest:
         return None
+    rest = _first_of_firms(_spouses(rest))
     prefix = _PROCEDURAL_CANON[re.sub(r"\s+", " ", m.group(1).lower())]
     party = _abbreviate_party(rest, recognize_initials=recognize_initials,
                               names=names)
@@ -5036,6 +5113,57 @@ _CLERKS_NOTE_RE = re.compile(
     r")\))+$|\sCA\d(?:/\d)?$", re.IGNORECASE)
 
 
+# The looseleaf services' cites that Federal Reporter pages of the 1980s and
+# '90s set over the caption, and CourtListener's names run into the first
+# party: "98 Cal. Daily Op. Serv. 6767, 98 Daily Journal D.A.R. 9430 Chong
+# Kook Kim", "54 Soc.Sec.Rep.Ser. 571, Medicare & Medicaid Guide P 45,775".
+_LOOSELEAF_CITE_RE = re.compile(
+    r"\s*(?:\d{1,4}(?:-\d)?\s+)?(?P<service>[A-Z][\w.&'’() -]{2,60}?)\s*"
+    r"(?:\b(?:P|Par\.?|CCH|No\.)\s*|¶+\s*)?"
+    r"(?:\d{1,3}(?:,\d{3})+|\d{2,6}[A-Z]?)(?:\s*,\s*|\s+|$)", re.IGNORECASE)
+_LOOSELEAF_SERVICE_RE = re.compile(
+    r"\((?:BNA|CCH|P-?H|RIA|MB|West)\)|Daily\s+(?:Op|Journal)|D\.\s?A\.\s?R\.|"
+    r"\bDec\.|Rep\.?\s?Ser|R\.\s?Serv|Soc\.\s?Sec|Lab\.\s?Cas|Trade\s+(?:Cas|Reg)|"
+    r"Trade\s+Reg|\bL\.\s?Rep|\bGuide\b|\bCas(?:es|\.)|U\.\s?S\.\s?L\.\s?W|"
+    r"A\.\s?F\.\s?T\.\s?R|\bU\.?S\.?T\.?C\b|U\.\s?S\.\s?P\.\s?Q|Evid\.\s?Serv|"
+    r"Envtl|\bE\.\s?R\.\s?C|L\.\s?R\.\s?R\.\s?M|\bRep(?:orts?|\.|\s*$)|Bankr\.",
+    re.IGNORECASE)
+
+
+def without_looseleaf_cites(caption: str) -> str:
+    """*caption* less the looseleaf cites it opens with."""
+    text = caption or ""
+    while True:
+        m = _LOOSELEAF_CITE_RE.match(text)
+        if (not m or not _LOOSELEAF_SERVICE_RE.search(m.group("service"))
+                or not re.search(r"[A-Za-z]{2}", text[m.end():])):
+            return text
+        text = text[m.end():]
+
+
+# A district court's docket number a court's own caption sets beside the "v."
+# and its text runs into the party: "v. 3:14-cr-00388-MMA-2 RAVNEET SINGH".
+_RUN_IN_DOCKET_RE = re.compile(
+    r"(?<!\w)\d{1,2}:\d{2}-[A-Za-z]{2}-\d{3,6}(?:-[A-Za-z0-9]{1,4})*(?=\s|$)")
+
+# An office set after a name with the comma lost: "Gary R. McCaughtry Warden".
+# (Only after a middle initial, which shows the name to be a person's.)
+_OFFICE_AFTER_NAME_RE = re.compile(
+    r"((?:^|\sv\.\s+)[A-Z][\w'’-]+\s+(?:[A-Z]\.\s*)+[A-Z][\w'’-]+)\s+"
+    r"(?:Warden|Sheriff|Superintendent|Secretary|Commissioner|Director|"
+    r"Administrator|Trustee|Executor|Executrix)(?=\s*$|\s+v\.\s|,)")
+
+# A party the caption names twice over: "Amalgamated Transit Union Amalgamated
+# Transit Union, Local 1005" is the Union and then its Local.
+_NAMED_TWICE_RE = re.compile(
+    r"^(?P<party>\S+\s+\S.{8,}?)[.,;]?\s+(?P=party)(?!\w).*$", re.IGNORECASE)
+
+# …and a person who follows a firm's designator with nothing between: "Home
+# Depot, Inc. Mary A. Coleman, Home Depot U.S.A., Inc."
+_AFTER_DESIGNATOR_RE = re.compile(
+    r"\b(?:Inc|Corp|Ltd|LLC|L\.L\.C|Co)\.?\s+(?=[A-Z][a-z]+\s+[A-Z]\.\s)")
+
+
 def _clean_caption(name: str) -> str:
     """*name* stripped of what is never part of a cited case name — the
     reporter's typography, footnote markers, cross-references, descriptive
@@ -5044,6 +5172,8 @@ def _clean_caption(name: str) -> str:
     # OCR renders the early reports' turned-comma apostrophe as U+2018
     # ("M‘Intosh"); normalize so name patterns and casing rules see it.
     name = re.sub(r"\s+", " ", (name or "").replace("‘", "'")).strip()
+    name = without_looseleaf_cites(name)
+    name = re.sub(r"\s+", " ", _RUN_IN_DOCKET_RE.sub("", name)).strip()
     name = normalize_et_al(name)
     # The Court's own short form of "Association", which the tables would
     # leave as it is: "National Collegiate Athletic Assn." is the NCAA.
@@ -5119,6 +5249,7 @@ def _clean_caption(name: str) -> str:
     # the party's name: "Coca Cola Bottling Co. of Fresno (a Corporation)",
     # "Triestina Di Carlo (a Minor)".
     name = re.sub(r"\s*\(\s*an?\s+[^)]{0,40}\)", "", name, flags=re.IGNORECASE)
+    name = _OFFICE_AFTER_NAME_RE.sub(r"\1", name)
     # Others who sue as a body, and what the body is: "FINN AND OTHERS AS
     # RAILROAD COMMISSION OF KENTUCKY".
     name = re.sub(r",?\s+(?:and|&)\s+others,?\s+as\s.*?(?=\s+vs?\.\s|$)", "",
@@ -5151,6 +5282,37 @@ def _clean_caption(name: str) -> str:
         r".*?(?=\s+vs?\.\s+|$)",
         "", name, flags=re.IGNORECASE)
     return name
+
+
+# What makes a matter's own name of what follows "Matter of": the person or
+# thing a court is asked to do something about, not a party against another.
+_MATTER_KIND_RE = re.compile(
+    r"\b(?:estate|marriage|adoption|guardianship|custody|welfare|parentage|"
+    r"paternity|conservatorship|dependency|detention|commitment|interest|"
+    r"termination|discipline|will|trust|debtors?|bankrupts?|litigation)\b",
+    re.IGNORECASE)
+
+
+def _one_matter(name: str) -> str:
+    """A procedural caption that names adversaries too, as it is cited (rule
+    10.2.1(b)).  New York's proceedings against an officer or a board, and the
+    claims and family matters it captions like them, are their parties' —
+    "Matter of Engels v. DiNapoli" is Engels v. DiNapoli — since a case with
+    adversaries takes no procedural phrase; a matter of someone's estate or
+    debts is the matter's alone, whoever came to be heard in it: "In re James
+    Vickers, Debtor. … v. Vickers" is In re Vickers."""
+    parts = _V_SPLIT_RE.split(name, maxsplit=1)
+    m = _PROCEDURAL_PREFIX_RE.match(name)
+    if len(parts) != 2 or not m or not parts[0][m.end():].strip():
+        return name
+    if (re.match(r"(?:in\s+the\s+)?matter\s+of\b", name, re.IGNORECASE)
+            and not _MATTER_KIND_RE.search(parts[0])
+            and re.search(r"[A-Za-z]{2}", parts[1])):
+        sides = [re.sub(r"^(?:the\s+)?(?:claim|application|petition)\s+of\s+",
+                        "", parts[0][m.end():].strip(), flags=re.IGNORECASE),
+                 parts[1]]
+        return " v. ".join(_first_listed_party(p) or p for p in sides)
+    return parts[0]
 
 
 def abbreviate_case_name(name: str, *, court_state: str = "",
@@ -5245,7 +5407,7 @@ def abbreviate_case_name(name: str, *, court_state: str = "",
                 rest[0], re.IGNORECASE)):
             parts = [_first_listed_party(p) or p for p in parts]
     else:
-        name = cut_companion_cases(name)
+        name = _one_matter(cut_companion_cases(name))
         parts = _V_SPLIT_RE.split(name, maxsplit=1)
     # Rule 10.2.1(d) keeps "The" when it is part of the name of the object of
     # an in rem action: an adversary-less caption opening with "The" names

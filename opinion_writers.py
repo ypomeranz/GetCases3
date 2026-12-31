@@ -12,6 +12,7 @@ import re
 from typing import Callable, Optional
 
 import federal_judges
+import separate_bylines
 from bluebook_names import _is_known_given_name as is_given_name
 from bluebook_parentheticals import decided_en_banc, judges_named
 from bylines import (
@@ -151,7 +152,8 @@ def _byline_text(block) -> str:
            if spans is not None else block.text())
     text = _comma_fixed(re.sub(r"\s+", " ", raw).strip())
     # A marker left in the text itself (CourtListener's).
-    return re.sub(r"^(?:\*\d+[A-Za-z]{0,2}\s+)+", "", text)
+    return re.sub(r"^[’'\s]*(?:\*\d+(?:[A-Za-z]{0,2}\s+|(?=[A-Z][a-z.]|[A-Z]{2})))+"
+                  r"|^[’']\s+", "", text)
 
 
 def _cased(name: str) -> str:
@@ -258,12 +260,20 @@ def _role_phrase(text: str) -> str:
     # …" is (Flaum, J., concurring).
     phrase = re.sub(r",?\s+(?:joined\s+by|with\s+whom|in\s+which)\b.*$",
                     "", phrase, flags=re.IGNORECASE | re.DOTALL)
-    phrase = phrase.rstrip(" .:;")
+    phrase = re.sub(r",?\s+(?:with|for|and\s+assigns)\s+(?:the\s+following\s+|"
+                    r"written\s+)?reasons(?:\s+assigned)?\b\W*$", "", phrase,
+                    flags=re.IGNORECASE)
+    phrase = re.split(r":\s", phrase, maxsplit=1)[0].rstrip(" .:;*")
     # A role the byline sets in parentheses closes them after it:
     # "ABRAHAMSON, J. (dissenting)." is (Abrahamson, J., dissenting).
-    if phrase.count(")") > phrase.count("("):
-        phrase = phrase[:phrase.rindex(")")].rstrip(" .:;,")
-    return phrase
+    depth = 0
+    for k, ch in enumerate(phrase):
+        depth += {"(": 1, ")": -1}.get(ch, 0)
+        if depth < 0:
+            phrase = phrase[:k].rstrip(" .:;,")
+            break
+    # "HOWARD, Presiding Judge, CONCURRING:"
+    return phrase.lower() if phrase.isupper() else phrase
 
 
 def _statement_writer(head: str) -> str:
@@ -440,6 +450,11 @@ class OpinionWriters:
         for k in range(1, len(tokens)):
             if " ".join(tokens[k:]).lower() in known:
                 return " ".join(tokens[k:])
+        # "M. S. Coleman": both given names, where one initial tells two judges
+        # of a surname apart.
+        if len(tokens) == 3 and all(re.fullmatch(r"[A-Z]\.", t)
+                                    for t in tokens[:2]):
+            return tokens[2]
         lone_initial = re.fullmatch(r"[A-Z]\.", tokens[0])
         # A federal judge the opinion names no other way goes by the surname
         # the Federal Judicial Center records: "DIANA GRIBBON MOTZ" is Motz,
@@ -477,13 +492,31 @@ class OpinionWriters:
             return self.in_chambers() or self._lead_parenthetical(part)
         if part.kind not in _SEPARATE_KINDS or not part.blocks:
             return ""
-        byline = next((line for line in map(_byline_text, part.blocks[:3])
-                       if not _WRITING_HEADING_RE.fullmatch(line)),
-                      _byline_text(part.blocks[0]))
+        lines = [_byline_text(b) for b in part.blocks[:4]]
+        at = next((k for k, line in enumerate(lines[:3])
+                   if not _WRITING_HEADING_RE.fullmatch(line)), 0)
+        byline = lines[at]
+        byline = (separate_bylines.restated(byline, " ".join(lines[at + 1:at + 2]))
+                  or byline)
+        # The writing's first sentence run on from it: "Marshall, C. J.,
+        # dissenting. The Industrial Commission, by virtue of …".
+        alone = separate_bylines.role_byline(byline)
+        if alone:
+            byline = alone.text
         role = _ROLE_RE.search(byline)
         if role:
             return self._byline_parenthetical(byline, role)
-        return _vote(byline) or _from_label(part.label or "", part.kind)
+        found = _vote(byline) or _from_label(part.label or "", part.kind)
+        # A name alone, the vote in the words under it: "Gary, P. J." / "I
+        # dissent on the ground that …".
+        if (part.kind in ("concurrence", "dissent")
+                and found in ("", "separate opinion")
+                and separate_bylines.named_alone(byline)):
+            byline = re.sub(r"\s*,?\s*said\s*:?$|[\s:,]+$", "", byline)
+            byline += (", dissenting" if part.kind == "dissent"
+                       else ", concurring")
+            return self._byline_parenthetical(byline, _ROLE_RE.search(byline))
+        return found
 
     def by_byline(self, byline: str) -> str:
         """The same for an opinion known only by the line that opens it, or by
@@ -530,8 +563,18 @@ class OpinionWriters:
     def _byline_parenthetical(self, byline: str, role: re.Match) -> str:
         """The parenthetical for a *byline* that gives the writer's *role*."""
         phrase = _role_phrase(byline[role.start():])
-        head = byline[:role.start()].strip().rstrip(", ")
-        head = re.sub(r"^(?:MR\.|MRS\.|MS\.)\s+", "", head,
+        head = byline[:role.start()].rstrip(" ,:;([—-")
+        # What the print runs into the byline: a signature's rule, the clerk's
+        # stamp or the disposition ("VACATED and REMANDED. Wiener, Circuit
+        # Judge, either dissenting …"), and the given names North Carolina
+        # sets after a surname two judges share ("Judge MARTIN (Harry C.)").
+        head = re.sub(r"^S/_*\s*|\s*\([A-Z][\w. ]{1,24}\)$|,\s*either$", "",
+                      head)
+        if re.search(r"\d|\b(?:affirmed|remanded|reversed|vacated)\.", head,
+                     re.IGNORECASE):
+            head = re.sub(r"^.*(?:\d|\.)\s+(?=[A-Z][\w'’-]+,\s*(?:C\.|P\.|J\.|"
+                          r"(?:\w+\s+){0,2}Judge|Justice)[^,]*$)", "", head)
+        head = re.sub(r"^(?:M[RE]\.|MRS\.|MS\.)\s+", "", head,
                       flags=re.IGNORECASE)
         of = ""
         if role.group(0)[:1].lower() in "sr":
@@ -545,7 +588,9 @@ class OpinionWriters:
         # & Kagan, JJ., dissenting).
         writers = [(self._surname(fix_name_case(n)), chief)
                    for n, chief in byline_writers(head)]
-        if writers and all(n for n, _chief in writers):
+        # (An initial is no judge: "OWEN, WILLIAM C., Jr., Senior Judge".)
+        if writers and not any(re.fullmatch(r"(?:[A-Z]\.\s*)*", n)
+                               for n, _chief in writers):
             return f"{of}{joint_writers(writers)}, {phrase}"
         # The chief-justice test must look only at the author's own
         # designation — "JUSTICE THOMAS, with whom THE CHIEF JUSTICE and
@@ -553,14 +598,22 @@ class OpinionWriters:
         author, role_named = ([s.strip() for s in head.split(",")] + [""])[:2]
         if (re.match(r"(?:THE\s+)?CHIEF\s+JUSTICE\b", author, re.IGNORECASE)
                 or re.fullmatch(r"(?:THE\s+)?(?:Chief\s+(?:Justice|Judge)"
-                                r"|C\.\s?J\.)", role_named, re.IGNORECASE)):
+                                r"|C\.\s?J\.?)", role_named, re.IGNORECASE)):
             title = "C.J."
+        # "Chief Judge FULD (concurring)."; "Smith, P. J., dissenting."
+        elif re.match(r"(?:Chief|Presiding)\s+(?:Justice|Judge)\s+\S", author,
+                      re.IGNORECASE):
+            title = _title(author)
+        elif re.match(r"(?:Acting\s+)?(?:Presiding\s+(?:Justice|Judge)|"
+                      r"P\.\s?J)\b", role_named, re.IGNORECASE):
+            title = "P.J."
         elif re.fullmatch(r"JJ\.?", role_named, re.IGNORECASE):
             title = "JJ."
         else:
             title = "J."
         name = self._surname(fix_name_case(re.sub(
-            r"^(?:THE\s+)?(?:CHIEF\s+)?JUSTICE\s+", "", author,
+            r"^(?:THE\s+)?(?:(?:CHIEF|PRESIDING|ASSOCIATE|CIRCUIT|DISTRICT)"
+            r"\s+)?(?:JUSTICE|JUDGE)\s+", "", author,
             flags=re.IGNORECASE).strip()))
         return f"{of}{name}, {title}, {phrase}" if name else ""
 

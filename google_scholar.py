@@ -59,6 +59,7 @@ import citations
 import recent_scotus
 import scholar_pages
 import scholar_window
+import separate_bylines
 from smart_quotes import educate_quotes
 
 try:
@@ -1640,6 +1641,12 @@ _PEEK_ROLE_RE = re.compile(
 )
 
 
+# The judges who join the opinion put their names under its writer's: "Hill,
+# J." / "WE CONCUR:" / "Staab, C.J." (Washington's courts).
+_SIGNED_CONCURRENCE_RE = re.compile(
+    r"\W*(?:WE|I)\s+CONCUR\s*:|\W*WE\s+CONCUR\W*$", re.IGNORECASE)
+
+
 def _peek_sep_kind_evidence(
     blocks: list, i: int, default: str = "concurrence"
 ) -> tuple[str, bool]:
@@ -1658,6 +1665,8 @@ def _peek_sep_kind_evidence(
                 or _SEP_OF_RE.match(t)
                 or (len(t) <= 400 and _STATEMENT_HEADER_RE.match(t))
                 or _OCR_JUSTICE_BYLINE_RE.match(t)):
+            break
+        if _SIGNED_CONCURRENCE_RE.match(t):
             break
         m = _PEEK_ROLE_RE.search(t[:300])
         if m:
@@ -1895,8 +1904,51 @@ def _split_inline_sep_headers(blocks: list[Block]) -> list[Block]:
                 tail.kind = "para"
                 out.append(tail)
                 continue
-        out.append(b)
+        out += _split_state_byline(b)
     return out
+
+
+# What a paragraph can open with before its byline: a page mark, or the number
+# a public-domain opinion gives the paragraph ("¶ 44.", "{¶ 24}", "[¶50.]").
+_BEFORE_BYLINE_RE = re.compile(
+    r"\s*(?:\*\d+[A-Za-z]?\s*|[\[{]?¶\s*\d+\.?\s*[\]}]?\s*)*")
+
+
+def _announces(byline: str) -> bool:
+    """Whether *byline* is a line of the front matter's that says who filed or
+    delivered what, not one that hands over to the writing itself."""
+    return bool(_NOT_SEP_RE.search(byline) and not re.search(
+        r"\bdelivered\s+the\s+following\b", byline, re.IGNORECASE))
+
+
+def _split_state_byline(b: Block) -> list[Block]:
+    """*b* as it is, or its byline and the words that run on from it, for the
+    bylines state courts print (see separate_bylines)."""
+    text = b.text()
+    if b.kind == "blockquote" or len(text) < 60:
+        return [b]
+    at = _BEFORE_BYLINE_RE.match(text).end()
+    opening = text[at:at + 1200].replace("\n", " ")
+    found = (separate_bylines.role_byline(opening)
+             or separate_bylines.vote_heading(opening)
+             or separate_bylines.name_then_role(opening))
+    if found is None or _announces(found.text) or (
+            found.text.endswith(":") and _INLINE_ROLE_OPEN_RE.match(text[:300])):
+        return [b]      # …or read where it stands (segment_blocks)
+    rest = text[at + found.end:].strip()
+    # What is said of the judge is not the judge's writing: "JUSTICE WHITE,
+    # dissenting in No. 153. He would hold the Act valid …"; nor is another
+    # judge's vote.
+    if (len(rest) < 40 or not re.match(r"[“\"‘'(\[{*¶]*[A-Z\d]", rest)
+            or re.match(r"(?:He|She|They|His|Her|Their)\b", rest)
+            or separate_bylines.role_byline(rest[:400])):
+        return [b]
+    head, tail = _split_block_at(b, at + found.end)
+    if tail.spans:
+        tail.spans[0] = replace(tail.spans[0],
+                                text=tail.spans[0].text.lstrip())
+        tail.spans = [x for x in tail.spans if x.text]
+    return [head, tail]
 
 # The majority opinion starts at an attribution block such as
 # "MR. JUSTICE BLACKMUN delivered the opinion of the Court." or "PER CURIAM."
@@ -2031,10 +2083,38 @@ def _content_text(b: Block) -> str:
     markers can open a block ("*116 MR. JUSTICE BLACKMUN delivered…") and
     would defeat the start-anchored classification patterns."""
     text = fix_title_comma(_visible_block_text(b))
+    # A page mark left in the text runs into the word after it: "*646PICARD,
+    # District Judge (concurring)."
+    text = re.sub(r"^(?:\*\d{1,4}\s*)+(?=[A-Z])", "", text)
     # Public-domain opinions prefix the authorship line with the first
     # paragraph number (``¶1 ANN WALSH BRADLEY, J.``).  Keep the marker in the
     # rendered block, but remove it from the classification view.
     return re.sub(r"^(?:¶\s*|\[\s*¶\s*)(\d{1,5})\s*\]?\s*", "", text)
+
+
+def _notes_called(blocks: list[Block], start: int) -> bool:
+    """Whether the text before ``blocks[start]`` calls for any of the notes a
+    run of them from there would be.  West's headnote numbers open paragraphs
+    as a note's mark does — "[1] The first question …", "[2] …" down a South
+    Dakota opinion of 1921 — and nothing refers to them: read as notes, they
+    took the rest of the opinion and its dissent with them."""
+    if any(separate_bylines.role_byline(_content_text(b)[:400])
+           for b in blocks[start:]):
+        return False    # the notes come after the last of the opinions
+    marks = []
+    for b in blocks[start:]:
+        m = _FN_MARK_RE.match(_content_text(b))
+        if m:
+            if not m.group(1) or not m.group(1).rstrip(",").isdigit():
+                return True     # an asterisk or a dagger is no headnote's
+            marks.append(m.group(1))
+            if len(marks) == 4:
+                break
+    if any(s.sup and s.text.strip(" []") in marks
+           for b in blocks[:start] for s in b.spans):
+        return True
+    return any(re.search(rf"\S\s?\[{re.escape(k)}\]", _content_text(b))
+               for k in marks for b in blocks[:start])
 
 
 def _split_footnote_run(blocks: list[Block]) -> tuple[list[Block], list[Block]]:
@@ -2056,6 +2136,8 @@ def _split_footnote_run(blocks: list[Block]) -> tuple[list[Block], list[Block]]:
     for s in starts:
         if s == 0:
             continue  # a document can't be all footnotes
+        if not _notes_called(blocks, s):
+            continue
         run = blocks[s:]
         marked = sum(1 for b in run if _FN_MARK_RE.match(_content_text(b)))
         if marked >= max(1, len(run) // 2):
@@ -2121,6 +2203,86 @@ def _assign_footnotes(parts: list[OpinionPart], run: list[Block]) -> None:
         parts[target].footnotes.extend(blks)
 
 
+def _state_byline(blocks: list, i: int, t: str
+                  ) -> "Optional[tuple[int, str, str, bool]]":
+    """The separate opinion a state court's byline at ``blocks[i]`` opens (see
+    separate_bylines), as (index, kind, label, whether it is less than a
+    byline that gives its role).  Such a byline comes only after some of the
+    opinion it parts from, and before some words of its own."""
+    if len(t) > 700:
+        return None
+    before = 0
+    for b in blocks[:i]:
+        before += len(_content_text(b))
+        if before >= 150:
+            break
+    else:
+        return None
+    below = next((x for x in map(_content_text, blocks[i + 1:i + 3]) if x),
+                 "")
+    if not below or separate_bylines.role_byline(below[:400]):
+        return None
+
+    def labelled(text: str) -> str:
+        return text if len(text) <= 90 else text[:87] + "…"
+
+    # The title over the writer's name: "Dissenting Opinion by" / "Mr.
+    # Justice Linn:".
+    if len(t) <= 60 and len(below) <= 90:
+        both = f"{t} {below}"
+        by = separate_bylines.titled_by(both)
+        if by and by[2] >= len(both):
+            found = separate_bylines.role_byline(both)
+            return i, found.kind, labelled(found.text), False
+    found = separate_bylines.role_byline(t)
+    if found is not None:
+        if found.end < len(t) or _announces(t) or (
+                _JUDGES_VOTE_RE.match(t) and not _writing_follows(blocks, i)):
+            return None
+        return i, found.kind, labelled(found.text), False
+    found = separate_bylines.split_byline(t, below[:400])
+    if found is not None:
+        return i, found.kind, labelled(found.text), False
+    found = separate_bylines.vote_heading(t)
+    if found is not None and found.end >= len(t) and len(below) >= 40:
+        return i, found.kind, labelled(found.text), True
+    if separate_bylines.named_alone(t):
+        kind = separate_bylines.own_role(below)
+        if kind:
+            return i, kind, labelled(t), True
+    return None
+
+
+def _writer_key(label: str) -> str:
+    """The surname a byline opens with, to know one judge's by."""
+    m = re.match(r"\W*(?:(?:Mr|Mrs|Ms)\.\s+)?(?:(?:Chief\s+)?(?:Justice|Judge)"
+                 r"\s+)?([^,(]+)", label, re.IGNORECASE)
+    words = re.findall(r"[^\W\d_][\w'’-]+", m.group(1)) if m else []
+    return words[-1].lower() if words else ""
+
+
+def _each_once(blocks: list, boundaries: list) -> list:
+    """*boundaries* without the notes of a vote whose writing comes later:
+    "COLLEEN MARY O'TOOLE, J., dissents with a Dissenting Opinion." closes an
+    Ohio opinion, and her dissent opens on a line of its own."""
+    kept = []
+    for k, (idx, kind, label) in enumerate(boundaries):
+        after = boundaries[k + 1:]
+        end = after[0][0] if after else len(blocks)
+        key = _writer_key(label)
+        if (key and any(_writer_key(bd[2]) == key for bd in after)
+                and re.search(r"\b(?:dissents?|concurs?)\b", label,
+                              re.IGNORECASE)
+                and not re.search(r"\b(?:dissenting|concurring)\b[.:)]*$",
+                                  label.replace("Dissenting Opinion", ""),
+                                  re.IGNORECASE)
+                and sum(len(_content_text(b))
+                        for b in blocks[idx + 1:end]) < 200):
+            continue
+        kept.append((idx, kind, label))
+    return kept
+
+
 def segment_blocks(blocks: list[Block]) -> list[OpinionPart]:
     """
     Split parsed opinion blocks into parts: header (caption/syllabus),
@@ -2149,12 +2311,18 @@ def segment_blocks(blocks: list[Block]) -> list[OpinionPart]:
     titled: list[int] = []
     maj_phrase_all: list[int] = []
     maj_author_idx: Optional[int] = None
+    below_byline = -1
     for i, b in enumerate(blocks):
         t = _content_text(b)
         if not t:
             continue
+        if i == below_byline:
+            continue
         if len(t) <= 80 and _TITLED_WRITING_RE.match(t):
             titled.append(i)
+            continue
+        if separate_bylines.only_joins(t):
+            # "Justice WHICHARD joins in this dissenting opinion."
             continue
         joined_text = " ".join(
             _content_text(nb) for nb in blocks[i:i + 3]
@@ -2234,6 +2402,13 @@ def segment_blocks(blocks: list[Block]) -> list[OpinionPart]:
             label = t if len(t) <= 90 else t[:87] + "…"
             boundaries.append((i, kind, label))
             continue
+        state = _state_byline(blocks, i, t)
+        if state is not None:
+            (vote_headers if state[3] else boundaries).append(
+                state if state[3] else state[:3])
+            if separate_bylines.role_byline(t) is None and not state[3]:
+                below_byline = i + 1    # the name under the title: read
+            continue
         if len(t) <= 200 and _SEP_DELIVERED_RE.match(t):
             m = re.search(r"\b(dissenting|concurring)\b", t, re.IGNORECASE)
             kind = ("dissent" if m and m.group(1).lower() == "dissenting"
@@ -2256,7 +2431,8 @@ def segment_blocks(blocks: list[Block]) -> list[OpinionPart]:
                 # opinion opens the majority ("GIBSON, C.J." in Escola),
                 # not a separate opinion.
                 maj_author_idx = i
-            else:
+            elif not any(_SIGNED_CONCURRENCE_RE.match(_content_text(nb))
+                         for nb in blocks[i + 1:i + 3]):
                 kind, evidenced = _peek_sep_kind_evidence(
                     blocks, i, default="majority" if seriatim else "concurrence"
                 )
@@ -2356,6 +2532,7 @@ def segment_blocks(blocks: list[Block]) -> list[OpinionPart]:
                 continue
             boundaries.append((idx, kind, label))
         boundaries.sort(key=lambda bd: bd[0])
+    boundaries = _each_once(blocks, boundaries)
     boundaries = _resolve_neutral_sep_boundaries(blocks, boundaries)
     boundaries = _titled_writings(blocks, boundaries, titled)
     # A writing starts at the ruled heading over it — the Sixth Circuit's

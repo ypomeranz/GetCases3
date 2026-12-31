@@ -32,6 +32,7 @@ from bluebook_names import (
     simplify_historical_entity_caption,
     split_relator,
     strip_related_case_note,
+    without_looseleaf_cites,
 )
 
 # A citation line in the Scholar header: each parallel cite sits on its own
@@ -303,7 +304,16 @@ def caption_party(s: str) -> str:
     # "The TRUSTEES OF INDIANA UNIVERSITY and Teresa Dobrzykowski" is the
     # Trustees, though no comma parts them.
     s = first_party_in_capitals(s)
-    raw = [clean_seg(p) for p in re.split(r"[,;]", s)]
+    # A person after a firm's name in capitals, nothing between them: "HOME
+    # DEPOT, INC. Mary A. Coleman, Appellant".
+    run_on = re.match(r"([^a-z]*[A-Z]{3}[^a-z]*\b(?:INC|CORP|CO|LTD|LLC)\.?)\s+"
+                      r"[A-Z][a-z]", s)
+    if run_on:
+        s = run_on.group(1)
+    # The numbers of a union's locals are one list, not parties: "IRON WORKERS
+    # LOCALS 40, 361, & 417 UNION SECURITY FUNDS".
+    raw = [clean_seg(p) for p in re.split(
+        r";|(?<!\d),|,(?!\s*(?:(?:&|and)\s+)?\d{1,4}\b)", s)]
     segs = [p for p in raw if p]
     description = ""
     if segs:
@@ -588,6 +598,7 @@ def scholar_caption_name(blocks) -> str:
         # The Commonwealth." (72 Va. 582), its note below — is no part of
         # the name.
         t = re.sub(r"^[*†‡]+\s*", "", t)
+        t = without_looseleaf_cites(t)
         # An Alabama-style "(Re <underlying case>)" cross-reference carries
         # its own " v. " and would masquerade as this case's caption.
         t = strip_related_case_note(t)
@@ -703,8 +714,12 @@ _SLIP_ROLE_RE = re.compile(
 _SLIP_BOX_RE = re.compile(r"[┐┘┌└│├┤─>]")
 # Missouri's docket numbers lead with the court's letters ("No. SC100702",
 # "No. ED112233").
+# (A union local's number is its name: "LOCAL NO. 83".)
+_SLIP_CASE_NUMBER_RE = re.compile(
+    r"(?<!\w)\d{1,2}:\d{2}-[a-z]{2}-\d{3,6}(?:-[A-Z0-9]{1,4})*(?=\s|$)",
+    re.IGNORECASE)
 _SLIP_DOCKET_RE = re.compile(
-    r"\b(?:D\.\s?C\.\s+)?Nos?\.\s*(?:[A-Z]{1,3}-?)?\d[\w:]*(?:[-–][\w:]+)*-?",
+    r"(?<!\bLocal )(?<!\bLodge )(?<!\bDistrict )(?<!\bCouncil )(?<!\bUnion )\b(?:D\.\s?C\.\s+)?Nos?\.\s*(?:[A-Z]{1,3}-?)?\d[\w:]*(?:[-–][\w:]+)*-?",
     re.IGNORECASE)
 _SLIP_DOCKET_TAIL_RE = re.compile(r"(?<=\bv\.)\s+[A-Z]{2,4}-[A-Z]{2,4}\b")
 # The court's heading over the caption, where the court's own text runs it
@@ -770,14 +785,29 @@ def slip_caption_name(blocks) -> str:
         if head and (head.group("inthe") or head.group("panel")):
             text = text[head.end():]
         text = _unmatched_parens_out(_SLIP_ISSUED_RE.sub(" ", text))
-        text = _SLIP_BOX_RE.sub(" ", text)
+        text = _SLIP_BOX_RE.sub(" ", without_looseleaf_cites(text))
         text = _SLIP_DOCKET_RE.sub(" ", text)
+        text = _SLIP_CASE_NUMBER_RE.sub(" ", text)
+        # Pennsylvania's Commonwealth Court sets a column of colons beside
+        # its caption, and the docket number and the day of submission past it.
+        if re.search(r"\s:\s", text):
+            text = re.sub(r"\b(?:Submitted|Argued):\s+[A-Z][a-z]+\s+\d{1,2},\s+"
+                          r"\d{4}|\b(?:No\.\s*)?(?:\d+\s+)?(?:[CM]\.?\s?D\.?|"
+                          r"[WEM]DA)\s+\d{4}\b\.?|\((?:Regular|Accelerated)\s+"
+                          r"Calendar\)",
+                          " ", text, flags=re.IGNORECASE)
+            text = re.sub(r"\s:(?=\s)", " ", text)
         text = re.sub(r"\bOPINION\b", " ", text)
         text = re.sub(r"\s+", " ", text)
         text = _SLIP_DOCKET_TAIL_RE.sub("", text)
         sides = re.split(r"\s+v\.\s+", text, maxsplit=1)
         if len(sides) != 2:
             return ""
+        if re.match(r"\s*(?:in\s+re|(?:in\s+the\s+)?matter\s+of)\b", sides[0],
+                    re.IGNORECASE):
+            named = in_re_caps_name(text.strip())
+            if named:
+                return _titlecase_caps(named)
         left = caption_party(sides[0])
         right = caption_party(_cut_companion_cases(sides[1]))
         return f"{left} v. {right}" if left and right else ""

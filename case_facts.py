@@ -47,6 +47,7 @@ from cite_forms import (
 )
 from court_catalog import court_as_of, state_of_court
 from court_hints import scholar_court_id, scholar_trial_court
+from google_scholar import Block, Span
 from opinion_db import decision_year_from_blocks
 from scholar_caption import scholar_body_text, scholar_caption_name
 
@@ -393,7 +394,8 @@ def read_facts(blocks: list, item: dict) -> dict:
 
     caption = _caption(blocks, re.sub(
         r"<[^>]+>", "", item.get("caseName") or item.get("case_name") or ""
-    ).strip())
+    ).strip(), str(item.get("case_name_full") or item.get("caseNameFull")
+                   or ""))
     if not caption and blocks:
         caption = _first_name(blocks)
     body = scholar_body_text(blocks)
@@ -505,7 +507,163 @@ def _of_the_same_case(caption: str, record: str) -> bool:
                for a, b in zip(ours, theirs))
 
 
-def _caption(blocks: list, record: str) -> str:
+def _full_caption(full: str, record: str, blocks: list = ()) -> str:
+    """The case's name read from CourtListener's *full* caption, which sets
+    the parties' surnames in capitals as the reporter did — "James T. ROBINSON
+    and Florida Businessmen's Association, Inc., Plaintiffs-Appellants, v.
+    UNITED STATES" — where its short name (*record*) keeps every party and
+    their given names.  "" where the caption has no such capitals, or is
+    another case's."""
+    full = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", full or "")).strip()
+    if not (re.search(r"\b[A-Z][A-Z'’]{2,}", full)
+            and re.search(r"\b[A-Z][a-z]{2,}", full)):
+        return ""
+    # CourtListener wrote every "V." there as the separator: "MINERVA v.
+    # WILKINSON, Et Als., v. WILLIAM R. BRINN", "KONINKLIJKE PHILIPS
+    # ELECTRONICS N v.".
+    full = re.sub(r"^((?:[A-Z][\w.'’-]*\s+)?[A-Z][\w'’-]+) v\. ([A-Z][A-Z'’]+)"
+                  r"(?=,[^.;]{3,60}(?:\.,)?\s+v\.\s)", r"\1 V. \2", full)
+    left, sep, right = full.partition(" v. ")
+    right = re.sub(r"^([NB]) v\.(?=\s)", r"\1.V.", right)
+    full = left + sep + re.sub(r"(?<=\s)([NB]) v\.(?=\s)", r"\1.V.,", right)
+    if not re.search(r"\sv\.\s", full):
+        full = re.sub(r",?\s+Against\s", ", against ", full)
+    # A role with the comma before it lost: "Orlando James LASLEY Defendant".
+    full = re.sub(r"(?<=[A-Za-z.])\s+(?=(?:Plaintiff|Defendant|Petitioner|"
+                  r"Respondent|Appell(?:ant|ee))s?\b)(?<!Cross )", ", ",
+                  re.sub(r"\s-\s(?=Appell|Petition|Respond)", "-", full))
+    name = scholar_caption_name([
+        Block("center", [Span(full)]),
+        *(b for b in blocks if b.kind not in ("center", "heading"))])
+    if not name or len(name) > 160 or not _reads_as_name(name, record or full):
+        return ""
+    if record and not party_overlap(set(name_tokens(name)),
+                                    set(name_tokens(record))):
+        return ""
+    return _by_the_record(name, record, full).replace("’", "'")
+
+
+_OFFICE_OR_STATE_RE = re.compile(
+    r"(?:the\s+)?(?:state|commonwealth|people|director|warden|secretary|"
+    r"commissioner|superintendent|administrator|department|division|office)",
+    re.IGNORECASE)
+_FIRM_WORD_RE = re.compile(
+    r"\b(?:Inc|Corp|Co|Company|Corporation|Ltd|Limited|LLC|LLP|L\.L\.C|Bank|"
+    r"Ass'?n|Association|Union|Trust|Sons|Bros|Brothers|City|County|Town|"
+    r"School|University|of)\b", re.IGNORECASE)
+
+
+def _side_by_the_record(own: str, record: str, full: str) -> str:
+    """One side of a case's name as its caption was read (*own*), or as its
+    *record* has it where the reading lost some of the party — "Baker v.
+    Director" of the Director, United States Parole Commission — or took in
+    more than its name, a caption all in capitals having no telling where a
+    person's given names end ("LEE DURBIN")."""
+    def letters(text: str) -> str:
+        return re.sub(r"[^a-z0-9]", "", text.lower())
+    record = re.sub(r",\s*Cross$", "", record)
+    if (not own or not record or own == record
+            or record == record.upper() and own != own.upper()):
+        return own
+    if letters(own) == letters(record):
+        def worth(text: str) -> tuple:
+            return (len(re.findall(r"[A-Z]", text)), text.count("-"),
+                    -len(text.split()))
+        return record if worth(record) > worth(own) else own
+    mine, theirs = own.split(), record.split()
+    low = [letters(w) for w in mine]
+    their = [letters(w) for w in theirs]
+    if record.lower().startswith(own.lower() + ","):
+        rest = record[len(own) + 1:].strip()
+        if (_OFFICE_OR_STATE_RE.fullmatch(own)
+                or re.match(r"Local|Loc\.|Lodge\b", rest, re.IGNORECASE)
+                or re.fullmatch(r"(?:Inc|Ltd|LLC|L\.L\.C|LLP)\.?", rest)
+                or len(mine) == 1 and re.search(r"\s(?:&|and)\s", rest)
+                and " v. " not in rest):
+            return record
+    if len(theirs) >= 2 and not _FIRM_WORD_RE.search(record.replace("of", "")):
+        if (own.lower().startswith(record.lower() + " of ")
+                or re.match(re.escape(record) + r",(?!\s*(?:Inc|Ltd|LLC|"
+                            r"L\.L\.C|L\.?L\.?P|N\.A)\b)", own,
+                            re.IGNORECASE)):
+            return record
+    # The person's surname after their given names — or before the record lost
+    # some of it ("DREYFUS-de CAMPOS", "El RHAGI", "Middle RIDER").
+    if (len(low) > len(their) <= 2 and low[-len(their):] == their
+            and not _FIRM_WORD_RE.search(own) and " ex rel. " not in own):
+        return record
+    if (len(their) == 2 and their[-1:] == low
+            and not _FIRM_WORD_RE.search(record)
+            and (re.search(r"(?:^|-)(?:de|del|la|el|al|van|von|st\.?)$",
+                           theirs[0], re.IGNORECASE)
+                 or re.search(r"[A-Za-z]\s+" + re.escape(record), full,
+                              re.IGNORECASE))):
+        return record
+    if " ex rel. " in own:
+        real, _, relator = own.partition(" ex rel. ")
+        if (letters(record).startswith(letters(real) + "exrel")
+                or relator.startswith("United States") and " ex " not in record):
+            return record
+    return own
+
+
+def _by_the_record(own: str, record: str, full: str = "") -> str:
+    """*own*, the name read from a case's caption, each side of it set right
+    by the case's *record* (:func:`_side_by_the_record`)."""
+    if not record or not re.search(r"[a-z]", record):
+        return own
+    sides = re.split(r"\sv\.\s", own)
+    theirs = re.split(r"\sv\.\s", record)
+    if len(sides) == len(theirs) == 2:
+        return " v. ".join(_side_by_the_record(a.strip(), b.strip(), full)
+                           for a, b in zip(sides, theirs))
+    if len(sides) == len(theirs) == 1:
+        def words(text: str) -> list:
+            return re.findall(r"[a-z0-9]+", re.sub(
+                r"^in the matter of(?: the)?|^matter of|^in re:?(?: the)?", "",
+                text.lower()))
+        mine, short = words(own), words(record)
+        left = iter(mine)
+        if short and (
+                "".join(mine) == "".join(short)
+                and len(record.split()) < len(own.split())
+                or len(short) < len(mine) and short[-1] == mine[-1]
+                and all(w in left for w in short)
+                and not _FIRM_WORD_RE.search(re.sub(r"\bof\b", "", own))):
+            return record
+    return own
+
+
+def _pared(record: str, caption: str) -> str:
+    """A case's *record* name, each side of it as its *caption* has it where
+    that is the same party less what the record kept with it — "James T.
+    Robinson and Florida Businessmen's Association, Inc.", for Robinson — or
+    with the end the record lost: "Virgin Islan", "National American Life
+    Insurance"."""
+    ours, theirs = (re.split(r"\sv\.\s", name) for name in (record, caption))
+    if len(ours) != 2 or len(theirs) != 2:
+        return record
+
+    def side(mine: str, read: str) -> str:
+        have, words = (re.findall(r"\w+", s.lower().replace("’", ""))
+                       for s in (mine, read))
+        if " ex rel. " in mine or " ex rel. " in read:
+            return mine
+        if (len(set(words)) < len(set(have)) and not _OFFICE_OR_STATE_RE.match(read)
+                and any(have[k:k + len(words)] == words
+                        for k in range(len(have) - len(words) + 1))):
+            return read
+        rest = (read[len(mine):] if read.lower().startswith(mine.lower())
+                else "")
+        if re.fullmatch(r"[a-z]{1,9}|,?\s*(?:Inc|Ltd|LLC|Co|Cos|Company|"
+                        r"Companies|Corp|Corporation|Association|Ass'n)\.?",
+                        rest):
+            return read
+        return mine
+    return " v. ".join(side(a, b) for a, b in zip(ours, theirs))
+
+
+def _caption(blocks: list, record: str, full: str = "") -> str:
     """The case's caption.  The opened opinion owns it: the *record*'s name,
     a search result's or the API's, is only a fallback where none can be read
     from the opinion itself — or where what was read is not one.  A court's
@@ -513,7 +671,17 @@ def _caption(blocks: list, record: str) -> str:
     notice about citing it into the parties; and an opinion printed without a
     caption can open on a sentence that names another case."""
     own = scholar_caption_name(blocks)
-    if not own or not record or not re.search(r"[A-Za-z]", record):
+    from_full = _full_caption(full, record, blocks)
+    known = from_full or record
+    if not own:
+        return known
+    # The heading the app itself set over a text that came without one: the
+    # record's name, and no caption.
+    if from_full and any(
+            re.sub(r"\W", "", b.text()) == re.sub(r"\W", "", record)
+            for b in blocks[:2] if b.kind == "center"):
+        return _by_the_record(_pared(own, from_full), record, full)
+    if not record or not re.search(r"[A-Za-z]", record):
         return own or record
     # "Opinion", "Exhibits", "Judgment Entry": the page's heading.
     if (re.search(r"\sv\.\s", record) and not re.search(r"\sv\.\s", own)
@@ -521,9 +689,9 @@ def _caption(blocks: list, record: str) -> str:
                              own, re.IGNORECASE)
             and not party_overlap(set(name_tokens(own)),
                                   set(name_tokens(record)))):
-        return record
+        return known
     if not _reads_as_name(own, record):
-        return record
+        return known
     # Capitals the caption's own lower-casing lost: "Franklin v. DVA".
     if record.upper() != record:
         capitals = {w for w in re.findall(r"\b[A-Z]{3,}\b", record)}
@@ -533,7 +701,9 @@ def _caption(blocks: list, record: str) -> str:
     # known by; one made out in a paragraph has to be the case's.
     centered = any(b.kind in ("center", "heading") and b.text().strip()
                    for b in blocks[:8])
-    return own if centered or _of_the_same_case(own, record) else record
+    return (_by_the_record(own, record, full or " ".join(
+        b.text() for b in blocks[:3]))
+            if centered or _of_the_same_case(own, record) else known)
 
 
 def is_state_case(item: dict, blocks: list, header_cites: list) -> bool:

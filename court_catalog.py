@@ -1123,7 +1123,7 @@ def state_of_court(court_id: str = "", court_name: str = "") -> str:
     if cid:
         if cid in _FEDERAL_COURT_IDS:
             return ""
-        state = COURT_STATE.get(cid)
+        state = COURT_STATE.get(cid) or COURT_STATE.get(undivided_court(cid))
         if state:
             return state
     name = re.sub(r"\s+", " ", (court_name or "")).strip()
