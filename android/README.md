@@ -16,7 +16,8 @@ as text or as its PDF, and go on to what it cites.
   the majority and who dissented, and for Oyez's summary of the case.
 - **Citing cases** — touch it under the title for the cases that cite this one,
   each with the passage where it does, by relevance or newest first, and of
-  the years or courts you choose. Over them stand the warnings: the citing
+  the years or courts you choose. Touch one to open its text at that
+  passage. Over them stand the warnings: the citing
   cases that say this one was overruled, abrogated, superseded or not
   followed, and by what. As on the desktop, **this is not a citator**: finding
   no warning does not show that a case is still good law. A list is kept for
@@ -78,9 +79,7 @@ $env:ANDROID_HOME = "C:\Users\you\Android\sdk"
 ```
 
 If `python` is not 3.14, name the right one in `GETCASES_PYTHON`. The app is
-written to `app/build/outputs/apk/release/`. It is signed with this computer's
-debug key: good for installing by hand, not for a store, and a build from
-another computer will not install over it.
+written to `app/build/outputs/apk/release/`.
 
 ```powershell
 python android\tests\test_mobile.py
@@ -88,8 +87,31 @@ python android\tests\test_mobile.py
 
 GitHub builds it too, when something in this folder changes or when asked to
 (*Actions ▸ Android ▸ Run workflow*), and keeps it under the run's *Artifacts*
-for two weeks. Each of those is signed with a key of its own, so an app
-installed before has to be uninstalled first.
+for two weeks.
+
+### One key for every build
+
+Android installs a build over the last one, keeping the CourtListener token
+and everything else, only if both were signed with the same key. That key is
+the file `.android\debug.keystore` in your user folder, which each computer
+makes for itself. To sign everywhere with one:
+
+- **On GitHub:** *Settings ▸ Secrets and variables ▸ Actions ▸ New repository
+  secret*, named `ANDROID_KEYSTORE`, its value the file in base64. Without it
+  each build there has a key of its own.
+- **On a computer:** put the file at `C:\Users\you\.android\debug.keystore`
+  before building. If one is there already, keep it under another name: other
+  apps built on that computer are signed with it.
+
+Keep a copy where only you can get at it, and never in this repository, which
+is public: whoever has the file can sign an app that installs over this one.
+To make the base64:
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("$HOME\.android\debug.keystore")) | Set-Clipboard
+```
+
+This is a debug key: good for installing by hand, not for a store.
 
 ## How it is made
 

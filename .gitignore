@@ -1,3 +1,7 @@
+# The key the Android app is signed with (see android/README.md): never here.
+*.keystore
+*.jks
+
 __pycache__/
 *.pyc
 *.pyo
