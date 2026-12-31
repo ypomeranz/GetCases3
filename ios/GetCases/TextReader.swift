@@ -53,6 +53,8 @@ extension Reader {
 final class TextReader: WKWebView, Reader {
     /// Before a page number, for a place that is one of the report's.
     static let page = "page:"
+    /// Before where words of it are, as mobile_app.py's "at" says it.
+    static let words = "words:"
     private static let home = "getcases-reader://app/"
 
     private(set) weak var events: (any ReaderEvents)?
@@ -71,6 +73,8 @@ final class TextReader: WKWebView, Reader {
         self.events = events
         if !target.isEmpty {
             start = "reader.go(\(toJSON(target)))"
+        } else if place.hasPrefix(Self.words) {
+            start = "reader.goWords(\(toJSON(String(place.dropFirst(Self.words.count)))))"
         } else if place.hasPrefix(Self.page) {
             start = "reader.goPage(\(toJSON(String(place.dropFirst(Self.page.count)))))"
         } else {

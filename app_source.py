@@ -77,6 +77,7 @@ FILES = (
     "panel_lines.py",
     "panel_views.py",
     "citing_view.py",
+    "citing_place.py",
     "citing_rows.py",
     "outline_view.py",
     "court_picker.py",

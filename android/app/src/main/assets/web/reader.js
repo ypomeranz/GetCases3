@@ -211,6 +211,40 @@ const reader = {
     return !!at;
   },
 
+  /* To the words that cite the case this one was opened from, which stand
+     out: "12:30:12:95", as page_html.py's place_in says it. */
+  goWords(said) {
+    this.words = said;
+    const range = this.markWords();
+    if (!range) return;
+    const [first] = range.getClientRects();
+    scrollBy(0, (first || range.getBoundingClientRect()).top
+      - innerHeight / 4);
+  },
+
+  markWords() {
+    if (!this.words) return null;
+    const [from, start, to, end] = this.words.split(":").map(Number);
+    const all = document.querySelectorAll(PARAGRAPHS);
+    if (!all[from] || !all[to]) return null;
+    const spot = (para, at) => {
+      const walk = document.createTreeWalker(para, NodeFilter.SHOW_TEXT);
+      let node = walk.nextNode(), last = para;
+      for (; node; node = walk.nextNode()) {
+        if (at <= node.length) return [node, at];
+        at -= node.length;
+        last = node;
+      }
+      return [last, last.length || 0];
+    };
+    const range = document.createRange();
+    range.setStart(...spot(all[from], start));
+    range.setEnd(...spot(all[to], end));
+    if (CSS.highlights) CSS.highlights.set("words", new Highlight(range));
+    else all[from].classList.add("target");
+    return range;
+  },
+
   /* Where the reader is, as the first paragraph in view and how far into
      it: that holds when the text is set larger. */
   place() {
@@ -249,6 +283,7 @@ const reader = {
       }
       changed.push(...held);
       if (changed.length) setTimeout(put, held.length ? 600 : 0);
+      this.markWords();
     };
     changed.reverse();
     put();

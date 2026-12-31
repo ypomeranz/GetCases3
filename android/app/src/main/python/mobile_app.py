@@ -83,12 +83,13 @@ from court_hints import (
 from courtlistener import CourtListenerClient
 from kept_answers import KeptAnswers
 from load_watch import load_step, reporting_to
-from mobile_citing import LOOK_AGAIN, Citing
+from mobile_citing import LOOK_AGAIN, Citing, cited_from
 from mobile_oyez import record
 from mobile_scholar import make_fetcher, page_state
 from page_html import (
     links_put_in,
     opinion_html,
+    place_in,
     star_pages,
     statute_html,
     unit_html,
@@ -733,7 +734,7 @@ def _described(ref: dict, item: dict) -> dict:
                "year": date[:4],
                "date": "" if date.endswith("-01-01") else date,
                "court": str(item.get("court_id") or "").lower()}
-    out = {k: v for k, v in ref.items() if k != "pin"}
+    out = {k: v for k, v in ref.items() if k not in ("pin", "citing")}
     out["cites"] = list(dict.fromkeys(
         [*(out.get("cites") or []), *learned.pop("cites")]))
     for key, value in learned.items():
@@ -992,15 +993,36 @@ def _unfinished(kept: dict) -> bool:
 def case_text(ref_json: str, again: bool = False, listener=None) -> str:
     """The text of a case: ``html``, its ``sections``, ``title``, ``source``
     and the ``ref`` with what was learned of it; or ``error``.  One read
-    before is shown as it was, unless it is asked for *again*."""
+    before is shown as it was, unless it is asked for *again*.  For a case
+    opened from the list of those citing another, whose ref says so
+    (``citing``), it is ``at`` the words that cite it (see
+    page_html.place_in)."""
     ref = json.loads(ref_json)
+    answer = _text_of(ref, again, listener)
+    at = _where_citing(ref, answer)[0]
+    return json.dumps({**answer, "at": at} if at else answer)
+
+
+def _where_citing(ref: dict, answer: dict) -> tuple:
+    """Where the text in *answer* cites the case *ref* was opened from, and
+    the page that is on: each "" where that is not known."""
+    if not (ref.get("citing") and answer.get("html")):
+        return "", ""
+    try:
+        return place_in(answer["html"], cited_from(ref["citing"]))
+    except Exception as exc:
+        print(f"[text] where it cites: {type(exc).__name__}: {exc}")
+        return "", ""
+
+
+def _text_of(ref: dict, again: bool, listener) -> dict:
     key = case_key(ref)
     if again:
         _app.answers.pass_over(LOOKED_PAST_S)
     kept = None if again else kept_files.kept("text", key)
     if (kept and not _unfinished(kept)
             and kept.get("read_as") == TEXTS_READ_AS):
-        return json.dumps(kept)
+        return kept
     with reporting_to(_Watch(listener)):
         answer = _saved_text(kept) if kept else None
         answer = answer or _find_text(ref)
@@ -1008,15 +1030,14 @@ def case_text(ref_json: str, again: bool = False, listener=None) -> str:
         kept = kept_files.kept("text", key)
         if kept:
             kept.pop("links", None)
-            return json.dumps(_as_kept_before(kept))
+            return _as_kept_before(kept)
         missing = ("" if _app.client() is not None else
                    " With a free CourtListener token (Settings), its copy is "
                    "looked for too.")
         if _scholar_blocked():
             missing = (" Google Scholar, which may have it, is refusing "
                        "requests from this network just now.") + missing
-        return json.dumps({"error": "No text of this case could be found."
-                           + missing})
+        return {"error": "No text of this case could be found." + missing}
     answer["key"] = case_key(answer["ref"])
     keys = {key, answer["key"]}
     question = answer.pop("question", None)
@@ -1028,7 +1049,7 @@ def case_text(ref_json: str, again: bool = False, listener=None) -> str:
         _later[int(answer["links"])]["keys"] = keys
     if question is not None:
         _settle(answer, question, keys)
-    return json.dumps(answer)
+    return answer
 
 
 def _saved_text(kept: dict) -> "dict | None":
@@ -1242,6 +1263,11 @@ def case_scan(ref_json: str, listener=None) -> str:
     (from 0) and its ``title``; or ``error``."""
     ref = json.loads(ref_json)
     key = case_key(ref)
+    if ref.get("citing") and not ref.get("pin"):
+        # Its text, if that has been read, says what page the words are on.
+        text = kept_files.kept("text", key) or {}
+        if text.get("cited_pages"):
+            ref["pin"] = _where_citing(ref, text)[1]
     kept = kept_files.kept("scan", key)
     with reporting_to(_Watch(listener)):
         try:

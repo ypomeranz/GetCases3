@@ -108,8 +108,9 @@ class CasePage(app: AppState, var ref: JSONObject, mode: String = "") : ReadPage
     private var described by mutableStateOf(JSONObject())
     /** "text" or "scan". */
     var mode by mutableStateOf(mode.ifEmpty {
-        // A slip opinion is the Court's own PDF until a report has it.
-        if (app.choices.scanFirst || ref.has("pdf")) "scan" else "text"
+        // A slip opinion is the Court's own PDF until a report has it.  Only
+        // the text can be opened at the words that cite another case.
+        if (app.choices.scanFirst && !ref.has("citing") || ref.has("pdf")) "scan" else "text"
     })
         private set
     var parts by mutableStateOf(emptyList<Part>())
@@ -137,10 +138,10 @@ class CasePage(app: AppState, var ref: JSONObject, mode: String = "") : ReadPage
     private val halves get() = Regex("""^(.*?), (\d.*|No\. .*)$""").find(whole)
     override val title get() = halves?.groupValues?.get(1) ?: whole
     override val detail get() = halves?.groupValues?.get(2).orEmpty()
-    /** Without the page a citation gave: come back to, it opens where it was
-     *  left. */
+    /** Without the page a citation gave, or the case it was opened from: come
+     *  back to, it opens where it was left. */
     override val target get() = JSONObject().put("type", "case")
-        .put("ref", JSONObject(ref.toString()).apply { remove("pin") })
+        .put("ref", JSONObject(ref.toString()).apply { remove("pin"); remove("citing") })
     override val url get() = (if (mode == "scan") scan else text)?.optString("url").orEmpty()
     override val onScan get() = mode == "scan"
     val loading get() = error.isEmpty() && (if (mode == "scan") scan else text) == null
@@ -197,13 +198,14 @@ class CasePage(app: AppState, var ref: JSONObject, mode: String = "") : ReadPage
             }
             val last = app.library.lastRead(key)
             if (wanted == "scan") {
-                val pinned = ref.has("pin") && answer.optInt("page") > 0
+                val pinned = (ref.has("pin") || ref.has("citing")) && answer.optInt("page") > 0
                 scanPage = (if (pinned || last == null || last.scanPage < 0) answer.optInt("page")
                     else last.scanPage) to 0
                 scan = answer
             } else {
                 val pin = ref.optString("pin").takeWhile(Char::isDigit)
-                place = if (pin.isNotEmpty() && answer.optBoolean("cited_pages")) ReaderWeb.PAGE + pin
+                place = if (answer.has("at")) ReaderWeb.WORDS + answer.getString("at")
+                    else if (pin.isNotEmpty() && answer.optBoolean("cited_pages")) ReaderWeb.PAGE + pin
                     else last?.textPlace.orEmpty()
                 parts = answer.getJSONArray("sections").objects()
                     .filter { it.optString("kind") != "header" }

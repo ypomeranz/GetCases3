@@ -18,6 +18,7 @@ from typing import Optional
 
 import case_citation
 import citation_opener
+import citing_place
 import load_watch
 import opinion_location
 import pin_cites
@@ -29,6 +30,7 @@ from case_facts import is_state_case
 from case_scan import CaseScan
 from citation_dialog import edit_citation
 from cite_forms import item_is_fed_appx
+from citing_place import CitingPlace
 from citing_view import CitingView
 from copy_finder import CopyFinder
 from export_dialogs import OpinionExports
@@ -390,6 +392,11 @@ class ReaderWindow:
                 self._win.after(0, self.scan_view.view)
         if self.scan.ready:
             self._readings.show(*self.scan.ready)
+        # One built behind its scan is told by that (see CitedScan).
+        place = None if chromeless else citing_place.sought(
+            url=url, item=self._item, cites=self.citation.header_cites)
+        if place is not None:
+            self.jump_to_citing_place(place)
         # Up: a moment more for its first screen to be drawn.
         ui_first(0.5)
         # Fill in whatever the opinion text can't give us for a proper Bluebook
@@ -1707,6 +1714,12 @@ class ReaderWindow:
     def jump_to_cite_page(self, cite: str, pin: str) -> None:
         """Go to what a pin cite names (see PinJumps.to_pin)."""
         self._jumps.to_pin(cite, pin)
+
+    def jump_to_citing_place(self, place: CitingPlace) -> None:
+        """Go to where the opinion cites the case it was opened from."""
+        self._jumps.to_citing(place, lambda: next(
+            (start for start, kind, _label in self._rendered_regions()
+             if kind != "header"), "1.0"))
 
     # ------------------------------------------------------------------
     # The copies of the opinion, and switching between them

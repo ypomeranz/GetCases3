@@ -62,6 +62,8 @@ td, th { border: 1px solid var(--rule); padding: .35em .6em;
 .target { background: var(--here); border-radius: 4px;
           box-shadow: 0 0 0 6px var(--here); }
 
+::highlight(words) { background: var(--mark); }
+
 /* Tables of contents. */
 .unit p { margin: 0; border-bottom: 1px solid var(--rule); }
 .unit p a { display: block; padding: .7em 0; color: var(--ink); }

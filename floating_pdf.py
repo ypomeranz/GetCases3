@@ -657,6 +657,18 @@ class FloatingPdfWindow:
         except tk.TclError:
             pass
 
+    def show_passage(self, first: tuple, last: tuple) -> None:
+        """Open on a passage of the scan, selected: from the letter *first*
+        to *last*, each ``(page, its place in the page's text)``."""
+        def go(pane=self._pane) -> None:
+            if self._pane is pane and pane is not None:
+                pane.show_passage(first, last)
+
+        try:
+            self._win.after_idle(go)
+        except tk.TclError:
+            pass
+
     # ------------------------------------------------------------------
     # The two surfaces: the scan, and the opinion text
     # ------------------------------------------------------------------

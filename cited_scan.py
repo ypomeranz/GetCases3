@@ -11,12 +11,14 @@ which rename the window and the files saved from it.
 
 from __future__ import annotations
 
+import bisect
 import re
 import threading
 import tkinter as tk
 from typing import Callable, Optional
 
 import case_citation
+import citing_place
 import output_jobs
 import pdf_printing
 import print_citation
@@ -90,6 +92,12 @@ class CitedScan:
         #: window was opened at.
         self.reading: Optional[dict] = None
         self._opened_at: Optional[int] = None
+        #: Where it cites the case it was opened from, if it was opened from
+        #: the list of those citing one, until its text is shown there; and
+        #: the page of the scan that is on.
+        self._citing_page: Optional[int] = None
+        self._citing_place = citing_place.sought(
+            item=item, cites=[cite] if cite else ())
         self._court_asked = False
 
     # -- the window -----------------------------------------------------------------
@@ -166,13 +174,40 @@ class CitedScan:
                             state_court=state_court_cite(self.cite))
         reading["pdf_cite"] = (cite_printed_on(reading["pages"])
                                if is_us_reports_pdf(self.url) else "")
+        cited = self._find_citing(reading["pages"])
         self.reading = reading
 
         def show() -> None:
             self.window.apply_analysis(reading)
             self.go_to_pin(reading["pages"])
+            if cited and self.is_open():
+                # Unless it is being read by now, or its text is.
+                if self.window.viewport_page() in (None, 0, self._opened_at):
+                    self.window.show_passage(*cited)
+                self._citing_page = cited[0][0]
 
         self._app.post_root(show)
+
+    def _find_citing(self, pages: list) -> Optional[tuple]:
+        """Where on the *pages* it cites the case it was opened from, as the
+        first and last letters of the passage: each a page and a place in it."""
+        place = self._citing_place
+        if place is None:
+            return None
+        starts, length = [], 0
+        for page in pages:
+            starts.append(length)
+            length += len(page) + 1
+        found = place.find("\n".join(
+            "".join(ch[:1] or " " for ch, _box in page) for page in pages))
+        if found is None:
+            return None
+
+        def spot(at: int) -> tuple:
+            page = bisect.bisect_right(starts, at) - 1
+            return page, at - starts[page]
+
+        return spot(found[0]), spot(found[1] - 1)
 
     def follow(self, action: tuple, snippet: str) -> None:
         """Follow a citation clicked on a page: a case to its own scan, or to
@@ -293,6 +328,16 @@ class CitedScan:
         known = {"item": item, "chromeless": True, "prefetch_pdf": False,
                  "initial_pdf": (self.data, self.url),
                  "initial_pdf_analysis": self.reading}
+        reader = self._reader_on(host, known)
+        place = self._citing_place
+        if reader is not None and place is not None:
+            self._citing_place = None
+            # Not if another page is being read by now.
+            if self._citing_page in (None, self.window.viewport_page()):
+                reader.jump_to_citing_place(place)
+        return reader
+
+    def _reader_on(self, host, known: dict):
         if self.page:
             return self._app.open_text_reader(host, *self.page, **known)
         if self.text is None:

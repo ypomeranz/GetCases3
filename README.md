@@ -273,7 +273,9 @@ maximized window takes the room from the page instead.
 
 - **Citing cases:** the cases that cite this one, ten at a time, each with its
   citation, court and date and the passage where it cites the case, the case's
-  name and citation in bold. Click a case's name to open it.
+  name and citation in bold. Click a case's name to open it at that passage,
+  in its text or on its scan; where the row quotes none, it opens where the
+  case is first cited.
   - They come from **Google Scholar's "Cited by" list** when Scholar has one
     for the case, even if it has only the citation and not the opinion. Scholar's
     green bars show how much each case discusses this one.

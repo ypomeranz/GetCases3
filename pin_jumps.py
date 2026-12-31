@@ -9,6 +9,7 @@ from typing import Callable, NamedTuple, Optional
 import opinion_location
 import pin_cites
 from citations import pin_display, split_note_pin
+from citing_place import CitingPlace
 from latex_output import tk_ix
 from opinion_notes import Note, OpinionNotes
 
@@ -90,6 +91,33 @@ class PinJumps:
         place = self._notes.marker(side, fid)
         if place:
             self.to_line(place)
+
+    # -- where it cites another case ------------------------------------------
+
+    def to_citing(self, place: CitingPlace, body: Callable[[], str]) -> None:
+        """Go to where the opinion cites the case it was opened from, and
+        flash the passage; ``body()`` is where the opinion begins, after its
+        syllabus.  Of a text that has no such place it stays at the top."""
+        text = self._text
+
+        def look() -> None:
+            try:
+                begins = len(text.get("1.0", body()))
+                words = text.get("1.0", "end-1c")
+                found = place.find(words, begins)
+                if found is None:
+                    return
+                start, end = (
+                    f"{words.count(chr(10), 0, at) + 1}."
+                    f"{at - (words.rfind(chr(10), 0, at) + 1)}"
+                    for at in found)
+                self.flash(start, end)
+                self._status.set("Opened where it cites the case you came "
+                                 "from.")
+            except tk.TclError:
+                pass                # the window closed
+
+        text.after(_FIRST_LOOK_MS, look)
 
     # -- a pin cite -----------------------------------------------------------
 

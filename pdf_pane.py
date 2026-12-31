@@ -1590,6 +1590,19 @@ class PdfPane(ttk.Frame):
         for i in list(self._img_ids):
             self._draw_selection(i)
 
+    def show_passage(self, first: tuple, last: tuple) -> None:
+        """Select the text layer from *first* to *last*, each ``(page, char
+        index)``, and scroll to it."""
+        page, at = first
+        if not (0 <= page < min(len(self._search_pages or []),
+                                len(self._slots))):
+            return
+        self._sel_range = (first, last)
+        box = next((box for _ch, box in self._search_pages[page][at:]
+                    if box is not None), None)
+        self.scroll_to_page(page, box[3] if box else None)
+        self._redraw_selection()
+
     def selected_text(self) -> str:
         """The currently selected text, page breaks as newlines; "" without
         a selection."""

@@ -93,6 +93,7 @@ class ReaderWeb(context: Context, private val events: ReaderEvents) : WebView(co
         onReady = {
             when {
                 target.isNotEmpty() -> call("go", target)
+                place.startsWith(WORDS) -> call("goWords", place.removePrefix(WORDS))
                 place.startsWith(PAGE) -> call("goPage", place.removePrefix(PAGE))
                 place.isNotEmpty() -> call("restore", place)
             }
@@ -179,6 +180,8 @@ class ReaderWeb(context: Context, private val events: ReaderEvents) : WebView(co
     companion object {
         /** Before a page number, for a place that is one of the report's. */
         const val PAGE = "page:"
+        /** Before where words of it are, as mobile_app.py's "at" says it. */
+        const val WORDS = "words:"
         private const val CITE = 0x6701
         private const val LOOK_UP = 0x6702
     }

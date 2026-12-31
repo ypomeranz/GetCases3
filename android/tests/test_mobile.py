@@ -445,6 +445,10 @@ class CitingTests(_CitingCase):
             (row["name"], row["where"], row["depth"], row["note"]),
             ("Smith 1 v. Jones", "1 F.3d 5 · 9th Cir. · 2001", 3,
              "Discusses it at length · Cited by 12"))
+        # To be opened where it cites the case.
+        self.assertEqual(row["target"]["ref"].pop("citing"), {
+            "passage": [], "names": ["Bowers v. Hardwick"],
+            "cites": ["478 U.S. 186"], "year": "1986"})
         self.assertEqual(row["target"], {"type": "case", "ref": {
             "name": "Smith 1 v. Jones", "cite": "1 F.3d 5", "year": "2001",
             "court": "ca9", "scholar":
@@ -977,6 +981,32 @@ class CaseTextTests(unittest.TestCase):
         self.answer(self.text("S"), fails)
         self.assertEqual(self.answer(fails, fails)["source"], "S")
         self.assertEqual(self.answer(fails, fails, again=True)["source"], "S")
+
+    def test_one_that_cites_another_opens_where_it_does(self):
+        text = lambda ref, _item: mobile_app._text_answer(
+            ref, {"caseName": "A v. B", "citation": ["381 U.S. 479"],
+                  "dateFiled": "1965-06-07", "court_id": "scotus"},
+            opinion(Span("It begins "), Span("*480", pagenum=True),
+                    Span(" here. As in "), Span("Roe v. Wade", italic=True),
+                    Span(", <so> held.")), "S", "")
+        ref = {**json.loads(self.REF), "citing": {
+            "passage": [], "names": ["Roe v. Wade"],
+            "cites": ["410 U.S. 113"], "year": "1973"}}
+        with patch.object(self.__class__, "REF", json.dumps(ref)):
+            got = self.answer(text, text)
+        start = len("It begins *480 here. As in ")
+        self.assertEqual(got["at"], f"0:{start}:0:{start + 11}")
+        self.assertNotIn("citing", got["ref"])
+        # What is kept of it is not at that place; its scan opens there.
+        self.assertNotIn("at", self.answer(text, text))
+        with patch.object(mobile_app, "_scan_answer",
+                          return_value={"error": "x"}) as scan, \
+                patch.object(mobile_app.scan_finder, "find_scan",
+                             return_value="u"), \
+                patch.object(mobile_app.case_records, "cited_case_item",
+                             lambda *_a, **_k: {}):
+            mobile_app.case_scan(json.dumps(ref))
+        self.assertEqual(scan.call_args[0][0]["pin"], "480")
 
     def test_none_is_said_plainly(self):
         self.assertIn("error", self.answer(lambda *_a: None,

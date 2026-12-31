@@ -113,8 +113,10 @@ final class CasePage: ReadPage {
 
     init(_ app: AppState, _ ref: Record, mode: String) {
         self.ref = ref
-        // A slip opinion is the Court's own PDF until a report has it.
-        self.mode = !mode.isEmpty ? mode : app.choices.scanFirst || ref.has("pdf") ? "scan" : "text"
+        // A slip opinion is the Court's own PDF until a report has it.  Only
+        // the text can be opened at the words that cite another case.
+        let scanFirst = app.choices.scanFirst && !ref.has("citing")
+        self.mode = !mode.isEmpty ? mode : scanFirst || ref.has("pdf") ? "scan" : "text"
         super.init(app)
         load()
     }
@@ -132,11 +134,12 @@ final class CasePage: ReadPage {
     }
     override var title: String { halves.0 }
     override var detail: String { halves.1 }
-    /// Without the page a citation gave: come back to, it opens where it was
-    /// left.
+    /// Without the page a citation gave, or the case it was opened from: come
+    /// back to, it opens where it was left.
     override var target: Record {
         var fields = ref.fields
         fields["pin"] = nil
+        fields["citing"] = nil
         return Record(["type": "case", "ref": fields])
     }
     override var url: String { (onScan ? scan : text)?.string("url") ?? "" }
@@ -193,14 +196,15 @@ final class CasePage: ReadPage {
             learn(answer, again: again)
             let last = app.library.lastRead(key)
             if let document {
-                let pinned = ref.has("pin") && answer.int("page") > 0
+                let pinned = (ref.has("pin") || ref.has("citing")) && answer.int("page") > 0
                 let at = pinned || last == nil || last!.scanPage < 0 ? answer.int("page") : last!.scanPage
                 scanPage = (min(at, document.pages - 1), document.pages)
                 scan = answer
                 scanDocument = document
             } else {
                 let pin = ref.string("pin").prefix(while: \.isNumber)
-                place = !pin.isEmpty && answer.bool("cited_pages") ? TextReader.page + pin : last?.textPlace ?? ""
+                place = answer.has("at") ? TextReader.words + answer.string("at")
+                    : !pin.isEmpty && answer.bool("cited_pages") ? TextReader.page + pin : last?.textPlace ?? ""
                 parts = answer.records("sections").filter { $0.string("kind") != "header" }.map {
                     Part(id: $0.string("id"), kind: $0.string("kind"), writer: $0.string("writer"),
                          role: $0.string("role").isEmpty ? $0.string("label") : $0.string("role"))

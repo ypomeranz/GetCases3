@@ -18,6 +18,7 @@ import citing_cases
 import treatment_search
 import us_reports_cites
 from case_treatment import NamedCase
+from citing_place import CitingPlace
 from citing_cases import CitingLookup, Filters
 from citing_rows import (
     Row,
@@ -54,6 +55,14 @@ def _here(text: str) -> str:
     return text.replace(*_TOKEN)
 
 
+def cited_from(citing: dict) -> CitingPlace:
+    """Where a case opened from the list of those *citing* another cites
+    it."""
+    return CitingPlace(citing.get("passage") or (), NamedCase(
+        citing.get("names") or (), citing.get("cites") or (),
+        citing.get("year") or 0))
+
+
 class Citing:
     """The cases citing the case *ref* names, whose record is *item*.  *app*
     has the sources to ask; ``cl_ref(result)`` answers the ref of one of
@@ -80,6 +89,8 @@ class Citing:
             return citing_cases.CourtListenerTarget(
                 client, ids, [*cites, name] if name else cites) if ids else None
 
+        #: The case itself, for finding where another cites it.
+        self._case = {"names": [name], "cites": cites, "year": year}
         numbers = (scholar_ids(ref.get("scholar") or "", app.get(), name,
                                cites) or app.numbers.ids(name, cites))
         self.lookup = CitingLookup(
@@ -165,10 +176,18 @@ class Citing:
         if not warning and row.passage:
             sign = self._warnings.read("".join(w for w, _hit in row.passage))
             warning = says(sign) if grave(sign) else ""
+        passage = [[words, bool(hit)] for words, hit in row.passage]
         return {"name": row.name, "where": row.where, "depth": row.depth,
                 "note": row.note, "warning": warning,
-                "passage": [[words, bool(hit)] for words, hit in row.passage],
-                "target": target}
+                "passage": passage, "target": self._at(target, passage)}
+
+    def _at(self, target: "dict | None", passage: list) -> "dict | None":
+        """*target*, to open where the case is cited: at *passage*, if that
+        is quoted (see :func:`cited_from`)."""
+        if not target or target.get("type") != "case":
+            return target
+        return {**target, "ref": {**target["ref"], "citing": {
+            "passage": passage, **self._case}}}
 
     @staticmethod
     def _scholar_target(case, name: str) -> "dict | None":
@@ -244,8 +263,8 @@ class Citing:
                 if treatment_search.cause_is_cited(said.cause) else "")
         return {"nobody": _here(said.nobody), "line": said.line,
                 "grave": said.grave, "cause": said.cause,
-                "cause_target": self._cited(cite, said.cause) if cite
-                else None,
+                "cause_target": self._at(self._cited(cite, said.cause), [])
+                if cite else None,
                 "according": said.according, "exceptions": said.exceptions,
                 "asking": said.asking, "trouble": said.trouble,
                 "again": said.again, "caveat": caveat, "shown": SHOWN,
@@ -261,4 +280,4 @@ class Citing:
             citing_cases.COURTLISTENER, (), said, says(warned.sign))
 
 
-__all__ = ["Citing"]
+__all__ = ["Citing", "cited_from"]

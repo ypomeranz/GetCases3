@@ -12,11 +12,13 @@ from tkinter import ttk
 from typing import Callable, Optional
 
 import citing_cases
+import citing_place
 import citing_warnings
 import treatment_search
 import us_reports_cites
 import widgets
 from case_treatment import NamedCase
+from citing_place import CitingPlace
 from citing_rows import (
     Row,
     cause_cite,
@@ -95,6 +97,13 @@ class CitingView:
             year=str(case.year or "").strip() or case.record_date()[:4],
             courtlistener=target if client is not None else None)
 
+    def _named(self) -> NamedCase:
+        """The case itself, as those citing it name it."""
+        case = self._around.case()
+        return NamedCase([case.name, case.record_name()], case.every_cite(),
+                         str(case.year or "").strip()
+                         or case.record_date()[:4])
+
     def _new_warnings(self, lookup) -> citing_warnings.Warnings:
         """The search for the citing cases that overruled or questioned the
         case, on Google Scholar and CourtListener both, whichever the list is
@@ -102,9 +111,7 @@ class CitingView:
         around, case = self._around, self._around.case()
         court = "scotus" if case.is_scotus else court_id_named(str(
             case.court_id or case.item.get("court_id") or ""))
-        named = NamedCase([case.name, case.record_name()], case.every_cite(),
-                          str(case.year or "").strip()
-                          or case.record_date()[:4])
+        named = self._named()
 
         def scholar(asked: bool) -> Optional[treatment_search.Found]:
             listed = lookup.scholar_list()
@@ -393,30 +400,39 @@ class CitingView:
     def _warned_row(self, warned) -> Row:
         """A case among the warnings."""
         if warned.source == treatment_search.SCHOLAR:
-            row = self._scholar_row(warned.result)
+            row = self._scholar_row(warned.result, warned.passage)
         else:
-            row = self._cl_row(warned.result, ())._replace(
+            row = self._cl_row(warned.result, (), warned.passage)._replace(
                 note=f"In a {warned.writing}" if warned.writing else "")
-        return row._replace(passage=warned.passage,
-                            warning=citing_warnings.says(warned.sign))
+        return row._replace(warning=citing_warnings.says(warned.sign))
 
-    def _scholar_row(self, case) -> Row:
-        """A case on Scholar's list."""
+    def _scholar_row(self, case, passage: Optional[list] = None) -> Row:
+        """A case on Scholar's list, quoting *passage* or what the list
+        does."""
         cite = scholar_source_cite(case.source or "")
+        passage = case.passage if passage is None else passage
         return scholar_row(case)._replace(
-            open=(lambda: self._open_scholar_case(case, cite))
-            if case.url or cite else None, warning=self._says(case.passage))
+            open=(lambda: self._open_scholar_case(case, cite, passage))
+            if case.url or cite else None,
+            passage=passage, warning=self._says(passage))
 
-    def _cl_row(self, result: dict, opinion_ids) -> Row:
-        """One of CourtListener's search results."""
+    def _cl_row(self, result: dict, opinion_ids,
+                passage: Optional[list] = None) -> Row:
+        """One of CourtListener's search results, the same way."""
         row = cl_row(result, opinion_ids)
+        passage = row.passage if passage is None else passage
         item = dict(result, caseName=row.name)
-        return row._replace(open=lambda: self._open_cl_case(item),
-                            warning=self._says(row.passage))
+        return row._replace(open=lambda: self._open_cl_case(item, passage),
+                            passage=passage, warning=self._says(passage))
 
     # -- opening one -------------------------------------------------------------
 
-    def _open_scholar_case(self, case, cite: str) -> None:
+    def _seek(self, passage: list, **known) -> None:
+        """The citing case *known* so is to open where it cites the case: at
+        the *passage* its row quotes, if it quotes one."""
+        citing_place.seek(CitingPlace(passage, self._named()), **known)
+
+    def _open_scholar_case(self, case, cite: str, passage: list) -> None:
         """Open a case on Scholar's list the way a hit in the main window's
         Scholar column opens — its scan when the reporter view is on, else its
         text from Scholar — or, where Scholar holds only its citation, the way
@@ -425,6 +441,7 @@ class CitingView:
         if app is None:
             return
         status(f"Opening {case.title}…")
+        self._seek(passage, url=case.url, cites=[cite])
         if case.url:
             from google_scholar import ScholarResult
             result = ScholarResult(title=case.title, url=case.url,
@@ -442,14 +459,16 @@ class CitingView:
         if app is None or not cite:
             status("GetCases cannot tell where that case is reported.")
             return
+        self._seek([], cites=[cite])
         app.follow_citation(self._around.window, ("cite", cite),
                             status=status, snippet=cited)
 
-    def _open_cl_case(self, item: dict) -> None:
+    def _open_cl_case(self, item: dict, passage: list) -> None:
         """Open a case on CourtListener's list the way the main window opens
         one of its results."""
         app, status = self._around.app, self._around.status
         if app is None:
             return
         status(f"Opening {item['caseName']}…")
+        self._seek(passage, item=item)
         app.case_opener.courtlistener_result(item, status=status)

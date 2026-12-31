@@ -7,9 +7,10 @@ printed — which the app catches and opens."""
 
 from __future__ import annotations
 
+import bisect
 import re
 import urllib.parse
-from html import escape
+from html import escape, unescape
 
 import constitution
 import ecfr
@@ -184,6 +185,50 @@ def opinion_html(parts: list, *, state_court: bool = False,
             out.append("</div>")
         out.append("</section>")
     return "\n".join(out), sections
+
+
+_PARAGRAPH_RE = re.compile(
+    r"<(p|h3|blockquote)(?: class=\"center\")?>(.*?)</\1>", re.DOTALL)
+_PAGE_RE = re.compile(r'<span class="pg" data-p="(\d+)">')
+
+
+def _plain(html: str) -> str:
+    return unescape(re.sub(r"<[^>]+>", "", html))
+
+
+def place_in(html: str, place) -> tuple:
+    """Where a citing_place.CitingPlace is in an opinion's *html*, as the
+    reader's script is told it: the paragraph (see :func:`opinion_blocks`) and
+    letter it begins and ends at, "12:30:12:95"; and the report's page that is
+    on.  Each is "" where it is not known."""
+    paragraphs = [m[2] for m in _PARAGRAPH_RE.finditer(html)]
+    texts = [_plain(inner) for inner in paragraphs]
+    opinion = re.search(r'<section id="[^"]*" class="part (?!header")', html)
+    before = len(_PARAGRAPH_RE.findall(html[:opinion.start()])) \
+        if opinion else 0
+    starts, length = [], 0
+    for text in texts:
+        starts.append(length)
+        length += len(text) + 1
+    found = place.find("\n".join(texts), (starts + [0])[before])
+    if found is None:
+        return "", ""
+
+    def spot(at: int) -> tuple:
+        which = bisect.bisect_right(starts, at) - 1
+        return which, at - starts[which]
+
+    def told(which: int, at: int) -> str:
+        # The script counts in UTF-16.
+        return f"{which}:{len(texts[which][:at].encode('utf-16-le')) // 2}"
+
+    (first, start), (last, end) = spot(found[0]), spot(found[1] - 1)
+    page = ""
+    for which, inner in enumerate(paragraphs[:first + 1]):
+        for mark in _PAGE_RE.finditer(inner):
+            if which < first or len(_plain(inner[:mark.start()])) <= start:
+                page = mark[1]
+    return f"{told(first, start)}:{told(last, end + 1)}", page
 
 
 def star_pages(parts: list) -> list:

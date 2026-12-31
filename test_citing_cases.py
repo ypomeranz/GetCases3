@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import citing_cases as cc
+import citing_place
 import google_scholar as gs
 from citing_rows import heading, scholar_ids
 from citing_view import CitingView
@@ -474,6 +475,9 @@ class OpeningACitingCaseTests(unittest.TestCase):
         (result, cite), _kw = view._around.app.case_opener.scholar_result.call_args
         self.assertEqual((result.url, cite), (fund.url, "790 F. Supp. 3d 534"))
         view._around.app.case_opener.scholar_result.return_value.assert_called_once()
+        # At the passage its row quotes.
+        self.assertEqual(citing_place.sought(url=fund.url).passage,
+                         fund.passage)
 
     def test_a_case_scholar_holds_only_the_citation_of_is_followed_by_it(
             self):
@@ -498,6 +502,7 @@ class OpeningACitingCaseTests(unittest.TestCase):
         opener()
         (item,), kwargs = view._around.app.case_opener.courtlistener_result.call_args
         self.assertEqual(item["cluster_id"], 3)
+        self.assertIsNotNone(citing_place.sought(item=result))
 
 
 class _TkTest(unittest.TestCase):
