@@ -57,6 +57,9 @@ folder (settings and bookmarks).
    to **System Settings → Privacy & Security**, click **Open Anyway**, and open
    it again.
 
+**To update,** use **Settings → Check for Updates…**: it downloads the new
+version, puts it in this one's place and opens it. macOS does not ask again.
+
 On Linux, or to run GetCases from its source, follow the steps below.
 
 ### 1. Install Python

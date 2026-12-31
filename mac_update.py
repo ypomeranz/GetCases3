@@ -93,13 +93,13 @@ def running_app() -> Optional[Path]:
     written to, nor one another user put there."""
     if sys.platform != "darwin" or not app_files.packaged():
         return None
-    app = next((folder for folder in app_files.program().parents
-                if folder.suffix == ".app"), None)
-    if (app is None or "AppTranslocation" in app.parts
-            or not os.access(app, os.W_OK)
-            or not os.access(app.parent, os.W_OK)):
+    bundle = next((folder for folder in app_files.program().parents
+                   if folder.suffix == ".app"), None)
+    if (bundle is None or "AppTranslocation" in bundle.parts
+            or not os.access(bundle, os.W_OK)
+            or not os.access(bundle.parent, os.W_OK)):
         return None
-    return app
+    return bundle
 
 
 def published(release: dict) -> Optional[dict]:
@@ -142,27 +142,27 @@ def fetch(file: dict, said: Callable = lambda _percent: None, *,
         raise CannotUpdate("What was downloaded is not what was published.")
     _run("/usr/bin/ditto", "-x", "-k", str(archive), str(folder))
     archive.unlink()
-    app = folder / APP
+    bundle = folder / APP
     try:
         _run("/usr/bin/codesign", "--verify", "--deep", "--strict",
-             "-R=" + requirement(certificate), str(app))
+             "-R=" + requirement(certificate), str(bundle))
     except CannotUpdate as exc:
         print(f"[update] {exc}")
         shutil.rmtree(folder, ignore_errors=True)
         raise CannotUpdate("The new version is not signed with GetCases' "
                            "key, so it was not installed.") from None
-    return app
+    return bundle
 
 
-def swap_when_closed(app: Path, new: Path, pid: int = 0) -> None:
-    """Have *new* take *app*'s place and be opened, once this GetCases (or
+def swap_when_closed(bundle: Path, new: Path, pid: int = 0) -> None:
+    """Have *new* take *bundle*'s place and be opened, once this GetCases (or
     the program *pid*) has quit."""
     note = _failed_note()
     note.parent.mkdir(parents=True, exist_ok=True)
     note.unlink(missing_ok=True)
     subprocess.Popen(
         ["/bin/sh", "-c", _SWAP, "getcases-update", str(pid or os.getpid()),
-         str(app), str(new.parent), str(note)],
+         str(bundle), str(new.parent), str(note)],
         env={**_ENV, **{key: os.environ[key] for key in
                         ("HOME", "USER", "TMPDIR", "LANG")
                         if key in os.environ}},
