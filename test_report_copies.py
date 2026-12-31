@@ -178,6 +178,61 @@ class FindTests(unittest.TestCase):
         self.assertIn("part 1", pages.note)
 
 
+class RecordTests(unittest.TestCase):
+    """GovInfo has no copy of H.R. Conf. Rep. No. 94-1733; the
+    Congressional Record prints it."""
+
+    DAY = lh.Granule(122, 33475, 33658, "X", "1976-09-29",
+                     "GPO-CRECB-1976-pt26/pdf/GPO-CRECB-1976-pt26-1-2.pdf")
+
+    def setUp(self):
+        for patch in (
+                mock.patch.object(lh, "_CONFERENCE", {
+                    (94, "h", 1733): ("122", "33658", "33475", "1976-09-29",
+                                      self.DAY.path)}),
+                mock.patch.object(lf, "on_step", None),
+                mock.patch.object(lf, "_ask_link", return_value=("", False)),
+                mock.patch.object(lf, "_internet_archive", return_value=()),
+                mock.patch.object(lf, "_hathitrust", return_value="")):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def spec(self, **more):
+        return lh.make_spec(src="rpt", ch="h", cong=94, num=1733, **more)
+
+    def test_the_record_is_read_where_the_report_is_not_to_be_had(self):
+        with mock.patch.object(lf, "_cut", return_value=(b"%PDF", 184)) as cut:
+            pages = lf.fetch(self.spec(pin="70", year=1976, conf=True))
+        # Page 184 of the day's PDF, and enough after it to reach page 70.
+        cut.assert_called_once_with(self.DAY.url, 183, 226)
+        self.assertEqual(pages.index, 0)
+        self.assertEqual(pages.title, "H.R. Rep. No. 94-1733 (1976) (Conf. Rep.), "
+                         "as printed at 122 Cong. Rec. 33658 (1976)")
+        self.assertIn("page 70 of the report is further on", pages.note)
+        self.assertEqual(pages.source_url, self.DAY.url + "#page=184")
+
+    def test_a_phone_is_sent_to_those_pages_alone(self):
+        copy = lf.find(self.spec())
+        self.assertEqual(copy.url, self.DAY.url + "#page=184&pages=184-209")
+        with mock.patch.object(lf, "_cut", return_value=(b"%PDF", 184)) as cut:
+            self.assertEqual(lf.linked_pages(copy.url), b"%PDF")
+            cut.assert_called_once_with(self.DAY.url, 183, 208, whole_ok=False)
+            self.assertIsNone(lf.linked_pages(self.DAY.url + "#page=184"))
+            cut.side_effect = lf.Unavailable("x")
+            self.assertIsNone(lf.linked_pages(copy.url))
+
+    def test_a_copy_of_the_report_comes_first(self):
+        with mock.patch.object(lf, "_ask_link", return_value=("https://g/a.pdf", False)):
+            self.assertEqual(lf.find(self.spec()).url, "https://g/a.pdf")
+
+    def test_the_browser_is_sent_to_the_page_it_begins_on(self):
+        self.assertEqual(lf.browser_url(self.spec()), self.DAY.url + "#page=184")
+
+    def test_the_senates_report_of_the_number_is_another(self):
+        self.assertIsNone(lh.conference_page(dict(src="rpt", ch="s", cong=94, num=1733)))
+        self.assertIsNone(lh.conference_page(dict(src="doc", ch="h", cong=94, num=1733)))
+
+
 class BrowserTests(unittest.TestCase):
     SPEC = lh.make_spec(src="rpt", ch="h", cong=104, num=469, pin="123")
 

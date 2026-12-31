@@ -10,8 +10,9 @@
   and chamber, where it appears under another page number;
 * a committee report or document — GovInfo's link service (from 1995, and
   the digitized Serial Set before), or where that finds several under one
-  number the part cited or paged so, else a scan on the Internet Archive;
-  failing both, where HathiTrust holds it, for the browser;
+  number the part cited or paged so, else a scan on the Internet Archive,
+  else, for a conference report, the Congressional Record, which prints it;
+  failing all, where HathiTrust holds it, for the browser;
 * the Annals of Congress, the Register of Debates and the Congressional
   Globe — the cited page and a few around it, cut out of the Library of
   Congress's scans on Congress.gov.
@@ -591,9 +592,14 @@ class Copy:
     spec: dict               # the citation, with the part this one is
     note: str = ""
     file: tuple = ()         # the Internet Archive's item, and the PDF in it
+    pages: tuple = ()        # the first and last (0-based) it fills of a PDF
+    printed_at: str = ""     # "122 Cong. Rec. 33018 (1976)"
 
     @property
     def title(self) -> str:
+        if self.printed_at:
+            return (lh.spec_label(self.spec, with_pin=False)
+                    + f", as printed at {self.printed_at}")
         return lh.spec_label(self.spec)
 
 
@@ -706,6 +712,26 @@ def _govinfo(s: dict, cong: int) -> Optional[Copy]:
     return Copy(url, "GovInfo", url, s, note)
 
 
+def _in_the_record(s: dict) -> Optional[Copy]:
+    """A conference report as the Congressional Record prints it, in pages of
+    its own: some of the report's to one of the Record's, so as many are
+    shown as reach the page cited."""
+    hit = lh.conference_page(s)
+    if hit is None:
+        return None
+    day, page = hit
+    pin = str(s.get("pin") or "")
+    at = page - day.first
+    more = min(60, 8 + int(pin) // 2) if pin.isdigit() else 25
+    where = f"{day.vol} Cong. Rec. {page} ({day.date[:4]})"
+    note = (f"No copy of the report itself was found. This is the report as the "
+            f"Congressional Record printed it, {where}"
+            + (f"; page {pin} of the report is further on, under another number."
+               if pin.isdigit() and int(pin) > 1 else "."))
+    return Copy(day.url, "GovInfo", f"{day.url}#page={at + 1}", s, note,
+                pages=(at, at + more), printed_at=where)
+
+
 def _copies(s: dict):
     """Each free copy of a report or document in turn, the best first;
     raises :class:`Unavailable` when there is no other."""
@@ -728,6 +754,10 @@ def _copies(s: dict):
     _tell(on_step, "Searching the Internet Archive…")
     for spec in specs:
         yield from _internet_archive(spec)
+    for spec in specs:
+        copy = _in_the_record(spec)
+        if copy is not None:
+            yield copy
     first = specs[0] if specs else dict(s, cong=0)
     label = lh.spec_label(first, with_pin=False)
     if unasked is not None:
@@ -747,6 +777,9 @@ def _copies(s: dict):
 def _paper(s: dict) -> Pages:
     for copy in _copies(s):
         try:
+            if copy.pages:
+                data, _total = _cut(copy.url, *copy.pages)
+                return Pages(data, 0, copy.title, copy.source, copy.page_url, copy.note)
             return (_ia_pages(copy) if copy.file else
                     _at_pin(_get_pdf(copy.url)[0], copy))
         except Exception as exc:
@@ -761,6 +794,10 @@ def find(spec: "str | dict") -> Copy:
     what a phone opens, and the browser.  Worker thread: this waits on the
     network.  Raises :class:`Unavailable` when no free copy can be had."""
     copy = next(_copies(lh.parse_spec(spec)))
+    if copy.pages:
+        first, last = copy.pages
+        copy.url += f"#page={first + 1}&pages={first + 1}-{last + 1}"
+        return copy
     pin = str(copy.spec.get("pin") or "")
     if not copy.file:
         copy.url = copy.page_url
@@ -771,6 +808,21 @@ def find(spec: "str | dict") -> Copy:
         if page < 300 or _long_enough(copy.url, str(page)):
             copy.url += f"#page={page}"
     return copy
+
+
+def linked_pages(url: str) -> Optional[bytes]:
+    """The pages an address of :func:`find` names of a larger PDF
+    ("…pdf#page=184&pages=184-201", some of a day of the Record), or None for
+    one that names none, or where they can't be had by themselves."""
+    m = re.search(r"#page=\d+&pages=(\d+)-(\d+)$", url)
+    if not m:
+        return None
+    try:
+        return _cut(url.partition("#")[0], int(m.group(1)) - 1,
+                    int(m.group(2)) - 1, whole_ok=False)[0]
+    except Exception as exc:
+        print(f"[leghist] the pages of {url}: {exc}")
+        return None
 
 
 def _at_pin(data: bytes, copy: Copy) -> Pages:
@@ -1051,6 +1103,9 @@ def browser_url(spec: "str | dict") -> str:
             # Its page lists its parts, any of which the link service would
             # turn a reader away from.
             return f"https://www.govinfo.gov/app/details/{_package(s, int(cong))}"
+        day = lh.conference_page(dict(s, cong=cong))
+        if day is not None:
+            return f"{day[0].url}#page={day[1] - day[0].first + 1}"
         if cong:
             return _paper_link(s, int(cong))
     return ""

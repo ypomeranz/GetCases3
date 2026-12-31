@@ -1321,6 +1321,23 @@ def _pdf_file(url: str) -> str:
     return str(own)
 
 
+def _some_pages(url: str) -> str:
+    """The path of the few pages of a PDF that *url* names by themselves (a
+    conference report's, of a day of the Congressional Record's 300), or ""."""
+    if "&pages=" not in url:
+        return ""
+    path = _own_pdf_path(url)
+    if not path.is_file():
+        data = leghist_fetch.linked_pages(url)
+        if not data:
+            return ""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part = path.with_suffix(f".{threading.get_ident()}.part")
+        part.write_bytes(data)
+        os.replace(part, path)
+    return str(path)
+
+
 def _scan_answer(ref: dict, item: dict, url: str) -> dict:
     path = _pdf_file(url)
     if not path:
@@ -1434,6 +1451,9 @@ def pdf(url: str, listener=None) -> str:
     """Any other PDF: ``path`` and ``page``, or ``error``."""
     with reporting_to(_Watch(listener)):
         try:
+            path = _some_pages(url)
+            if path:
+                return json.dumps({"path": path, "url": url, "page": 0})
             path = _pdf_file(url)
         except Exception as exc:
             print(f"[pdf] {type(exc).__name__}: {exc}")

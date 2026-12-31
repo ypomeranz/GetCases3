@@ -938,6 +938,14 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual((got["type"], got["title"]), ("choose", "No free copy."))
         self.assertEqual([c["target"]["type"] for c in got["choices"]],
                          ["browse", "browse"])
+        # A conference report is some pages of a day of the Record.
+        url = "https://a/day.pdf#page=184&pages=184-209"
+        with patch("leghist_fetch.linked_pages", return_value=b"%PDF-some") as cut:
+            for _ in range(2):
+                shown = json.loads(mobile_app.pdf(url))
+        cut.assert_called_once_with(url)
+        self.assertEqual((Path(shown["path"]).read_bytes(), shown["page"]),
+                         (b"%PDF-some", 0))
         with patch(find, side_effect=mobile_app.leghist_fetch.Unasked("Offline.")):
             got = json.loads(mobile_app.look_up("leghist", target["value"]))
         self.assertEqual(got, {"type": "none", "message": "Offline."})

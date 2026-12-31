@@ -911,6 +911,7 @@ def parse_query(query: str) -> "tuple[str, str] | None":
 # ---------------------------------------------------------------------------
 
 CRECB_INDEX_FILENAME = "crecb_index.tsv.gz"
+CONFERENCE_INDEX_FILENAME = "conference_index.tsv.gz"
 DEBATES_INDEX_FILENAME = "debates_index.tsv.gz"
 GOVINFO_PKG = "https://www.govinfo.gov/content/pkg/"
 CONGRESS_GOV = "https://www.congress.gov"
@@ -1015,6 +1016,40 @@ def chamber_hint(text: str) -> str:
     if not m:
         return ""
     return "H" if m.group("house") else "S"
+
+
+_CONFERENCE: "dict[tuple, tuple] | None" = None
+
+
+def conference_page(s: "str | dict") -> "tuple[Granule, int] | None":
+    """Where the bound Record prints a conference report GovInfo has no copy
+    of — the day it is in and the page it begins at — or None: H.R. Conf.
+    Rep. No. 94-1733 is at 122 Cong. Rec. 33018 (see
+    tools/build_conference_index.py).  A number is one report's, so a cite
+    that doesn't call it a conference report finds it too."""
+    global _CONFERENCE
+    s = parse_spec(s)
+    if s.get("src") != "rpt" or s.get("exec"):
+        return None
+    with _CRECB_LOCK:
+        if _CONFERENCE is None:
+            out = {}
+            try:
+                with gzip.open(_index_path(CONFERENCE_INDEX_FILENAME), "rt",
+                               encoding="utf-8") as f:
+                    for line in f:
+                        p = line.rstrip("\n").split("\t")
+                        if len(p) == 8 and not line.startswith("#"):
+                            out[int(p[0]), p[1], int(p[2])] = p[3:]
+            except OSError:
+                pass
+            _CONFERENCE = out
+    row = _CONFERENCE.get((int(s.get("cong") or 0), s.get("ch", "h"),
+                           int(s.get("num") or 0)))
+    if row is None:
+        return None
+    vol, page, first, date, path = row
+    return Granule(int(vol), int(first), int(page), "X", date, path), int(page)
 
 
 @dataclass(frozen=True)
