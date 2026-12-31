@@ -284,7 +284,9 @@ def _header_cites(blocks: list) -> list[str]:
 
 _MONTHS = (
     "January|February|March|April|May|June|July|August|"
-    "September|October|November|December"
+    "September|October|November|December|"
+    # The Federal Reporter's: "Decided Oct. 20, 1978."
+    r"(?:Jan|Feb|Mar|Apr|Aug|Sept?|Oct|Nov|Dec)\."
 )
 _FULL_DATE_RE = re.compile(
     rf"\b({_MONTHS})\s+(\d{{1,2}}),?\s+((?:1[6-9]|20)\d{{2}})\b",
@@ -311,14 +313,33 @@ def _front_matter_text(blocks: list, *, centers_only: bool = False) -> str:
     )
 
 
+#: How a paragraph that only dates the case opens.
+_DATE_PARAGRAPH_RE = re.compile(
+    r"\s*(?:Re)?(?:Argued|Submitted|Heard|Decided|Filed|Released|Issued|"
+    r"Amended)\b", re.IGNORECASE)
+
+
+def _date_paragraphs(blocks: list) -> str:
+    """The dates an opinion's text sets in paragraphs of their own above it,
+    as CourtListener's copies of the Federal Reporter do, where Google
+    Scholar centers them: "Argued June 13, 1978. / Decided Oct. 20, 1978. /
+    Rehearing Denied June 20, 1979." (603 F.2d 862)."""
+    return "  ".join(
+        text for text in (
+            _block_text_without_markers(block) for block in blocks[:16]
+            if getattr(block, "kind", None) == "para")
+        if len(text) <= 300 and _DATE_PARAGRAPH_RE.match(text)
+        and _FULL_DATE_RE.search(text))
+
+
 def _iso_full_date(value: str) -> str:
     m = _FULL_DATE_RE.search(value or "")
     if not m:
         return ""
     try:
         return datetime.strptime(
-            f"{m.group(1)} {m.group(2)} {m.group(3)}",
-            "%B %d %Y",
+            f"{m.group(1)[:3]} {m.group(2)} {m.group(3)}",
+            "%b %d %Y",
         ).date().isoformat()
     except ValueError:
         return ""
@@ -334,11 +355,16 @@ def decision_date_from_blocks(blocks: list) -> str:
     ("Judgment Affirmed April 17, 1978.") — is never the decision's.  An
     opinion withdrawn and refiled is dated by the refiling: that is the
     opinion the reports print ("Refiled February 14, 2000." under "Decided
-    August 23, 1999." is Al-Shabazz v. State, 338 S.C. 354 (2000)).
+    August 23, 1999." is Al-Shabazz v. State, 338 S.C. 354 (2000)).  So is one
+    reissued, or that the court dates again as amended ("Amended: April 29,
+    2004." is Berry v. Kerik, 366 F.3d 85 (2d Cir. 2004)); one the reports
+    print "As Amended" keeps its first date.
     """
-    header = _front_matter_text(blocks)
+    header = "  ".join(filter(None, (_front_matter_text(blocks),
+                                     _date_paragraphs(blocks))))
     centers = _front_matter_text(blocks, centers_only=True)
-    refiled = re.search(rf"\bRe-?filed\b[^A-Za-z0-9]{{0,20}}({_FULL_DATE})",
+    refiled = re.search(rf"(?:\bRe-?(?:filed|issued)\b|(?<!As )\bAmended:)"
+                        rf"[^A-Za-z0-9]{{0,20}}({_FULL_DATE})",
                         header, re.IGNORECASE)
     if refiled:
         return _iso_full_date(refiled.group(1))
@@ -401,9 +427,18 @@ def decision_year_from_blocks(blocks: list, guess: bool = True) -> str:
     # Only the parenthetical closing a citation: a docket line's
     # "No. 20-794 (R46-44/OT 2020)" is no date of decision.
     cited = re.search(r"\d\s*\(\s*(1[6-9]\d{2}|20\d{2})\s*\)", header)
-    if cited:
-        return cited.group(1)
     decided = decision_date_from_blocks(blocks)
+    # The date printed below it corrects that year, which can be the volume's
+    # or the rehearing's: "887 So.2d 355 (2004)" was decided "November 12,
+    # 2003." (State v. Simmons) — but not where the opinion is the one on
+    # rehearing, or another put in the first one's place.
+    if cited and not (
+            decided and 0 < abs(int(decided[:4]) - int(cited.group(1))) <= 2
+            and not re.search(r"\bon\s+(?:motions?\s+(?:for|to)\s+|petition\s+"
+                              r"for\s+)?(?:re-?hearing|reconsideration|remand)\b"
+                              r"|substitut|withdrawn|supersed", header,
+                              re.IGNORECASE)):
+        return cited.group(1)
     if decided or not guess:
         return decided[:4]
     years = (

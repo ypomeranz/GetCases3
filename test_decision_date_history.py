@@ -231,5 +231,50 @@ class StoredRecordTests(unittest.TestCase):
                          ("1989-12-06", "1989"))
 
 
+class DateParagraphTests(unittest.TestCase):
+    """The dates CourtListener's copies of the reporters print as ordinary
+    paragraphs, and a citation's year that the date below it corrects."""
+
+    @staticmethod
+    def _paras(*texts):
+        return [Block("para", [Span(t)]) for t in texts]
+
+    def test_the_decision_not_the_rehearing(self):
+        # Local 777 v. NLRB, cited 1979 for the rehearing's denial.
+        self.assertEqual(decision_date_from_blocks(self._paras(
+            "603 F.2d 862", "Argued June 13, 1978.\nDecided Oct. 20, 1978.\n"
+            "Rehearing Denied June 20, 1979.\n"
+            "As Amended July 5 and 27, 1979.")), "1978-10-20")
+        # Bailey v. United States, each date a paragraph.
+        self.assertEqual(decision_year_from_blocks(self._paras(
+            "389 F.2d 305", "Argued September 14, 1967.",
+            "Decided December 14, 1967.",
+            "Petition for Rehearing En Banc in Nos. 20,624 and 20,729 Denied "
+            "February 21, 1968.")), "1967")
+
+    def test_an_opinion_put_out_again(self):
+        # Berry v. Kerik, 366 F.3d 85 (2d Cir. 2004).
+        self.assertEqual(decision_date_from_blocks(self._paras(
+            "Decided: September 25, 2003.", "Amended: April 29, 2004.")),
+            "2004-04-29")
+
+    def test_a_date_told_in_the_opinion_is_none(self):
+        self.assertEqual(decision_date_from_blocks(self._paras(
+            "The claim, filed March 3, 1970, was denied.")), "")
+
+    def test_the_date_corrects_the_citations_year(self):
+        # State v. Simmons; Florida cites it (Fla. 3d DCA 2003).
+        self.assertEqual(decision_year_from_blocks(centers(
+            "887 So.2d 355 (2004)", "November 12, 2003.")), "2003")
+        self.assertEqual(decision_year_from_blocks(centers(
+            "209 S.W.3d 462 (2007)", "October 19, 2006.",
+            "As Modified on Denial of Rehearing January 25, 2007.")), "2006")
+
+    def test_but_not_an_opinion_on_rehearing(self):
+        self.assertEqual(decision_year_from_blocks(centers(
+            "100 So.2d 1 (1958)", "November 12, 1957.",
+            "On Rehearing January 5, 1958.")), "1958")
+
+
 if __name__ == "__main__":
     unittest.main()
