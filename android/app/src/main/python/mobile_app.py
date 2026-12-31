@@ -38,6 +38,7 @@ import opinion_db
 import oyez
 import passages
 import pdf_fetch
+import recent_scotus
 import saved_cases
 import scan_finder
 import scan_names
@@ -128,6 +129,9 @@ LOOKED_PAST_S = 60.0
 TEXTS_READ_AS = 3
 #: How long Google Scholar's text is waited for once another is in hand.
 SCHOLAR_HEAD_START_S = 5.0
+#: The same for a case opened off Google Scholar's own list, before anybody
+#: else is asked: it has the text.
+LINKED_HEAD_START_S = 15.0
 #: How long the reader may take over a CAPTCHA, and a slow site to answer.
 LONGEST_WAIT_S = 330.0
 
@@ -310,7 +314,11 @@ def _suggested_ref(case) -> dict:
     return {"name": case.name, "cite": case.cite,
             "cites": list(getattr(case, "cites", ()) or ()),
             "year": case.year,
-            "court": getattr(case, "court", "") or SCOTUS_COURT_ID}
+            "court": getattr(case, "court", "") or SCOTUS_COURT_ID,
+            # The day and the number the Supreme Court's index has, by which
+            # others have a case they do not have by its citation.
+            **({"date": case.date, "docket": case.docket}
+               if getattr(case, "dated_to_the_day", False) else {})}
 
 
 def suggest(text: str) -> str:
@@ -917,9 +925,12 @@ def _scholar_text(ref: dict, item: dict) -> "dict | None":
     fetcher = _app.fetcher()
     name, year = item.get("caseName", ""), str(item.get("dateFiled", ""))[:4]
     cites = [c for c in item.get("citation") or []]
-    got = None
+    got = linked = None
     if ref.get("scholar"):
         got = fetcher.fetch_by_url(ref["scholar"])
+        if got and _another_days(ref, got):
+            # An order in the case, listed beside its opinion.
+            got, linked = None, got
     # As it was cited, and failing that by another report; not if Scholar did
     # not answer.
     asked = _known_item(ref).get("citation") or []
@@ -935,9 +946,19 @@ def _scholar_text(ref: dict, item: dict) -> "dict | None":
         got = fetcher.fetch_by_name(name, year)
         if got and not search_ranking.page_decided_on(got, ref["date"]):
             got = None
+    got = got or linked
     if not got:
         return None
     return _read_scholar(ref, item, *got)
+
+
+def _another_days(ref: dict, page: tuple) -> bool:
+    """Whether Google Scholar's *page* is of another day than the Supreme
+    Court case *ref* names, as the index dates it."""
+    case = recent_scotus.case_cited(str(ref.get("cite") or "").split("@")[0],
+                                    ref.get("name") or "")
+    return case is not None and case.date == ref.get("date") and (
+        not search_ranking.page_decided_on(page, case.date))
 
 
 def _read_scholar(ref: dict, item: dict, url: str, html: str) -> dict:
@@ -1084,8 +1105,28 @@ def _as_kept_before(kept: dict) -> dict:
     return kept
 
 
+def _send_for(fetcher, url: str) -> None:
+    """Has Google Scholar's page at *url* ready for whoever asks for it."""
+    grant = getattr(fetcher, "grant_quick_hop", None)
+    if callable(grant):
+        grant()
+    try:
+        with fetcher.unseen():
+            fetcher.fetch_by_url(url)
+    except Exception as exc:
+        print(f"[text] {url}: {type(exc).__name__}: {exc}")
+
+
 def _find_text(ref: dict) -> "dict | None":
     item = _known_item(ref)
+    fetcher = _app.fetcher()
+    new_scholar_request(fetcher)
+    # A case off Google Scholar's own list: its page is sent for at once.
+    linked = str(ref.get("scholar") or "")
+    if linked:
+        load_step("Opening it on Google Scholar…")
+        threading.Thread(target=_send_for, args=(fetcher, linked),
+                         daemon=True).start()
     if item.get("citation"):
         try:
             item = case_records.cited_case_item(
@@ -1096,8 +1137,6 @@ def _find_text(ref: dict) -> "dict | None":
                     if v and k not in ("citation", "caseName", "dateFiled")}
         except Exception as exc:
             print(f"[text] the case's record: {exc}")
-    fetcher = _app.fetcher()
-    new_scholar_request(fetcher)
     answers: dict = {}
     settled = threading.Condition()
 
@@ -1121,22 +1160,32 @@ def _find_text(ref: dict) -> "dict | None":
             absent.append(True)
         return answer
 
-    load_step("Looking for the opinion's text…")
-    for lane, ask in (("scholar", quietly),
-                      ("other", lambda: _other_text(ref, dict(item)))):
+    def send(lane: str, ask) -> None:
         threading.Thread(target=run, args=(lane, ask), daemon=True).start()
+
+    load_step("Looking for the opinion's text…")
+    send("scholar", quietly)
     began = time.monotonic()
+    head_start = LINKED_HEAD_START_S if linked else SCHOLAR_HEAD_START_S
+    others_asked = False
     with settled:
         while True:
             waited = time.monotonic() - began
             if answers.get("scholar"):
                 return answers["scholar"]
             if answers.get("other") and ("scholar" in answers or
-                                         waited >= SCHOLAR_HEAD_START_S):
+                                         waited >= head_start):
                 return answers["other"]
             if len(answers) == 2 or waited > LONGEST_WAIT_S:
                 break
-            settled.wait(0.25 if answers.get("other") else 5.0)
+            # Nobody else is asked for a case Scholar listed, until it has
+            # had its time.
+            if not others_asked and (not linked or "scholar" in answers
+                                     or waited >= head_start):
+                others_asked = True
+                send("other", lambda: _other_text(ref, dict(item)))
+            settled.wait(0.25 if answers.get("other") or not others_asked
+                         else 5.0)
     # Nobody else has it: worth a CAPTCHA, if that is what Google wants.
     if _app.web is not None and not absent:
         load_step("Asking Google Scholar…")

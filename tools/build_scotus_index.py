@@ -3,6 +3,7 @@ and date, for :mod:`scotus_index`.
 
     python tools/build_scotus_index.py crawl    # fetch what is not yet fetched
     python tools/build_scotus_index.py build    # write the index
+    python tools/build_scotus_index.py pages    # only put in the S. Ct. pages
 
 The crawl keeps what it fetches in ``_scotus_build/raw`` (not tracked) and
 skips what is already there; delete ``court-*.json`` and ``orders-*.json`` to
@@ -15,7 +16,9 @@ refresh the latest Terms.  Sources, all public:
   the separate writings on its orders from October Term 2018, the first whose
   table gives their pages;
 * the Court's "Dates of Decisions" for volumes 2–107, whose reports give only
-  the term, with the short titles the Reporter of Decisions recommends.
+  the term, with the short titles the Reporter of Decisions recommends;
+* ``tools/sct_pages.tsv``, the S. Ct. pages of the cases since, which none of
+  those gives (see ``tools/build_sct_pages.py``).
 
 The Court takes a case off its Term's table once the volume it is in is bound:
 the table for October Term 2017 begins with volume 584.  When a later one loses
@@ -45,6 +48,7 @@ import scotus_index  # noqa: E402
 
 RAW = ROOT / "_scotus_build" / "raw"
 OUT = ROOT / "scotus_index.tsv.gz"
+SCT_PAGES = ROOT / "tools" / "sct_pages.tsv"
 USER_AGENT = "GetCases/1.0 (legal research tool)"
 
 CASE_LAW = "https://static.case.law"
@@ -1087,15 +1091,36 @@ def build() -> int:
             str(r["vol"]), str(r["page"]), r["date"], r["kind"],
             str(r["rank"]), r["name"], ";".join(r["cites"]), r["docket"],
             caption)))
+    _write(lines)
+    return 0
+
+
+def _write(lines: "list[str]") -> None:
+    pages = {tuple(row.split("\t")[:2]): row.split("\t")[2] for row in
+             SCT_PAGES.read_text(encoding="utf-8").splitlines()}
+    put_in = 0
+    for i, line in enumerate(lines):
+        cols = line.split("\t")
+        page = pages.get((f"{cols[0]} U.S. {cols[1]}", cols[5]))
+        if page and "S. Ct." not in cols[6]:
+            cols[6] = ";".join(filter(None, (page, cols[6])))
+            lines[i] = "\t".join(cols)
+            put_in += 1
     blob = ("\n".join(lines) + "\n").encode("utf-8")
     # mtime 0: the same index is the same file, whenever it is built.
     OUT.write_bytes(gzip.compress(blob, 9, mtime=0))
-    print(f"{len(lines)} cases, {OUT.stat().st_size / 1e6:.2f} MB")
+    print(f"{len(lines)} cases, {put_in} S. Ct. pages put in, "
+          f"{OUT.stat().st_size / 1e6:.2f} MB")
+
+
+def pages() -> int:
+    with gzip.open(OUT, "rt", encoding="utf-8") as lines:
+        _write(lines.read().splitlines())
     return 0
 
 
 if __name__ == "__main__":
-    steps = {"crawl": crawl, "build": build}
+    steps = {"crawl": crawl, "build": build, "pages": pages}
     if len(sys.argv) != 2 or sys.argv[1] not in steps:
         sys.exit(__doc__)
     sys.exit(steps[sys.argv[1]]())

@@ -112,11 +112,13 @@ def printed_preview(item: dict, limit: int = 300) -> str:
 
 
 def _supreme_courts(cite: str, name: str) -> Optional[dict]:
-    """An opinion in the index of the Supreme Court's."""
+    """An opinion in the index of the Supreme Court's, or by its name a
+    writing on an order."""
     early = us_reports_cite(cite)
     if early and not name:
         return None             # "1 Cranch" is the D.C. Circuit's too
-    case = scotus_index.opinion_at(early or cite)
+    case = scotus_index.opinion_at(early or cite) or scotus_index.case_at(
+        early or cite, name)
     if case is None or not case.dated_to_the_day or not _is_named(
             name, case.name, case.caption):
         return None

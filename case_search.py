@@ -16,6 +16,8 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Optional
 
+import recent_scotus
+import scotus_index
 from case_matching import (
     filter_to_best_tier,
     is_common_party,
@@ -265,6 +267,12 @@ def cl_item_for_citation(client, cite: str, name: str = "",
     if not cite:
         return None
     lookup_cites = citation_search_variants(cite)
+    recent = recent_scotus.case_cited(cite, name)
+    if recent is not None and recent.year >= CL_LACKS_CITES_FROM[
+            recent.kind == scotus_index.OPINION]:
+        item = cl_recent_scotus_item(client, recent)
+        if item is not None:
+            return item
     # Set when a case of another name is all that is filed at the citation.
     mismatched: list = []
     want_keys = {
@@ -422,8 +430,55 @@ def cl_item_for_citation(client, cite: str, name: str = "",
     inside = cl_case_containing_page(client, cite, name) if name else None
     if inside is not None or mismatched:
         return inside
+    if recent is not None:
+        return cl_recent_scotus_item(client, recent)
     # 4) A decision too recent for CourtListener to have its reporter cite.
     return cl_unreported_case(client, cite, name, year) if name else None
+
+
+#: The years from which CourtListener is asked for the Supreme Court's cases
+#: by name and day first: those with a writing on an order it has under no
+#: citation, and the opinions of the last Term or two not yet.
+CL_LACKS_CITES_FROM = {False: "2013", True: str(_dt.date.today().year - 1)}
+
+#: CourtListener's search has only what it files as "Published" unless told
+#: otherwise, and it files a writing on an order as "Relating-to".
+CL_SCOTUS_STATUSES = {f"stat_{status}": "on" for status in (
+    "Published", "Relating-to", "Separate", "In-chambers")}
+
+
+def cl_recent_scotus_item(client, case) -> Optional[dict]:
+    """CourtListener's record of a recent Supreme Court *case*
+    (scotus_index.Case), by the day it was decided and its docket number or
+    name, with the citations the index has; or None."""
+    names = cl_casename_query(recent_scotus.spoken_name(case))
+    dockets = recent_scotus.docket_tokens(case.docket)
+    names = " OR ".join(
+        [names, *(f'docketNumber:"{number}"' for number in dockets)])
+    try:
+        found = client.search(
+            names, type="o", court=SCOTUS_COURT_ID, page_size=20,
+            date_filed_min=case.date, date_filed_max=case.date,
+            extra=CL_SCOTUS_STATUSES).get("results") or []
+    except Exception as exc:
+        print(f"[cl-cite] searching for {case.name!r}: {exc}")
+        return None
+    rated = []
+    for item in found:
+        if str(item.get("dateFiled") or "")[:10] != case.date:
+            continue
+        theirs = recent_scotus.docket_tokens(item.get("docketNumber"))
+        named = recent_scotus.is_called(case, re.sub(
+            r"<[^>]+>", "", str(item.get("caseName") or "")))
+        if dockets & theirs or (named and not (dockets and theirs)):
+            rated.append((bool(dockets & theirs), named, item))
+    if not rated:
+        return None
+    item = max(rated, key=lambda row: row[:2])[2]
+    print(f"[cl-cite] {case.cite} is CourtListener's {item.get('caseName')!r} "
+          f"of {case.date}")
+    return {**item, "citation": list(dict.fromkeys(
+        [case.cite, *case.cites, *(item.get("citation") or [])]))}
 
 
 #: How many years back a decision CourtListener files without its reporter
@@ -624,10 +679,12 @@ def cl_name_search(client, name: str, court_ids: Optional[str], *,
     q = cl_casename_query(name, strict=strict)
     if not q:
         return []
-    extra = {"order_by": "citeCount desc"} if order_by_citecount else None
+    extra = {"order_by": "citeCount desc"} if order_by_citecount else {}
+    if court_ids == SCOTUS_COURT_ID:
+        extra |= CL_SCOTUS_STATUSES
     try:
         data = client.search(q, type="o", court=court_ids or None,
-                             page_size=page_size, extra=extra)
+                             page_size=page_size, extra=extra or None)
         results = data.get("results") or []
     except Exception as exc:
         print(f"[cl-name] search failed for court={court_ids!r}: {exc}")

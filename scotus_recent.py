@@ -419,7 +419,8 @@ def find_slip_opinion(
     citation matches.  A merits opinion and a later order or separate writing
     can share the same docket, so identity metadata alone is not conclusive.
     Within that date, docket, citation, or a strong caption match identifies
-    the archive row.
+    the archive row.  A day with no such opinion of the Court may have a
+    writing on an order, which the Court lists apart.
     """
     parsed_date = _date_iso(date_filed)
     if len(parsed_date) != 10:
@@ -432,31 +433,49 @@ def find_slip_opinion(
         key for key in (_cite_key(str(c)) for c in citations) if key
     }
     scorer = name_scorer or _default_name_score
-    rated: list[tuple[float, SlipOpinion]] = []
-    for term in terms:
-        for item in fetch_slip_opinions(term, session=session):
-            if item.date != parsed_date:
-                continue
-            docket_match = bool(
-                wanted_dockets & _docket_tokens(item.docket)
-            )
-            cite_key = _cite_key(item.citation)
-            cite_match = bool(cite_key and cite_key in wanted_cites)
-            name_score = (
-                float(scorer(name, item.name)) if name and item.name else 0.0
-            )
-            if not (docket_match or cite_match or name_score >= 0.65):
-                continue
-            score = (
-                (1000.0 if docket_match else 0.0)
-                + (900.0 if cite_match else 0.0)
-                + name_score * 30.0
-            )
-            rated.append((score, item))
-    if not rated:
-        return None
-    rated.sort(key=lambda pair: pair[0], reverse=True)
-    return rated[0][1]
+
+    def likeliest(fetch) -> Optional[SlipOpinion]:
+        rated: list[tuple[float, SlipOpinion]] = []
+        for term in terms:
+            for item in fetch(term, session=session):
+                if item.date != parsed_date:
+                    continue
+                docket_match = bool(
+                    wanted_dockets & _docket_tokens(item.docket)
+                )
+                cite_key = _cite_key(item.citation)
+                cite_match = bool(cite_key and cite_key in wanted_cites)
+                name_score = (
+                    float(scorer(name, item.name)) if name and item.name else 0.0
+                )
+                if not (docket_match or cite_match or name_score >= 0.65):
+                    continue
+                score = (
+                    (1000.0 if docket_match else 0.0)
+                    + (900.0 if cite_match else 0.0)
+                    + name_score * 30.0
+                )
+                rated.append((score, item))
+        if not rated:
+            return None
+        rated.sort(key=lambda pair: pair[0], reverse=True)
+        return rated[0][1]
+
+    return (likeliest(fetch_slip_opinions)
+            or likeliest(_slip_writings_on_orders))
+
+
+def _slip_writings_on_orders(term, *, session=None) -> list[SlipOpinion]:
+    """A Term's "Opinions Relating to Orders", an order's together, as rows
+    of the archive."""
+    return [
+        SlipOpinion(term=_term_slug(term), release="", date=order.date,
+                    docket=_normalize_docket(order.docket) or order.docket,
+                    name=order.name, opinion_url=order.opinion_url,
+                    citation=order.citation)
+        for order in group_order_opinions(
+            fetch_term_opinions(term, RELATING_TO_ORDERS, session=session))
+        if order.opinion_url]
 
 
 def parse_recent_decisions(html: str) -> list[RecentDecision]:

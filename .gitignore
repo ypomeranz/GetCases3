@@ -57,3 +57,6 @@ _states_build/
 # What tools/build_opinion_numbers.py fetches.  The builder and its product,
 # opinion_numbers.tsv.gz, are tracked.
 _opinions_build/
+
+# What tools/build_sct_pages.py fetched.
+_sct_build/

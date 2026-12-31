@@ -975,6 +975,53 @@ class CaseTextTests(unittest.TestCase):
             self.assertEqual([call.args[0] for call in
                               fetcher.fetch_by_citation.call_args_list], asked)
 
+    def test_one_off_scholar_s_list_is_opened_there_before_others_are_asked(
+            self):
+        sent, asked = [], []
+        fetcher = mock.MagicMock()
+        fetcher.fetch_by_url.side_effect = sent.append
+
+        def slowly(ref, item):
+            time.sleep(0.3)
+            return self.text("S")(ref, item)
+
+        def other(ref, item):
+            asked.append(ref)
+            return self.text("O")(ref, item)
+        ref = json.dumps({**json.loads(self.REF), "scholar": CASE})
+        with patch.object(mobile_app._app, "fetcher", lambda: fetcher), \
+                patch.object(mobile_app, "SCHOLAR_HEAD_START_S", 0.0), \
+                patch.object(self, "REF", ref, create=True):
+            self.assertEqual(self.answer(slowly, other)["source"], "S")
+            self.assertEqual((sent, asked), ([CASE], []))
+            # Whoever else has it is asked once Scholar has failed.
+            mobile_app.clear_kept()
+            self.assertEqual(self.answer(lambda *_a: None, other)["source"],
+                             "O")
+
+    def test_an_order_in_a_recent_case_is_not_taken_for_its_opinion(self):
+        case = mobile_app.scotus_index.Case(
+            609, 719, "2026-06-30", "o", 500, "Trump v. Barbara", (),
+            "25-365", "")
+        ref = {**mobile_app._suggested_ref(case), "scholar": CASE}
+        self.assertEqual((ref["date"], ref["docket"]),
+                         ("2026-06-30", "25-365"))
+        fetcher = mock.Mock()
+        fetcher.fetch_by_url.return_value = CASE, "January 12"
+        fetcher.fetch_by_citation.return_value = "url", "June 30"
+        read = []
+        with patch.object(mobile_app._app, "fetcher", lambda: fetcher), \
+                patch.object(mobile_app.recent_scotus, "case_cited",
+                             lambda *_a: case), \
+                patch.object(mobile_app.search_ranking, "page_decided_on",
+                             lambda page, _day: page[1] == "June 30"), \
+                patch.object(mobile_app, "_read_scholar",
+                             lambda _ref, _item, url, html: read.append(html)):
+            mobile_app._scholar_text(ref, mobile_app._known_item(ref))
+            fetcher.fetch_by_citation.return_value = None
+            mobile_app._scholar_text(ref, mobile_app._known_item(ref))
+        self.assertEqual(read, ["June 30", "January 12"])
+
     def test_a_text_read_before_needs_no_connection(self):
         def fails(*_args):
             raise requests.ConnectionError("down")

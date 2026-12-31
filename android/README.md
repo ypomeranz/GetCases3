@@ -59,7 +59,12 @@ A free CourtListener token (Settings) is not required, but adds its cases to
 the search and its texts to those that can be read. Without one, a case cited
 to a reporter that static.case.law did not scan (N.Y.S.2d, the first N.E.) is
 found there, and on Google Scholar, by its other citation, from a list the app
-carries.
+carries. The Supreme Court's recent cases, which others do not yet have by
+their pages of the U.S. Reports, are found by name and by the day they were
+decided.
+
+A case Google Scholar has listed is opened there, by its own link, before
+anyone else is asked for its text.
 
 ## Building it
 

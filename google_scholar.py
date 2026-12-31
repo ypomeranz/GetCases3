@@ -56,6 +56,7 @@ from urllib.parse import parse_qs, quote_plus, urljoin, urlparse
 
 import bluebook_names
 import citations
+import recent_scotus
 import scholar_pages
 import scholar_window
 from smart_quotes import educate_quotes
@@ -2830,6 +2831,18 @@ class GoogleScholarFetcher:
         if fallback is None and verdict == _NAME_DOUBT:
             fallback = db_one
 
+        # A recent case of the Supreme Court's, which Scholar need not have
+        # by its page of the U.S. Reports, or by any: found by its day.
+        recent = recent_scotus.case_cited(citation, case_name)
+        if recent is not None:
+            keys = [named_key or key]
+            opened = self._kept_scotus(recent)
+            if opened:
+                return self.current(opened)
+            if (recent_scotus.scholar_lacks_page(recent)
+                    and recent_scotus.is_us_page(citation)):
+                return self._open_recent_scotus(recent, keys) or fallback
+
         # A search made already this session — Spotlight's list, as the case
         # was being typed — may have listed the case itself: its page is then
         # fetched straight off that list, with no second search.  Only where
@@ -2891,10 +2904,90 @@ class GoogleScholarFetcher:
                       "results page")
             # A results page with nothing on it that is the case is Scholar's
             # answer; a page that is no results page at all is not.
-            self._note_absent(bool(_RESULTS_PAGE_RE.search(resp.text)))
+            absent = bool(_RESULTS_PAGE_RE.search(resp.text))
+            self._note_absent(absent)
+            if absent and recent is not None:
+                return self._open_recent_scotus(recent, keys) or fallback
             return fallback
         print(f"[scholar] found case url: {pick.url} ({pick.title!r})")
         return self._open_cited_pick(pick, bearing, case_name, key, named_key)
+
+    def _kept_scotus(self, case) -> Optional[tuple[str, str]]:
+        """The opinion database's copy of a recent Supreme Court *case*
+        (scotus_index.Case), whatever citation it was saved with."""
+        if self._opinion_db is None:
+            return None
+        try:
+            hits = [hit for cite in case.cites
+                    for hit in self._opinion_db.find(cite)]
+            # By any word of its name, for one record's "Enters." is
+            # another's "Enterprises": the day tells it from the others.
+            hits += self._opinion_db.search_names(
+                f"{case.name} {case.caption}", limit=200)
+            hits = [hit for hit in hits
+                    if str(hit.get("year") or "")[:4] == case.year
+                    and hit.get("court") in ("scotus", "", None)]
+            for hit in hits[:12]:
+                rec = self._opinion_db.get_by_scholar_id(
+                    hit["scholar_id"]) or {}
+                if rec.get("html") and recent_scotus.is_page_of(
+                        case, rec.get("url") or "", rec["html"]):
+                    print(f"[scholar] opinion-DB has {case.cite} of "
+                          f"{case.date}: {rec.get('name')!r}")
+                    return rec.get("url") or "", rec["html"]
+        except Exception as exc:
+            print(f"[scholar] opinion-DB search failed: {exc}")
+        return None
+
+    #: How many pages are opened to find the one of the right day: a case of
+    #: a single year may have an order or two beside its opinion.
+    _DAYS_TRIED = 3
+
+    def _open_recent_scotus(self, case,
+                            keys: list) -> Optional[tuple[str, str]]:
+        """A recent Supreme Court *case* (scotus_index.Case) that Scholar has
+        under no page of the U.S. Reports: found by its S. Ct. page or its
+        name, on the lists already had before any new search, and known by the
+        day its own page gives.  Cached under *keys*."""
+        self._note_absent(False)
+        with self._pending_lock:
+            before = [r for page in self._search_cache.values() for r in page]
+        searches = [(f'"{cite}"', ()) for cite in case.cites[:1]]
+        searches.append((recent_scotus.spoken_name(case), ("scotus",)))
+        tried: set[str] = set()
+        answered = True
+
+        def right_page(results) -> Optional[tuple[str, str]]:
+            listed = recent_scotus.may_list(case, results)
+            listed.sort(key=lambda r: not any(
+                bears_citation(r, cite) for cite in case.cites))
+            for result in listed:
+                number = _scholar_case_id(result.url) or result.url
+                if number in tried or len(tried) >= self._DAYS_TRIED:
+                    continue
+                tried.add(number)
+                page = self.fetch_by_url(result.url)
+                if page and recent_scotus.is_page_of(case, *page):
+                    print(f"[scholar] {case.cite} is {result.url} "
+                          f"({result.title!r}), decided {case.date}")
+                    self._cache_put_keys(keys, *page)
+                    return page
+                if page is None and not self.last_fetch_absent():
+                    self._post_search_failure = result.url
+                    break
+            return None
+
+        found = right_page(before)
+        for query, courts in searches:
+            if found or self._post_search_failure:
+                return found
+            results = self.search_cases(query, courts=courts,
+                                        allow_db_fallback=False)
+            answered = answered and self._miss.answered
+            found = right_page(results)
+        if not (found or self._post_search_failure):
+            self._note_absent(answered)
+        return found
 
     def _seen_bearing(self, citation: str) -> list["ScholarResult"]:
         """The results already listed this session that bear *citation* (see
@@ -3034,7 +3127,10 @@ class GoogleScholarFetcher:
         kept, verdict = self._db_cited(
             citation.strip(), self._usable_name(case_name),
             str(year or "").strip()[:4])
-        return kept if verdict == _NAME_MATCH else None
+        if kept and verdict == _NAME_MATCH:
+            return kept
+        recent = recent_scotus.case_cited(citation, case_name)
+        return self._kept_scotus(recent) if recent is not None else None
 
     @contextlib.contextmanager
     def unseen(self):
@@ -3380,6 +3476,9 @@ class GoogleScholarFetcher:
         def shown(rows: list) -> list:
             return list(rows if citations else [r for r in rows if r.url])
 
+        # Whether Google answered, for this thread: no results may mean that
+        # it did not.
+        self._miss.answered = key in self._search_cache
         if key in self._search_cache:
             return shown(self._search_cache[key])[:limit]
         jurisdiction = scholar_jurisdiction_value(selected_courts)
@@ -3394,6 +3493,8 @@ class GoogleScholarFetcher:
             try:
                 resp = self._get(url)
                 self._last_search_url = url
+                self._miss.answered = bool(
+                    _RESULTS_PAGE_RE.search(resp.text))
                 results = self._parse_results(resp.text, bare=True)
                 print(f"[scholar] parsed {len(results)} case results "
                       f"({sum(1 for r in results if not r.url)} by "

@@ -8,6 +8,7 @@ from typing import Optional
 
 import case_law_files
 import courtlistener as cl_api
+import scotus_index
 import web_session
 from case_matching import NAME_MATCH_MIN, name_match_score
 from case_search import cl_item_for_citation, cl_name_search
@@ -23,6 +24,7 @@ from court_catalog import is_federal_court
 from court_hints import SCOTUS_COURT_ID
 from load_watch import load_step
 from printed_record import FOUND_BY, printed_record
+from recent_scotus import docket_tokens as scotus_docket_tokens
 
 
 def court_for_citation(client, cite: str, name: str = "") -> tuple[str, str]:
@@ -127,20 +129,6 @@ def gather_all_citations(client, item: dict) -> list[str]:
         except Exception as exc:
             print(f"[resolve] cluster citation fetch failed: {exc}")
     return out
-
-
-SCOTUS_DOCKET_TOKEN_RE = re.compile(
-    r"\b(?:\d{1,3}[-‐-―−]\d{1,5}|\d{1,3}[A-Z]\d{1,5})\b",
-    re.IGNORECASE,
-)
-
-
-def scotus_docket_tokens(value: str) -> set[str]:
-    normalized = re.sub(r"[-‐-―−]", "-", str(value or ""))
-    return {
-        re.sub(r"\s+", "", m.group(0)).upper()
-        for m in SCOTUS_DOCKET_TOKEN_RE.finditer(normalized)
-    }
 
 
 def docket_number_list(text: str) -> list[str]:
@@ -399,6 +387,10 @@ def cited_case_item(client, cite: str, name: str,
                       f"{lookup!r}: {exc}")
             if item:
                 break
+    if not item and scotus_index.case_at(cite, name) is not None:
+        # Nobody else has it by its citation: the day and the docket number
+        # the index gives will find it.
+        item = printed_record(cite, name, year, partly=True) or {}
     cites = [str(c) for c in (item.get("citation") or [])]
 
     def volume_of(c: str) -> tuple:

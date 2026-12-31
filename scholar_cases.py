@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Optional
 
 import case_law_files
 import case_law_reporters
+import recent_scotus
 from case_law_files import (
     case_law_json_for_pdf_url,
     CaseLawPageOpinion,
@@ -172,7 +173,14 @@ def scholar_named_hit(fetcher, name: str, lookup_cite: str, year: str,
     merely because another opinion quotes the query, nor because it is the
     other case printed on the same page, nor because it shares the name.
     ``case_facts()`` gives the case's citations, year and state, asked for
-    only when a hit sharing the name has to be checked against them."""
+    only when a hit sharing the name has to be checked against them.  A
+    recent case of the Supreme Court's, asked for by a page Scholar does not
+    have, has been looked for by name already (see
+    google_scholar.fetch_by_citation)."""
+    recent = recent_scotus.case_cited(lookup_cite, name)
+    if (recent is not None and recent_scotus.scholar_lacks_page(recent)
+            and recent_scotus.is_us_page(lookup_cite)):
+        return None
     hits = fetcher.search_cases(f"{name} {lookup_cite}", limit=3)
     hit = fetcher.pick_cited_result(hits, lookup_cite, name, year)
     if hit is None:

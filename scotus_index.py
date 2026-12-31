@@ -537,6 +537,18 @@ def opinion_at(*cites: str, name: str = "") -> "Optional[Case]":
     return None
 
 
+def case_at(cite: str, name: str = "") -> "Optional[Case]":
+    """The case the index has at *cite*, by itself: called *name*, if one is
+    given.  Without one it is an opinion of the Court only, for a page of
+    orders has many more than the one with a writing on it."""
+    found = by_cite(str(cite or ""))
+    if name:
+        found = _called(found, name)
+    if len(found) != 1 or not (name or found[0].kind == OPINION):
+        return None
+    return found[0]
+
+
 def opinion_docketed(*numbers: str) -> "Optional[Case]":
     """The one opinion of the Court of the first of these docket *numbers*
     the index has ("24-568", "26A560"), or None."""
