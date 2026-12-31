@@ -118,13 +118,22 @@ class CaseSuggestions:
         others = [found[-1] for found in sorted(appeals + states)]
         # The Supreme Court's come first, but leave the others a line each.
         room = MOST - len(read) - bool(appeals) - bool(states)
+        # Unless what was typed is, to the word, the name of some of the
+        # others and of none of the Court's: "smith v smith" is not its
+        # Smithers v. Smith.
+        typed = " ".join(scotus_index.name_words(text))
+        just = [case for case in others if fold(case.name) == typed]
+        if just and not any(fold(case.name) == typed for case in court):
+            just = just[:MOST // 2]
+            return [*read, *just, *court[:room],
+                    *(c for c in others if c not in just)][:MOST]
         return [*court[:room], *read, *others][:MOST]
 
     def row(self, case) -> dict:
         """What the list shows for a case, as SpotlightList.add takes it."""
         if isinstance(case, saved_cases.SavedCase):
             return {
-                "court": badge_text(case.court),
+                "court": badge_text(case.court, case.year),
                 "color": badge_color(case.court),
                 "name": case.name,
                 "detail": respace_reporter_in_cite(case.cite),
@@ -132,7 +141,7 @@ class CaseSuggestions:
             }
         if isinstance(case, (appeals_index.Case, states_index.Case)):
             return {
-                "court": badge_text(case.court),
+                "court": badge_text(case.court, case.year),
                 "color": badge_color(case.court),
                 "name": case.name, "detail": case.cite, "snippet": "",
                 "year": case.year,

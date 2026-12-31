@@ -16,6 +16,7 @@ from court_catalog import (
     COURT_BLUEBOOK,
     DISTRICT_COURTS,
     plain_state_names,
+    RENAMED_COURTS,
     STATE_COURTS,
 )
 
@@ -54,6 +55,11 @@ STATE_COURT_ABBR_IDS = {
     abbr.replace(".", "").replace(" ", "").lower(): cid
     for _state, courts in STATE_COURTS for cid, abbr, _label in courts
 }
+# …and by the names some have taken since: "Md. App. Ct."
+STATE_COURT_ABBR_IDS.update(
+    (renamed.replace(".", "").replace(" ", "").lower(),
+     STATE_COURT_ABBR_IDS[abbr.replace(".", "").replace(" ", "").lower()])
+    for abbr, (_day, renamed) in RENAMED_COURTS.items())
 
 CIRCUIT_HINT_RE = re.compile(
     r"(?P<ord>\d{1,2}(?:st|nd|rd|d|th)|first|second|third|fourth|fifth|"

@@ -232,7 +232,7 @@ STATE_COURTS: list[tuple[str, list[tuple[str, str, str]]]] = [
     ]),
     ("Connecticut", [
         ("conn", "Conn.", "Supreme Court"),
-        ("connappct", "Conn. App.", "Appellate Court"),
+        ("connappct", "Conn. App. Ct.", "Appellate Court"),
     ]),
     ("Delaware", [
         ("del", "Del.", "Supreme Court"),
@@ -283,7 +283,7 @@ STATE_COURTS: list[tuple[str, list[tuple[str, str, str]]]] = [
     ("Maine", [("me", "Me.", "Supreme Judicial Court")]),
     ("Maryland", [
         ("md", "Md.", "Supreme Court (Court of Appeals)"),
-        ("mdctspecapp", "Md. App.", "Appellate Court (Court of Special Appeals)"),
+        ("mdctspecapp", "Md. Ct. Spec. App.", "Appellate Court (Court of Special Appeals)"),
     ]),
     ("Massachusetts", [
         ("mass", "Mass.", "Supreme Judicial Court"),
@@ -412,6 +412,44 @@ EXTRA_BLUEBOOK: dict[str, str] = {
     "ohioctcl": "Ohio Ct. Cl.",
     "risuperct": "R.I. Super. Ct.",
     "tennsuperct": "Tenn. Super. Ct.",
+    "delfamct": "Del. Fam. Ct.",
+    "guam": "Guam",
+    "indsuperct": "Ind. Super. Ct.",
+    "indtc": "Ind. T.C.",
+    "kyctapphigh": "Ky.",              # Court of Appeals (highest, pre-1976)
+    "massdistctapp": "Mass. App. Div.",
+    "navajo": "Navajo",
+    "ncbizct": "N.C. Super. Ct.",      # the Business Court, a part of it
+    "ncsuperct": "N.C. Super. Ct.",
+    "nhsuperct": "N.H. Super. Ct.",
+    "njtaxct": "N.J. Tax Ct.",
+    "nycfamct": "N.Y. Fam. Ct.",
+    "nychanct": "N.Y. Ch.",
+    "nyclaimsct": "N.Y. Ct. Cl.",
+    "nycountyct": "N.Y. Cnty. Ct.",
+    "nyctcompl": "N.Y. Ct. Com. Pl.",
+    "nycterr": "N.Y.",                 # Court for the Correction of Errors
+    "ohcirct": "Ohio Cir. Ct.",
+    "ohctcompl": "Ohio Ct. Com. Pl.",
+    "ortc": "Or. T.C.",
+    "pactcompl": "Pa. Ct. Com. Pl.",
+    "paorphct": "Pa. Orphans' Ct.",
+    "prapp": "P.R. Ct. App.",
+    "prsupreme": "P.R.",
+    "superctny": "N.Y. Super. Ct.",
+    "texbizct": "Tex. Bus. Ct.",
+    "texcommnapp": "Tex. Comm'n App.",
+    "virginislands": "V.I.",
+    "visuper": "V.I. Super. Ct.",
+    "vtsuperct": "Vt. Super. Ct.",
+    # The attorneys general, whose opinions CourtListener has beside the
+    # courts'.
+    **{cid: f"{state} Att'y Gen." for cid, state in {
+        "arkag": "Ark.", "calag": "Cal.", "coloag": "Colo.", "kanag": "Kan.",
+        "laag": "La.", "mdag": "Md.", "minnag": "Minn.", "moag": "Mo.",
+        "nebag": "Neb.", "oklaag": "Okla.", "texag": "Tex.",
+        "washag": "Wash.", "wisag": "Wis.", "nyag": "N.Y.",
+        "flaag": "Fla."}.items()},
 }
 
 # Historical and low-traffic federal courts, generated from CourtListener's
@@ -431,18 +469,29 @@ HISTORICAL_FEDERAL_BLUEBOOK: dict[str, str] = {
     "ard": "D. Ark.",
     "areb": "Bankr. E.D. Ark.",
     "arwb": "Bankr. W.D. Ark.",
+    "acca": "A. Ct. Crim. App.",
+    "afcca": "A.F. Ct. Crim. App.",
+    "armfor": "C.A.A.F.",
     "asbca": "A.S.B.C.A.",
     "bia": "B.I.A.",
     "bpai": "B.P.A.I.",
     "bta": "B.T.A.",
+    "bva": "Bd. Vet. App.",
     "cacb": "Bankr. C.D. Cal.",
     "caeb": "Bankr. E.D. Cal.",
     "californiad": "D. Cal.",
     "canalzoned": "D.C.Z.",
     "canb": "Bankr. N.D. Cal.",
     "casb": "Bankr. S.D. Cal.",
+    "cavc": "Vet. App.",
     "cc": "Ct. Cl.",
     "ccpa": "C.C.P.A.",
+    "cma": "C.M.A.",
+    "eca": "Emer. Ct. App.",
+    "jpml": "J.P.M.L.",
+    "nmcca": "N-M. Ct. Crim. App.",
+    "olc": "O.L.C.",
+    "uscgcoca": "C.G. Ct. Crim. App.",
     "circtcapefearnc": "C.C.D.N.C.",
     "circtdal": "C.C.D. Ala.",
     "circtdalb": "C.C.D.N.C.",
@@ -1092,14 +1141,39 @@ def state_of_court(court_id: str = "", court_name: str = "") -> str:
 _DISTRICT_COURT_RES = tuple(
     (re.compile(pattern), parent) for pattern, parent in (
         (r"calctapp\d\w*", "calctapp"), (r"txctapp\d+", "texapp"),
-        (r"ohctapp\d+", "ohioctapp"), (r"kyctapphigh", "kyctapp"),
-        (r"nysupct\w+", "nysupct")))
+        (r"ohctapp\d+\w*", "ohioctapp"), (r"kyctapphigh", "kyctapp"),
+        (r"nysupct\w+", "nysupct"), (r"fladistctapp\d", "fladistctapp"),
+        (r"nycivct\w+", "nycivct"), (r"nycrimct\w+", "nycrimct"),
+        (r"nysurct\w+", "nysurct"), (r"nysuperct\w+", "superctny"),
+        (r"ny\w+ctyct", "nycountyct"), (r"gasuperct\w+", "gasuperct"),
+        (r"pactcompl\w+", "pactcompl"), (r"paorphct\w+", "paorphct"),
+        (r"ohctcompl\w+", "ohctcompl"), (r"ohcirct\w+", "ohcirct")))
 
 
 def undivided_court(court_id: str) -> str:
     """The court that *court_id* is one district of, or *court_id*."""
     return next((parent for pattern, parent in _DISTRICT_COURT_RES
                  if pattern.fullmatch(court_id or "")), court_id or "")
+
+
+#: Courts with a new name: what a citation calls each, from what day it calls
+#: it something else, and what.  Maryland's Court of Appeals and Court of
+#: Special Appeals became its Supreme Court and Appellate Court; the first is
+#: "Md." by either name.
+RENAMED_COURTS = {
+    "Md. Ct. Spec. App.": ("2022-12-14", "Md. App. Ct."),
+}
+
+
+def court_as_of(abbr: str, year: str, item: "dict | None" = None) -> str:
+    """*abbr*, a court as a citation's parenthetical has it, by the name it
+    went by when a case was decided: in *year*, on the day its record *item*
+    says, if that is in the same year."""
+    day, renamed = RENAMED_COURTS.get(abbr, ("", ""))
+    item, year = item or {}, str(year or "")
+    filed = str(item.get("dateFiled") or item.get("date_filed") or "")
+    decided = filed if filed[:4] == year else year
+    return renamed if day and decided >= day else abbr
 
 
 def courts_of_same_state(court_id: str) -> "list[str]":

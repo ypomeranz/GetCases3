@@ -22,7 +22,7 @@ from case_search import (
     cl_rows_as_they_come,
     item_from_cluster,
 )
-from citations import HAND_TYPED_CITE_RE
+from citations import typed_cite
 from cite_forms import FED_APPX_RE, citation_search_variants, pick_citation
 from court_hints import (
     SCOTUS_COURT_ID,
@@ -80,7 +80,7 @@ class SpotlightSearch:
         # Google Scholar's alone to answer, and its page goes up as soon as it
         # is in.
         self._kind = spotlight_query_kind(query)
-        self._typed_cite = HAND_TYPED_CITE_RE.search(query)
+        self._typed_cite = typed_cite(query)
         # A nominative early-SCOTUS cite gets a modern U.S. Reports fallback.
         # Keep the full query for Scholar, but give CL's exact endpoint just
         # the citation token it expects.

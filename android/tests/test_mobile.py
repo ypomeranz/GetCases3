@@ -834,7 +834,46 @@ class StatuteHtmlTests(unittest.TestCase):
         self.assertIn("&lt;1946&gt;", html)
 
 
+class SearchNoteTests(unittest.TestCase):
+    def test_an_accounts_limit_is_told_from_no_connection(self):
+        class Client:
+            said = ""
+
+            def notice(self):
+                return self.said
+
+            def __getattr__(self, _name):
+                def ask(*_a, **_k):
+                    raise OSError("no answer")
+                return ask
+
+        client, notes = Client(), []
+        sink = SimpleNamespace(rows=lambda _rows: None, note=notes.append)
+        with patch.object(mobile_app._app, "client", lambda: client), \
+                patch.object(mobile_app._app, "fetcher", lambda: None), \
+                patch.object(mobile_app, "_scholar_blocked", lambda: ""), \
+                patch("builtins.print"):
+            for said, query in (("CourtListener's limit was reached.",
+                                 "smith v jones"), ("", "410 U.S. 113")):
+                client.said = said
+                mobile_app.search(query, sink)
+        self.assertEqual(notes[0], "CourtListener's limit was reached.")
+        self.assertIn("could not be reached", notes[-1])
+
+    def test_marylands_appellate_court_by_the_name_it_had(self):
+        for year, court in (("2020", "Md. Ct. Spec. App."),
+                            ("2024", "Md. App. Ct.")):
+            self.assertEqual(mobile_app._row(
+                {"name": "Doe v. Roe", "cite": "1 A.3d 1", "year": year,
+                 "court": "mdctspecapp"}, "")["court"], court)
+
+
 class ResolveTests(unittest.TestCase):
+    def test_a_courts_own_number_for_a_case(self):
+        target = self.opens("State v. Sax, 2015-Ohio-77")
+        self.assertEqual(target["type"], "case")
+        self.assertEqual(target["ref"]["cite"], "2015 Ohio 77")
+
     def opens(self, text):
         found = mobile_app.resolve(text)
         return json.loads(found) if found else None

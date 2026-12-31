@@ -30,6 +30,10 @@ globalThis.GetCasesPatterns = {
    "flags": "",
    "source": "\\b(\\d{1,2})\\s+C\\.?\\s?F\\.?\\s?R\\.?\\s*(?:§§?|[Ss]ec(?:tions?)?\\.?)?\\s*(\\d+[a-zA-Z]?\\.\\d+[a-zA-Z0-9]*(?:[-–—]\\d+[a-zA-Z0-9]*(?:\\.\\d+[a-zA-Z0-9]*)*)?)((?:\\s?\\((?:\\d{1,3}|[ivxIVX]{2,4}|[a-zA-Z]{1,3})\\))*)"
   },
+  "citeSignal": {
+   "flags": "",
+   "source": "(?:^|[\\s(;,.])(?:[Ss]ee(?:\\s+also)?|[Cc]f\\.|[Bb]ut\\s+(?:see|cf\\.)|[Aa]ccord|[Cc]ontra|[Cc]ompare|[Ee]\\.\\s?g\\.,?|[Qq]uoting|[Cc]iting|(?:aff|rev|mod)[’']?d|lv\\s+(?:denied|dismissed)|cert\\s+den(?:ied)?|rev\\s+den|appeal\\s+dismissed)$"
+  },
   "const": {
    "flags": "",
    "source": "\\b[uU]\\.?\\s?[sS]\\.?\\s+[cC][oO][nN][sS][tT](?:[iI][tT][uU][tT][iI][oO][nN]|\\.)(?![A-Za-za-zA-Z])(?:\\s*,?\\s*(?:[aA][mM][eE][nN][dD](?:[mM][eE][nN][tT])?[sS]?|[aA][mM][dD][tT][sS]?)\\.?\\s*(?:(?:[IVXLCDM]+)|\\d+)(?:\\s*,?\\s*(?:§|[SssS][eE][cC](?:[tT][iI][oO][nN]|\\.)?)\\s*\\d+(?:\\s*,?\\s*[cC][lL][sS]?\\.?\\s*\\d+(?:\\s*[\\-–]\\s*\\d+)?)?)?|\\s*,?\\s*(?:[aA][rR][tT](?:[iI][cC][lL][eE])?[sS]?)\\.?\\s*(?:(?:[IVXLCDM]+)|\\d+)(?:\\s*,?\\s*(?:§|[SssS][eE][cC](?:[tT][iI][oO][nN]|\\.)?)\\s*\\d+(?:\\s*,?\\s*[cC][lL][sS]?\\.?\\s*\\d+(?:\\s*[\\-–]\\s*\\d+)?)?)?|\\s*,?\\s*(?:[pP][mM][bB][lL]\\.?|[pP][rR][eE][aA][mM][bB][lL][eE]))|\\b(?:[tT][wW][eE][nN][tT][yY][\\- ][sS][eE][vV][eE][nN][tT][hH]|[tT][wW][eE][nN][tT][yY][\\- ][sS][eE][cC][oO][nN][dD]|[tT][wW][eE][nN][tT][yY][\\- ][fF][oO][uU][rR][tT][hH]|[tT][wW][eE][nN][tT][yY][\\- ][fF][iI][rR][sS][tT]|[tT][wW][eE][nN][tT][yY][\\- ][tT][hH][iI][rR][dD]|[tT][wW][eE][nN][tT][yY][\\- ][fF][iI][fF][tT][hH]|[tT][wW][eE][nN][tT][yY][\\- ][sS][iI][xX][tT][hH]|[sS][eE][vV][eE][nN][tT][eE][eE][nN][tT][hH]|[tT][hH][iI][rR][tT][eE][eE][nN][tT][hH]|[fF][oO][uU][rR][tT][eE][eE][nN][tT][hH]|[eE][iI][gG][hH][tT][eE][eE][nN][tT][hH]|[nN][iI][nN][eE][tT][eE][eE][nN][tT][hH]|[fF][iI][fF][tT][eE][eE][nN][tT][hH]|[sS][iI][xX][tT][eE][eE][nN][tT][hH]|[tT][wW][eE][nN][tT][iI][eE][tT][hH]|[eE][lL][eE][vV][eE][nN][tT][hH]|[sS][eE][vV][eE][nN][tT][hH]|[tT][wW][eE][lL][fF][tT][hH]|[sS][eE][cC][oO][nN][dD]|[fF][oO][uU][rR][tT][hH]|[eE][iI][gG][hH][tT][hH]|[fF][iI][rR][sS][tT]|[tT][hH][iI][rR][dD]|[fF][iI][fF][tT][hH]|[sS][iI][xX][tT][hH]|[nN][iI][nN][tT][hH]|[tT][eE][nN][tT][hH])\\s+[aA][mM][eE][nN][dD][mM][eE][nN][tT][sS]?(?:['’][sS]?)?\\b|\\b[aA][mM][eE][nN][dD][mM][eE][nN][tT]\\s+(?:(?:[IVXLCDM]+)|\\d+)\\b(?:\\s*,?\\s*(?:§|[SssS][eE][cC](?:[tT][iI][oO][nN]|\\.)?)\\s*\\d+(?:\\s*,?\\s*[cC][lL][sS]?\\.?\\s*\\d+(?:\\s*[\\-–]\\s*\\d+)?)?)?|\\b[aA][rR][tT][iI][cC][lL][eE]\\s+(?:(?:VII|VI|V|IV|III|II|I))\\b(?:\\s*,?\\s*(?:§|[SssS][eE][cC](?:[tT][iI][oO][nN]|\\.)?)\\s*\\d+(?:\\s*,?\\s*[cC][lL][sS]?\\.?\\s*\\d+(?:\\s*[\\-–]\\s*\\d+)?)?)?"
@@ -114,6 +118,22 @@ globalThis.GetCasesPatterns = {
    "flags": "",
    "source": "^[\\\"“'(]?(?:[A-Z]|\\d+[A-Za-z]|(?:al|el|ad|ul|bin|ibn|abu|d|l|de|di|da|du|del|della|van|von|ter|ten|dos|das)[-'’][A-Z])"
   },
+  "neutralBefore": {
+   "flags": "",
+   "source": "(?:^|[,;:(\\[“\\\"])\\s*$"
+  },
+  "neutralCite": {
+   "flags": "",
+   "source": "(?<![\\w.\\-–§])((?:19|20)\\d\\d)(?:[\\s\\u00a0]+(IL[\\s\\u00a0]+App[\\s\\u00a0]+\\((?:1st|2d|3d|4th|5th)\\)|IL|WI[\\s\\u00a0]+App|WI|WY|VT|ND[\\s\\u00a0]+App|ND|S\\.\\s?D\\.|SD|ME|MT|UT[\\s\\u00a0]+App|UT|COA|CO|OK[\\s\\u00a0]+CIV[\\s\\u00a0]+APP|OK[\\s\\u00a0]+CR|OK|P[Aa]\\.?[\\s\\u00a0]+Super\\.?|MSPB|DNH|NCBC|TSPR|V\\.\\s?I\\.[\\s\\u00a0]+Super\\.?|V\\.\\s?I\\.|VI[\\s\\u00a0]+Super|VI|Guam|N\\.?Y\\.?[\\s\\u00a0]+Slip[\\s\\u00a0]+Op\\.?|Ohio|NMSC|NMCA|Tex\\.[\\s\\u00a0]+Bus\\.|TN[\\s\\u00a0]+WC[\\s\\u00a0]+App\\.|TN[\\s\\u00a0]+WC)[\\s\\u00a0]+(\\d{1,8}(?:-U\\b|[\\[(]U[\\])])?)|[-‑–]\\s?(Ohio|NMSC|NMCA|NCSC|NCCOA)\\s?[-‑–]\\s?0*(\\d{1,6}))(?![\\w%]|[.,]\\d)"
+  },
+  "neutralCiteAs": {
+   "flags": "i",
+   "source": "\\bCite\\s+as:?\\s[^\\[\\]]{0,240}$"
+  },
+  "neutralToParallel": {
+   "flags": "",
+   "source": "(?:,?\\s*¶+\\s*\\d[\\d\\s,¶&–\\-]{0,40})?,\\s*"
+  },
   "nominativeCite": {
    "flags": "",
    "source": "\\b(\\d{1,2})\\s+((?:Dall(?:as)?|Cranch|Wheat(?:on)?|Pet(?:ers)?|How(?:ard)?|Black|Wall(?:ace)?|Otto)\\.?)(?!['’])(?:\\s+Rep\\.)?\\s+(\\d{1,4})\\b"
@@ -177,6 +197,10 @@ globalThis.GetCasesPatterns = {
   "usc": {
    "flags": "",
    "source": "\\b(\\d{1,2})\\s+(?:U\\.\\s?S\\.\\s?C\\.?\\s?(?:[AS]\\.)?|USC[AS]?\\b\\.?|U\\.\\s?S\\.\\s?Code\\b)\\s*(?:§§?|[Ss]ec(?:tions?|s)?\\.?)?\\s*(\\d+[a-zA-Z0-9]*(?:[-–—]\\d+[a-zA-Z0-9]*)?)((?:\\s?\\((?:\\d{1,3}|[ivxIVX]{2,4}|[a-zA-Z]{1,3})\\))*)"
+  },
+  "versus": {
+   "flags": "",
+   "source": "(?<=[\\w.'’)\\]])\\s+vs?\\.?\\s+"
   },
   "wlCite": {
    "flags": "",
@@ -4316,6 +4340,13 @@ globalThis.GetCasesPatterns = {
    "wyoming",
    "yearbook"
   ],
+  "neutralMarks": {
+   "nyslipop": "NY Slip Op",
+   "pasuper": "PA Super",
+   "sd": "S.D.",
+   "vi": "VI",
+   "visuper": "VI Super"
+  },
   "nominativeUS": {
    "black": [
     65,
@@ -5872,6 +5903,7 @@ globalThis.GetCasesPatterns = {
    "oklaapp",
    "oklacrim",
    "oklahoma",
+   "or",
    "orapp",
    "oregon",
    "p2d",

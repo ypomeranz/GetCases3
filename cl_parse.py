@@ -32,6 +32,8 @@ from __future__ import annotations
 import re
 from dataclasses import replace
 
+import slip_text
+
 # A whole paragraph that is just a section marker — a roman numeral ("I",
 # "IV"), a single capital letter ("A"), or a number ("1", "12"), optionally
 # with a trailing period.  CourtListener emits these as their own <p>; Scholar
@@ -123,16 +125,23 @@ def _double_spaced(lines: list) -> bool:
     gaps: list = []
     lengths: list = []
     blank = None
+    prose: list = []        # the gaps between two lines of prose
     for line in lines:
         text = _CL_TAG_RE.sub("", line).replace("\x0c", "")
         if not text.strip():
             if blank is not None:
                 blank += 1
             continue
+        length = len(text.strip())
         if blank is not None:
             gaps.append(blank)
-        lengths.append(len(text.strip()))
+            if min(length, lengths[-1]) >= 60:
+                prose.append(blank)
+        lengths.append(length)
         blank = 0
+    if (len(prose) >= 5 and max(lengths) <= 130
+            and sum(1 for g in prose if g) >= 0.7 * len(prose)):
+        return True             # a short order's few lines say so as well
     if len(gaps) < 30:
         return False
     lengths.sort()
@@ -151,10 +160,13 @@ def _reflow_plain_text(html: str) -> str:
     sentence, on a writer's name in capitals.  Out come the single newlines
     that fold into a paragraph and the blank lines that end one, as
     :func:`emit_pre` reads them."""
+    html = slip_text.without_line_numbers(slip_text.without_stamps(html))
     html = _drop_running_heads(_CL_PAGE_FOOTER_RE.sub("\n\x0c", html))
+    html = slip_text.at_the_margin(html)
     lines = html.split("\n")
     if not _double_spaced(lines):
-        return html.replace("\x0c", "")
+        return slip_text.with_whole_words(
+            slip_text.with_paragraphs(html).replace("\x0c", ""))
     paragraphs: list = []       # [first line's indent, [lines]]
     blank = 0
     page_break = False
@@ -197,7 +209,8 @@ def _reflow_plain_text(html: str) -> str:
             prev[1].append(raw.strip())
         blank = 0
         page_break = False
-    return "\n\n".join("\n".join(p[1]) for p in paragraphs)
+    return slip_text.with_whole_words(
+        "\n\n".join("\n".join(p[1]) for p in paragraphs))
 
 
 def parse_cl_html(html: str, fn_prefix: str = ""):

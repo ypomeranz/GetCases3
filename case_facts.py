@@ -28,7 +28,7 @@ from bluebook_names import (
     settled_year,
     simplify_historical_entity_caption,
 )
-from case_matching import state_court_cite
+from case_matching import name_tokens, party_overlap, state_court_cite
 from citations import TEXT_CITE_RE
 from cite_forms import (
     CITE_PARSE_RE,
@@ -45,7 +45,7 @@ from cite_forms import (
     respace_reporter_in_cite,
     wisconsin_display_cite,
 )
-from court_catalog import state_of_court
+from court_catalog import court_as_of, state_of_court
 from court_hints import scholar_court_id, scholar_trial_court
 from opinion_db import decision_year_from_blocks
 from scholar_caption import scholar_body_text, scholar_caption_name
@@ -323,7 +323,7 @@ def _display_cite(cite: str, printed: list[str], known: list[str],
 
 
 def _court_abbreviation(cite: str, shown: str, court_id: str, item: dict,
-                        blocks: list) -> str:
+                        blocks: list, year: str) -> str:
     """The court the date parenthetical names: the one the reporter cited
     doesn't (rule 10.4)."""
     named = str(item.get("court") or court_id).strip()
@@ -339,7 +339,7 @@ def _court_abbreviation(cite: str, shown: str, court_id: str, item: dict,
         # already — "207 N.C. 545 (1935)", never "(N.C. 1935)" (Osborne v.
         # Atl. Ice & Coal Co., read under 177 S.E. 796).
         court = court_for_paren(shown, court_id, named)
-    return court
+    return court_as_of(court, year, item)
 
 
 def _unreported(item: dict, blocks: list, court: str) -> tuple[str, str]:
@@ -391,11 +391,9 @@ def read_facts(blocks: list, item: dict) -> dict:
     # Zackowitz", everyone else's as "New York v. Zackowitz".
     court_state = state_of_court(court_id, str(item.get("court") or ""))
 
-    # The opened opinion owns its caption.  Search-result/API metadata is
-    # only a fallback when no caption can be read from the opinion itself.
-    caption = scholar_caption_name(blocks) or re.sub(
+    caption = _caption(blocks, re.sub(
         r"<[^>]+>", "", item.get("caseName") or item.get("case_name") or ""
-    ).strip()
+    ).strip())
     if not caption and blocks:
         caption = _first_name(blocks)
     body = scholar_body_text(blocks)
@@ -411,7 +409,7 @@ def read_facts(blocks: list, item: dict) -> dict:
     shown = _display_cite(cite, printed, known, court_id, is_scotus,
                           has_pages=first_star is not None)
     court = "" if is_scotus else _court_abbreviation(
-        cite, shown, court_id, item, blocks)
+        cite, shown, court_id, item, blocks, decided.year)
     paragraphs = (wisconsin_display_cite(known)
                   if court_id.startswith("wis") else "")
     number = docket_paren = ""
@@ -452,6 +450,90 @@ def read_facts(blocks: list, item: dict) -> dict:
         "_header_cites": printed,
         "_is_scotus": is_scotus,
     }
+
+
+#: What is a court's or its clerk's on an opinion's first page, and no
+#: party's: a heading, a stamp, a rule of a circuit's about citing it, or the
+#: part a party had with no name to it.
+_NO_PARTY_RE = re.compile(
+    r"\b(?:Circuit\s+(?:Local\s+)?(?:Rule|I\.\s?O\.\s?P)|dispositions?|"
+    r"(?:non)?precedent(?:ial)?|unpublished|summary\s+calendar|slip\s+opinion|"
+    r"in\s+the\s+(?:united\s+states|u\.\s?s\.|supreme|court)|"
+    r"(?:court\s+of\s+appeals|circuit|clerk)\s+filed|cayce|"
+    r"trial\s+court\s+(?:no|case)|document|page|"
+    r"decision\s+(?:&|and)\s+judgment|published|opinion\s+(?:by|of))\b"
+    r"|_{3,}|-{5,}|\*\s*\*|\*{3}|\b(?:Case|Doc|Pg|NOTE|NOTICE|Filed):"
+    r"|\bCase\s+No\b", re.IGNORECASE)
+_ROLE_ALONE_RE = re.compile(
+    r"\W*(?:(?:plaintiff|defendant|petitioner|respondent|appellant|appellee|"
+    r"cross|and|the|trial\s+court|/?s)\b[\s\W]*)+", re.IGNORECASE)
+#: Courts that can be parties, as they are in this many words or fewer.
+_LONGEST_PARTY = 14
+
+
+def _reads_as_name(caption: str, record: str) -> bool:
+    """Whether *caption*, read off the opinion's first lines, is a case's name
+    and not the court's own heading, or a sentence that has a "v." in it.
+    What is in the *record*'s name as well is no objection."""
+    known = {w.lower() for w in re.findall(r"\w+", record)}
+    strange = [m for m in _NO_PARTY_RE.finditer(caption)
+               if not re.findall(r"\w+", m.group())
+               or not {w.lower() for w in re.findall(r"\w+", m.group())}
+               <= known]
+    if strange:
+        return False
+    sides = re.split(r"\s+vs?\.\s+", caption, maxsplit=1)
+    theirs = re.split(r"\s+vs?\.\s+", record, maxsplit=1)
+    for i, side in enumerate(sides):
+        if _ROLE_ALONE_RE.fullmatch(side):
+            return False
+        same = theirs[i] if len(theirs) == len(sides) else record
+        if len(side.split()) > max(_LONGEST_PARTY, 2 * len(same.split()) + 4):
+            return False
+    return True
+
+
+def _of_the_same_case(caption: str, record: str) -> bool:
+    """Whether each side of *caption* has something of the *record*'s in it."""
+    ours, theirs = (re.split(r"\s+vs?\.\s+", name, maxsplit=1)
+                    for name in (caption, record))
+    if len(ours) != len(theirs):
+        return len(theirs) < 2
+    return all(party_overlap(set(name_tokens(b)), set(name_tokens(a))) > 0
+               or party_overlap(set(name_tokens(a)), set(name_tokens(b))) > 0
+               or not name_tokens(b)
+               for a, b in zip(ours, theirs))
+
+
+def _caption(blocks: list, record: str) -> str:
+    """The case's caption.  The opened opinion owns it: the *record*'s name,
+    a search result's or the API's, is only a fallback where none can be read
+    from the opinion itself — or where what was read is not one.  A court's
+    PDF taken down as plain text runs its heading, the clerk's stamp and the
+    notice about citing it into the parties; and an opinion printed without a
+    caption can open on a sentence that names another case."""
+    own = scholar_caption_name(blocks)
+    if not own or not record or not re.search(r"[A-Za-z]", record):
+        return own or record
+    # "Opinion", "Exhibits", "Judgment Entry": the page's heading.
+    if (re.search(r"\sv\.\s", record) and not re.search(r"\sv\.\s", own)
+            and not re.match(r"(?:in\s+(?:re|the)|ex\s+parte|matter\s+of|the)\b",
+                             own, re.IGNORECASE)
+            and not party_overlap(set(name_tokens(own)),
+                                  set(name_tokens(record)))):
+        return record
+    if not _reads_as_name(own, record):
+        return record
+    # Capitals the caption's own lower-casing lost: "Franklin v. DVA".
+    if record.upper() != record:
+        capitals = {w for w in re.findall(r"\b[A-Z]{3,}\b", record)}
+        own = re.sub(r"\b[A-Z][a-z]{2,}\b", lambda m: m.group().upper()
+                     if m.group().upper() in capitals else m.group(), own)
+    # A name set on a line to itself is the caption, whatever else the case is
+    # known by; one made out in a paragraph has to be the case's.
+    centered = any(b.kind in ("center", "heading") and b.text().strip()
+                   for b in blocks[:8])
+    return own if centered or _of_the_same_case(own, record) else record
 
 
 def is_state_case(item: dict, blocks: list, header_cites: list) -> bool:

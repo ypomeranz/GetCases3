@@ -32,6 +32,7 @@ import fed_cas
 import fed_rules
 import federal_register
 import legislative_history
+import neutral_cites
 import sec_decisions
 import state_statutes
 import statutes_at_large
@@ -465,6 +466,15 @@ HAND_TYPED_CITE_RE = re.compile(
     r"(\d{1,4})\s+([A-Z][A-Za-z0-9.'’ &]{0,24}?)\s+"
     r"(\d{1,6})(?=[\s,;.)(]|$)"
 )
+
+
+def typed_cite(query: str) -> "re.Match | None":
+    """The case citation in a *query* typed to search by, whatever its
+    reporter, or with none: "2015-Ohio-77"."""
+    return (neutral_cites.CITE_RE.search(query or "")
+            or HAND_TYPED_CITE_RE.search(query or ""))
+
+
 _NONCASE_REPORTERS = {
     "usc", "usca", "uscs", "cfr", "fr", "fedr", "fedreg",
     # The Illinois Compiled Statutes, cited by chapter in a reporter's shape
@@ -911,6 +921,11 @@ def _past_headings(text: str, base: int, head: str, toks: list, i: int) -> int:
     return i
 
 
+#: What stands between a case's parties, with the period or, as the courts of
+#: New York and Michigan write it, without: "People v Lee, 5 AD3d 1".
+_VERSUS_RE = re.compile(r"(?<=[\w.'’)\]])\s+vs?\.?\s+")
+
+
 def _case_name_start(
     text: str, cite_start: int, floor: int, italic=None) -> "int | None":
     """Index where the case name introducing the citation at *cite_start*
@@ -951,8 +966,8 @@ def _case_name_start(
     # "Smith v. Jones (In re Smith)": the name is read from the proceeding's
     # own caption, and runs on over the bankruptcy's.
     bankruptcy = _BANKRUPTCY_CAPTION_RE.search(head)
-    if bankruptcy and re.search(r"(?<=[\w.'’)\]])\s+vs?\.\s+",
-                                head[:bankruptcy.start()]):
+    if bankruptcy and _VERSUS_RE.search(
+            head[:bankruptcy.start()]):
         head = head[:bankruptcy.start()]
 
     nov = _NAME_NO_V_RE.search(head)
@@ -965,7 +980,7 @@ def _case_name_start(
     # The last "v." in the window opens the second party; everything after it
     # (up to the comma) is that party, everything before it the first.
     left_end = None
-    for split in reversed(list(re.finditer(r"(?<=[\w.'’)\]])\s+v[s]?\.\s+", head))):
+    for split in reversed(list(_VERSUS_RE.finditer(head))):
         right = head[split.end():]
         # Measured in words, not in the line breaks (or the page furniture
         # read as spaces) a name broken across a page carries between them.
@@ -1517,11 +1532,12 @@ def _punctuated_reporters() -> "list[str]":
 #: style), "93 Cal App 4th 1" — each with the form the Bluebook prints.
 #: Read as a reporter only where a citation's volume stands, like a word
 #: reporter (see _bare_word_reporter).  Not one a word is spelled like, or a
-#: lone letter: a bare "A", "P", "F" or "So", Maine's "Me", Oregon's "Or";
-#: nor those read anywhere already ("Idaho", "Ohio", …).
+#: lone letter: a bare "A", "P", "F" or "So", Maine's "Me"; nor those read anywhere
+#: already ("Idaho", "Ohio", …).  Oregon's courts write "340 Or 551", which is
+#: read with that capital alone.
 _PERIODLESS_REPORTERS = {
     _loose_reporter_key(rep): rep for rep in _punctuated_reporters()
-    if _loose_reporter_key(rep) not in ("a", "p", "f", "so", "me", "or")
+    if _loose_reporter_key(rep) not in ("a", "p", "f", "so", "me")
     and _loose_reporter_key(rep) not in _PLAIN_CASE_REPORTERS
 }
 
@@ -1726,6 +1742,8 @@ def _valid_case_reporter(rep: str) -> bool:
         return False
     if _COURT_RULE_REPORTER_RE.search(rep):
         return False  # "Fed. R. Civ. P.", a rule — the rule pass links it
+    if key == "or" and "." not in written and written.strip() != "Or":
+        return False
     # "Gallis R.": the abbreviated "Reports" counts for its period.  Known by
     # name, "44 N. J. 209" is New Jersey's, though a "J." standing alone is
     # the mark of a journal.
@@ -1895,7 +1913,7 @@ def _at_citation_start(text: str, pos: int) -> bool:
         pos -= 1
     return (pos == 0 or text[pos - 1] in ",;(["
             or bool(_YEAR_FIRST_RE.search(text, max(0, pos - 8), pos))
-            or bool(_SIGNAL_BEFORE_RE.search(text, max(0, pos - 16), pos)))
+            or bool(_SIGNAL_BEFORE_RE.search(text, max(0, pos - 20), pos)))
 
 
 _YEAR_FIRST_RE = re.compile(r"\(\s*(?:1[5-9]|20)\d{2}\s*\)$")
@@ -1903,7 +1921,11 @@ _YEAR_FIRST_RE = re.compile(r"\(\s*(?:1[5-9]|20)\d{2}\s*\)$")
 # write them too.
 _SIGNAL_BEFORE_RE = re.compile(
     r"(?:^|[\s(;,.])(?:[Ss]ee(?:\s+also)?|[Cc]f\.|[Bb]ut\s+(?:see|cf\.)|"
-    r"[Aa]ccord|[Cc]ontra|[Cc]ompare|[Ee]\.\s?g\.,?)$")
+    r"[Aa]ccord|[Cc]ontra|[Cc]ompare|[Ee]\.\s?g\.,?|[Qq]uoting|[Cc]iting|"
+    # …and what became of the case before it, as New York and Oregon write
+    # it: "affd 87 NY2d 530", "lv denied 5 NY3d 790", "rev den, 339 Or 230".
+    r"(?:aff|rev|mod)[’']?d|lv\s+(?:denied|dismissed)|cert\s+den(?:ied)?|"
+    r"rev\s+den|appeal\s+dismissed)$")
 
 
 # The reporters named in the running-text patterns: the national and federal
@@ -2046,7 +2068,7 @@ def _pinned_without_at(
     if name_start is not None:
         name = re.sub(r"[\s,]+$", "", text[name_start:pos])
         if (_NAME_NO_V_RE.match(name)
-                or re.search(r"(?<=[\w.'’)\]])\s+vs?\.\s+", name)):
+                or _VERSUS_RE.search(name)):
             return None
     return max(firsts)
 
@@ -2062,7 +2084,7 @@ def _whole_caption(name: str) -> bool:
     """Whether *name* is a case's whole caption — "Trump v. Wilcox", "In re
     Winship" — rather than one party standing for it."""
     return bool(_NAME_NO_V_RE.match(name)
-                or re.search(r"(?<=[\w.'’)\]])\s+vs?\.\s+", name))
+                or _VERSUS_RE.search(name))
 
 
 def _names_of(
@@ -3366,6 +3388,18 @@ def detect_links(
             continue
         efed_spans.append((m.start(), m.end()))
         matches.append((m.start(), m.end(), "cite", early_fed_cite_text(m)))
+    # Opinions by the numbers their courts give them ("2021 IL 125738").
+    neutral_spans: list[tuple[int, int]] = []
+    for start, end, cite in neutral_cites.iter_cites(text):
+        if any(start < e and s < end for s, e in recap_spans + leghist_spans):
+            continue
+        neutral_spans.append((start, end))
+        # One with its reporter after it opens by that, which more sources
+        # know it by: "2003 WI 28, ¶ 6, 260 Wis. 2d 633".
+        matches.append((start, end, "cite", next(
+            (_case_match_text(m) for m in case_cites if m.start() >= end
+             and neutral_cites.TO_PARALLEL_RE.fullmatch(
+                 text, end, m.start())), cite)))
     # The Code and the C.F.R. as well: with its section written out, "42
     # U.S.C. Section 1983" has a reporter's shape too ("U.S.C. Section",
     # page 1983), and a Scholar lookup by it finds nothing.
@@ -3373,12 +3407,14 @@ def detect_links(
                                                   ecfr.CFR_CITE_RE)
                   for m in rx.finditer(text)]
     # An English case or a statute's page that is linked after all.
-    linked_after_all = engrep_spans + fedcas_spans + efed_spans + stat_spans
+    linked_after_all = (engrep_spans + fedcas_spans + efed_spans + stat_spans
+                        + neutral_spans)
     unlinkable = [(s, e) for s, e in unlinkable
                   if not any(s < le and ls < e for ls, le in linked_after_all)]
     claimed_spans = (
         engrep_spans + recap_spans + fedcas_spans + efed_spans
         + stat_spans + fr_spans + leghist_spans + sec_spans + code_spans
+        + neutral_spans
     )
     for m in case_cites:
         if (m.start() in unnamed_story

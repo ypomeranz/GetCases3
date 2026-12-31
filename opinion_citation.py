@@ -32,6 +32,7 @@ from cite_forms import (
     nominative_display_component_keys,
     respace_reporter_in_cite,
 )
+from court_catalog import court_as_of
 
 #: The facts that go with the reporter a case is cited to.
 _REPORTER_FACTS = ("cite", "display_cite", "omit_parenthetical", "pin_kind",
@@ -277,9 +278,10 @@ class OpinionCitation:
             facts[key] = reading.get(key, "")
         court_id = str(reading.get("court_id") or facts.get("court_id") or "")
         if court_id:
-            facts["court"] = court_for_paren(
+            facts["court"] = court_as_of(court_for_paren(
                 facts["display_cite"] or facts["cite"], court_id,
-                str(self._item.get("court") or court_id).strip())
+                str(self._item.get("court") or court_id).strip()),
+                facts.get("year") or reading.get("year", ""), self._item)
             facts["court_id"] = court_id
         elif reading.get("court"):
             facts["court"] = reading["court"]
@@ -304,7 +306,9 @@ class OpinionCitation:
             # asked about if the text on screen changed source meanwhile:
             # "(N.C. 1935)" after 177 S.E. 796, where 207 N.C. 545 needed
             # none.
-            court = court_for_paren(self.cite, court_id, court)
+            court = court_as_of(
+                court_for_paren(self.cite, court_id, court), learned.year,
+                self._item)
             facts["court_id"] = court_id
         facts["court"] = court
         facts["year"] = learned.year

@@ -38,6 +38,8 @@ FILES = (
     "mac_panel.py",
     "mac_update.py",
     "case_suggestions.py",
+    "neutral_cites.py",
+    "slip_text.py",
     "open_windows.py",
     "lookup_dialogs.py",
     "stored_opinions.py",

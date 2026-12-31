@@ -121,9 +121,14 @@ class ShippedIndexTests(unittest.TestCase):
         names: dict = {}
         for case in scotus_index.index().cases:
             names.setdefault((case.vol, case.page), set()).add(case.name)
+        # Those the courts cite at another page have been moved to it.
+        moved = {(int(row[1]), int(row[0])): (int(row[1]), int(row[2]))
+                 for row in (line.split("\t") for line in
+                             builder.MENDED.read_text("utf-8").splitlines())
+                 if row[0]}
         self.assertEqual(
             {page: name for page, name in builder.CORRECTIONS.items()
-             if name not in names.get(page, ())}, {})
+             if name not in names.get(moved.get(page, page), ())}, {})
         self.assertEqual(builder._closed("Bank of Ky v. Collins Co"),
                          "Bank of Ky. v. Collins Co.")
         self.assertEqual(
@@ -147,7 +152,7 @@ class ShippedIndexTests(unittest.TestCase):
 
     def test_a_case_is_found_at_its_cited_page(self):
         # static.case.law has it beginning at 71, a reprint's page.
-        self.assertEqual(self._at("6 U.S. 127").name,
+        self.assertEqual(self._at("6 U.S. 126").name,
                          "Capron v. Van Noorden")
 
     def test_parallel_citations_lead_to_the_us_reports(self):

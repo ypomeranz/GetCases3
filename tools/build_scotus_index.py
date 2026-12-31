@@ -4,6 +4,7 @@ and date, for :mod:`scotus_index`.
     python tools/build_scotus_index.py crawl    # fetch what is not yet fetched
     python tools/build_scotus_index.py build    # write the index
     python tools/build_scotus_index.py pages    # only put in the S. Ct. pages
+                                                # and the mended cases
 
 The crawl keeps what it fetches in ``_scotus_build/raw`` (not tracked) and
 skips what is already there; delete ``court-*.json`` and ``orders-*.json`` to
@@ -18,7 +19,12 @@ refresh the latest Terms.  Sources, all public:
 * the Court's "Dates of Decisions" for volumes 2–107, whose reports give only
   the term, with the short titles the Reporter of Decisions recommends;
 * ``tools/sct_pages.tsv``, the S. Ct. pages of the cases since, which none of
-  those gives (see ``tools/build_sct_pages.py``).
+  those gives (see ``tools/build_sct_pages.py``);
+* ``tools/us_mended.tsv``, the cases static.case.law's list has wrong, checked
+  against CourtListener's and the citations of the courts since: those it
+  leaves out (Buckley v. Valeo), those it has a page late (The Charming Betsy,
+  2 Cranch 64), and the opinions it gives no citation but the U.S. Reports',
+  which pass here for writings on orders.
 
 The Court takes a case off its Term's table once the volume it is in is bound:
 the table for October Term 2017 begins with volume 584.  When a later one loses
@@ -49,6 +55,7 @@ import scotus_index  # noqa: E402
 RAW = ROOT / "_scotus_build" / "raw"
 OUT = ROOT / "scotus_index.tsv.gz"
 SCT_PAGES = ROOT / "tools" / "sct_pages.tsv"
+MENDED = ROOT / "tools" / "us_mended.tsv"
 USER_AGENT = "GetCases/1.0 (legal research tool)"
 
 CASE_LAW = "https://static.case.law"
@@ -1095,7 +1102,22 @@ def build() -> int:
     return 0
 
 
+def mend(lines: "list[str]") -> "list[str]":
+    """The index's *lines* with MENDED's put in, each for the line of that name
+    at the page in its own first column, if one is given."""
+    rows = [line.split("\t") for line in lines]
+    for mended in MENDED.read_text(encoding="utf-8").splitlines():
+        page, *right = mended.split("\t")
+        rows = [r for r in rows if not (
+            r[0] == right[0] and r[5] == right[5]
+            and r[1] in (page, right[1]))]
+        rows.append(right)
+    rows.sort(key=lambda r: (int(r[0]), int(r[1])))
+    return ["\t".join(r) for r in rows]
+
+
 def _write(lines: "list[str]") -> None:
+    lines = mend(lines)
     pages = {tuple(row.split("\t")[:2]): row.split("\t")[2] for row in
              SCT_PAGES.read_text(encoding="utf-8").splitlines()}
     put_in = 0
@@ -1115,7 +1137,8 @@ def _write(lines: "list[str]") -> None:
 
 def pages() -> int:
     with gzip.open(OUT, "rt", encoding="utf-8") as lines:
-        _write(lines.read().splitlines())
+        lines = lines.read().splitlines()
+    _write(lines)
     return 0
 
 

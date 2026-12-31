@@ -19,7 +19,7 @@ from case_matching import (
     name_match_score,
     name_tokens,
 )
-from citations import HAND_TYPED_CITE_RE
+from citations import typed_cite
 from cl_parse import parse_cl_html
 from court_hints import (
     detect_jurisdiction,
@@ -195,7 +195,7 @@ def spotlight_query_kind(query: str) -> str:
     :data:`SUBJECT_WORDS`, :data:`LATIN_PHRASE_RE`), and a single word is
     always a name ("Miranda", "Chevron")."""
     q = re.sub(r"\s+", " ", query or "").strip()
-    if not q or HAND_TYPED_CITE_RE.search(q):
+    if not q or typed_cite(q):
         return "name"
     if CASE_NAME_MARK_RE.search(q) or detect_jurisdiction(q):
         return "name"

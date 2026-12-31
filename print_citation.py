@@ -20,6 +20,7 @@ from case_search import cl_item_for_citation
 from cite_forms import court_for_paren
 from court_catalog import (
     bluebook_court_from_name,
+    court_as_of,
     STATE_BLUEBOOK,
     state_of_court,
 )
@@ -438,6 +439,7 @@ def case_law_print_citation(pdf_bytes: bytes, url: str, title: str = "",
         court = court_for_paren(
             cite, court_id or cl_court_id,
             it_court or cl_court or (cap_court or ""))
+    court = court_as_of(court, year, it)
 
     paren = " ".join(p for p in (court, year) if p)
     out = ", ".join(p for p in (name, cite) if p)

@@ -14,6 +14,7 @@ from functools import lru_cache
 from typing import Optional
 
 import case_law_reprints
+import neutral_cites
 import web_session
 from bluebook_names import abbreviate_case_name, normal_case_caption
 from case_law_parse import parse_case_law_html, parse_case_law_json
@@ -94,14 +95,16 @@ def static_case_law_url(citation: str) -> Optional[str]:
     """
     Return the PDF URL candidate on static.case.law for a citation string
     such as '410 F.2d 1234', or None if the citation cannot be parsed — or
-    names a reporter two books share (see :func:`names_two_books`).
+    names a reporter two books share (see :func:`names_two_books`), or no
+    book at all ("2015-Ohio-77").
 
     URL pattern:
       https://static.case.law/{reporter-slug}/{volume}/case-pdfs/{page:04d}-01.pdf
     """
     citation = re.sub(r"<[^>]+>", "", citation).strip()
     m = CITE_PARSE_RE.match(citation)
-    if not m or names_two_books(citation):
+    if (not m or names_two_books(citation)
+            or neutral_cites.is_cite(citation)):
         return None
     vol, reporter, page = m.group(1), m.group(2).strip(), m.group(3)
     slug = slugify_reporter(reporter)
@@ -817,7 +820,8 @@ def case_law_json_url(citation: str) -> Optional[str]:
     (see :func:`names_two_books`)."""
     citation = re.sub(r"<[^>]+>", "", citation).strip()
     m = CITE_PARSE_RE.match(citation)
-    if not m or names_two_books(citation):
+    if (not m or names_two_books(citation)
+            or neutral_cites.is_cite(citation)):
         return None
     vol, reporter, page = m.group(1), m.group(2).strip(), m.group(3)
     slug = slugify_reporter(reporter)

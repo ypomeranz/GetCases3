@@ -13,6 +13,7 @@ import re
 from typing import Optional
 
 import name_corrections
+import neutral_cites
 import scotus_index
 from bluebook_names import (
     abbreviate_case_name,
@@ -32,7 +33,9 @@ from court_catalog import (
     COURT_BLUEBOOK,
     bluebook_court_from_name,
     bluebook_federal_trial_court,
+    court_as_of,
     state_of_court,
+    undivided_court,
 )
 from decision_year import known_decision_year
 
@@ -124,8 +127,8 @@ def respace_reporter_in_cite(cite: str) -> str:
     """Re-space the reporter inside a "volume reporter page" citation,
     leaving the string unchanged if it isn't a standard reporter cite."""
     m = CITE_PARSE_RE.match(cite or "")
-    if not m:
-        return cite
+    if not m or neutral_cites.is_cite(cite):
+        return neutral_cites.bluebook(cite)
     vol, reporter, page = m.group(1), m.group(2).strip(), m.group(3)
     return f"{vol} {respace_reporter(reporter)} {page}"
 
@@ -135,7 +138,7 @@ def respace_reporter_in_cite(cite: str) -> str:
 # Order: U.S. Reports > S.Ct. > Federal Reporter (newest first) >
 #        Federal Supplement > state/other reporters > anything non-Lexis.
 CITE_PRIORITY = [
-    re.compile(r" U\.S\. "),
+    re.compile(r" U\.S\. \d"),        # not "U.S. App. D.C.", "U.S. Tax Cas."
     re.compile(r" S\. Ct\. "),
     re.compile(r" F\.4th "),
     re.compile(r" F\.3d "),
@@ -165,7 +168,7 @@ NONSTANDARD_CITE_RE = re.compile(
 # Reporter order for the window-title citation: the major national reporters
 # first (Bluebook order), everything else after, in the order it was seen.
 TITLE_CITE_RANK = [
-    re.compile(r" U\.S\. "),
+    re.compile(r" U\.S\. \d"),
     re.compile(r" S\. ?Ct\. "),
     re.compile(r" L\. ?Ed\."),
     re.compile(r" F\.4th "),
@@ -282,6 +285,7 @@ REPORTER_CONVEYS: dict[tuple, str] = {
     ("N.J.", "Super."): "N.J. Super. Ct.",
     ("Tex.", "Crim."): "Tex. Crim. App.",
     ("Okla.", "Crim."): "Okla. Crim. App.",
+    ("Md.", "App."): "Md. Ct. Spec. App.",
     ("Cal.", "App.", "Supp."): "Cal. App. Dep't Super. Ct.",
     ("App.", "D.C."): "D.C. Cir.",
     ("U.S.", "App.", "D.C."): "D.C. Cir.",
@@ -308,7 +312,8 @@ def court_result_label(item: dict) -> str:
 
     mapped = COURT_BLUEBOOK.get(raw_id, "")
     if mapped:
-        return mapped
+        filed = str(item.get("dateFiled") or item.get("date_filed") or "")
+        return court_as_of(mapped, filed)
 
     supplied = str(
         item.get("court_citation_string")
@@ -351,7 +356,8 @@ def court_for_paren(citation: str, court_id: str, fallback: str = "") -> str:
     reporter = m.group(2).strip() if m else ""
     if "scotus" in court_id or reporter in SCOTUS_REPORTERS:
         return ""
-    abbr = COURT_BLUEBOOK.get(court_id, "")
+    abbr = (COURT_BLUEBOOK.get(court_id, "")
+            or COURT_BLUEBOOK.get(undivided_court(court_id), ""))
     if not abbr:
         # An id outside the catalog: bluebook the court *name* CourtListener
         # supplied ("Court of Appeals of Ohio" → "Ohio Ct. App.",
@@ -491,6 +497,7 @@ def bluebook_display_name(item: dict) -> str:
     court_abbr = court_for_paren(
         citation_str, court_id, str(item.get("court") or court_id).strip()
     )
+    court_abbr = court_as_of(court_abbr, year, item)
 
     # Build the parenthetical: (Court YEAR) or (YEAR) for SCOTUS
     if court_abbr and year:
@@ -750,6 +757,8 @@ def citation_search_variants(query: str) -> tuple[str, ...]:
             expanded = query[:m.start()] + official + query[m.end():]
             if expanded not in variants:
                 variants.append(expanded)
+    variants += [way for way in neutral_cites.variants(query)
+                 if way not in variants]
     return tuple(variants)
 
 

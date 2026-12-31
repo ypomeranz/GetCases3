@@ -526,7 +526,7 @@ class PeriodlessReporterTests(unittest.TestCase):
         self.assertEqual(
             self._links("In the murder case, People v Roberts, 211 Mich 187; "
                         "178 NW 690 (1920), is overruled.  Id. at 190."),
-            [("Roberts, 211 Mich 187", ("cite", "211 Mich. 187")),
+            [("People v Roberts, 211 Mich 187", ("cite", "211 Mich. 187")),
              ("178 NW 690 (1920)", ("cite", "178 N.W. 690")),
              ("Id. at 190", ("cite", "211 Mich. 187@190"))])
         for text, cite in (
@@ -550,12 +550,16 @@ class PeriodlessReporterTests(unittest.TestCase):
                      # A lone letter, a word, or a series a state never had.
                      "Smith v Jones, 5 A 10",
                      "Halpern v Attorney Gen. of Can., 65 OR3d 161",
-                     # A year where the volume stands: a public-domain
-                     # citation, a session law.
-                     "Rose v. United Equitable Ins. Co., 2001 ND 154, ¶ 10",
+                     # A year where the volume stands: a session law.
                      "See, e.g., 1993 PA 3, which was enacted"):
             with self.subTest(text=text):
                 self.assertEqual(self._links(text), [])
+        # A public-domain citation has one too, and is no volume of the North
+        # Dakota Reports (see test_neutral_cites).
+        self.assertEqual(
+            self._links("Rose v. United Equitable Ins. Co., 2001 ND 154"),
+            [("Rose v. United Equitable Ins. Co., 2001 ND 154",
+              ("cite", "2001 ND 154"))])
         # The state names cited bare as ever are read anywhere still.
         self.assertEqual(
             self._links("administrators. 93 Idaho 511, 465 P. 2d 635.")[0],

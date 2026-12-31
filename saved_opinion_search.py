@@ -11,7 +11,7 @@ from bluebook_names import (
     simplify_historical_entity_caption,
 )
 from case_matching import NAME_MATCH_MIN, match_tier, name_match_score
-from citations import HAND_TYPED_CITE_RE
+from citations import typed_cite
 from court_catalog import state_of_court
 from court_hints import detect_jurisdiction, spotlight_court_priority
 from search_ranking import saved_merits_first
@@ -79,7 +79,7 @@ def opinion_db_spotlight_results(db, query: str, limit: int = 3, *,
     juris = detect_jurisdiction(q)
     name_query = juris[1] if juris and juris[1] else q
     allowed_courts = set(juris[0].split()) if juris else set()
-    is_cite = bool(HAND_TYPED_CITE_RE.search(q))
+    is_cite = bool(typed_cite(q))
     try:
         if is_cite:
             candidates = db.find(q)

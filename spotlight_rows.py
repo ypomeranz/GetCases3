@@ -169,7 +169,7 @@ class SpotlightRows:
         # found.
         resolving = not court_id and bool(cite)
         row = self._view.add(
-            "…" if resolving else badge_text(court_id), badge_color(court_id),
+            "…" if resolving else badge_text(court_id, year), badge_color(court_id),
             _short_name(name), detail_text(cite, source),
             snippet=_short_snippet(snippet), year=year)
         row.update(open_fn=open_fn, bucket=bucket, case=(cite, name, year),
@@ -242,7 +242,8 @@ class SpotlightRows:
         badge changes; the row keeps its place."""
         def show(court_id: str, label: str) -> None:
             if self._current():
-                self._view.update(row, court=label or badge_text(court_id),
+                self._view.update(row, court=label or badge_text(
+                                      court_id, row["case"][2]),
                                   color=badge_color(court_id))
 
         def run() -> None:

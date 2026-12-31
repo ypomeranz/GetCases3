@@ -41,6 +41,36 @@ def _abbreviations() -> "list[tuple[str, str]]":
                   if " " not in fold(short))
 
 
+#: What is typed for short that no name in the index has.
+_SHORTHAND = {
+    "cty": "county", "comr": "commissioner", "comn": "commission",
+    "md": "maryland", "va": "virginia", "ga": "georgia", "ky": "kentucky",
+    "vt": "vermont", "tn": "tennessee", "tx": "texas", "nj": "new jersey",
+    "ny": "new york", "nc": "north carolina", "sc": "south carolina",
+    "nm": "new mexico", "nh": "new hampshire", "wv": "west virginia",
+    "ca": "california", "pa": "pennsylvania", "la": "louisiana",
+    "mo": "missouri", "il": "illinois", "fl": "florida", "oh": "ohio"}
+
+
+@functools.lru_cache(maxsize=1)
+def _spelled_out() -> "dict[str, str]":
+    """The word each abbreviation, folded, is for."""
+    return {**{short: word for word, short in reversed(_abbreviations())},
+            **_SHORTHAND}
+
+
+def ways_written(words: "list[str]") -> "list[list[str]]":
+    """The ways *words* may stand in an index, beyond as they were typed:
+    abbreviated; and, where they were typed for short, at length as a caption
+    has them and abbreviated as the Bluebook does it."""
+    at_length = " ".join(_spelled_out().get(w, w) for w in words).split()
+    ways = _abbreviated(words)
+    if at_length != words:
+        ways += [at_length, *_abbreviated(at_length)]
+    return [way for i, way in enumerate(ways)
+            if way != words and way not in ways[:i]]
+
+
 def _abbreviated(words: "list[str]") -> "list[list[str]]":
     """The ways *words* may stand in the index, beyond as they were typed: a
     name there is abbreviated, "Int'l Shoe Co.".  The last word may be only
@@ -201,7 +231,7 @@ class NameIndex:
             return []
         takes = self._taker(wanted)
         hits = self._matches(words, takes=takes)
-        for ways in _abbreviated(words) if len(hits) < limit else ():
+        for ways in ways_written(words) if len(hits) < limit else ():
             known = {i for _tier, i in hits}
             hits += [h for h in self._matches(ways, takes=takes)
                      if h[1] not in known]

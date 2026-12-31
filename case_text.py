@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from concurrent.futures import ThreadPoolExecutor
+from html import escape
 from typing import Optional
 
 import court_print
@@ -134,12 +135,13 @@ def pick_combined_opinion(opinions: list[dict]) -> Optional[dict]:
     for op in combined:
         if starred(op):
             return op
-    # A number of lawbox/slip-opinion clusters expose only one combined
-    # record, without star-pagination markup.  It is still the only body and
-    # its plain_text can be segmented; the completeness gate below prevents
-    # it from displacing any typed separate writings.
-    if len(combined) == 1:
-        return combined[0]
+    # A number of lawbox/slip-opinion clusters expose only a combined
+    # record, without star-pagination markup, or the same one twice over.  It
+    # is still the only body and its plain_text can be segmented; the
+    # completeness gate below prevents it from displacing any typed separate
+    # writings.
+    if combined:
+        return max(combined, key=lambda op: _length([op]))
     hits = [op for op in opinions if starred(op)]
     return hits[0] if len(hits) == 1 else None
 
@@ -148,6 +150,35 @@ STRUCTURAL_CL_TYPES = {
     "015unamimous", "020lead", "025plurality", "030concurrence",
     "035concurrenceinpart", "040dissent",
 }
+
+
+def _plain_blocks(plain: str) -> "tuple[list, list]":
+    """The paragraphs and footnotes of an opinion there is only the plain text
+    of, read as CourtListener's own page of it is once its citations are
+    linked: the text of the PDF, in one ``<pre>``."""
+    if "\n" in plain and max(map(len, plain.splitlines())) < 400:
+        blocks, footnotes = parse_cl_html(
+            f'<pre class="inline">{escape(plain, quote=False)}</pre>')
+        if blocks:
+            return blocks, footnotes
+    from google_scholar import (
+        Block, Span, bind_signs_to_numbers, educate_quotes)
+    plain = bind_signs_to_numbers(educate_quotes(plain))
+    return [Block(kind="para", spans=[Span(text=para.strip())])
+            for para in re.split(r"\n{2,}", plain) if para.strip()], []
+
+
+def _has_all_of(parts: list, opinion: dict) -> bool:
+    """Whether the text of *opinion* is in *parts*, judged by a run of words
+    from its middle."""
+    words = re.findall(r"\w+", strip_html(_html_of(opinion))
+                       or opinion.get("plain_text") or "")
+    if len(words) < 8:
+        return True
+    at = max(0, len(words) // 2 - 4)
+    text = " ".join(b.text() for p in parts
+                    for b in (*p.blocks, *(p.footnotes or [])))
+    return " ".join(words[at:at + 8]) in " ".join(re.findall(r"\w+", text))
 
 
 def combined_parts_cover_typed(opinions: list[dict], parts: list) -> bool:
@@ -164,6 +195,10 @@ def combined_parts_cover_typed(opinions: list[dict], parts: list) -> bool:
     for op in opinions:
         type_code = op.get("type") or ""
         if type_code not in STRUCTURAL_CL_TYPES:
+            # An addendum, or an opinion on rehearing: the earliest reports'
+            # cases can be a lead opinion and nothing but these.
+            if "combined" not in type_code and not _has_all_of(parts, op):
+                return False
             continue
         if not any((op.get(k) or "").strip() for k in (
             "html_with_citations", "html", "plain_text",
@@ -280,9 +315,8 @@ def assemble_case_parts(client, item: dict) -> tuple:
     """
     try:
         from google_scholar import (
-            Block, OpinionPart, Span, bind_signs_to_numbers, blocks_to_text,
-            educate_quotes, finish_block_text, link_footnotes_by_marker,
-            parse_opinion_blocks, segment_blocks,
+            Block, OpinionPart, Span, blocks_to_text, finish_block_text,
+            link_footnotes_by_marker, parse_opinion_blocks, segment_blocks,
         )
     except ImportError:
         return [], [], "", {}
@@ -395,7 +429,12 @@ def assemble_case_parts(client, item: dict) -> tuple:
                     finish_block_text(block)
             return printed, body, blocks_to_text(body), cluster
         try:
-            cblocks = parse_opinion_blocks(html_text)
+            if html_text:
+                cblocks = parse_opinion_blocks(html_text)
+            else:
+                # New here: CourtListener has not made its page of it yet.
+                cblocks, cfootnotes = _plain_blocks(
+                    combined.get("plain_text") or "")
             # ``<pre class="inline">`` CourtListener records are one or two
             # enormous DOM blocks to the Scholar parser.  The CL parser knows
             # that blank lines inside those pre chunks are real paragraphs,
@@ -406,8 +445,10 @@ def assemble_case_parts(client, item: dict) -> tuple:
             # banc), splits at every link — ", 735–36 (1977). I respect …" —
             # into hundreds of fragments with no paragraph a byline could open:
             # its paragraphs are the CL parser's too.
+            # However short it is: an unpublished order of a page or two is
+            # cut up no less.
             pre_chunks = html_text.count('<pre class="inline">') > 1
-            if (len(cblocks) <= 2 or pre_chunks) and len(html_text) > 4000:
+            if pre_chunks or len(cblocks) <= 2 and len(html_text) > 4000:
                 alt_blocks, cfootnotes = parse_cl_html(
                     html_text, fn_prefix="combined_"
                 )
@@ -415,6 +456,7 @@ def assemble_case_parts(client, item: dict) -> tuple:
                                                       and alt_blocks):
                     cblocks = alt_blocks
                 if ((not pre_chunks or len(cblocks) <= 2)
+                        and len(html_text) > 4000
                         and (combined.get("plain_text") or "").strip()):
                     # Some lawbox records expose their real paragraph breaks
                     # only in ``plain_text``; both HTML parsers see a pair of
@@ -508,15 +550,8 @@ def assemble_case_parts(client, item: dict) -> tuple:
             # (each numbering from 1) don't collide in the viewer.
             op_blocks, op_footnotes = parse_cl_html(html_text, fn_prefix=f"op{idx}_")
         else:
-            plain = (op.get("plain_text") or "").strip()
-            if plain:
-                plain = bind_signs_to_numbers(educate_quotes(plain))
-                op_blocks = [
-                    Block(kind="para", spans=[Span(text=para.strip())])
-                    for para in re.split(r"\n{2,}", plain) if para.strip()
-                ]
-            else:
-                op_blocks = []
+            op_blocks, op_footnotes = _plain_blocks(
+                (op.get("plain_text") or "").strip("\n"))
 
         # CourtListener types a writing that concurs in part "Concurrence in
         # Part" whether or not it dissents in part too; its byline says

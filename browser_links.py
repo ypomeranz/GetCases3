@@ -33,6 +33,7 @@ import eng_rep
 import fed_cas
 import fed_rules
 import leghist_fetch
+import neutral_cites
 import sec_decisions
 import state_ca
 import state_fl
@@ -138,10 +139,11 @@ def case_pdf_urls(cite: str) -> "list[str]":
     Project's for any other reporter, under the official series too where
     the reporter's volumes were renumbered into one ("19 Pick. 234" is 36
     Mass. 234).  Not checked: CAP holds only some of a reporter's cases,
-    so whoever opens one looks first (an unchecked list of guesses)."""
+    so whoever opens one looks first (an unchecked list of guesses).  None
+    for a court's own number for an opinion ("2015-Ohio-77"): no book has it."""
     base = (cite or "").split("@")[0]
     m = _CITE_PARTS_RE.fullmatch(base)
-    if not m:
+    if not m or neutral_cites.is_cite(base):
         return []
     vol, rep, page = int(m.group(1)), m.group(2), int(m.group(3))
     us = us_reports_volume(vol, rep)

@@ -209,6 +209,10 @@ def _state_court(words: "list[str]") -> "Optional[_Place]":
                 kinds = {_LEVELS[w] for w in level} - {""}
                 if not kinds:
                     return None         # "state of ohio" is a party
+                if name == "maryland" and kinds == {"appeals", "court"} and (
+                        "appellate" in level or level == ["app", "ct"]):
+                    # Its Court of Special Appeals, since 2022.
+                    kinds = {"appeals", "special"}
                 return _of_level(name, kinds)
     return None
 

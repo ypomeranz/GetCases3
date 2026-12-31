@@ -5019,6 +5019,23 @@ _COURT_SHORT_FORMS = tuple((re.compile(pattern), word) for pattern, word in (
 ))
 
 
+#: What a clerk, or CourtListener after one, puts after a case's name: the
+#: day it was decided, which the citation gives; how it was decided; the party
+#: a prisoner's number stands for; its docket number before the day ("State v.
+#: Higbee, 07-Ca-13 (11-16-2007)"); and the division of the California Court of
+#: Appeal ("People v. Smith CA2/5").
+_CLERKS_NOTE_RE = re.compile(
+    r"(?:(?:,\s*(?:Unpublished\s+Decision|(?:No\.\s*)?[A-Z]\w-\w{2}\s\d[\w.-]*"
+    r"(?:\s\d+)*|(?:No\.\s*)?[\w.-]*\d[\w.-]*(?:\s[A-Z]\w{1,2}(?=\s\d))?(?:\s\d+)*))?"
+    r"\s*\((?:"
+    r"(?:[A-Z][A-Za-z.]*\s)?\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|"
+    r"(?:Jan|Feb|Mar|Apr|May|June?|July?|Aug|Sept?|Oct|Nov|Dec)[a-z]*\.?"
+    r"\s\d{1,2},\s\d{4}|(?:1[6-9]|20)\d\d|"
+    r"mem\.\s?dec\.|slip\sopinion|record\simpounded|consolidated|"
+    r"inmate\s\d+|(?:lead\s)?mag\+?|apps|consent|[^()]*\bredacted\b[^()]*"
+    r")\))+$|\sCA\d(?:/\d)?$", re.IGNORECASE)
+
+
 def _clean_caption(name: str) -> str:
     """*name* stripped of what is never part of a cited case name — the
     reporter's typography, footnote markers, cross-references, descriptive
@@ -5062,6 +5079,22 @@ def _clean_caption(name: str) -> str:
     # …and the Michigan reports a "v" without its period ("People v
     # Kevorkian", 447 Mich 436), as CAP prints them.
     name = re.sub(r"(?<=\S)\s+vs?\s+(?=\S)", " v. ", name)
+    # CourtListener has the earliest North Carolina and New York cases with a
+    # period to spare — "State v. . Haywood", "Hinton v. . Whitehurst, Adm'r.
+    # ," — and some of others' with no space before their "v.".
+    name = re.sub(r"\sv\.\s+\.\s*(?=\S)", " v. ", name)
+    name = re.sub(r"\.\s+,\s*$", ".", name)
+    name = re.sub(r"\b(Petitioner|Respondent|Defendant|Plaintiff)v\.\s*"
+                  r"(?=[A-Z])", r"\1 v. ", name)
+    name = re.sub(r"\sV[Ss]\.\s+(?=\S)", " v. ", name)
+    name = re.sub(r"^in\s+re:?\s+(?:the\s+)?matter\s+of\s+", "In re ", name,
+                  flags=re.IGNORECASE)
+    name = _CLERKS_NOTE_RE.sub("", name)
+    # The Appellate Division's list has the party first: "CARR, JR.,
+    # GLENWOOD E., PEOPLE v".
+    listed = re.fullmatch(r"([^,]+),.*?\b(PEOPLE|People) v\.?", name)
+    if listed:
+        name = f"People v. {listed[1].title()}"
     # A bracket closed by a brace, or a brace by a bracket, is a scan's
     # garbling, never a name's: "CHIRAC and Others {VV] against REINICKER."
     # (24 U.S. 280).
@@ -5074,7 +5107,10 @@ def _clean_caption(name: str) -> str:
     # digit reached through a space ("Apollo 13", "No. 12") is part of the
     # name and stays.
     name = re.sub(
-        r"(?:\s*(?:\[[^\]\s]{1,6}\]|[*†‡§¶#¹²³⁴⁵⁶⁷⁸⁹⁰]+))+$", "", name)
+        # (One mark at a time: a run of them read as marks and as runs of
+        # marks takes for ever to be found not to end a name, as in the
+        # stars the Court of Federal Claims boxes its captions with.)
+        r"(?:\s*(?:\[[^\]\s]{1,6}\]|[*†‡§¶#¹²³⁴⁵⁶⁷⁸⁹⁰]))+$", "", name)
     name = re.sub(r"(?<=\.)\d{1,2}$", "", name)
     # Strip any "(Re <underlying case>)" cross-reference before splitting:
     # its own " v. " would otherwise masquerade as this case's separator.

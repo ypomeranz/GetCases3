@@ -134,6 +134,8 @@
     const key = looseKey(rep);
     if (!key || NONCASE.has(key)) return false;
     if (rx("courtRuleReporter", "").test(rep)) return false;
+    // Oregon's "340 Or 551", never "5 OR 6".
+    if (key === "or" && !written.includes(".") && written.trim() !== "Or") return false;
     if (written.includes(".") && isCaseReporter(written)) return true;
     for (const name of ["journalReporter", "agOpinion", "firm"]) {
       if (rx(name, "").test(rep)) return false;
@@ -201,8 +203,7 @@
     while (pos > 0 && /\s/.test(text[pos - 1])) pos--;
     return pos === 0 || ",;([".includes(text[pos - 1]) ||
       /\(\s*(?:1[5-9]|20)\d{2}\s*\)$/.test(text.slice(Math.max(0, pos - 8), pos)) ||
-      /(?:^|[\s(;,.])(?:[Ss]ee(?:\s+also)?|[Cc]f\.|[Bb]ut\s+(?:see|cf\.)|[Aa]ccord|[Cc]ontra|[Cc]ompare|[Ee]\.\s?g\.,?)$/
-        .test(text.slice(Math.max(0, pos - 16), pos));
+      rx("citeSignal", "").test(text.slice(Math.max(0, pos - 20), pos));
   }
 
   /** "vol reporter page" for a case-cite match (citations.case_match_text). */
@@ -260,6 +261,13 @@
   const pad = (n, width) => String(n).padStart(width, "0");
   const nominativeKey = (rep) => (rep || "").toLowerCase().replace(/[^a-z]/g, "");
 
+  /** Whether *cite* is a court's own number for an opinion, which no book
+   *  has ("2015 Ohio 77"; neutral_cites.is_cite). */
+  function isNeutral(cite) {
+    const m = matchAt("neutralCite", cite.trim(), 0);
+    return !!m && m[0].length === cite.trim().length;
+  }
+
   /** The Caselaw Access Project's name for reporter *rep* in its addresses. */
   function caseLawSlug(rep) {
     const key = looseKey(rep);
@@ -296,7 +304,7 @@
    *  Project's — unchecked: CAP holds only some of a reporter's cases. */
   function casePdfUrls(cite) {
     const m = CITE_PARTS.exec((cite || "").split("@")[0]);
-    if (!m) return [];
+    if (!m || isNeutral(m[0])) return [];
     const vol = +m[1], rep = m[2], page = +m[3];
     const us = usReportsVolume(vol, rep);
     if (us) return usReportsPdfUrls(us, page);
@@ -632,13 +640,13 @@
     if (!head.trim()) return null;
     // "Smith v. Jones (In re Smith)": read from the proceeding's own caption.
     const bankruptcy = rx("bankruptcyCaption", "").exec(head);
-    if (bankruptcy && /(?<=[\p{L}\p{N}_.'’)\]])\s+vs?\.\s+/u.test(head.slice(0, bankruptcy.index))) {
+    if (bankruptcy && rx("versus", "").test(head.slice(0, bankruptcy.index))) {
       head = head.slice(0, bankruptcy.index);
     }
     const nov = rx("nameNoV", "").exec(head);
     if (nov) return base + nov.index;
     let leftEnd = null;
-    const splits = [...head.matchAll(/(?<=[\p{L}\p{N}_.'’)\]])\s+vs?\.\s+/gu)];
+    const splits = [...matchAll("versus", head)];
     if (splits.length) {
       const split = splits[splits.length - 1];
       const right = head.slice(split.index + split[0].length);
@@ -795,7 +803,7 @@
 
   /** A quick look for anything worth reading: most pages have no citation,
    *  and need not be read at all. */
-  const CANDIDATE = /\d\s*(?:U\.\s?S\.|S\.\s?Ct\.|L\.\s?Ed|F\.|[A-Z][A-Za-z.'’]*\.?\s*\d|Stat\.|Fed\.\s?Reg|Eng\.\s?Rep|E\.\s?R\.|S\.\s?E\.\s?C\.|WL\s)|§|U\.\s?S\.\s?C|C\.\s?F\.\s?R|Const|Amendment|Fed\.?\s*R\.|Federal Rules? of|Article\s+[IV]|\bNos?\.\s*\w/;
+  const CANDIDATE = /\b(?:19|20)\d\d-[A-Z]|\d\s*(?:U\.\s?S\.|S\.\s?Ct\.|L\.\s?Ed|F\.|[A-Z][A-Za-z.'’]*\.?\s*\d|Stat\.|Fed\.\s?Reg|Eng\.\s?Rep|E\.\s?R\.|S\.\s?E\.\s?C\.|WL\s)|§|U\.\s?S\.\s?C|C\.\s?F\.\s?R|Const|Amendment|Fed\.?\s*R\.|Federal Rules? of|Article\s+[IV]|\bNos?\.\s*\w/;
 
   function mightHaveCitations(text) {
     return CANDIDATE.test(text || "");
@@ -952,6 +960,24 @@
       const key = `${c.m[1]}|${reporterKey(reporterWithoutSuffix(c.m[2]))}`;
       if (!index.has(key)) index.set(key, []);
       index.get(key).push(+c.m[3]);
+    }
+    // Opinions by the numbers their courts give them, "2021 IL 125738"
+    // (neutral_cites.iter_cites): by its reporter, where that comes after.
+    for (const m of matchAll("neutralCite", text)) {
+      const s = m.index, e = s + m[0].length;
+      if (overlaps(claimed, s, e)) continue;
+      if (rx("neutralCiteAs", "").test(text.slice(Math.max(0, s - 260), s))) continue;
+      if ((m[2] === "Ohio" || m[2] === "Guam") &&
+          !rx("neutralBefore", "").test(text.slice(Math.max(0, s - 4), s))) continue;
+      let mark = squash(m[2] || m[4]);
+      const key = mark.toLowerCase().replace(/[^a-z]/g, "");
+      if (has(T.neutralMarks, key)) mark = T.neutralMarks[key];
+      const next = cases.find((c) => {
+        const to = c.start >= e && matchAt("neutralToParallel", text, e);
+        return to && to.index + to[0].length === c.start;
+      });
+      claim(s, e, "cite", next ? caseMatchText(next.m, next.parallel)
+        : `${m[1]} ${mark} ${(m[3] || m[5]).replace("[U]", "(U)")}`);
     }
     // Short forms, "410 U.S. at 152": a page of a case cited in full.
     for (const m of matchAll("broadShortCite", text)) {

@@ -225,6 +225,7 @@ def patterns() -> "dict[str, re.Pattern]":
     import eng_rep
     import fed_rules
     import federal_register
+    import neutral_cites
     import sec_decisions
     import statutes_at_large
     import us_code
@@ -233,6 +234,12 @@ def patterns() -> "dict[str, re.Pattern]":
         "caseCite": c.CITE_CAPTURE_RE,
         "broadCite": c.BROAD_CITE_CAPTURE_RE,
         "broadShortCite": c.BROAD_SHORT_CITE_RE,
+        "neutralCite": neutral_cites.CITE_RE,
+        "neutralCiteAs": neutral_cites.CITE_AS_RE,
+        "neutralBefore": neutral_cites.BEFORE_RE,
+        "neutralToParallel": neutral_cites.TO_PARALLEL_RE,
+        "citeSignal": c._SIGNAL_BEFORE_RE,
+        "versus": c._VERSUS_RE,
         "nominativeCite": c.NOMINATIVE_CITE_RE,
         "nominativeParallel": c.NOMINATIVE_PARALLEL_RE,
         "usNominativeParallel": c.US_NOMINATIVE_PARALLEL_RE,
@@ -291,6 +298,7 @@ def tables() -> dict:
     import constitution
     import eng_rep
     import fed_rules
+    import neutral_cites
     import sec_decisions
     import statutes_at_large
     return {
@@ -352,6 +360,9 @@ def tables() -> dict:
         "nameTableAbbrevs": sorted(bluebook_names._TABLE_ABBREVIATIONS),
         "nameWordMap": sorted(bluebook_names._WORD_MAP),
         "plainCaseReporters": sorted(c._PLAIN_CASE_REPORTERS),
+        # The marks of the courts' own numbers for their opinions that are
+        # not cited as written (neutral_cites).
+        "neutralMarks": neutral_cites.WRITTEN,
         "wordReporterKeys": sorted(c._WORD_REPORTER_KEYS),
         "ruleSets": {k: {"abbr": v[0], "path": v[2]}
                      for k, v in sorted(fed_rules.RULESETS.items())},

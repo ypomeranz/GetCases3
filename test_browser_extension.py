@@ -761,6 +761,25 @@ class FallbackReaderTests(unittest.TestCase):
         # A WL number with neither docket nor court: nothing finds it.
         self.assertFalse(any("WL" in text for text, _k, _v in found))
 
+    def test_citations_with_no_reporter_or_no_periods(self):
+        text = ("See People v. Johnson, 2021 IL 125738, ¶ 28; State v. Sax, "
+                "2015-Ohio-77; Bruno v. Milwaukee County, 2003 WI 28, ¶ 6, "
+                "260 Wis. 2d 633; Roe v. Doe, 2005 S.D. 10; 340 Or 551; "
+                "5 OR 6; affd 87 NY2d 530.")
+        links = run_node(
+            "process.stdout.write(JSON.stringify("
+            "GetCasesCitations.detect(input)));", text)
+        found = [(text[l["start"]:l["end"]], l["value"]) for l in links]
+        self.assertEqual(found, [
+            ("2021 IL 125738", "2021 IL 125738"),
+            ("2015-Ohio-77", "2015 Ohio 77"),
+            ("2003 WI 28", "260 Wis. 2d 633"),
+            ("260 Wis. 2d 633", "260 Wis. 2d 633"),
+            ("2005 S.D. 10", "2005 S.D. 10"),
+            ("340 Or 551", "340 Or 551"),
+            ("87 NY2d 530", "87 NY2d 530")])
+        self.assertNotIn("case.law", links[1]["url"])
+
     def test_the_same_actions_as_the_app(self):
         # Where both read a citation, they mean the same thing by it: the
         # app opens a link the extension found exactly as one it found.

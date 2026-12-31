@@ -12,7 +12,7 @@ import tkinter as tk
 from tkinter import ttk
 
 import widgets
-from court_catalog import COURT_BLUEBOOK
+from court_catalog import COURT_BLUEBOOK, court_as_of
 from court_hints import SCOTUS_COURT_ID
 from spotlight_list import SpotlightList
 from widgets import UI, ctk, ui_font
@@ -28,17 +28,19 @@ def badge_color(court_id: str) -> str:
     return UI["badge"] if court_id == SCOTUS_COURT_ID else UI["badge_alt"]
 
 
-def badge_text(court_id: str) -> str:
+def badge_text(court_id: str, decided: str = "") -> str:
     """Badge text for a court id, or the placeholder when none is known.  A
-    court no id is known for may be given as the Bluebook has it, "N.Y. Ch."."""
+    court no id is known for may be given as the Bluebook has it, "N.Y. Ch.".
+    *decided*, the case's year or day, is for a court that has changed its
+    name since."""
     if court_id == SCOTUS_COURT_ID:
         return "SCOTUS"
     if court_id == "engrep":
         return "Eng. Rep."
     if not court_id:
         return "?"
-    return COURT_BLUEBOOK.get(
-        court_id, court_id if "." in court_id else court_id.upper())
+    return court_as_of(COURT_BLUEBOOK.get(
+        court_id, court_id if "." in court_id else court_id.upper()), decided)
 
 
 def detail_text(cite: str, source: str) -> str:

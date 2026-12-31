@@ -17,6 +17,7 @@ import source_texts
 import us_reports_cites
 from bluebook_names import apply_caption_case_reference
 from cite_forms import court_for_paren
+from court_catalog import court_as_of
 from court_hints import SCOTUS_COURT_ID
 
 
@@ -86,8 +87,9 @@ class CitationLookup:
         facts = self._facts
         court, name = facts.get("court", ""), facts.get("name", "")
         if self.court and court_id:
-            court = court_for_paren(
-                self._cite, court_id.strip().lower(), court)
+            court = court_as_of(
+                court_for_paren(self._cite, court_id.strip().lower(), court),
+                year or facts.get("year", ""), self._item)
         if self._ejectment is not None and client is not None:
             form = us_reports_cites.ejectment_usage_form(
                 client, self._cite, self._item, self._ejectment, self._name)

@@ -65,7 +65,7 @@ from case_search import (
     item_from_cluster,
 )
 from case_suggestions import CaseSuggestions
-from citations import HAND_TYPED_CITE_RE, docket_numbers_in
+from citations import docket_numbers_in, typed_cite
 from cite_forms import (
     bluebook_display_name,
     citation_search_variants,
@@ -126,7 +126,7 @@ KEPT_ANSWERS_BYTES = 30_000_000
 LOOKED_PAST_S = 60.0
 #: Raised when texts are better read than those kept were: they are then read
 #: anew, and the kept ones only shown with no connection.
-TEXTS_READ_AS = 4
+TEXTS_READ_AS = 5
 #: How long Google Scholar's text is waited for once another is in hand.
 SCHOLAR_HEAD_START_S = 5.0
 #: The same for a case opened off Google Scholar's own list, before anybody
@@ -305,7 +305,8 @@ def _row(ref: dict, detail: str, source: str = "", snippet: str = "") -> dict:
     ref = {key: value for key, value in ref.items() if value}
     return {"key": case_key(ref), "name": ref.get("name") or detail,
             "detail": detail, "year": ref.get("year", ""),
-            "court": badge_text(ref.get("court", "")),
+            "court": badge_text(ref.get("court", ""),
+                                ref.get("date") or ref.get("year", "")),
             "scotus": ref.get("court") == SCOTUS_COURT_ID,
             "source": source, "snippet": snippet, "ref": ref}
 
@@ -415,7 +416,7 @@ def search(query: str, sink) -> None:
     ``sink.note(text)`` of anything the reader should know."""
     query = query.strip()
     kind = search_ranking.spotlight_query_kind(query)
-    typed = HAND_TYPED_CITE_RE.search(query)
+    typed = typed_cite(query)
     results = _Results(query, sink)
     client = _app.client()
 
@@ -499,8 +500,10 @@ def search(query: str, sink) -> None:
     elif client is None:
         sink.note("Add a free CourtListener token in Settings to search its "
                   "cases by name too.")
-    elif "courtlistener" in failed:
-        sink.note("CourtListener could not be reached.")
+    elif client.notice() or "courtlistener" in failed:
+        # Out of its reach, or of what it allows an account in an hour, which
+        # a search by name does not raise.
+        sink.note(client.notice() or "CourtListener could not be reached.")
 
 
 # ---------------------------------------------------------------------------

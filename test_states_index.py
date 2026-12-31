@@ -194,7 +194,8 @@ class BuilderTests(unittest.TestCase):
                 ("Cal. Dist. Ct. App.", "District Court of Appeal of the "
                  "State of California", "1941", "calctapp"),
                 ("N.Y. Ch.", "New York Court of Chancery", "1840",
-                 "N.Y. Ch.")):
+                 "nychanct"),
+                ("Tex. Prov.", "Provisional Court", "1840", "Tex. Prov.")):
             with self.subTest(abbr=abbr, year=year):
                 self.assertEqual(builder._court(abbr, name, year), court)
         self.assertEqual(badge_text("N.Y. Ch."), "N.Y. Ch.")

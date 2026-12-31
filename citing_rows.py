@@ -12,7 +12,7 @@ import opinion_db
 from bluebook_names import normal_case_caption
 from case_matching import NAME_MATCH_MIN, name_match_score
 from cite_forms import decision_date_paren, pick_citation
-from court_catalog import COURT_BLUEBOOK
+from court_catalog import COURT_BLUEBOOK, court_as_of
 from court_hints import (
     scholar_byline_trial_court,
     scholar_source_segments,
@@ -116,6 +116,7 @@ def scholar_row(case) -> Row:
     else:
         court = (COURT_BLUEBOOK.get(court_id or "", "")
                  or scholar_byline_trial_court(byline) or byline)
+        court = court_as_of(court, scholar_source_year(source))
     notes = []
     if case.depth:
         notes.append(re.sub(r"\bcited case\b", "it",
@@ -142,6 +143,7 @@ def cl_row(result: dict, opinion_ids) -> Row:
              else clean(result.get("court_citation_string"))
              or COURT_BLUEBOOK.get(court_id, "")
              or clean(result.get("court")))
+    court = court_as_of(court, str(result.get("dateFiled") or ""))
     date = (decision_date_paren({"dateFiled": result.get("dateFiled")}, [])
             or str(result.get("dateFiled") or "")[:4])
     passage, writing = citing_cases.cl_passage(result, opinion_ids)

@@ -154,10 +154,14 @@ class NameQuery:
     def __init__(self, words: "list[str]", whole: bool = False) -> None:
         end = " " if whole else ""
         self._typed = " " + " ".join(words) + end
-        wanted = [f" {w}{end}" for w in words
+        # "Walker v. State" is not the start of Walker v. United States.
+        sought = [f" {w}{' ' if w == 'state' and before != 'united' else end}"
+                  for before, w in zip(["", *words], words)]
+        wanted = [s for w, s in zip(words, sought)
                   if w not in VERSUS_WORDS and w not in SMALL_WORDS]
         if not wanted:
-            wanted = [f" {w}{end}" for w in words if w not in VERSUS_WORDS]
+            wanted = [s for w, s in zip(words, sought)
+                      if w not in VERSUS_WORDS]
         # The longest is in the fewest cases, so it is looked for first.
         wanted.sort(key=len, reverse=True)
         self._wanted = wanted
@@ -166,9 +170,10 @@ class NameQuery:
         split = next((i for i, w in enumerate(words) if w in VERSUS_WORDS), None)
         if split:
             keep = VERSUS_WORDS | SMALL_WORDS
-            self._left = [f" {w}{end}" for w in words[:split]
+            self._left = [s for w, s in zip(words[:split], sought)
                           if w not in keep]
-            self._right = [f" {w}{end}" for w in words[split + 1:]
+            self._right = [s for w, s in zip(words[split + 1:],
+                                             sought[split + 1:])
                            if w not in keep]
         # One surname, whole, is as good on either side of the "v.": "heller"
         # is District of Columbia v. Heller before it is Heller v. Doe.
@@ -191,19 +196,26 @@ class NameQuery:
             return 1
         if name.startswith(self._typed):
             return 2 if self._surname else 1
-        if self._left is not None and self._sides(text):
-            return 2
+        if self._left is not None:
+            if self._sides(text, self._left, self._right):
+                return 2
+            # The one's words and the other's, all in one party's name, are
+            # another case: "Lowe v. Lowe" is not S. Pac. Co. v. Lowe.
+            if self._left and self._right and not self._sides(
+                    text, self._right, self._left):
+                return None
         if all(w in name for w in self._wanted):
             return 3 if self._left is None else 4
         return 5
 
-    def _sides(self, text: str) -> bool:
-        """Whether the words before "v." are in the first party and those
-        after it in the second, in the case's name or its caption."""
+    @staticmethod
+    def _sides(text: str, left: "list[str]", right: "list[str]") -> bool:
+        """Whether the words *left* are in the first party and those *right*
+        in the second, in the case's name or its caption."""
         for form in text.split("|")[:2]:
             a, v, b = form.partition(" v ")
-            if v and all(w in f"{a} " for w in self._left) and all(
-                    w in f" {b}" for w in self._right):
+            if v and all(w in f"{a} " for w in left) and all(
+                    w in f" {b} " for w in right):
                 return True
         return False
 
@@ -374,6 +386,11 @@ class Index:
         if len("".join(words)) < 2:
             return []
         hits = self._matches(words)
+        if not hits:
+            # Its words as the Bluebook has them, or a shorthand at length.
+            from name_index import ways_written
+            hits = next(filter(None, map(self._matches,
+                                         ways_written(words))), [])
         if wanted is not None:
             hits = [h for h in hits
                     if wanted.takes_year(self.cases[h[2]].year)]
