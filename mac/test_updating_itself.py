@@ -30,8 +30,11 @@ import mac_update
 
 
 def run(*command, **how):
-    return subprocess.run([str(part) for part in command], check=True,
-                          capture_output=True, text=True, **how).stdout
+    done = subprocess.run([str(part) for part in command],
+                          capture_output=True, text=True, **how)
+    if done.returncode:
+        raise AssertionError(f"{command[:2]}: {done.stdout}{done.stderr}")
+    return done.stdout
 
 
 class UpdateTests(unittest.TestCase):
