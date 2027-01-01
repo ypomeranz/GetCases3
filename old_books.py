@@ -51,6 +51,9 @@ VIEWER_URL = "https://archive.org/details/{}/page/n{}"
 #: Google Books opens one at the page printed.
 GOOGLE = "google:"
 GOOGLE_URL = "https://books.google.com/books?id={}&pg=PA{}"
+#: And one that only HathiTrust has, with "hathi:": by its leaf again.
+HATHI = "hathi:"
+HATHI_URL = "https://babel.hathitrust.org/cgi/pt?id={}&seq={}"
 
 #: The edition whose pages later ones star.
 STAR = "*"
@@ -247,6 +250,12 @@ WORKS = {
     "tuckcon": Work("{v} J. Tucker, Constitution of the United States {p}",
                     r"(?:J(?:ohn|\.) ?(?:R(?:andolph|\.)? ?)?)?Tucker(?:'s)?,? (?:on )?"
                     r"(?:[Tt]he )?Const(?:itution|\.)" + _OF_US),
+    # St. George Tucker, Henry's father, whose Blackstone has an appendix of
+    # his own to each volume, paged by itself.  The first's, with his View of
+    # the Constitution, is the one the courts cite, and the one listed.
+    "tuckbl": Work("{v} St. G. Tucker, Blackstone's Commentaries app. {p} (1803)",
+                   r"(?:(?:S\.|St\.? ?G(?:eorge|\.)?) ?)?Tuck(?:er(?:'s)?|\.),? "
+                   r"Bl(?:ackstone|ack\.?|k\.?|\.)(?:'s)?(?:,? Com(?:mentaries|m?\.))?"),
     "wilson": Work("{v} Works of James Wilson {p}",
                    r"(?:[BJ](?:ird|ames|\.) ?Wilson,? )?(?:The )?Works of (?:the )?"
                    r"(?:Hon(?:ou?rable|\.) )?James Wilson(?:,? L\.? ?L\. ?D\.?)?",
@@ -323,7 +332,7 @@ _CITE_RES = {
         + (r"(?P<supra>,? supra(?:,? (?:note|n\.) ?\d+(?!\d))?)?")
         + (r"[\s,]{0,3}" + _SECTION if work.sections
            else r"(?:" + _CHAPTER + r"|[\s,]{0,3})" + _PAGE) + _RANGE)
-    for key, work in WORKS.items() if key not in ("act", "fed", "vattel")}
+    for key, work in WORKS.items() if key not in ("act", "fed", "vattel", "tuckbl")}
 #: The Federalist, by the number of the essay, and Vattel, each of whose four
 #: books numbers its sections from 1.
 _NONE = r"(?P<before>)(?P<which>)(?P<star>(?!))?"
@@ -333,7 +342,28 @@ _ESSAY = r"(?P<page>\d{1,2}|[IVXL]{1,8}\b)(?P<side>(?!))?(?!\d)"
 _VATTEL = (r"Vattel(?:'s)?,?(?: (?:[Tt]he )?(?:Law of Nations|Droit des Gens),?"
            r"(?: ?\([^()]{0,40}\),?)?)? ?")
 _ITS_CHAPTER = r"(?:[Cc]h?(?:ap(?:ter)?)?\.? ?(?:[IVXLivxl]+|\d+)[,.]? ?)?"
+_APPENDIX = r"(?:(?:the )?[Ee]ditor'?s?'? )?[Aa]pp(?:en(?:dix)?|x)?\.?,? ?(?:[Nn]ote )?(?:D[.,] ?)?"
+_TUCKER_ED = r"[^()]{0,40}Tucker'?,? ?[Ee]d[^()]*"
+_ITS_PAGE = _PAGE + _RANGE + r"(?P<which>)"
 _OTHER_RES = (
+    # "1 Tucker's Blackstone, App. 300", "1 St. George Tucker, Blackstone's
+    # Commentaries (1803), 297-299 (editor's appendix)"
+    ("tuckbl", re.compile(
+        r"(?<![\w.$])(?P<vol>1) (?P<name>" + WORKS["tuckbl"].name + r")"
+        r"(?: ?\((?P<before>[^()]{0,20})\))?[,.]? ?(?:[Pp]art 1[,.]? ?)?"
+        r"(?:(?P<app>" + _APPENDIX + r"))?" + _ITS_PAGE
+        + r"(?(app)|(?=,? ?\((?:the )?[Ee]ditor's [Aa]pp))")),
+    ("tuckbl", re.compile(
+        r"(?P<name>" + WORKS["tuckbl"].name + r"),? (?:[Vv]ol\. |[Pp]art )(?P<vol>1)(?:st)?[,.]{0,2} "
+        + _APPENDIX + _ITS_PAGE + r"(?P<before>)")),
+    # "1 W. Blackstone, Commentaries, App. 310 (S. Tucker ed. 1803)"
+    ("tuckbl", re.compile(
+        r"(?P<name>Tucker, Appendix, )(?P<vol>1) Blackstone(?:'s)?(?:,? Commentaries)?"
+        r" \((?P<before>" + _TUCKER_ED + r")\),? ?" + _ITS_PAGE)),
+    ("tuckbl", re.compile(
+        r"(?<![\w.$])(?P<vol>1) (?P<name>" + WORKS["bl"].name + r")"
+        r"(?: ?\((?P<before>" + _TUCKER_ED + r")\))?,? ?" + _APPENDIX + _ITS_PAGE
+        + r"(?(before)|(?= ?\(" + _TUCKER_ED + r"\)))")),
     ("fed", re.compile(
         _FEDERALIST + r"(?:,? ?\([^()]{0,50}\))?(?:,? (?i:papers?))?),? ?(?P<vol>(?!))?"
         r"(?:(?P<some>(?i:nos?\b\.?|numbers?) ?|§§? ?|# ?)|(?=\d{1,2}\b(?! \([^()]*\b[Ee]ds?\.)))"
@@ -374,7 +404,7 @@ _WORDS = {
     "pom": ("Pom",), "fed": ("ederalist", "EDERALIST"), "jcc": ("Cont",),
     "hening": ("Hening", "Statutes at"), "thorpe": ("Thorpe", "State Const"),
     "poore": ("Poore",), "rawle": ("Rawle",), "tuckva": ("Tucker",),
-    "tuckcon": ("Tucker",), "wilson": ("Works of",), "madison": ("Writings",),
+    "tuckcon": ("Tucker",), "tuckbl": ("Tuck",), "wilson": ("Works of",), "madison": ("Writings",),
     "adams": ("Works of",), "vattel": ("Vattel",), "pm": ("Maitland",),
     "hold": ("Holdsworth",), "foster": ("Fost",), "holmes": ("Holmes",),
     "thayer": ("Thayer",), "win": ("Winthrop", "Military Law"),
@@ -521,6 +551,8 @@ def locate(work: str, vol: int, page: int, edition: str = STAR) -> str:
         leaf += (page - first) // leaves_a_page(work)
     if scan.startswith(GOOGLE):
         return GOOGLE_URL.format(scan[len(GOOGLE):], leaf)
+    if scan.startswith(HATHI):
+        return HATHI_URL.format(scan[len(HATHI):], leaf)
     return VIEWER_URL.format(scan, leaf)
 
 
@@ -619,7 +651,9 @@ def page_url(spec: "str | dict") -> str:
 
 def held_by(spec: "str | dict") -> str:
     """Whose scan *spec* opens."""
-    return ("Google Books" if "//books.google." in page_url(spec)
+    url = page_url(spec)
+    return ("Google Books" if "//books.google." in url
+            else "HathiTrust" if "hathitrust.org/" in url
             else "the Internet Archive")
 
 

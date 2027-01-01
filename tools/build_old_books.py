@@ -204,6 +204,11 @@ FAINT = {"statutes-of-the-realm-v-1-1101-1377": (170, 192), _REALM_4: (84, 95),
 #: for a link there is to the page printed.
 GOOGLE = {("kent", "1826-1830"): {2: ("_PFBAAAAYAAJ", 515)}}
 
+#: And of a book only HathiTrust has: the number there, the first page and the
+#: last, and the leaf of the first.  It lets no program read it, so these were
+#: looked up by hand.  The appendix goes on past the last page known cited.
+HATHI = {("tuckbl", "*"): {1: ("mdp.35112203968351", 1, 439, 167)}}
+
 #: Those read by the stars in their text, for want of pages of their own.
 STARRED = {("kent", "*"), ("cooley", "1871"), ("cooley", "1874")}
 
@@ -541,6 +546,9 @@ def main() -> None:
     rows += [(book, vol, edition, 1, last, 1, "google:" + number)
              for (book, edition), vols in GOOGLE.items()
              for vol, (number, last) in vols.items()]
+    rows += [(book, vol, edition, first, last, leaf, "hathi:" + number)
+             for (book, edition), vols in HATHI.items()
+             for vol, (number, first, last, leaf) in vols.items()]
     had: set = set()
     for volume, found in places.items():
         for its in found:                   # what the volume before ended with

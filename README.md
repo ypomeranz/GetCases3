@@ -284,7 +284,9 @@ Every citation, whether in a scan, in the text or in a brief you open, is a link
   Foster's Crown Law, Holmes's Common Law, Thayer on evidence, Winthrop's
   Military Law and Precedents (the reprint of 1920), Pomeroy's Equity
   Jurisprudence by section, Henry St. George Tucker on the laws of Virginia and
-  John Randolph Tucker on the Constitution. A citation to an edition with other
+  John Randolph Tucker on the Constitution. St. George Tucker's appendix to the
+  first volume of his Blackstone (1803), with his View of the Constitution, opens
+  at HathiTrust (only in a web browser), which alone has it. A citation to an edition with other
   pages, such as the later ones of Holdsworth, is left unlinked, and so is one
   to the few volumes the Archive has not got. Short
   forms (`1 Hale, supra, at 585`) and an `Id., at 24` after one open too.
@@ -741,7 +743,7 @@ with a `data` folder beside it, as earlier versions made, goes on using that.
 | [Congress.gov](https://www.congress.gov/), the [Internet Archive](https://archive.org/), [HathiTrust](https://www.hathitrust.org/) | The Annals of Congress, Register of Debates and Congressional Globe; older reports and documents |
 | [Internet Archive](https://archive.org/) | Scans of the old treatises, the State Trials and the English statutes, opened at the cited page |
 | [Google Books](https://books.google.com/) | The first edition of Kent's second volume (1827), likewise |
-| [HathiTrust](https://www.hathitrust.org/) | The SEC's Decisions and Reports (1934 to 2006), opened at the cited page; the page index was built from the [HathiTrust Research Center](https://analytics.hathitrust.org/)'s Extracted Features |
+| [HathiTrust](https://www.hathitrust.org/) | The SEC's Decisions and Reports (1934 to 2006) and St. George Tucker's Blackstone, opened at the cited page; the SEC's page index was built from the [HathiTrust Research Center](https://analytics.hathitrust.org/)'s Extracted Features |
 | [CommonLII](http://www.commonlii.org/) | The English Reports (cases from 1220 to 1865) |
 
 ---

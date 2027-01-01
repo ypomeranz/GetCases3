@@ -131,6 +131,38 @@ class DetectionTests(unittest.TestCase):
                                             "?id=_PFBAAAAYAAJ&pg=PA275")
         self.assertEqual(ob.held_by(spec), "Google Books")
 
+    def test_tucker_s_own_appendix_to_blackstone_is_at_hathitrust(self):
+        for text, page in (
+                ("1 St. George Tucker, Blackstone's Commentaries, App. 357 (1803)", 357),
+                ("1 W. Blackstone, Commentaries, Appendix 213 (S. Tucker ed. 1803)", 213),
+                ("1 Blackstone’s Commentaries, Editor’s App. 300 (S. Tucker ed. 1803)", 300),
+                ("1 Blackstone Commentaries (Tucker ed. 1803), App. 299", 299),
+                ("1 Tucker, Blackstone's Commentaries (1803), 297-299 (editor's appendix)",
+                 297),
+                ("1 Tucker's Blackstone, Appendix, 341", 341),
+                ("Tucker's Blackstone, vol. 1, Appendix, 422", 422),
+                ("1 Tucker's Bl. Comm. Part 1. App. D. p. 154", 154),
+                ("21 Tucker's Bl. Com. part 1. Appx. 180", 180),
+                ("St. George Tucker, Appendix, 1 Blackstone (Tucker ed. 1803) 315", 315),
+                ("42 Tuck. Black. part 1st. Appen. D. p. 251", 251)):
+            with self.subTest(text):
+                (_s, _e, spec), = ob.iter_cites(text)
+                self.assertEqual(ob.page_url(spec),
+                                 "https://babel.hathitrust.org/cgi/pt"
+                                 f"?id=mdp.35112203968351&seq={page + 166}")
+                self.assertEqual(ob.held_by(spec), "HathiTrust")
+        self.assertEqual(ob.spec_label(spec),
+                         "1 St. G. Tucker, Blackstone's Commentaries app. 251 (1803)")
+
+    def test_but_not_the_pages_of_blackstone_in_it(self):
+        for text in ("1 Tucker's Blackstone, 145",
+                     "2 Tucker's Blackstone, App. 53",
+                     "1 Tuck. Bl. part 2, App. 96",
+                     "1 W. Blackstone, Commentaries, App. 20 (Cooley ed. 1871)",
+                     "1 Blackstone's Commentaries, App. 20"):
+            with self.subTest(text):
+                self.assertNotIn("tuckbl", str(ob.iter_cites(text)))
+
     def test_a_citation_with_no_year_is_to_the_edition_cited_before(self):
         text = ("1 W. Blackstone, Commentaries 130 (1765). And 1 Blackstone 134; "
                 "but 1 Blackstone *134.")
@@ -386,7 +418,8 @@ class IndexTests(unittest.TestCase):
             "hening": [v for v in range(1, 14) if v not in (3, 4)],
             "hold": [1, 2, 3, 6, 7, 8, 9],
             "thorpe": list(range(1, 8)), "poore": [1, 2], "pm": [1, 2],
-            "tuckva": [1, 2], "tuckcon": [1, 2], "wilson": [1, 2, 3],
+            "tuckva": [1, 2], "tuckcon": [1, 2], "tuckbl": [1],
+            "wilson": [1, 2, 3],
             "madison": list(range(1, 10)), "adams": list(range(1, 11)),
             "vattel": [1, 2, 3, 4],
             **{key: [0] for key in ("pom", "fed", "rawle", "foster", "holmes",
