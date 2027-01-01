@@ -204,6 +204,90 @@ class DetectionTests(unittest.TestCase):
             "J. Story, Bailments § 20", "J. Story, Bailments § 25"])
         self.assertEqual(read("Story § 1563."), [])
 
+    def test_the_federalist_is_by_number(self):
+        for text, numbers in (
+                ("The Federalist No. 78, p. 465 (C. Rossiter ed. 1961)", [78]),
+                ("THE FEDERALIST NO. 44", [44]), ("Federalist No. LXXVIII", [78]),
+                ("The Federalist Papers, No. 70", [70]),
+                ("No. 57 of The Federalist", [57]),
+                ("The Federalist Nos. 10, 51 (J. Madison)", [10, 51]),
+                ("Anti-Federalist No. 84", []), ("The Federalist No. 86", []),
+                ("The Federalist 72 (J. Cooke ed. 1961)", [])):
+            self.assertEqual([label for _s, label in read(text)],
+                             [f"The Federalist No. {n}" for n in numbers], text)
+        for number, opens in ((1, 50), (18, 149), (44, 324), (57, 402), (85, 591)):
+            self.assertEqual(leaf(f"The Federalist No. {number}"),
+                             ("federalistcommen00lodguoft", opens))
+
+    def test_the_founding_s_books(self):
+        for text, label in (
+                ("5 F. Thorpe, Federal and State Constitutions, Colonial Charters, and "
+                 "Other Organic Laws 3084 (1909)",
+                 "5 F. Thorpe, Federal and State Constitutions 3084"),
+                ("6 Thorpe 3257", "6 F. Thorpe, Federal and State Constitutions 3257"),
+                ("3 Federal and State Constitutions 1893 (F. Thorpe ed. 1909)",
+                 "3 F. Thorpe, Federal and State Constitutions 1893"),
+                ("2 Poore 1409", "2 B. Poore, Federal and State Constitutions 1409"),
+                ("18 Journals of the Continental Congress 1774-1789, p. 1157 (1910)",
+                 "18 Journals of the Continental Congress 1157"),
+                ("12 W. Hening, Statutes at Large 84 (1823)",
+                 "12 Hening's Statutes at Large (Va.) 84"),
+                ("9 The Statutes at Large; Being a Collection of all the Laws of Virginia "
+                 "281-82 (William Waller Hening ed., 1821)",
+                 "9 Hening's Statutes at Large (Va.) 281"),
+                ("W. Rawle, A View of the Constitution of the United States of America "
+                 "125-126 (2d ed. 1829)", "W. Rawle, View of the Constitution 125 (1829)"),
+                ("1 H. Tucker, Commentaries on the Laws of Virginia 57-58 (1836)",
+                 "1 H. Tucker, Commentaries on the Laws of Virginia 57"),
+                ("2 Tucker, Constitution of the United States, 675",
+                 "2 J. Tucker, Constitution of the United States 675"),
+                ("3 B. Wilson, Works of the Honourable James Wilson 79 (1804)",
+                 "3 Works of James Wilson 79 (1804)"),
+                ("VI Writings of James Madison 383 (G. Hunt ed. 1906)",
+                 "6 Writings of James Madison 383"),
+                ("10 Works of John Adams 248 (C. Adams ed. 1856)",
+                 "10 Works of John Adams 248"),
+                ("Vattel, b. 1, ch. 20, s. 244",
+                 "E. de Vattel, The Law of Nations, bk. 1, § 244"),
+                ("3 E. de Vattel, Law of Nations § 149",
+                 "E. de Vattel, The Law of Nations, bk. 3, § 149")):
+            self.assertEqual([found[1] for found in read(text)], [label], text)
+        for text in ("4 Letters and Other Writings of James Madison 184 (1867)",
+                     "1 Works of James Wilson 421 (R. McCloskey ed. 1967)",
+                     "2 Collected Works of James Wilson 1138 (2007)",
+                     "3 Hening's Statutes 358", "5 Serg. & Rawle 62",
+                     "1 Statutes at Large of Virginia 127 (S. Shepherd ed. 1835)",
+                     "3 E. de Vattel, The Law of Nations § 265 (C. Fenwick transl. 1916)"):
+            self.assertEqual(read(text), [], text)
+
+    def test_the_common_law_s_histories(self):
+        for text, label in (
+                ("2 F. Pollock & F. Maitland, The History of English Law 513-515 (2d ed. 1909)",
+                 "2 F. Pollock & F. Maitland, History of English Law 513"),
+                ("2 Pollock & Maitland 554 (1895)",
+                 "2 F. Pollock & F. Maitland, History of English Law 554 (1895)"),
+                ("9 W. Holdsworth, A History of English Law 111-12 (1926)",
+                 "9 W. Holdsworth, History of English Law 111"),
+                ("M. Foster, Crown Law 255 (1762)", "M. Foster, Crown Law 255"),
+                ("O. Holmes, The Common Law 58 (1881)", "O. W. Holmes, The Common Law 58"),
+                ("J. Thayer, A Preliminary Treatise on Evidence at the Common Law 60 (1898)",
+                 "J. Thayer, Preliminary Treatise on Evidence 60"),
+                ("W. Winthrop, Military Law and Precedents 961 (reprint 2d ed. 1920)",
+                 "W. Winthrop, Military Law and Precedents 961 (2d ed. 1920)"),
+                ("3 J. Pomeroy, Equity Jurisprudence § 1349, pp. 380-381 (1883)",
+                 "J. Pomeroy, Equity Jurisprudence § 1349")):
+            self.assertEqual([found[1] for found in read(text)], [label], text)
+        # Editions with other pages.
+        for text in ("1 W. Holdsworth, History of English Law 108 (7th ed. 1956)",
+                     "1 Holdsworth, History of English Law 404",
+                     "9 W. Holdsworth, History of English Law 114 (2d ed. 1938)",
+                     "O. Holmes, The Common Law 10-13 (M. Howe ed. 1963)",
+                     "Winthrop, Military Law and Precedents (2d ed. 1896), 144; Reprint (1920)"):
+            self.assertEqual(read(text), [], text)
+
+    def test_every_book_has_its_words(self):
+        self.assertEqual(set(ob._WORDS), set(ob.WORKS) - {"act"})
+
     def test_cooley_is_by_the_edition(self):
         name = "T. Cooley, Constitutional Limitations "
         self.assertEqual([label for _s, label in read(
@@ -290,6 +374,17 @@ class IndexTests(unittest.TestCase):
             "farrand": [1, 2, 3], "greenl": [1, 2, 3], "wig": [0], "cooley": [0],
             "jard": [1, 2], "gilb": [0, 1], "hhist": [0],
             "realm": list(range(1, 10)), "story": [1, 2, 3],
+            # The Archive hasn't the fourteenth volume of the Journals, the
+            # third and fourth of Hening, or the fourth and fifth of Holdsworth.
+            "jcc": [v for v in range(1, 35) if v != 14],
+            "hening": [v for v in range(1, 14) if v not in (3, 4)],
+            "hold": [1, 2, 3, 6, 7, 8, 9],
+            "thorpe": list(range(1, 8)), "poore": [1, 2], "pm": [1, 2],
+            "tuckva": [1, 2], "tuckcon": [1, 2], "wilson": [1, 2, 3],
+            "madison": list(range(1, 10)), "adams": list(range(1, 11)),
+            "vattel": [1, 2, 3, 4],
+            **{key: [0] for key in ("pom", "fed", "rawle", "foster", "holmes",
+                                    "thayer", "win")},
             **{key: [0] for key in ob.WORKS if key.startswith("story")
                and key != "story"}})
 
@@ -363,7 +458,8 @@ class BriefAndOpinionTests(unittest.TestCase):
         text = ("2 Elliot's Debates 440 (2d ed. 1836). Id., at 441. The "
                 "Federalist, No. 57 (Cooke ed. 1961), 389. Id., at 368.")
         self.assertEqual([said for said, *_r in self.found(text)],
-                         ["2 Elliot's Debates 440", "Id., at 441"])
+                         ["2 Elliot's Debates 440", "Id., at 441",
+                          "The Federalist, No. 57"])
 
     def test_an_id_after_a_section_is_not_known(self):
         text = ("Davis v. Alaska, 415 U.S. 308, 316 (1974). 3 Wigmore, Evidence "

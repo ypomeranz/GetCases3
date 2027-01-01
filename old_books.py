@@ -21,8 +21,9 @@ State Trials are cited by column, two to a leaf, and Coke upon Littleton by
 folio, whose two sides are "a" and "b"; both are kept as pages here.
 Greenleaf, Wigmore and Story are cited by section, which is kept as the page
 too (Story on the Constitution by either: "story" has its pages, "storyc" its
-sections), and so is the chapter of an English statute, whose volume is the session that
-passed it (see :mod:`old_acts`).
+sections), and so is the chapter of an English statute, whose volume is the
+session that passed it (see :mod:`old_acts`), and the number of a paper of The
+Federalist; a volume of Vattel is one of his four books.
 
 A citation is linked only where the page it names is known: in a book and
 volume listed, and, where a citation gives an edition whose pages are its
@@ -79,6 +80,9 @@ class Work(NamedTuple):
     #: Which of them a citation that names none is to, "" where that can't
     #: be told.
     usual: str = "*"
+    #: The first and the last year printed of those with the pages listed, of
+    #: a book some other edition pages anew.
+    years: tuple = ()
 
 
 _S = r"[\s,]+"
@@ -98,6 +102,12 @@ def _by_story(label: str, name: str) -> Work:
                 sections=True, volumes=False)
 
 
+_STATUTES = (r"[;,:]? [Bb]eing a Collection of [Aa]ll (?:the )?Laws of Virginia"
+             r"(?:,? from the First Session of the Legislature,? in the Year 1619)?")
+_CHARTERS = (r"(?:The )?Fed(?:eral|\.) (?:and|&) State Const(?:itution)?s?\.?"
+             r"(?:,? Colonial Charters,? (?:and|&) [Oo]ther Organic Laws?"
+             r"(?: of the States?,? [^;()\d]{0,110})?)?")
+_OF_US = r"(?: of (?:the )?(?:United States(?: of America)?|U\. ?S\.))?"
 _OF_ENGLAND = r"(?:,? (?:on|upon) the Laws? of England)?"
 _PLEAS = (r"(?:P\. ?C\.|PC\b|Pl(?:eas|\.)?,? (?:of )?(?:the )?Cr(?:own|\.)?(?! L))")
 
@@ -200,6 +210,85 @@ WORKS = {
     "storyx": _by_story("Bills of Exchange", r"Bills?(?: of Ex(?:change|ch?\.))?,?"),
     "storyn": _by_story("Promissory Notes", r"(?:Prom(?:issory|\.) ?)?Notes?,?"),
     "storyp": _by_story("Partnership", r"Part(?:nership|n?\.),?"),
+    "pom": Work("J. Pomeroy, Equity Jurisprudence § {p}",
+                r"(?:J(?:ohn|\.) ?(?:N(?:orton|\.)? ?)?)?Pom(?:eroy|\.)(?:'s)?,? ?(?:on )?"
+                r"(?:(?:A )?Treatise on )?Eq(?:uity|\.)?,?(?: ?Jur(?:isprudence|is?\.|\.)?,?)?",
+                r"(?:J\. ?)?Pomeroy", sections=True, volumes=False),
+    # The Founding, and Virginia
+    "fed": Work("The Federalist No. {p}", r"(?!)", sections=True, volumes=False),
+    "jcc": Work("{v} Journals of the Continental Congress {p}",
+                r"(?:The )?J(?:ournals?|our\.|\.) (?:of )?(?:the )?Cont(?:inental|'l|\.) ?"
+                r"Cong(?:ress|\.)(?:,? (?:1774|1775)[-‐‑‒–—−](?:17)?89)?"
+                r"(?:,? [A-Z][a-z]{2,8}\.? \d{1,2}, 17[78]\d,)?"),
+    "hening": Work("{v} Hening's Statutes at Large (Va.) {p}",
+                   r"(?:(?:W(?:illiam|m\.|\.)? ?(?:W(?:aller|\.)? ?)?)?Hening(?:'s)?,? ?"
+                   r"(?:(?:The )?(?:V(?:irgini)?a\.? )?St(?:at(?:utes?|s?\.)?|\.)?"
+                   r"(?: at L(?:arge|\.))?(?:" + _STATUTES
+                   + r")?(?:,? (?:of|for) V(?:irgini)?a\.?)?)?"
+                   r"|(?:The )?Statutes at Large(?:" + _STATUTES + r"|,? of Virginia"
+                   # not Shepherd's, which go on from his
+                   r"(?![^;]{0,60}(?:Shepherd|183))))",
+                   r"(?:W\. ?)?Hening"),
+    "thorpe": Work("{v} F. Thorpe, Federal and State Constitutions {p}",
+                   r"(?:(?:F(?:rancis|\.)? ?(?:N(?:ewton|\.)? ?)?)?Thorpe(?:'s)?,? ?(?:"
+                   + _CHARTERS + r")?|" + _CHARTERS + r")", r"(?:F\. ?)?Thorpe",
+                   years=(1906, 2100)),
+    "poore": Work("{v} B. Poore, Federal and State Constitutions {p}",
+                  r"(?:B(?:en|enjamin|\.)? ?(?:P(?:erley|\.)? ?)?)?Poore(?:'s)?,? ?(?:"
+                  + _CHARTERS + r")?", r"(?:B\. ?)?Poore"),
+    "rawle": Work("W. Rawle, View of the Constitution {p}",
+                  r"(?:W(?:illiam|m\.|\.)? ?)?Rawle(?:'s)?,? (?:on (?:the )?"
+                  r"|(?:(?:A )?View of )?(?:the )?)Const(?:itution|\.)" + _OF_US,
+                  r"(?:W\. ?)?Rawle", volumes=False, editions=(1825, 1829), usual=""),
+    "tuckva": Work("{v} H. Tucker, Commentaries on the Laws of Virginia {p}",
+                   r"(?:H(?:enry|\.) ?)?(?:St\. ?G(?:eorge|\.)? ?)?Tucker(?:'s)?,? "
+                   r"Com(?:mentaries|\.) (?:on )?(?:the )?(?:Laws of )?V(?:irgini)?a\.?",
+                   years=(1836, 1837)),
+    "tuckcon": Work("{v} J. Tucker, Constitution of the United States {p}",
+                    r"(?:J(?:ohn|\.) ?(?:R(?:andolph|\.)? ?)?)?Tucker(?:'s)?,? (?:on )?"
+                    r"(?:[Tt]he )?Const(?:itution|\.)" + _OF_US),
+    "wilson": Work("{v} Works of James Wilson {p}",
+                   r"(?:[BJ](?:ird|ames|\.) ?Wilson,? )?(?:The )?Works of (?:the )?"
+                   r"(?:Hon(?:ou?rable|\.) )?James Wilson(?:,? L\.? ?L\. ?D\.?)?",
+                   editions=(1804, 1896, 1967, 2007), usual=""),
+    "madison": Work("{v} Writings of James Madison {p}",
+                    r"(?:(?:J(?:ames|\.) ?)?Madison(?:'s)?,? )?(?:The )?Writings"
+                    r"(?: of (?:James )?Madison|(?<=Madison, Writings)|(?<=Madison's Writings))"
+                    r"(?:,? edited by (?:Gaillard |G\. )?Hunt)?",
+                    years=(1900, 1910)),
+    "adams": Work("{v} Works of John Adams {p}",
+                  r"(?:(?:J(?:ohn|\.)|C(?:harles|\.)) ?(?:F(?:rancis|\.)? ?)?Adams,? )?(?:The )?"
+                  r"(?:Life and )?Works of John Adams"
+                  r"(?:,? Second President of the United States)?"),
+    "vattel": Work("E. de Vattel, The Law of Nations, bk. {v}, § {p}", r"(?!)",
+                   sections=True),
+    # The common law's history, and its crimes
+    "pm": Work("{v} F. Pollock & F. Maitland, History of English Law {p}",
+               r"(?:(?:Sir )?F(?:rederick|\.)? ?)?Pollock (?:&|and) "
+               r"(?:F(?:rederic|\.)? ?(?:W(?:illiam|\.)? ?)?)?Maitland(?:'s)?,? ?"
+               r"(?:(?:The )?Hist(?:ory|\.) of (?:the )?Eng(?:lish|\.) Law"
+               r"(?: [Bb]efore the Time of Edward I\.?)?)?",
+               r"(?:F\. ?)?Pollock (?:&|and) (?:F\. ?)?Maitland", years=(1898, 2100)),
+    "hold": Work("{v} W. Holdsworth, History of English Law {p}",
+                 r"(?:(?:Sir )?W(?:illiam|\.)? ?(?:S(?:earle|\.)? ?)?)?Holdsworth(?:'s)?[,.]? ?"
+                 r"(?:(?:A |The )?Hist(?:ory|\.) of (?:the )?Eng(?:lish|\.) Law)?",
+                 r"(?:W\. ?)?Holdsworth", years=(1922, 1936)),
+    "foster": Work("M. Foster, Crown Law {p}",
+                   r"(?:(?:Sir )?M(?:ichael|\.) ?)?Fost(?:er|\.)(?:'s)?,? ?"
+                   r"Cr(?:own|\.) ?(?:L(?:aw|\.)|Cas(?:es|\.))",
+                   r"(?:M\. ?)?Foster", volumes=False),
+    "holmes": Work("O. W. Holmes, The Common Law {p}",
+                   r"(?:O(?:liver|\.) ?(?:W(?:endell|\.)? ?)?)?Holmes(?:,? Jr\.)?(?:'s)?,? "
+                   r"(?:[Tt]he )?Common Law", volumes=False, years=(1881, 1962)),
+    "thayer": Work("J. Thayer, Preliminary Treatise on Evidence {p}",
+                   r"(?:J(?:ames|\.) ?(?:B(?:radley|\.)? ?)?)?Thayer(?:'s)?,? (?:A |The )?"
+                   r"Prelim(?:inary|\.) Treatise on (?:the (?:Law of )?)?Ev(?:idence|\.)"
+                   r"(?: at (?:the )?Common Law)?",
+                   volumes=False),
+    "win": Work("W. Winthrop, Military Law and Precedents {p} (2d ed. 1920)",
+                r"(?:(?:W(?:illiam|m\.|\.)? ?)?Winthrop(?:'s)?,? )?"
+                r"Military Law (?:and|&) Precedents",
+                r"(?:W\. ?)?Winthrop", volumes=False, years=(1920, 2100)),
     "realm": Work("{v} Statutes of the Realm {p}",
                   r"(?:The )?Stat(?:utes?|s?\.)? of (?:the )?Realm"),
     # Ruffhead's Statutes at Large, whose "volume" is a session and whose
@@ -207,7 +296,7 @@ WORKS = {
     "act": Work("{v}, c. {p}", r"(?!)", sections=True),
 }
 
-_ROMAN = {"i": 1, "ii": 2, "iii": 3, "iv": 4, "v": 5}
+_ROMAN = {"i": 1, "v": 5, "x": 10, "l": 50}
 
 # An edition or an editor's parenthetical that comes between the name and the
 # page: "1 Farrand (rev. ed. 1937), 45".
@@ -224,7 +313,7 @@ _DASH = r"[-‐‑‒–—−]"
 _RANGE = r"(?: ?" + _DASH + r" ?\*?\d{1,4}(?!\d))?"
 _VOLUME = r"(?:(?P<vol>\d{1,2}|[IVX]{1,5})(?:d|st|nd|rd|th|A)?\.?,? )"
 # "§ 1397", "sec. 49", "§§ 436-7": not "§ 4.10.1", of a later book.
-_SECTION = (r"(?P<some>§§ ?|sects?\. ?|secs?\.,? ?|[Ss]ections? |§ ?|\b[sg] (?=\d))"
+_SECTION = (r"(?P<some>§§ ?|sects?\. ?|secs?\.,? ?|[Ss]ections? |§ ?|\bs\. ?|\b[sg] (?=\d))"
             r"(?P<page>\d{1,4})(?P<side>[a-z]\b)?(?!\d)(?!\.\d)(?P<star>(?!))?")
 _CITE_RES = {
     key: re.compile(
@@ -234,7 +323,34 @@ _CITE_RES = {
         + (r"(?P<supra>,? supra(?:,? (?:note|n\.) ?\d+(?!\d))?)?")
         + (r"[\s,]{0,3}" + _SECTION if work.sections
            else r"(?:" + _CHAPTER + r"|[\s,]{0,3})" + _PAGE) + _RANGE)
-    for key, work in WORKS.items() if key != "act"}
+    for key, work in WORKS.items() if key not in ("act", "fed", "vattel")}
+#: The Federalist, by the number of the essay, and Vattel, each of whose four
+#: books numbers its sections from 1.
+_NONE = r"(?P<before>)(?P<which>)(?P<star>(?!))?"
+_FEDERALIST = (r"(?P<name>(?<!-)\b(?:[Tt]he |THE )?"
+               r"(?:[Ff]ederalist|FEDERALIST)\b")
+_ESSAY = r"(?P<page>\d{1,2}|[IVXL]{1,8}\b)(?P<side>(?!))?(?!\d)"
+_VATTEL = (r"Vattel(?:'s)?,?(?: (?:[Tt]he )?(?:Law of Nations|Droit des Gens),?"
+           r"(?: ?\([^()]{0,40}\),?)?)? ?")
+_ITS_CHAPTER = r"(?:[Cc]h?(?:ap(?:ter)?)?\.? ?(?:[IVXLivxl]+|\d+)[,.]? ?)?"
+_OTHER_RES = (
+    ("fed", re.compile(
+        _FEDERALIST + r"(?:,? ?\([^()]{0,50}\))?(?:,? (?i:papers?))?),? ?(?P<vol>(?!))?"
+        r"(?:(?P<some>(?i:nos?\b\.?|numbers?) ?|§§? ?|# ?)|(?=\d{1,2}\b(?! \([^()]*\b[Ee]ds?\.)))"
+        + _ESSAY + _RANGE + _NONE)),
+    ("fed", re.compile(
+        r"(?P<vol>(?!))?(?P<some>\b(?:No\.|Nos\.|Number) ?)" + _ESSAY + r" of "
+        + _FEDERALIST + r")" + _NONE)),
+    ("vattel", re.compile(
+        r"(?P<name>\b" + _VATTEL + r")\(?(?:[Bb](?:oo)?k?\.?|[Ll](?:iv|ib)?\.) ?"
+        r"(?P<vol>[IVi]{1,3}|iv|[1-4])[,.]? ?" + _ITS_CHAPTER + _SECTION + _RANGE
+        + r"(?P<before>)(?P<which>)")),
+    ("vattel", re.compile(
+        r"(?<![\w.$])(?P<vol>[1-4]) (?P<name>(?:(?:E(?:mm?er(?:ich)?|\.)?|M\.) ?)?(?:[Dd]e )?"
+        + _VATTEL + r")" + _ITS_CHAPTER + _SECTION + _RANGE
+        # whose third volume, in the Carnegie's set, has all four books
+        + r"(?![^;]{0,90}(?:Fenwick|1916))(?P<before>)(?P<which>)")),
+)
 _SUPRA_RES = {
     key: re.compile(
         # "3 Story § 1890", "Story, supra note 6, at §§ 1890-91"
@@ -243,12 +359,26 @@ _SUPRA_RES = {
         + _SECTION + _RANGE) if work.sections else re.compile(
         r"(?<![\w.$])(?:(?P<vol>\d{1,2}) )" + ("" if work.volumes else "?")
         + r"(?P<name>" + work.author + r")(?:'s)?"
-        r"(?P<before>)(?P<which>),? (?:supra(?:,? (?:note|n\.) ?\d+(?!\d))?,? (?:at )?|at )"
+        r"(?P<before>)(?P<which>),? (?:supra(?:,? (?:note|n\.) ?\d+(?!\d))?,? (?:at )?|at "
+        + (r"|(?<!& )(?<=\w )" if key in ("win", "rawle") else "") + ")"
         + _PAGE + _RANGE)
     for key, work in WORKS.items() if work.author}
-_ANY_RE = re.compile(
-    r"St(?:ate|\.)? ?Tr|Blac?k?|Bl\.|Kent|Lit|Inst|Hal|Hawk|East|Steph|Ell|"
-    r"Debates|Farrand|Records|Greenl|Wigm|Cooley|Jardine|Gilb|Realm|Story")
+#: Words some one of which every citation to a book has in it: most texts have
+#: none of most books', and looking for them is quick.
+_WORDS = {
+    "st": ("Tr",), "bl": ("Bl",), "kent": ("Kent",), "litt": ("Lit",), "inst": ("Inst",),
+    "hale": ("Hal",), "hawk": ("Hawk",), "east": ("East",), "stephen": ("Steph",),
+    "elliot": ("Ell", "Debates"), "farrand": ("Farrand", "Records of"),
+    "greenl": ("Greenl",), "wig": ("Wigm",), "cooley": ("Cooley",),
+    "jard": ("Jardine",), "gilb": ("Gilb",), "hhist": ("Hale",), "realm": ("Realm",),
+    "pom": ("Pom",), "fed": ("ederalist", "EDERALIST"), "jcc": ("Cont",),
+    "hening": ("Hening", "Statutes at"), "thorpe": ("Thorpe", "State Const"),
+    "poore": ("Poore",), "rawle": ("Rawle",), "tuckva": ("Tucker",),
+    "tuckcon": ("Tucker",), "wilson": ("Works of",), "madison": ("Writings",),
+    "adams": ("Works of",), "vattel": ("Vattel",), "pm": ("Maitland",),
+    "hold": ("Holdsworth",), "foster": ("Fost",), "holmes": ("Holmes",),
+    "thayer": ("Thayer",), "win": ("Military Law",),
+    **{key: ("Story",) for key in WORKS if key.startswith("story")}}
 # Another page after the first: ", 15-16, 24", ", at 585".  Not the volume of
 # the citation that follows (", 3 Hale"), nor its note's number.
 _PIN_RE = re.compile(
@@ -259,6 +389,7 @@ _PIN_RE = re.compile(
 _MORE_RE = re.compile(
     r",? ?(?:and |& ?)?(?P<mark>§§? ?)?(?P<pin>\d{1,4})(?P<side>[a-z]\b)?(?!\d)(?!\.\d)"
     + _RANGE + r"(?P<star>(?!))?(?! ?(?:st|nd|rd|th|d)\b)(?! [A-Z\[§])(?! (?:et|id|ed)\b)")
+_MANY_RE = re.compile(r"§§|(?i:nos|numbers)\b")
 # "(1603)", "(T. Leach 6th ed. 1787)", "(1st ed. 1765)", "(Cooley 4th ed.
 # 1899)": the year printed on the book the page is of.
 _YEAR_RE = re.compile(r"(?:(?!\. (?:[A-Z][a-z]+(?:'s)?,? ){1,2})[^();]){0,60}\((?P<in>[^()]{0,80}?)\)")
@@ -355,6 +486,10 @@ def _edition(work: str, vol: int, star: bool, year: int,
             return ""               # of an edition cited before, not held
         told = _story_edition(work, page, stated)
         return told or _held(last, editions)
+    years = WORKS[work].years
+    if years and star or work == "win" and stated or (
+            work == "hold" and vol <= 3 and (not year and last is None or year > 1926)):
+        return ""                   # of an earlier printing, or a later
     if star and WORKS[work].editions or (
             WORKS[work].sections and not WORKS[work].editions):
         return STAR if STAR in editions else ""
@@ -364,6 +499,8 @@ def _edition(work: str, vol: int, star: bool, year: int,
             return edition
     if not year and not star and last is not None:
         return last if last in editions else ""
+    if years and (year > 99 or year == 1) and not years[0] <= year <= years[1]:
+        return ""
     if WORKS[work].editions:
         named = WORKS[work].usual if not year else (
             STAR if year == WORKS[work].editions[0] else "")
@@ -458,7 +595,7 @@ def spec_label(spec: "str | dict", *, with_pin: bool = True) -> str:
         p=_page_said(s["b"], s["p"], s["ed"]))
     if with_pin and s["pin"]:
         label += f", {_page_said(s['b'], s['pin'], s['ed'])}"
-    if (WORKS[s["b"]].editions or s["b"] == "storyeq") and s["ed"] != STAR:
+    if (WORKS[s["b"]].editions or s["b"] in ("storyeq", "pm")) and s["ed"] != STAR:
         label += f" ({s['ed']})"
     return label
 
@@ -496,21 +633,29 @@ _SAME = str.maketrans("’‘ʼ\u00a0\n\t\r\f\u2009\u202f\u2002\u2003", "'''    
 def _volume(work: str, text: "str | None") -> int:
     if work == "litt":
         return 1
-    return _ROMAN.get((text or "").lower(), 0) or (
-        int(text) if (text or "").isdigit() else 0)
+    return _number(text or "")
+
+
+def _number(text: str) -> int:
+    """12 for "12", "XII" or "xii", and 0 for what is no number."""
+    if text.isdigit():
+        return int(text)
+    each = [_ROMAN.get(c, 0) for c in text.lower()]
+    return sum(-n if n < after else n for n, after in zip(each, each[1:] + [0]))
 
 
 def _page(work: str, m: re.Match, group: str = "page") -> int:
     """The page *m* names: of Coke upon Littleton, twice the folio, and one
     more for its back."""
-    page, side = int(m[group]), m["side"] or ""
+    page, side = _number(m[group]), m["side"] or ""
     return 2 * page + ("b" in side) if work == "litt" else page
 
 
 def _year(work: str, printed: str) -> int:
     """When the edition a citation names, "2d ed. 1871", was printed, or the
-    edition's number where that is all that is said, 0 where it names none.  The number of one is surer than its year, which may be a
-    later printing's."""
+    edition's number where that is all that is said, 0 where it names none.
+    The number of one is surer than its year, which may be a later
+    printing's."""
     editions = WORKS[work].editions
     nth = _ORDINAL_RE.search(printed)
     if editions and re.search(r"\b[Aa]br", printed):
@@ -559,10 +704,11 @@ def iter_cites(text: str) -> "list[tuple[int, int, str]]":
     cited in full before.  The old English statutes are among them (see
     :mod:`old_acts`)."""
     plain, at = _squeezed(text or "")
-    if not _ANY_RE.search(plain) and not old_acts.ANY_RE.search(plain):
-        return []
+    there = {key for key, words in _WORDS.items()
+             if any(word in plain for word in words)}
     found = [(m.start(), -m.end(), key, m)
-             for key, rx in _CITE_RES.items() for m in rx.finditer(plain)]
+             for key, rx in (*_CITE_RES.items(), *_OTHER_RES) if key in there
+             for m in rx.finditer(plain)]
     cited: dict = {}            # where each book is first cited
     for start, _end, key, _m in found:
         cited.setdefault(key, start)
@@ -598,18 +744,20 @@ def iter_cites(text: str) -> "list[tuple[int, int, str]]":
             p = (_MORE_RE if WORKS[key].sections else _PIN_RE).match(
                 plain, pins[-1][1] if pins else end)
             if not p or WORKS[key].sections and not (
-                    p["mark"] or len(m["some"].strip()) > 1 and "§§" in m["some"]):
+                    p["mark"] or _MANY_RE.match(m["some"] or "")):
                 break
             pins.append((p.start("star") if p["star"] else p.start("pin"),
                          p.end(), _page(key, p, "pin")))
         last = pins[-1][1] if pins else end
-        said = _YEAR_RE.match(plain, last)
+        said = None if re.search(r"1\d{3}", m["before"] or "") else (
+            _YEAR_RE.match(plain, last))
         printed = " ".join(filter(None, (
             m["before"], m["which"], said["in"] if said else "")))
         if said and plain[said.end():].startswith((" (abr", " (Abr")):
             printed += " abr."
         year = _year(key, printed)
-        shared = "story" if key == "storyc" else key
+        # Each volume of Holdsworth was printed anew by itself.
+        shared = {"storyc": "story", "hold": ("hold", vol)}.get(key, key)
         edition = _edition(key, vol, bool(m["star"]), year, editions.get(shared),
                            page, stated)
         if year or m["star"]:

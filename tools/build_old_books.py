@@ -150,6 +150,41 @@ SCANS = {
     ("storyx", "*"): {0: ("commentariesonl01storgoog", "commentlawexc00storuoft")},
     ("storyn", "*"): {0: "cu31924018849962"},
     ("storyp", "*"): {0: ("cu31924019206386", "commentariesonla00stor")},
+    ("pom", "*"): {0: ("treatiseequityju00pome", "cu31924018830491")},
+    ("fed", "*"): {0: "federalistcommen00lodguoft"},
+    ("jcc", "*"): {
+        **{volume: f"journalsofcontin{volume:02}unit" for volume in range(1, 34)
+           if volume != 14}, 34: "journalsofcontin34-1"},
+    ("hening", "*"): {
+        **{volume: f"statutesatlargeb{volume:02}virg" for volume in range(1, 14)
+           if volume not in (3, 4, 11)}, 11: "statutesatlarge00henigoog"},
+    ("thorpe", "*"): {volume: f"federalstatecons{volume:02}thor" for volume in range(1, 8)},
+    ("poore", "*"): {1: "federalstatecons01pooruoft", 2: "federalstatecons02pooruoft"},
+    ("rawle", "1825"): {0: "aviewconstituti01rawlgoog"},
+    ("rawle", "1829"): {0: ("viewofconstituti00rawl", "aviewconstituti02rawlgoog")},
+    ("tuckva", "*"): {1: "commentariesonla01tuck", 2: "commentariesonla02tuck"},
+    ("tuckcon", "*"): {1: "constitutionofun00tuckuoft", 2: "constitutionofun02tuckuoft"},
+    ("wilson", "1804"): {1: "workshonourable00wilsgoog", 2: "workshonourable02wilsgoog",
+                         3: "workshonourable01wilsgoog"},
+    ("wilson", "1896"): {2: ("cu31924024339644", "worksjameswilso00andrgoog")},
+    ("madison", "*"): {
+        **{volume: f"writings{volume:02}madiuoft" for volume in range(1, 10) if volume != 4},
+        4: "writingsofjamesm0004unse"},
+    ("adams", "*"): {
+        **{volume: f"worksofjohnadams{volume:02}adam" for volume in (1, 2, 4, 5, 6, 9, 10)},
+        **{volume: f"worksofjohnadams{volume:04}char" for volume in (3, 7, 8)}},
+    ("vattel", "*"): {book: ("lawofnationsorpr0003edev", "lawofnationsorpr00vattiala")
+                      for book in range(1, 5)},
+    ("pm", "*"): {1: "cu31924017857974", 2: ("historyofenglish00polluoft", "cu31924061583369")},
+    ("pm", "1895"): {1: "cu31924017089115", 2: "cu31924061583377"},
+    ("hold", "*"): {
+        1: "ahistoryenglish01holdgoog", 2: "historyofengli3rd02holduoft",
+        3: "historyofengl3rd03holduoft",
+        **{volume: f"historyofenglish{volume:02}holduoft" for volume in (6, 7, 8, 9)}},
+    ("foster", "*"): {0: ("10394310bsb", "areportsomeproc01dodsgoog")},
+    ("holmes", "*"): {0: "commonlaw00holmuoft"},
+    ("thayer", "*"): {0: "cu31924017931712"},
+    ("win", "*"): {0: "cu31924020024570"},
     ("realm", "*"): {
         1: "statutes-of-the-realm-v-1-1101-1377", 2: "statutes-of-the-realm-v-2-1377-1509",
         3: "the-statutes-of-the-realm-3",
@@ -161,7 +196,8 @@ SCANS = {
 #: Scans few of whose heads were read, and the least and the most leaves each
 #: has before its page 1: plates are bound in as it goes.
 FAINT = {"statutes-of-the-realm-v-1-1101-1377": (170, 192), _REALM_4: (84, 95),
-         "the-statutes-of-the-realm-3": (54, 66)}
+         "the-statutes-of-the-realm-3": (54, 66),
+         "statutesatlarge00henigoog": (-3, 12)}
 
 #: work, edition -> the volumes the Archive has no scan of and Google Books
 #: has: each one's number there, and its last page.  Nothing is read of them,
@@ -173,6 +209,17 @@ STARRED = {("kent", "*"), ("cooley", "1871"), ("cooley", "1874")}
 
 #: Those whose sections begin with a bare number.
 UNMARKED = {"storyeq", "storycl", "storyx", "storyn"}
+
+#: The leaves each of Vattel's four books is on, whose sections begin again.
+PARTS = {"lawofnationsorpr0003edev": (103, 208, 330, 438, 480),
+         "lawofnationsorpr00vattiala": (68, 215, 395, 549, 620)}
+
+#: The pages of scans whose heads mislead: of a first "book" paged by itself,
+#: and of two seldom read right.
+GIVEN = {"commentariesonla01tuck": [(1, 165, 36)],
+         "federalstatecons02pooruoft": [(1013, 2090, 0)],
+         "aviewconstituti01rawlgoog": [(1, 17, 11), (20, 50, 28), (53, 234, 59),
+                                       (241, 347, 245)]}
 
 #: The last page of books whose closing pages say their number too faintly,
 #: and were looked at: each is where the run before them puts it.
@@ -403,10 +450,29 @@ def sections(leaves: "list[str]", marked: bool = True) -> list:
     return rows
 
 
+def essays(leaves: "list[str]") -> list:
+    """The leaf each of the 85 papers of The Federalist begins on, by the
+    number at its head."""
+    head = re.compile(r"FEDERALIST\W+N[oO]\W+(\w+)")
+    found = [(k, m[1]) for k, text in enumerate(leaves) if k > 40  # the contents
+             for m in [head.search(text)] if m]
+    right = sum(n == old_books._number(said) for n, (_k, said) in enumerate(found, 1))
+    # The Archive's reading takes some of the numbers for others: "LVH", "XIL".
+    assert len(found) == 85 and right > 60, (len(found), right)
+    return [(n, n, leaf) for n, (leaf, _said) in enumerate(found, 1)]
+
+
 def paged(args: tuple) -> list:
     work, (book, edition), vol, scan = args
     leaves = read((work, scan))
-    if (book, edition) in STARRED:
+    if scan in GIVEN:
+        rows = GIVEN[scan]
+    elif book == "fed":
+        rows = essays(leaves)
+    elif scan in PARTS:
+        first, end = PARTS[scan][vol - 1:vol + 1]
+        rows = [(a, z, first + leaf) for a, z, leaf in sections(leaves[first:end], False)]
+    elif (book, edition) in STARRED:
         rows = starred(leaves)
     elif old_books.WORKS[book].sections:
         rows = sections(leaves, book not in UNMARKED)

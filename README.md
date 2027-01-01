@@ -154,7 +154,7 @@ Press **Ctrl+Space** and type one of these, then press Enter:
 | The Federal Register | `88 Fed. Reg. 382` |
 | Legislative history | `116 Cong. Rec. 36481`, `S. Rep. No. 95-797` |
 | An SEC decision | `8 S.E.C. 893, 915` |
-| An old treatise or trial | `4 Bl. Comm. *150`, `2 How. St. Tr. 1, 15`, `1 Greenl. Ev. § 99`, `3 Story § 1890` |
+| An old treatise or trial | `4 Bl. Comm. *150`, `2 How. St. Tr. 1, 15`, `1 Greenl. Ev. § 99`, `3 Story § 1890`, `Federalist No. 78` |
 | An English statute, 1225 to 1800 | `13 Eliz. 1, c. 5`, `1 Statutes of the Realm 110` |
 | The English Reports | `156 Eng. Rep. 145` |
 
@@ -273,7 +273,18 @@ Every citation, whether in a scan, in the text or in a brief you open, is a link
   Constitution anew in 1851, so one opens in the edition cited, or the only one
   whose volume has it, and where that can't be told is left unlinked. Wigmore opens in the first edition (1904), the latest there,
   whose sections later ones mostly kept the numbers of; the eighth edition of
-  Cooley is not there, and a citation to it is left unlinked. Short
+  Cooley is not there, and a citation to it is left unlinked. Of the founding:
+  The Federalist by its number, the Journals of the Continental Congress,
+  Thorpe's and Poore's Federal and State Constitutions, Hening's Statutes at
+  Large of Virginia, Rawle's View of the Constitution, Vattel by book and
+  section, and the works of James Wilson, Madison (Hunt's edition) and John
+  Adams. And Pollock and Maitland's and Holdsworth's histories of English law,
+  Foster's Crown Law, Holmes's Common Law, Thayer on evidence, Winthrop's
+  Military Law and Precedents (the reprint of 1920), Pomeroy's Equity
+  Jurisprudence by section, Henry St. George Tucker on the laws of Virginia and
+  John Randolph Tucker on the Constitution. A citation to an edition with other
+  pages, such as the later ones of Holdsworth, is left unlinked, and so is one
+  to the few volumes the Archive has not got. Short
   forms (`1 Hale, supra, at 585`) and an `Id., at 24` after one open too.
   Some editions are paged differently: a citation that says it is to the first
   edition of Blackstone or Kent, or to one of Hawkins's, opens that one (the
@@ -715,7 +726,7 @@ with a `data` folder beside it, as earlier versions made, goes on using that.
 | CourtListener's numbers for opinions (`opinion_numbers.tsv.gz`) | What it calls the opinions of most cases in those three lists, for its searches of the cases citing one, built by `tools/build_opinion_numbers.py` from the data it publishes |
 | Cases' other citations (`parallel_cites.tsv.gz`) | Where the Caselaw Access Project has a case that was cited to a reporter it did not scan (N.Y.S.2d, the first N.E.), built by `tools/build_parallel_cites.py` from the data CourtListener publishes |
 | Where conference reports are printed (`conference_index.tsv.gz`) | The page of the bound Congressional Record that prints each conference report GovInfo has no copy of, 1906 to 1994, built by `tools/build_conference_index.py` from the Record's own histories of bills |
-| Where the old books' pages are (`old_books.tsv.gz`) | The leaf of an Internet Archive scan each page of those treatises and trials is, and each section of Greenleaf, Wigmore and Story and each act in Ruffhead's Statutes at Large, built by `tools/build_old_books.py` and `tools/build_old_acts.py` from the heads of the pages in the Archive's reading of the scans |
+| Where the old books' pages are (`old_books.tsv.gz`) | The leaf of an Internet Archive scan each page of those treatises and trials is, and each section of Greenleaf, Wigmore, Story, Pomeroy and Vattel, each paper of The Federalist and each act in Ruffhead's Statutes at Large, built by `tools/build_old_books.py` and `tools/build_old_acts.py` from the heads of the pages in the Archive's reading of the scans |
 | [Oyez](https://www.oyez.org/) | Supreme Court case summaries and line-ups |
 | [SCOTUSblog](https://www.scotusblog.com/) | Supreme Court docket briefs |
 | [Office of the Law Revision Counsel](https://uscode.house.gov/) | The U.S. Code |
