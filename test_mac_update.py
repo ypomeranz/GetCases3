@@ -198,8 +198,8 @@ class AskedTests(_Folder):
         note.write_text("mv: rename: Operation not permitted\n")
         with patch.object(app_updates.messagebox, "askyesno",
                           return_value=False) as asked:
-            self.assertTrue(app_updates.say_if_mac_update_failed(Mock()))
-            self.assertFalse(app_updates.say_if_mac_update_failed(Mock()))
+            self.assertTrue(app_updates.say_if_update_failed(Mock()))
+            self.assertFalse(app_updates.say_if_update_failed(Mock()))
         self.assertIn("App Management", asked.call_args.args[1])
 
 

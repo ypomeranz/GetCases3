@@ -40,8 +40,10 @@ up](#5-look-something-up). To see the setup again, right-click the scales by the
 clock and choose **Set Up GetCases…**. It stops opening by itself once you click
 **Finish** or tick **Don't show this when GetCases starts**.
 
-**To update,** use **Settings → Check for Updates…**, download the new
-GetCases.exe and open it: it offers to take the installed one's place. **To
+**To update,** use **Settings → Check for Updates…**: it downloads the new
+version, puts it in this one's place and opens it again, without asking about it
+as Windows did the first time. (Opening a newer GetCases.exe you downloaded
+yourself also offers to replace the installed one.) **To
 remove GetCases,** quit it and delete its shortcuts, the folders
 `%LOCALAPPDATA%\Programs\GetCases` (the program) and `%LOCALAPPDATA%\GetCases`
 (saved opinions and the extension), and `.config\courtlistener` in your home
@@ -818,9 +820,9 @@ automatic matching that can go wrong. In particular:
   the app folder, and downloaded Supreme Court volumes are kept in its
   `US Reports` folder; GetCases.exe keeps both in `%LOCALAPPDATA%\GetCases`.
 - **Updating:** **Settings → Check for Updates…** installs the latest version
-  and keeps your saved opinions (GetCases.exe opens the page to download the
-  new one; the Mac app, in Applications, puts the new one in its own place). It updates the Chrome extension's folder too;
-  click its reload arrow in `chrome://extensions` afterwards.
+  in this one's place and keeps your saved opinions. It updates the Chrome
+  extension's folder too; click its reload arrow in `chrome://extensions`
+  afterwards.
 - **The Chrome extension** sends a page's text only to GetCases, on your own
   computer, and only while GetCases is running. The cookies it reads are
   CommonLII's, for the English Reports' scans, and Google's anti-abuse cookies

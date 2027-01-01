@@ -37,6 +37,8 @@ FILES = (
     "spotlight_window.py",
     "mac_panel.py",
     "mac_update.py",
+    "new_version.py",
+    "windows_update.py",
     "case_suggestions.py",
     "neutral_cites.py",
     "slip_text.py",

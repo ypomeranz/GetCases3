@@ -22,6 +22,8 @@ import app_files
 import app_settings
 import installation
 import mac_update
+import new_version
+import windows_update
 from app_settings import load_config, save_config
 
 TITLE = "Check for Updates"
@@ -80,8 +82,8 @@ def _checked_release(app, found: dict) -> None:
     elif not found:
         app._status_var.set("GetCases is up to date.")
         messagebox.showinfo(TITLE, "You're running the latest version.")
-    elif mac_update.running_app() and mac_update.published(found):
-        _offer_mac_update(app, found)
+    elif _own() and _own().running_app() and _own().published(found):
+        _offer_to_install(app, found)
     elif messagebox.askyesno(
             "Update Available",
             f"A newer GetCases was published on {found['published'][:10]}."
@@ -93,15 +95,23 @@ def _checked_release(app, found: dict) -> None:
         webbrowser.open(found["url"])
 
 
-def _offer_mac_update(app, found: dict) -> None:
-    """GetCases.app, where it can be replaced, replaces itself."""
-    program, file = mac_update.running_app(), mac_update.published(found)
+def _own():
+    """What puts a packaged GetCases's next version in its place here."""
+    return {"darwin": mac_update, "win32": windows_update}.get(sys.platform)
+
+
+def _offer_to_install(app, found: dict) -> None:
+    """A packaged GetCases, where it can be replaced, replaces itself."""
+    program, file = _own().running_app(), _own().published(found)
     if not messagebox.askyesno(
             "Update Available",
             f"A newer GetCases was published on {found['published'][:10]}."
             f"\n\nInstall it now? GetCases will download it "
             f"({max(1, round(file['size'] / 1e6))} MB), close its windows "
-            "and open again. Your settings and saved opinions are kept."):
+            "and open again"
+            + ("" if sys.platform == "darwin" else
+               ", which takes up to a minute")
+            + ". Your settings and saved opinions are kept."):
         app._status_var.set("")
         return
 
@@ -112,45 +122,45 @@ def _offer_mac_update(app, found: dict) -> None:
 
     def run() -> None:
         try:
-            new = mac_update.fetch(file, came)
+            new = _own().fetch(file, came)
         except Exception as exc:
-            app.post_root(_mac_update_failed, app, str(exc), found["url"])
+            app.post_root(_update_failed, app, str(exc), found["url"])
         else:
-            app.post_root(_swap_mac_app, app, program, new)
+            app.post_root(_swap, app, program, new)
 
     threading.Thread(target=run, daemon=True).start()
 
 
-def _swap_mac_app(app, program: Path, new: Path) -> None:
+def _swap(app, program: Path, new: Path) -> None:
     app._status_var.set("Update downloaded — restarting…")
     try:
-        mac_update.swap_when_closed(program, new)
+        _own().swap_when_closed(program, new)
     except OSError as exc:
-        _mac_update_failed(app, str(exc))
+        _update_failed(app, str(exc))
     else:
         app.root.destroy()
 
 
-def _mac_update_failed(app, why: str, url: str = "") -> None:
+def _update_failed(app, why: str, url: str = "") -> None:
     app._status_var.set("Update failed.")
     if messagebox.askyesno(
             "Update Failed",
             f"The new GetCases was not installed:\n\n{why}\n\nThis one is as "
             "it was. Open the page to download the new one yourself?"):
-        webbrowser.open(url or mac_update.RELEASES)
+        webbrowser.open(url or new_version.RELEASES)
 
 
-def say_if_mac_update_failed(app) -> bool:
+def say_if_update_failed(app) -> bool:
     """GetCases was opened again after its new version could not be put in
     its place: say so.  False where that did not happen."""
-    why = mac_update.take_failure() if sys.platform == "darwin" else ""
+    why = new_version.take_failure() if _own() else ""
     if not why:
         return False
-    if "not permitted" in why:
+    if sys.platform == "darwin" and "not permitted" in why:
         why = ("macOS did not let GetCases replace itself. Turn on GetCases "
                "under System Settings → Privacy & Security → App Management, "
                "then check for updates again.")
-    _mac_update_failed(app, why)
+    _update_failed(app, why)
     return True
 
 

@@ -5,9 +5,9 @@ wanted.
 There is no installer.  The one file downloaded unpacks itself at every start,
 which takes a quarter of a minute; installing copies what it has unpacked to
 where programs of one user's go, with a program beside it that starts from
-there at once (GetCases-installed.exe in GetCases.spec).  Running a later
-download offers to put that in the old one's place, which is how a packaged
-GetCases is updated.
+there at once (GetCases-installed.exe in GetCases.spec).  A later download put
+in the old one's place the same way is how a packaged GetCases is updated, by
+itself (see :mod:`windows_update`) or, opened by hand, if the reader agrees.
 """
 
 from __future__ import annotations

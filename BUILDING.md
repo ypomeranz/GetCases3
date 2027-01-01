@@ -38,7 +38,10 @@ in `dist` alone.
 
 The program is not signed, so Windows shows **Windows protected your PC** to
 anyone who downloads it: they click **More info**, then **Run anyway**. Avoiding
-that takes a code-signing certificate from a certificate authority.
+that takes a code-signing certificate from a certificate authority. It is for the
+first GetCases only: **Settings → Check for Updates…** downloads each later one,
+checks it against the SHA-256 GitHub gives for it and has it take this one's
+place, which Windows does not ask about (`windows_update.py`).
 
 ## Mac
 
@@ -195,8 +198,8 @@ build](android/README.md#one-key-for-every-build)).
 3. Drag in `dist\GetCases.exe`, the Mac zip or zips, and the Android app, renamed
    `GetCases.apk`, or those of them you have. Keep the endings:
    Windows programs look for an `.exe`, Mac ones for a `.zip` or `.dmg`. Keep the
-   Mac zips' whole names too: a Mac installs by itself only the one named for its
-   kind of processor.
+   whole names too: a program installs by itself only `GetCases.exe`, or the zip
+   named for its Mac's kind of processor.
 4. Publish.
 
 The README's download link then works, and **Settings → Check for Updates…** in

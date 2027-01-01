@@ -16,7 +16,6 @@ prints what an app has to meet, for mac/build.sh to test what it built.
 
 from __future__ import annotations
 
-import hashlib
 import os
 import platform
 import shutil
@@ -26,9 +25,10 @@ from pathlib import Path
 from typing import Callable, Optional
 
 import app_files
+from new_version import (  # noqa: F401 - for who asks here
+    CannotUpdate, download, failed_note, take_failure)
 
 APP = "GetCases.app"
-RELEASES = "https://github.com/ypomeranz/GetCases3/releases/latest"
 IDENTIFIER = "org.getcases.GetCases"
 #: The SHA-1 of the certificate GetCases is signed with.  With another key,
 #: copies already out would no longer update themselves.
@@ -67,18 +67,10 @@ open "$app"
 """
 
 
-class CannotUpdate(Exception):
-    """Why a new version was not put in place, for the reader."""
-
-
 def requirement(certificate: str = CERTIFICATE) -> str:
     """What codesign is to find an app to be."""
     return (f'identifier "{IDENTIFIER}" and '
             f'certificate leaf = H"{certificate}"')
-
-
-def _failed_note() -> Path:
-    return app_files.user_dir() / "update-failed.txt"
 
 
 def _folder() -> Path:
@@ -122,24 +114,9 @@ def fetch(file: dict, said: Callable = lambda _percent: None, *,
           ) -> Path:
     """Download *file* and return the app in it, sure that it is GetCases.
     *said* is told how much has come, in hundredths."""
-    import updater
-
     folder = folder or _folder()
-    shutil.rmtree(folder, ignore_errors=True)
-    folder.mkdir(parents=True)
     archive = folder / "GetCases.zip"
-    digest, had, last = hashlib.sha256(), 0, -1
-    with updater.opened(file["url"]) as answer, archive.open("wb") as out:
-        while block := answer.read(1 << 18):
-            out.write(block)
-            digest.update(block)
-            had += len(block)
-            percent = min(100, had * 100 // (file.get("size") or had))
-            if percent != last:
-                said(percent)
-                last = percent
-    if file.get("digest") not in ("", None, "sha256:" + digest.hexdigest()):
-        raise CannotUpdate("What was downloaded is not what was published.")
+    download(file, archive, said)
     _run("/usr/bin/ditto", "-x", "-k", str(archive), str(folder))
     archive.unlink()
     bundle = folder / APP
@@ -157,7 +134,7 @@ def fetch(file: dict, said: Callable = lambda _percent: None, *,
 def swap_when_closed(bundle: Path, new: Path, pid: int = 0) -> None:
     """Have *new* take *bundle*'s place and be opened, once this GetCases (or
     the program *pid*) has quit."""
-    note = _failed_note()
+    note = failed_note()
     note.parent.mkdir(parents=True, exist_ok=True)
     note.unlink(missing_ok=True)
     subprocess.Popen(
@@ -168,17 +145,6 @@ def swap_when_closed(bundle: Path, new: Path, pid: int = 0) -> None:
                         if key in os.environ}},
         cwd="/", start_new_session=True, stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-
-def take_failure() -> str:
-    """Why the last swap failed, said once; "" if it did not."""
-    note = _failed_note()
-    try:
-        why = note.read_text("utf-8").strip()
-        note.unlink()
-        return why
-    except OSError:
-        return ""
 
 
 if __name__ == "__main__":

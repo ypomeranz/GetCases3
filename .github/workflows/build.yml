@@ -17,6 +17,10 @@ on:
       - GetCases.spec
       - mac/**
       - mac_update.py
+      - windows/**
+      - windows_update.py
+      - new_version.py
+      - installation.py
       - requirements.txt
     tags: ["v*"]
   workflow_dispatch:
@@ -58,6 +62,11 @@ jobs:
           $running = Get-Process GetCases -ErrorAction SilentlyContinue
           $running | Stop-Process -Force
           if (-not $title -or -not $running) { throw "Set Up GetCases did not open, or GetCases quit" }
+      - name: Have it install and update itself
+        timeout-minutes: 20
+        env:
+          GETCASES_EXE: dist\GetCases.exe
+        run: python windows\test_updating_itself.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -188,7 +197,7 @@ jobs:
 
           Nothing else needs to be installed. GetCases is not signed by a registered company, so the first time you open it:
 
-          - **Windows** says *Windows protected your PC*: click **More info**, then **Run anyway**.
+          - **Windows** says *Windows protected your PC*: click **More info**, then **Run anyway**. That is once only: **Settings → Check for Updates…** installs later versions by itself.
           - **Mac**: open the zip, drag GetCases to **Applications** and open it. When macOS says it can't check it, go to **System Settings → Privacy & Security**, click **Open Anyway**, and open it again. That is once only: **Settings → Check for Updates…** installs later versions by itself.
           - **Android** asks once to allow installing from your browser. To update, open the newer GetCases.apk over the one you have.
           NOTES

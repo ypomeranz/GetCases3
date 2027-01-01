@@ -76,6 +76,7 @@ import spotlight_hotkey
 import statute_window
 import us_reports_pdf
 import warm_up
+import windows_update
 from app_settings import load_saved_token, save_token
 from app_tray import AppTray
 from bookmarks import Bookmarks
@@ -590,10 +591,13 @@ class CourtListenerGUI:
         if app_files.packaged():
             threading.Thread(target=self._renew_extension,
                              daemon=True).start()
+            if installation.possible():
+                threading.Thread(target=windows_update.clear_away,
+                                 daemon=True).start()
         if installation.possible() and installation.replaces_installed():
             app_updates.offer_to_replace(self)
             return
-        app_updates.say_if_mac_update_failed(self)
+        app_updates.say_if_update_failed(self)
         self.open_first_window()
 
     def open_first_window(self) -> None:
@@ -740,6 +744,10 @@ def _wear_icon(root: tk.Tk) -> None:
 
 
 def main() -> None:
+    old = windows_update.place_to_take(sys.argv)
+    if old:
+        windows_update.take_place(old)
+        return
     by_hand = installation.OUT_OF_SIGHT not in sys.argv[1:]
     build = str(app_files.build_info().get("built") or "")
     # Double-clicked again while it runs in the background: that one shows
