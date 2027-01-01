@@ -403,11 +403,13 @@ def starred(leaves: "list[str]") -> list:
     return rows
 
 
-def sections(leaves: "list[str]", marked: bool = True) -> list:
+def sections(leaves: "list[str]", marked: bool = True,
+             margins: bool = False) -> list:
     """The leaf each section begins on, by its number at the start of a line,
     "§ 99. Title", or "99. Title" where they are not *marked*: [(first
     section, last, leaf)].  A number that leaps ahead of those around it is
-    one cited in a note."""
+    one cited in a note.  Headings in the *margins* are read into the line
+    beside them."""
     seen = [(k, int(n)) for k, text in enumerate(leaves)
             for n in re.findall(
                 r"(?m)^[^\w§]{0,3}(?:(?:§|S|\$|\||f|8)\s*)" + "?" * (not marked)
@@ -437,8 +439,10 @@ def sections(leaves: "list[str]", marked: bool = True) -> list:
                 said = rf"(?<!\d){lost}(?!\d)"
                 k = next((k for k in range(low, high + 1)
                           if re.search(r"(?m)^[^\w§]{0,3}\S{0,2}\s*" + said, leaves[k])
+                          or margins and re.search(r"[§$]\s?" + said + r"\.\s?[-—]?\s?[A-Z]", leaves[k])
                           or re.search(said, " ".join(leaves[k].split("\n")[:3])[:170])),
-                         (low + high) // 2 if high - low <= 2 and after - n <= 4 else None)
+                         (low + high) // 2 if high - low <= 2 and after - n <= 4
+                         or margins and high - low <= 1 and after - n <= 12 else None)
                 if k is not None:
                     begins[lost] = low = k
     rows: list = []
@@ -471,11 +475,11 @@ def paged(args: tuple) -> list:
         rows = essays(leaves)
     elif scan in PARTS:
         first, end = PARTS[scan][vol - 1:vol + 1]
-        rows = [(a, z, first + leaf) for a, z, leaf in sections(leaves[first:end], False)]
+        rows = [(a, z, first + leaf) for a, z, leaf in sections(leaves[first:end], False, True)]
     elif (book, edition) in STARRED:
         rows = starred(leaves)
     elif old_books.WORKS[book].sections:
-        rows = sections(leaves, book not in UNMARKED)
+        rows = sections(leaves, book not in UNMARKED, book == "wig")
     else:
         step = old_books.leaves_a_page(book)
         rows = rising(runs(leaves, step, book == "litt", FAINT.get(scan, ())), step)

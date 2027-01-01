@@ -260,6 +260,12 @@ class DetectionTests(unittest.TestCase):
                      "3 E. de Vattel, The Law of Nations § 265 (C. Fenwick transl. 1916)"):
             self.assertEqual(read(text), [], text)
 
+    def test_vattel_s_headings_in_the_margin_were_read(self):
+        # "The natives, or natural-born citizens".
+        for section, at in ((210, 183), (212, 184), (213, 184), (215, 184)):
+            self.assertEqual(leaf(f"Vattel, Law of Nations, bk. 1, ch. 19, § {section}"),
+                             ("lawofnationsorpr0003edev", at))
+
     def test_the_common_law_s_histories(self):
         for text, label in (
                 ("2 F. Pollock & F. Maitland, The History of English Law 513-515 (2d ed. 1909)",
