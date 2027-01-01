@@ -88,6 +88,26 @@ class GatheredTests(unittest.TestCase):
         self.assertFalse((GATHERED / "spotlight_view.py").exists())
         self.assertFalse((GATHERED / "courtlistener_gui.py").exists())
 
+    def test_the_mark_is_of_all_that_settles_a_link(self):
+        sys.path.insert(0, str(ANDROID / "tools"))
+        self.addCleanup(sys.path.remove, str(ANDROID / "tools"))
+        import gather_python as gather
+        files = gather.citation_files(gather.Modules(ANDROID.parent, OWN))
+        for name in ("citations.py", "old_books.py", "old_books.tsv.gz",
+                     "state_statutes.py", "text_links.py", "page_html.py"):
+            self.assertIn(name, files)
+        mark = gather.citations_mark(files)
+        self.assertTrue(mobile_app.TEXTS_READ_AS.endswith("." + mark))
+        other = Path(_ROOM.name) / "other.py"
+        # As Windows has it checked out, and then changed.
+        text = files["old_books.py"].read_bytes().replace(b"\r\n", b"\n")
+        other.write_bytes(text.replace(b"\n", b"\r\n"))
+        self.assertEqual(
+            gather.citations_mark({**files, "old_books.py": other}), mark)
+        other.write_bytes(text + b"#\n")
+        self.assertNotEqual(
+            gather.citations_mark({**files, "old_books.py": other}), mark)
+
 
 class OpinionHtmlTests(unittest.TestCase):
     def test_a_citation_is_a_link_that_says_what_it_opens(self):
@@ -367,6 +387,28 @@ class CopyTests(unittest.TestCase):
         self.assertEqual(shown["after"], "(1997)")
         self.assertIn("(7th Cir. 1997)", self.copied(shown["cited"])["plain"])
         self.assertEqual(again["after"], "(7th Cir. 1997)")
+
+    def test_a_text_kept_with_older_links_is_read_anew(self):
+        mobile_app.clear_kept()
+        self.addCleanup(mobile_app.clear_kept)
+        ref = {"cite": "541 U.S. 36"}
+        key = mobile_app.case_key(ref)
+        new = {"html": "new", "ref": ref, "cited": {}}
+        with patch.object(mobile_app, "_find_text",
+                          side_effect=lambda _ref: dict(new)) as find:
+            for read_as, shown in ((5, "new"), ("5.other", "new"),
+                                   (mobile_app.TEXTS_READ_AS, "old")):
+                kept_files.keep("text", key, {"html": "old", "ref": ref,
+                                              "read_as": read_as})
+                got = json.loads(mobile_app.case_text(json.dumps(ref)))
+                self.assertEqual(got["html"], shown, read_as)
+            self.assertEqual(find.call_count, 2)
+            # With nobody to ask, as it was.
+            find.side_effect = lambda _ref: None
+            kept_files.keep("text", key, {"html": "old", "ref": ref,
+                                          "sections": [], "read_as": 5})
+            got = json.loads(mobile_app.case_text(json.dumps(ref)))
+            self.assertEqual(got["html"], "old")
 
     def test_a_text_kept_by_an_older_app(self):
         kept = mobile_app._as_kept_before({

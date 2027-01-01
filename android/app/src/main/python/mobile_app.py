@@ -29,6 +29,7 @@ import app_settings
 import browser_links
 import case_law_files
 import case_records
+import citations_mark       # written at each build by tools/gather_python.py
 import courtlistener as cl_api
 import eng_rep
 import federal_register
@@ -126,9 +127,11 @@ kept_files.FOLDER = Path.home() / ".cache" / "getcases_mobile"
 KEPT_ANSWERS_BYTES = 30_000_000
 #: How long what is kept of them is looked past, a case being got again.
 LOOKED_PAST_S = 60.0
-#: Raised when texts are better read than those kept were: they are then read
-#: anew, and the kept ones only shown with no connection.
-TEXTS_READ_AS = 5
+#: How the texts kept were read.  Those read otherwise are read anew, and only
+#: shown as they were with no connection.  The number is raised when this app
+#: reads texts better; the mark changes by itself when citations open something
+#: else, for a text is kept with its links in it (see tools/gather_python.py).
+TEXTS_READ_AS = f"5.{citations_mark.MARK}"
 #: How long Google Scholar's text is waited for once another is in hand.
 SCHOLAR_HEAD_START_S = 5.0
 #: The same for a case opened off Google Scholar's own list, before anybody
