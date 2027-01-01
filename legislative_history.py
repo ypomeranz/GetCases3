@@ -1024,7 +1024,7 @@ _CONFERENCE: "dict[tuple, tuple] | None" = None
 def conference_page(s: "str | dict") -> "tuple[Granule, int] | None":
     """Where the bound Record prints a conference report GovInfo has no copy
     of — the day it is in and the page it begins at — or None: H.R. Conf.
-    Rep. No. 94-1733 is at 122 Cong. Rec. 33018 (see
+    Rep. No. 94-1733 is at 122 Cong. Rec. 33658 (see
     tools/build_conference_index.py).  A number is one report's, so a cite
     that doesn't call it a conference report finds it too."""
     global _CONFERENCE

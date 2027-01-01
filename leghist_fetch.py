@@ -593,7 +593,7 @@ class Copy:
     note: str = ""
     file: tuple = ()         # the Internet Archive's item, and the PDF in it
     pages: tuple = ()        # the first and last (0-based) it fills of a PDF
-    printed_at: str = ""     # "122 Cong. Rec. 33018 (1976)"
+    printed_at: str = ""     # "122 Cong. Rec. 33658 (1976)"
 
     @property
     def title(self) -> str:

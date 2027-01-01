@@ -3,9 +3,9 @@ the conference reports GovInfo has no copy of.
 
 The rules of the House have a conference report printed in the Record, so
 H.R. Conf. Rep. No. 94-1733, which GovInfo lacks, can be read at 122 Cong.
-Rec. 33018.  The Record's bound volumes each end with a "History of Bills and
+Rec. 33658.  The Record's bound volumes each end with a "History of Bills and
 Resolutions", which says of a bill what became of it and where: "Conference
-report (H. Rept. 94-1733), submitted in the House and agreed to, 33018,
+report (H. Rept. 94-1733), submitted in the House and agreed to, 33658,
 34225."  This reads those histories (1906 to 1994: from 1995 GovInfo has every
 report), leaves out the reports GovInfo has, and reads the pages named to see
 which prints the report, since one can be handed in on one day and printed on
@@ -38,7 +38,7 @@ import legislative_history as lh                                    # noqa: E402
 OUT = HERE / lh.CONFERENCE_INDEX_FILENAME
 FIRST_VOL, LAST_VOL = 40, 140
 WORKERS = 8
-#: The report's own opening words, or its number at its head (see `printed`).
+#: The report has its terms on the page (see `printed`).
 SURE = 4
 
 
@@ -237,12 +237,14 @@ def heading(num: int) -> "re.Pattern":
 
 def printed(text: str, over: str, num: int) -> int:
     """How surely the page *text*, and *over* the next, begins the report: 5
-    where its title does, 4 where its terms do, 2 where a scan is too poor
-    to tell."""
+    where its title does, 4 where its terms do, 2 where it may only be spoken
+    of, as most such pages do: those are left out."""
     met = _MET_RE.search(text)
     title = heading(num).search(text)
     if not met and not title:
         return 0
+    if title and (at := _MET_RE.search(text[title.end():][:60])) and at.start() < 20:
+        return 5        # "… No. 95-837) The committee of conference on the dis…"
     after = text[(met or title).start():] + " " + over
     terms = _TERMS_RE.search(after[:2500])
     if _ELSEWHERE_RE.search(after[:2000]) and not terms:
@@ -316,7 +318,9 @@ def look(args: tuple) -> tuple:
         i = page - g.first
         here, over = words(g, i), words(g, i + 1)
         judge(vol, g, i, here, over)
-        sent.extend((vol, w) for w in elsewhere(here + " " + over, vol, g.date))
+        # Each once: two pages can send the reader to one another.
+        sent.extend((vol, w) for w in dict.fromkeys(elsewhere(here + " " + over, vol, g.date))
+                    if (vol, w) not in sent)
         if best[0] < SURE and over:
             judge(vol, g, i + 1, over, words(g, i + 2))
 
@@ -340,7 +344,6 @@ def look(args: tuple) -> tuple:
         attempt(at, *place)
         if best[0] >= SURE:
             return key, best
-    sent = list(dict.fromkeys(sent))
     for vol, where in sent:
         if isinstance(where, int) and best[0] < SURE:
             attempt(at, vol, where, lh.crecb_granule(vol, where, chamber="H"))
@@ -387,7 +390,7 @@ def main() -> None:
             log.flush()
             if n % 100 == 0:
                 print(n, "looked for", flush=True)
-    rows = [(*k, *seen[k][1:]) for k in sorted(todo) if seen[k][0] >= 2]
+    rows = [(*k, *seen[k][1:]) for k in sorted(todo) if seen[k][0] >= SURE]
     lines = ["# Congress, chamber, number: volume, page, the granule's first page, its date and file"]
     lines += ["\t".join(map(str, r)) for r in rows]
     with open(OUT, "wb") as f, gzip.GzipFile(fileobj=f, mode="wb", mtime=0) as z:

@@ -260,8 +260,13 @@ class IndexTests(unittest.TestCase):
                "and do recommend to their respective Houses ")
         self.assertEqual(self.build.printed(met + "as follows: That the House", "", 1733), 5)
         self.assertEqual(self.build.printed(met + "as follows: That the House", "", 648), 4)
+        # Though the page has a message from the Senate of it first.
+        message = ("A message that the Senate agrees to the report of the committee of "
+                   "conference on the disagreeing votes of the two Houses. " + "x " * 1500)
+        self.assertEqual(self.build.printed(message + met, "", 1733), 5)
+        self.assertEqual(self.build.printed(message, "", 1733), 2)
         # A page that presents it, and says where it is.
-        read = met + ("this report, signed by all of the conferees. (The conference report "
+        read = met.partition(") ")[2] + ("this report, signed by all of the conferees. (The conference report "
                       "is printed in the RECORD of March 23, 1976 beginning at page 7677.)")
         self.assertEqual(self.build.printed(read, "", 1733), 0)
         self.assertEqual(self.build.elsewhere(read, 122, "1976-03-25"),
