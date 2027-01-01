@@ -191,7 +191,8 @@ TEXT_LINK_SCANS_KEPT = 6
 
 #: A text longer than this not yet scanned is shown before its citations
 #: are read (see OpinionLinks.start): reading them
-#: takes the better part of a second on a long opinion.
+#: takes half a second on a long opinion, and several on a phone, which asks
+#: for it of shorter ones (see mobile_app).
 LINKS_LATER_CHARS = 30_000
 
 
@@ -266,7 +267,7 @@ def scan_opinion_links_ahead(html: str) -> None:
 
 
 def text_opinion_link_ranges(parts, state_court: bool = False,
-                             defer_long: bool = False
+                             defer_long: "bool | int" = False
                              ) -> "Optional[dict[int, list]]":
     """Whole-opinion citation links mapped back to each rendered block.
 
@@ -287,8 +288,8 @@ def text_opinion_link_ranges(parts, state_court: bool = False,
     "California v. Carney, 471 *583 U. S. 386" — would otherwise be read as
     its volume, linking 583 U.S. 386 and leaving the 471 behind.
 
-    ``defer_long``: None for a text longer than LINKS_LATER_CHARS whose scan
-    has not been done — the caller shows it first and scans it on a worker.
+    ``defer_long``: None for a text longer than that many characters, or if
+    True than LINKS_LATER_CHARS, whose scan has not been done — the caller shows it first and scans it on a worker.
     """
     chunks: list[str] = []
     italic: list[bool] = []
@@ -330,7 +331,8 @@ def text_opinion_link_ranges(parts, state_court: bool = False,
         return {}
     text = "".join(chunks)
     try:
-        if defer_long and len(text) > LINKS_LATER_CHARS:
+        if defer_long and len(text) > (
+                LINKS_LATER_CHARS if defer_long is True else defer_long):
             detected = detected_text_links(text, italic, cached_only=True)
             if detected is None:
                 return None

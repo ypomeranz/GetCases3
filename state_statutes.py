@@ -128,7 +128,7 @@ _SIMPLE = [
     ("ia", "Iowa",           r"Iowa\s*Code(?:\s*Ann\.?)?",              "Iowa Code"),
     ("ks", "Kansas",         r"Kan\.?\s*Stat\.?(?:\s*Ann\.?)?",         "Kan. Stat. Ann."),
     ("ky", "Kentucky",       r"(?:Ky\.?\s*Rev\.?\s*Stat\.?(?:\s*Ann\.?)?|K\.?R\.?S\.?)", "Ky. Rev. Stat. Ann."),
-    ("mi", "Michigan",       r"(?:Mich\.?\s*Comp\.?\s*Laws(?:\s*Ann\.?)?|M\.?C\.?L\.?A?)", "Mich. Comp. Laws"),
+    ("mi", "Michigan",       r"(?:Mich\.?\s*Comp\.?\s*Laws(?:\s*Ann\.?)?|M\.?C\.?L\.?(?:A\.?)?)", "Mich. Comp. Laws"),
     ("mn", "Minnesota",      r"Minn\.?\s*Stat\.?(?:\s*Ann\.?)?",        "Minn. Stat."),
     ("ms", "Mississippi",    r"Miss\.?\s*Code(?:\s*Ann\.?)?",           "Miss. Code Ann."),
     ("mo", "Missouri",       r"Mo\.?\s*(?:Ann\.?\s*)?Rev\.?\s*Stat\.?(?:\s*Ann\.?)?", "Mo. Rev. Stat."),
@@ -386,15 +386,50 @@ def _relaxed_patterns():
     return _relaxed_compiled
 
 
-def _scan(patterns, text: str) -> list[Cite]:
+# These need none: "735 ILCS 5/2-1401", "La. Civ. Code art. 2315".
+_NO_SIGN = (_il_build, _la_art_build)
+# A section sign, and what of a state's code can stand just before it: the end
+# of a code's name or initials, or a title's or chapter's number.
+_SIGN_RE = re.compile(r"§{1,2}|sec", re.IGNORECASE)
+_BEFORE_SIGN_RE = re.compile(
+    r"(?:code|stat|ann|laws?|(?:\b|\.\s?)[a-z]{0,3}[aslw]|\d[a-z]?\s*,?)"
+    r"\.?\s*\Z", re.IGNORECASE)
+# How far before its section sign a citation begins, and after it ends.
+_REACH, _REACH_AFTER = 400, 300
+
+
+def _near_signs(text: str) -> "list[tuple[int, int]]":
+    """The stretches of *text* a citation by section can be in."""
+    out: "list[tuple[int, int]]" = []
+    for m in _SIGN_RE.finditer(text):
+        at = m.start()
+        before = text[max(0, at - _REACH):at]
+        # Maryland's names a subject between the code and the section.
+        if not (_BEFORE_SIGN_RE.search(before[-16:])
+                or re.search(r"\bmd\b", before, re.IGNORECASE)):
+            continue
+        start, end = max(0, at - _REACH), at + _REACH_AFTER
+        if out and start <= out[-1][1]:
+            out[-1] = (out[-1][0], end)
+        else:
+            out.append((start, end))
+    return out
+
+
+def _scan(patterns, text: str, near: "list | None" = None) -> list[Cite]:
     """Run `patterns` over `text`, returning non-overlapping Cite records
     left to right (overlaps resolved first-start / longest-match, as the GUI
-    also does across sources)."""
+    also does across sources).  Those that must have a section sign are run
+    over the stretches *near* alone, if given: fifty patterns over the whole
+    of an opinion were a fifth of reading its citations."""
     found: list[Cite] = []
+    whole = [(0, len(text))]
     for rx, build in patterns:
-        for m in rx.finditer(text):
-            if m.group(0).strip():
-                found.append(build(m))
+        for start, end in (whole if near is None or build in _NO_SIGN
+                           else near):
+            for m in rx.finditer(text, start, end):
+                if m.group(0).strip():
+                    found.append(build(m))
     found.sort(key=lambda c: (c.start, -(c.end - c.start)))
     out: list[Cite] = []
     pos = -1
@@ -408,7 +443,7 @@ def _scan(patterns, text: str) -> list[Cite]:
 def iter_cites(text: str) -> list[Cite]:
     """Detected state-statute citations in `text` (strict: a section sign or
     'sec.'/'section' is required, to avoid false positives in running prose)."""
-    return _scan(_PATTERNS, text)
+    return _scan(_PATTERNS, text, _near_signs(text))
 
 
 # ---------------------------------------------------------------------------

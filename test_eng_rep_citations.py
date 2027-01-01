@@ -262,6 +262,17 @@ class ReportersByNameTests(unittest.TestCase):
         self.assertEqual(specs(f"B. F. Skinner {first} experiments"), [])
 
 
+class NamesByLetterTests(unittest.TestCase):
+    def test_the_longest_name_at_hand_is_still_tried_first(self):
+        import re
+        names = ["Ves. Jun. Supp.", "Burr.", "Ves. Jun.", "Bl.", "Ves."]
+        grouped = re.compile(eng_rep._by_first_letter(
+            [re.escape(name) for name in names]))
+        for name in names:
+            self.assertEqual(grouped.match(name + " 12")[0], name)
+        self.assertIsNone(grouped.match("Wils. 12"))
+
+
 class BluebookFormsTests(unittest.TestCase):
     """The Bluebook's own abbreviations (table T2, United Kingdom), where
     they part from CommonLII's: an article cites "Wellesley v. Duke of

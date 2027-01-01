@@ -377,7 +377,7 @@ _WORDS = {
     "tuckcon": ("Tucker",), "wilson": ("Works of",), "madison": ("Writings",),
     "adams": ("Works of",), "vattel": ("Vattel",), "pm": ("Maitland",),
     "hold": ("Holdsworth",), "foster": ("Fost",), "holmes": ("Holmes",),
-    "thayer": ("Thayer",), "win": ("Military Law",),
+    "thayer": ("Thayer",), "win": ("Winthrop", "Military Law"),
     **{key: ("Story",) for key in WORKS if key.startswith("story")}}
 # Another page after the first: ", 15-16, 24", ", at 585".  Not the volume of
 # the citation that follows (", 3 Hale"), nor its note's number.
@@ -688,6 +688,29 @@ def _squeezed(text: str) -> "tuple[str, list[int] | None]":
     return "".join(pieces), at
 
 
+#: How far either side of a book's words its citation can run.
+_REACH = 400
+
+
+def _places(plain: str, words: "tuple[str, ...]") -> "list[tuple[int, int]]":
+    """The stretches of *plain* round each of a book's *words*: the whole of an
+    opinion is a long way to look for each of forty books."""
+    out: "list[tuple[int, int]]" = []
+    at = []
+    for word in words:
+        i = plain.find(word)
+        while i >= 0:
+            at.append(i)
+            i = plain.find(word, i + len(word))
+    for i in sorted(at):
+        start, end = max(0, i - _REACH), min(len(plain), i + _REACH)
+        if out and start <= out[-1][1]:
+            out[-1] = (out[-1][0], end)
+        else:
+            out.append((start, end))
+    return out
+
+
 def _last_named(by_name: list, at: int, key: str) -> bool:
     """Whether the book of Story's named last before *at* is *key*."""
     i = bisect.bisect_left(by_name, (at, "")) - 1
@@ -704,11 +727,10 @@ def iter_cites(text: str) -> "list[tuple[int, int, str]]":
     cited in full before.  The old English statutes are among them (see
     :mod:`old_acts`)."""
     plain, at = _squeezed(text or "")
-    there = {key for key, words in _WORDS.items()
-             if any(word in plain for word in words)}
+    there = {key: _places(plain, words) for key, words in _WORDS.items()}
     found = [(m.start(), -m.end(), key, m)
-             for key, rx in (*_CITE_RES.items(), *_OTHER_RES) if key in there
-             for m in rx.finditer(plain)]
+             for key, rx in (*_CITE_RES.items(), *_OTHER_RES)
+             for start, end in there[key] for m in rx.finditer(plain, start, end)]
     cited: dict = {}            # where each book is first cited
     for start, _end, key, _m in found:
         cited.setdefault(key, start)
@@ -719,7 +741,9 @@ def iter_cites(text: str) -> "list[tuple[int, int, str]]":
         if key == "storyc" and "story" in cited:    # by page, and then so
             cited[key] = min(cited["story"], cited.get(key, len(plain)))
         if key in cited:
-            found += [(m.start(), -m.end(), key, m) for m in rx.finditer(plain)
+            found += [(m.start(), -m.end(), key, m)
+                      for start, end in there[key]
+                      for m in rx.finditer(plain, start, end)
                       if m.start() > cited[key] and (
                           not key.startswith("story")
                           or _last_named(by_name, m.start(), key))]

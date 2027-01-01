@@ -132,6 +132,8 @@ LOOKED_PAST_S = 60.0
 #: reads texts better; the mark changes by itself when citations open something
 #: else, for a text is kept with its links in it (see tools/gather_python.py).
 TEXTS_READ_AS = f"5.{citations_mark.MARK}"
+#: A text longer than this is shown before its citations are read.
+LINKS_LATER_CHARS = 6_000
 #: How long Google Scholar's text is waited for once another is in hand.
 SCHOLAR_HEAD_START_S = 5.0
 #: The same for a case opened off Google Scholar's own list, before anybody
@@ -801,7 +803,7 @@ def _text_answer(ref: dict, item: dict, parts: list, source: str,
     of = {"state_court": _state_court(item), "scotus": scotus,
           "court": known.get("court") or ""}
     ranges = text_opinion_link_ranges(
-        parts, state_court=of["state_court"], defer_long=True)
+        parts, state_court=of["state_court"], defer_long=LINKS_LATER_CHARS)
     html, sections = opinion_html(parts, ranges=ranges or {}, **of)
     if ranges is None:
         _find_links_of(html, parts, of)

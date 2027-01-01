@@ -657,6 +657,17 @@ def _nom_form_pattern(form: str) -> str:
     return "".join(parts)
 
 
+def _by_first_letter(patterns: "list[str]") -> str:
+    """*patterns* as one alternation, tried in their order but those of the
+    letter at hand alone: reading an opinion tries it at every word."""
+    groups: "dict[str, list[str]]" = {}
+    for pattern in patterns:
+        assert pattern[0].isalpha() and pattern[1:2] not in tuple("?*{")
+        groups.setdefault(pattern[0], []).append(pattern[1:])
+    return "|".join(f"{letter}(?:{'|'.join(rest)})"
+                    for letter, rest in groups.items())
+
+
 def _load_nominate() -> None:
     """Populate the nominate index and its detection regex (idempotent).  Any
     failure leaves them empty so the app still runs; nominate citations just
@@ -724,8 +735,9 @@ def _load_nominate() -> None:
             # A comma may sit between reporter and page, as older U.S.
             # opinions print ("1 Dodson, 37"; "Owen, 122").  Forms of one
             # length in name order, so the pattern is the same every run.
-            alt = "|".join(_nom_form_pattern(f)
-                           for f in sorted(forms, key=lambda f: (-len(f), f)))
+            alt = _by_first_letter([
+                _nom_form_pattern(f)
+                for f in sorted(forms, key=lambda f: (-len(f), f))])
             suffix = _NOM_REPORTS_SUFFIX
             _NOM_RE = re.compile(
                 r"\b(?:(\d{1,3})\s+)?(" + alt + r")" + suffix
