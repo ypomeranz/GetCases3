@@ -17,6 +17,9 @@ as text or as its PDF, and go on to what it cites.
 - **Supreme Court dockets:** **⋮** has a link to the Court's own docket of a
   Supreme Court case and to SCOTUSblog's page on it, for each that exists. The
   Court's begin with the 2000 Term.
+- **Congress's debates** — a page cited of the Congressional Record, the
+  Congressional Globe, the Register of Debates or the Annals of Congress opens
+  at that page, cut out of the scan with a few around it.
 - **Citing cases** — touch it under the title for the cases that cite this one,
   each with the passage where it does, by relevance or newest first, and of
   the years or courts you choose. Touch one to open its text at that
@@ -157,8 +160,8 @@ stand-in of the same name in `app/src/main/python` takes its place.
 - The brief checker, the browser extension and the desktop's windows.
 - Supreme Court opinions that exist only inside a bound volume's PDF, which the
   desktop cuts out with PDFium.
-- The Congressional Record, SEC decisions and California's statutes (whose site
-  refuses the app) open in the browser.
+- SEC decisions and California's statutes (whose site refuses the app) open in
+  the browser.
 - Google Scholar may ask whether a person is there. The app never answers for
   you: it shows you the question when nothing else has the case. While Google
   refuses a network altogether, the app says so and uses its other sources.

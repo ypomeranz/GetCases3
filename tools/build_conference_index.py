@@ -291,7 +291,7 @@ def naming(key: tuple) -> list:
     except (requests.RequestException, ValueError):
         return []
     files = {row["fieldMap"]["url"].partition("/pkg/")[2] for row in rows}
-    return [g for vol in range(FIRST_VOL, LAST_VOL + 1) for g in lh._crecb().get(vol) or []
+    return [g for vol in range(FIRST_VOL, LAST_VOL + 1) for g in lh.crecb_rows(vol)
             if g.kind == "H" and g.path in files][:3]
 
 

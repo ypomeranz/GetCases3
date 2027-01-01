@@ -44,6 +44,7 @@ import os
 import re
 import threading
 from dataclasses import dataclass
+from functools import lru_cache
 
 # ---------------------------------------------------------------------------
 # Congresses, sessions, volumes and years
@@ -939,30 +940,25 @@ class Granule:
         return GOVINFO_PKG + self.path
 
 
-_CRECB: "dict[int, list[Granule]] | None" = None
-_CRECB_LOCK = threading.Lock()
+def _index_lines(name: str, *starts: str) -> "list[str]":
+    """The lines of the shipped index *name* that begin with one of *starts*:
+    read anew for each volume asked for, which takes a moment, where the whole
+    of it would be tens of megabytes to hold."""
+    try:
+        with gzip.open(_index_path(name), "rt", encoding="utf-8") as f:
+            return [line.rstrip("\n") for line in f if line.startswith(starts)]
+    except OSError:
+        return []
 
 
-def _crecb() -> "dict[int, list[Granule]]":
-    global _CRECB
-    with _CRECB_LOCK:
-        if _CRECB is None:
-            out: dict[int, list[Granule]] = {}
-            try:
-                with gzip.open(_index_path(CRECB_INDEX_FILENAME), "rt",
-                               encoding="utf-8") as f:
-                    for line in f:
-                        if line.startswith("#"):
-                            continue
-                        p = line.rstrip("\n").split("\t")
-                        if len(p) < 6:
-                            continue
-                        g = Granule(int(p[0]), int(p[1]), int(p[2]), p[3], p[4], p[5])
-                        out.setdefault(g.vol, []).append(g)
-            except OSError:
-                pass
-            _CRECB = out
-        return _CRECB
+@lru_cache(maxsize=16)
+def crecb_rows(vol: int) -> "tuple[Granule, ...]":
+    """What the bound Record's volume *vol* is divided into."""
+    return tuple(
+        Granule(int(p[0]), int(p[1]), int(p[2]), p[3], p[4], p[5])
+        for p in (line.split("\t") for line in _index_lines(
+            CRECB_INDEX_FILENAME, f"{vol}\t"))
+        if len(p) >= 6)
 
 
 _CHAMBER_HINT_RE = re.compile(
@@ -977,7 +973,7 @@ def crecb_granule(vol: int, page: int, *, appendix: bool = False,
     on a page two chambers share), else the whole day.  A special session's
     pages are a separate run, used only when the regular session has no
     such page."""
-    rows = _crecb().get(vol) or []
+    rows = crecb_rows(vol)
     want = {"A"} if appendix else {"D"} if digest else {"S", "H", "E", "X"}
     cands = [g for g in rows if g.kind.rstrip("p") in want and g.first <= page <= g.last]
     if not cands:
@@ -998,7 +994,7 @@ def crecb_granule(vol: int, page: int, *, appendix: bool = False,
 def crecb_day(vol: int, date: str, chamber: str = "") -> "Granule | None":
     """The bound Record's proceedings of *date* — in *chamber* ("S", "H",
     "E") where GovInfo divides the day so, else the whole day."""
-    rows = [g for g in _crecb().get(vol) or [] if g.date == date]
+    rows = [g for g in crecb_rows(vol) if g.date == date]
     if not rows:
         return None
     if chamber:
@@ -1019,6 +1015,7 @@ def chamber_hint(text: str) -> str:
 
 
 _CONFERENCE: "dict[tuple, tuple] | None" = None
+_CONFERENCE_LOCK = threading.Lock()
 
 
 def conference_page(s: "str | dict") -> "tuple[Granule, int] | None":
@@ -1031,7 +1028,7 @@ def conference_page(s: "str | dict") -> "tuple[Granule, int] | None":
     s = parse_spec(s)
     if s.get("src") != "rpt" or s.get("exec"):
         return None
-    with _CRECB_LOCK:
+    with _CONFERENCE_LOCK:
         if _CONFERENCE is None:
             out = {}
             try:
@@ -1067,44 +1064,35 @@ class DebatesPage:
     image: str = ""
 
 
-_DEBATES: "dict[str, list[DebatesPage]] | None" = None
-_DEBATES_LOCK = threading.Lock()
-
-
 def _absolute(url: str) -> str:
     return CONGRESS_GOV + url if url.startswith("/") else url
 
 
-def _debates() -> "dict[str, list[DebatesPage]]":
-    """{"globe 39.1a": [DebatesPage, ...] in page order}."""
-    global _DEBATES
-    with _DEBATES_LOCK:
-        if _DEBATES is None:
-            out: dict[str, list] = {}
-            pdfs: dict[str, str] = {}
-            try:
-                with gzip.open(_index_path(DEBATES_INDEX_FILENAME), "rt",
-                               encoding="utf-8") as f:
-                    for line in f:
-                        p = line.rstrip("\n").split("\t")
-                        if p[0] == "#pdf" and len(p) >= 3:
-                            pdfs[p[1]] = p[2]
-                            continue
-                        if line.startswith("#") or len(p) < 6:
-                            continue
-                        series, key, lo, hi, pdf, idx = p[:6]
-                        date = p[6] if len(p) > 6 else ""
-                        image = p[7] if len(p) > 7 else ""
-                        url = pdfs.get(pdf, "") if pdf != "-" else ""
-                        out.setdefault(f"{series} {key}", []).append(DebatesPage(
-                            _absolute(url) if url else "", int(idx), int(lo),
-                            int(hi), date, _absolute(image) if image else ""))
-            except OSError:
-                pass
-            for rows in out.values():
-                rows.sort(key=lambda d: (d.lo, d.index))
-            _DEBATES = out
-        return _DEBATES
+@lru_cache(maxsize=16)
+def debates_rows(key: str) -> "tuple[DebatesPage, ...]":
+    """The pages of the volume :func:`debates_key` names, "globe 39.1a", in
+    order."""
+    if not key:
+        return ()
+    pdfs: dict[str, str] = {}
+    rows = []
+    for line in _index_lines(DEBATES_INDEX_FILENAME, "#pdf\t",
+                             key.replace(" ", "\t") + "\t"):
+        p = line.split("\t")
+        if p[0] == "#pdf":
+            if len(p) >= 3:
+                pdfs[p[1]] = p[2]
+            continue
+        if len(p) < 6:
+            continue
+        lo, hi, pdf, idx = p[2:6]
+        date = p[6] if len(p) > 6 else ""
+        image = p[7] if len(p) > 7 else ""
+        url = pdfs.get(pdf, "")
+        rows.append(DebatesPage(
+            _absolute(url) if url else "", int(idx), int(lo), int(hi), date,
+            _absolute(image) if image else ""))
+    return tuple(sorted(rows, key=lambda d: (d.lo, d.index)))
 
 
 def debates_key(spec: "str | dict") -> str:
@@ -1127,11 +1115,11 @@ def debates_pages(spec: "str | dict", before: int = 0,
     ([], -1) when the index has no such page."""
     s = parse_spec(spec)
     page = int(s.get("page") or 0)
-    rows = _debates().get(debates_key(s)) or []
+    rows = debates_rows(debates_key(s))
     for i, d in enumerate(rows):
         if d.lo <= page <= d.hi:
             first = max(0, i - before)
-            return rows[first:i + after + 1], i - first
+            return list(rows[first:i + after + 1]), i - first
     return [], -1
 
 
@@ -1145,4 +1133,5 @@ def has_indexes() -> bool:
     """Whether the shipped indexes are present (a trimmed install may lack
     them, and then the Record's bound pages and the early debates resolve
     nothing)."""
-    return bool(_crecb()) and bool(_debates())
+    return all(os.path.isfile(_index_path(name)) for name in (
+        CRECB_INDEX_FILENAME, DEBATES_INDEX_FILENAME))

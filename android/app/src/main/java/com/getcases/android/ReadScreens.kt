@@ -388,6 +388,10 @@ fun PdfScreen(app: AppState, page: PdfPage) {
                 Source(app, page.source, page.url, Modifier.weight(1f))
                 PageNumber(page.at)
             }
+            if (page.note.isNotEmpty()) {
+                Text(page.note, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                    style = MaterialTheme.typography.bodySmall)
+            }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             when {
                 page.error.isNotEmpty() -> Trouble(page.error, again = page::again, other = "Open in browser") {

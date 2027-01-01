@@ -101,7 +101,8 @@ class AppState(application: Application) : AndroidViewModel(application) {
                 target.optString("label")))
             "unit" -> push(UnitPage(this, target.getString("address"), target.optString("here"),
                 target.optString("label")))
-            "pdf" -> push(PdfPage(this, target.getString("url"), target.getString("title")))
+            "pdf" -> push(PdfPage(this, target.getString("url"), target.getString("title"),
+                note = target.optString("note")))
             "engrep" -> target.getJSONObject("case").let { push(PdfPage(this, it.getString("url"), it.getString("name"), it)) }
             "choose" -> choosing = target
             "lookup" -> push(LookUpPage(this, target.getString("kind"), target.getString("value")))

@@ -468,14 +468,16 @@ final class PdfPage: ReadPage {
     private let address: String
     private let name: String
     private let `case`: Record?
+    /// What to know of it: that it is another printing than the one cited.
+    let note: String
     private var path = ""
     private var document: ScanDocument?
     /// The page now shown, and of how many.
     private(set) var at = (page: 0, of: 0)
     @ObservationIgnored private var scanReader: ScanReader?
 
-    init(_ app: AppState, url: String, title: String, case: Record? = nil) {
-        (address, name, self.case) = (url, title, `case`)
+    init(_ app: AppState, url: String, title: String, case: Record? = nil, note: String = "") {
+        (address, name, self.case, self.note) = (url, title, `case`, note)
         super.init(app)
         load()
     }
@@ -487,7 +489,7 @@ final class PdfPage: ReadPage {
     override var detail: String { `case`?.string("detail") ?? "" }
     /// Without the page a citation gave: come back to, it opens where it was left.
     override var target: Record {
-        guard let `case` else { return Record(["type": "pdf", "url": address, "title": name]) }
+        guard let `case` else { return Record(["type": "pdf", "url": address, "title": name, "note": note]) }
         return Record(["type": "engrep", "case": `case`.fields.merging(["page": 0, "mark": ""]) { _, now in now }])
     }
     var isCase: Bool { `case` != nil }

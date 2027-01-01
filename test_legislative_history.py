@@ -258,6 +258,40 @@ class IndexTests(unittest.TestCase):
         self.assertTrue(page.url.endswith("/annals-of-congress/volume-1.pdf"))
 
 
+    def test_where_a_phone_opens_each(self):
+        def at(**s):
+            copy = leghist_fetch.find(lh.make_spec(**s))
+            return copy.url.rpartition("/")[2], copy.note
+
+        self.assertEqual(at(src="cr", vol=116, page="37270"),
+                         ("GPO-CRECB-1970-pt28-1-1.pdf#page=8&pages=6-15", ""))
+        # A born-digital day is small, and had whole.
+        self.assertEqual(at(src="cr", vol=151, page="7400"),
+                         ("CRECB-2005-pt6-issue-2005-04-21.pdf#page=72", ""))
+        # Of the daily edition before it was online, the day.
+        name, note = at(src="cr", vol=120, page="H10000", daily=True,
+                        date="1974-10-10")
+        self.assertTrue(name.endswith("#page=1&pages=1-41"), name)
+        self.assertIn("H10000", note)
+        # No PDF has this page: its picture, and the next.
+        name, _note = at(src="annals", vol=12, page=11)
+        self.assertEqual(name, "00050013.jpeg")
+        self.assertIn("printed twice",
+                      at(src="annals", vol=1, page=434)[1])
+        with self.assertRaises(leghist_fetch.Unavailable):
+            at(src="globe", cong=39, sess=1, page=9999)
+
+    def test_the_daily_edition_is_asked_for(self):
+        spec = lh.make_spec(src="cr", vol=148, page="S2101", daily=True)
+        with patch.object(leghist_fetch, "_ask_link", return_value=(
+                "https://g/day.pdf#page=6", False)):
+            self.assertEqual(leghist_fetch.find(spec).url,
+                             "https://g/day.pdf#page=6")
+        with patch.object(leghist_fetch, "_ask_link", side_effect=OSError):
+            with self.assertRaises(leghist_fetch.Unasked):
+                leghist_fetch.find(spec)
+
+
 def _pdf(pages, *, nested=False):
     """A small PDF whose pages print *pages* (strings) in Helvetica —
     written by hand, so a test controls its structure."""
@@ -455,6 +489,30 @@ class FetchTests(unittest.TestCase):
         data = _pdf(["1", "2", "iii", "3", "4", "5"])
         # Page 4 is the fifth page: a roman-numbered insert shifts it.
         self.assertEqual(leghist_fetch._find_printed_page(data, 4, 3, 6), 4)
+
+    def test_page_images_where_nothing_can_scale_them(self):
+        import io
+        from PIL import Image
+        pictures = []
+        for mode, size in (("L", (300, 500)), ("RGB", (200, 100))):
+            held = io.BytesIO()
+            Image.new(mode, size, 128 if mode == "L" else (0, 200, 0)).save(
+                held, "JPEG")
+            pictures.append(Mock(status_code=200, content=held.getvalue()))
+        session = Mock()
+        session.get.side_effect = lambda url, **_kw: pictures[int(url[-1])]
+        with patch.object(leghist_fetch, "_session", return_value=session), \
+                patch.object(leghist_fetch, "_cached", return_value=None), \
+                patch.object(leghist_fetch, "_keep"), \
+                patch.dict("sys.modules", {"PIL": None}):
+            data = leghist_fetch._images_pdf(["i0", "i1"])
+        import pypdfium2 as pdfium
+        doc = pdfium.PdfDocument(data)
+        self.addCleanup(doc.close)
+        self.assertEqual([tuple(map(round, doc[i].get_size()))
+                          for i in range(len(doc))], [(612, 1020), (612, 306)])
+        self.assertEqual(doc[1].render().to_pil().convert("RGB").getpixel(
+            (300, 150))[1] // 10, 20)
 
     def test_the_report_opens_at_its_pin(self):
         data = _pdf(["1", "2", "3", "4", "5", "6", "7"])

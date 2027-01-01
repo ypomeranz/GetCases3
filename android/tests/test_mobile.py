@@ -1037,7 +1037,7 @@ class ResolveTests(unittest.TestCase):
                          ("lookup", "H.R. Rep. No. 104-469, at 123 (1995)"))
         find = "leghist_fetch.find"
         with patch(find, return_value=SimpleNamespace(
-                url="https://a/b.pdf#page=123", title="H.R. Rep.")):
+                url="https://a/b.pdf#page=123", title="H.R. Rep.", note="")):
             got = json.loads(mobile_app.look_up("leghist", target["value"]))
         self.assertEqual(got, {"type": "pdf", "title": "H.R. Rep.",
                                "url": "https://a/b.pdf#page=123"})
@@ -1058,6 +1058,36 @@ class ResolveTests(unittest.TestCase):
         with patch(find, side_effect=mobile_app.leghist_fetch.Unasked("Offline.")):
             got = json.loads(mobile_app.look_up("leghist", target["value"]))
         self.assertEqual(got, {"type": "none", "message": "Offline."})
+
+    def test_a_page_of_the_debates_opens_by_itself(self):
+        for typed, pdf, page in (
+                ("Cong. Globe, 39th Cong., 1st Sess. 2765 (1866)",
+                 "congress-39-session-1", 2),
+                ("116 Cong. Rec. 37,264 (1970)", "GPO-CRECB-1970-pt28-1", 1)):
+            target = self.opens(typed)
+            self.assertEqual((target["type"], target["label"]),
+                             ("lookup", typed))
+            got = json.loads(mobile_app.look_up("leghist", target["value"]))
+            self.assertEqual((got["type"], got["title"]), ("pdf", typed))
+            self.assertIn(pdf, got["url"])
+            self.assertNotIn("note", got)
+            with patch("leghist_fetch.linked_pages", return_value=b"%PDF-x"):
+                self.assertEqual(json.loads(mobile_app.pdf(got["url"]))["page"],
+                                 page)
+
+    def test_one_that_is_not_there(self):
+        target = self.opens("Cong. Globe, 39th Cong., 1st Sess. 9765 (1866)")
+        got = json.loads(mobile_app.look_up("leghist", target["value"]))
+        self.assertEqual((got["type"], [c["label"] for c in got["choices"]]),
+                         ("choose", ["Look on Congress.gov"]))
+
+    def test_a_volume_of_the_globe_is_not_fetched_whole(self):
+        with patch("leghist_fetch.linked_pages", return_value=None), \
+                patch.object(mobile_app, "_pdf_file") as whole:
+            got = json.loads(mobile_app.pdf(
+                "https://www.congress.gov/x.pdf#page=3&pages=1-9"))
+        whole.assert_not_called()
+        self.assertIn("Congress.gov", got["error"])
 
     def test_a_name_is_not_a_citation(self):
         self.assertIsNone(self.opens("Roe v. Wade"))

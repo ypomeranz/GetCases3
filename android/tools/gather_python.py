@@ -30,8 +30,6 @@ from pathlib import Path
 
 DESKTOP = {"tkinter", "customtkinter", "PySide6", "pystray"}
 INDEX_RE = re.compile(r"""["'](\w+\.tsv\.gz)["']""")
-#: Big indexes of what the Android app opens in the browser instead.
-LEFT_OUT = {"crecb_index.tsv.gz", "debates_index.tsv.gz"}
 #: What finds the citations in a text, and what puts its links in.
 READS_CITATIONS, PUTS_IN_LINKS = "scan_process", ("text_links", "page_html")
 MARK_FILE = "citations_mark.py"
@@ -117,7 +115,7 @@ def _indexes(modules: Modules, path: Path) -> dict:
     """The index files a module names, by name."""
     return {index: modules.repo / index
             for index in INDEX_RE.findall(path.read_text(encoding="utf-8"))
-            if index not in LEFT_OUT and (modules.repo / index).is_file()}
+            if (modules.repo / index).is_file()}
 
 
 def citation_files(modules: Modules) -> dict:

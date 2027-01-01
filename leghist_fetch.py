@@ -354,14 +354,18 @@ def _find_printed_page(data: bytes, page: int, guess: int, total: int) -> Option
 # The Congressional Record
 # ---------------------------------------------------------------------------
 
-def _cr(s: dict) -> Pages:
-    _tell(on_step, "Finding the page in GovInfo's Congressional Record…")
-    vol = int(s.get("vol") or 0)
-    page = str(s.get("page") or "")
-    m = re.fullmatch(r"([SHEDA]?)(\d+)", page)
+def _cr_page(s: dict) -> tuple[int, str, int]:
+    """The volume a citation of the Record names, and its page: 148, "S",
+    2101."""
+    m = re.fullmatch(r"([SHEDA]?)(\d+)", str(s.get("page") or ""))
     if not m:
         raise Unavailable("That page number can't be read.")
-    pfx, num = m.group(1), int(m.group(2))
+    return int(s.get("vol") or 0), m.group(1), int(m.group(2))
+
+
+def _cr(s: dict) -> Pages:
+    _tell(on_step, "Finding the page in GovInfo's Congressional Record…")
+    vol, pfx, num = _cr_page(s)
     title = lh.spec_label(s)
     if s.get("daily") and pfx and vol >= lh.CR_DAILY_MIN_VOL:
         return _cr_daily(vol, pfx, num, title)
@@ -371,8 +375,12 @@ def _cr(s: dict) -> Pages:
                      chamber=s.get("chamber", ""))
 
 
+def _daily_link(vol: int, pfx: str, num: int) -> str:
+    return f"{GOVINFO_LINK}/crec/{vol}/{pfx.lower()}/{num}?link-type=pdf"
+
+
 def _cr_daily(vol: int, pfx: str, num: int, title: str) -> Pages:
-    url = f"{GOVINFO_LINK}/crec/{vol}/{pfx.lower()}/{num}?link-type=pdf"
+    url = _daily_link(vol, pfx, num)
     try:
         data, final = _get_pdf(url)
     except Unavailable as exc:
@@ -386,12 +394,18 @@ def _cr_daily(vol: int, pfx: str, num: int, title: str) -> Pages:
 
 def _cr_bound(vol: int, num: int, title: str, *, appendix: bool = False,
               chamber: str = "") -> Pages:
+    return _granule_pages(_bound_granule(vol, num, appendix, chamber), num,
+                          title)
+
+
+def _bound_granule(vol: int, num: int, appendix: bool,
+                   chamber: str) -> "lh.Granule":
     g = lh.crecb_granule(vol, num, appendix=appendix, chamber=chamber)
     if g is None:
         raise Unavailable(
             f"GovInfo's bound Congressional Record has no page {num} in volume {vol}.",
-            f"https://www.govinfo.gov/app/collection/crecb")
-    return _granule_pages(g, num, title)
+            "https://www.govinfo.gov/app/collection/crecb")
+    return g
 
 
 def _granule_pages(g: "lh.Granule", num: int, title: str, note: str = "",
@@ -439,6 +453,21 @@ def _page_count(data: bytes) -> int:
 
 
 def _cr_daily_in_bound(s: dict, vol: int, pfx: str, num: int, title: str) -> Pages:
+    g, note = _bound_day(s, vol, pfx, num)
+    if pfx == "D":
+        return _granule_pages(g, num, title, note=note)
+    data, _total = _cut(g.url, 0, _day_end(g))
+    return Pages(data, 0, title, "GovInfo", g.url, note)
+
+
+def _day_end(g: "lh.Granule") -> int:
+    """The last page shown of a day's record, from 0."""
+    return min(g.last - g.first, 40)
+
+
+def _bound_day(s: dict, vol: int, pfx: str, num: int) -> "tuple[lh.Granule, str]":
+    """Where the bound edition has what the daily edition had on a page, and
+    what to tell the reader of it."""
     date = s.get("date", "")
     if not date:
         raise Unavailable("The daily edition before 1995 isn't online, and the "
@@ -448,19 +477,18 @@ def _cr_daily_in_bound(s: dict, vol: int, pfx: str, num: int, title: str) -> Pag
         if pfx == "D":
             g = lh.crecb_granule(v, num, digest=True)
             if g is not None:
-                return _granule_pages(g, num, title, note=(
-                    "The daily edition isn't online before 1995; this is the "
-                    "Daily Digest as the bound edition reprints it."))
+                return g, ("The daily edition isn't online before 1995; this "
+                           "is the Daily Digest as the bound edition reprints "
+                           "it.")
             continue
         g = lh.crecb_day(v, date, pfx)
         if g is not None:
             where = {"S": "the Senate's", "H": "the House's",
                      "E": "the Extensions of Remarks'"}.get(pfx, "the")
-            note = (f"The daily edition isn't online before 1995. This is {where} "
-                    f"record of {lh._date_label(date)} in the bound edition, which "
-                    f"numbers its pages differently: daily page {pfx}{num} is in here.")
-            data, total = _cut(g.url, 0, min(g.last - g.first, 40))
-            return Pages(data, 0, title, "GovInfo", g.url, note)
+            return g, (
+                f"The daily edition isn't online before 1995. This is {where} "
+                f"record of {lh._date_label(date)} in the bound edition, which "
+                f"numbers its pages differently: daily page {pfx}{num} is in here.")
     raise Unavailable(f"The bound Congressional Record has nothing for {lh._date_label(date)}.")
 
 
@@ -468,7 +496,9 @@ def _cr_daily_in_bound(s: dict, vol: int, pfx: str, num: int, title: str) -> Pag
 # The Annals, the Register, the Globe
 # ---------------------------------------------------------------------------
 
-def _debates(s: dict) -> Pages:
+def _debates_pages(s: dict) -> "tuple[list[lh.DebatesPage], int, dict, str]":
+    """The page cited of the early debates and a few around it, which of them
+    it is, the citation with its year, and what to tell the reader."""
     # The first two volumes of the Annals were printed twice, their columns
     # numbered differently; the Library of Congress scanned the printing
     # headed "Gales & Seaton's History", where a column the courts cite
@@ -485,13 +515,19 @@ def _debates(s: dict) -> Pages:
     spec = dict(s)
     if hit.date and not spec.get("year"):
         spec["year"] = int(hit.date[:4])
-    title = lh.spec_label(spec)
-    source = "Library of Congress (Congress.gov)"
     note = ("Volumes 1 and 2 of the Annals were printed twice, with different "
             "column numbers. This is the printing headed “Gales & Seaton's "
             "History”; in the one headed “History of Congress,” which "
             "courts usually cite, the same passage falls a few pages earlier, "
             "so it may be further on here." if two_printings else "")
+    return pages, at, spec, note
+
+
+def _debates(s: dict) -> Pages:
+    pages, at, spec, note = _debates_pages(s)
+    hit = pages[at]
+    title = lh.spec_label(spec)
+    source = "Library of Congress (Congress.gov)"
     if hit.url:
         # Pages of the same PDF around the cited one, cut out of it.
         same = [p for p in pages if p.url == hit.url and p.index >= 0]
@@ -514,9 +550,12 @@ def _debates(s: dict) -> Pages:
 
 def _images_pdf(urls: list[str], width: int = 1700) -> bytes:
     """A PDF of the page images at *urls*, each scaled to *width* pixels
-    across (the scans are far finer than a screen needs)."""
-    import io
-    from PIL import Image
+    across (the scans are far finer than a screen needs) — or as they are
+    where nothing can scale them, on a phone."""
+    try:
+        from PIL import Image
+    except ImportError:
+        Image = None
 
     key = "images:" + "|".join(urls)
     cached = _cached(key)
@@ -526,6 +565,7 @@ def _images_pdf(urls: list[str], width: int = 1700) -> bytes:
     def get(url: str):
         return _session().get(url, timeout=TIMEOUT)
 
+    _tell(on_step, "Downloading the page's image from congress.gov…")
     # Side by side: each is several megabytes.
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=len(urls) or 1) as pool:
@@ -534,19 +574,76 @@ def _images_pdf(urls: list[str], width: int = 1700) -> bytes:
     for url, r in zip(urls, answers):
         if r.status_code != 200:
             raise Unavailable(f"The page image could not be fetched (HTTP {r.status_code}).", url)
+        if Image is None:
+            continue
         img = Image.open(io.BytesIO(r.content))
         img = img.convert("L") if img.mode not in ("L", "RGB") else img
         if img.width > width:
             img = img.resize((width, round(img.height * width / img.width)))
         pages.append(img)
-    if not pages:
+    if not answers:
         raise Unavailable("The page has no image to fetch.")
+    if Image is None:
+        data = _jpegs_pdf([r.content for r in answers])
+        _keep(key, data)
+        return data
     buf = io.BytesIO()
     pages[0].save(buf, "PDF", save_all=True, append_images=pages[1:],
                   resolution=150, quality=80)
     data = buf.getvalue()
     _keep(key, data)
     return data
+
+
+def _jpeg_size(data: bytes) -> tuple[int, int, int]:
+    """A JPEG's width, height and number of colors, from its frame header."""
+    at = 2
+    while data[:2] == b"\xff\xd8" and at + 9 < len(data) and data[at] == 0xFF:
+        mark = data[at + 1]
+        if mark == 0xFF:        # padding
+            at += 1
+            continue
+        if 0xC0 <= mark <= 0xCF and mark not in (0xC4, 0xC8, 0xCC):
+            return (int.from_bytes(data[at + 7:at + 9], "big"),
+                    int.from_bytes(data[at + 5:at + 7], "big"), data[at + 9])
+        at += 2 + int.from_bytes(data[at + 2:at + 4], "big")
+    raise Unavailable("The page image could not be read.")
+
+
+def _jpegs_pdf(images: list[bytes]) -> bytes:
+    """A PDF of JPEGs, one to a page, each put in as it came."""
+    objects = [b"<< /Type /Catalog /Pages 2 0 R >>", b""]
+    kids = []
+    for data in images:
+        across, down, colors = _jpeg_size(data)
+        wide, high = 612, round(612 * down / across)
+        space = b"/DeviceGray" if colors == 1 else b"/DeviceRGB"
+        draw = b"%d 0 0 %d 0 0 cm /I Do" % (wide, high)
+        page = len(objects) + 1
+        kids.append(b"%d 0 R" % page)
+        objects += [
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] /Contents "
+            b"%d 0 R /Resources << /XObject << /I %d 0 R >> >> >>"
+            % (wide, high, page + 1, page + 2),
+            b"<< /Length %d >>\nstream\n%s\nendstream" % (len(draw), draw),
+            b"<< /Type /XObject /Subtype /Image /Width %d /Height %d "
+            b"/ColorSpace %s /BitsPerComponent 8 /Filter /DCTDecode "
+            b"/Length %d >>\nstream\n%s\nendstream"
+            % (across, down, space, len(data), data)]
+    objects[1] = (b"<< /Type /Pages /Count %d /Kids [%s] >>"
+                  % (len(kids), b" ".join(kids)))
+    out = io.BytesIO()
+    out.write(b"%PDF-1.4\n")
+    places = []
+    for number, said in enumerate(objects, 1):
+        places.append(out.tell())
+        out.write(b"%d 0 obj\n%s\nendobj\n" % (number, said))
+    table = out.tell()
+    out.write(b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1))
+    out.writelines(b"%010d 00000 n \n" % place for place in places)
+    out.write(b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n"
+              % (len(objects) + 1, table))
+    return out.getvalue()
 
 
 # ---------------------------------------------------------------------------
@@ -584,8 +681,8 @@ def _package(s: dict, cong: int) -> str:
 
 @dataclass
 class Copy:
-    """Where a report or document can be read whole: its PDF at *url*, and
-    the *page_url* a browser shows it on."""
+    """Where a source can be read: its PDF at *url*, and the *page_url* a
+    browser shows it on."""
     url: str
     source: str
     page_url: str
@@ -790,10 +887,15 @@ def _paper(s: dict) -> Pages:
 
 
 def find(spec: "str | dict") -> Copy:
-    """Where a report or document can be read, with nothing of it fetched:
-    what a phone opens, and the browser.  Worker thread: this waits on the
-    network.  Raises :class:`Unavailable` when no free copy can be had."""
-    copy = next(_copies(lh.parse_spec(spec)))
+    """Where a source can be read, with nothing of it fetched: what a phone
+    opens, and the browser.  Worker thread: this waits on the network.
+    Raises :class:`Unavailable` when no free copy can be had."""
+    s = lh.parse_spec(spec)
+    if s.get("src") == "cr":
+        return _find_cr(s)
+    if s.get("src") in ("globe", "annals", "regdeb"):
+        return _find_debates(s)
+    copy = next(_copies(s))
     if copy.pages:
         first, last = copy.pages
         copy.url += f"#page={first + 1}&pages={first + 1}-{last + 1}"
@@ -812,12 +914,15 @@ def find(spec: "str | dict") -> Copy:
 
 def linked_pages(url: str) -> Optional[bytes]:
     """The pages an address of :func:`find` names of a larger PDF
-    ("…pdf#page=184&pages=184-201", some of a day of the Record), or None for
-    one that names none, or where they can't be had by themselves."""
+    ("…pdf#page=184&pages=184-201", some of a day of the Record) or the page
+    images it names ("….jpeg#then=….jpeg") as a PDF, or None for one that
+    names none, or where they can't be had by themselves."""
     m = re.search(r"#page=\d+&pages=(\d+)-(\d+)$", url)
-    if not m:
-        return None
     try:
+        if re.search(r"\.jpe?g($|#then=)", url):
+            return _images_pdf([part for part in url.split("#then=") if part])
+        if not m:
+            return None
         return _cut(url.partition("#")[0], int(m.group(1)) - 1,
                     int(m.group(2)) - 1, whole_ok=False)[0]
     except Exception as exc:
@@ -1058,6 +1163,58 @@ def web_url(spec: "str | dict") -> str:
 # ---------------------------------------------------------------------------
 # Everything
 # ---------------------------------------------------------------------------
+
+def _some_of(url: str, page: int, first: int, last: int) -> str:
+    """The address of pages *first* to *last* of the PDF at *url*, opened at
+    *page*, all from 0 (see :func:`linked_pages`)."""
+    return f"{url}#page={page + 1}&pages={first + 1}-{last + 1}"
+
+
+def _find_cr(s: dict) -> Copy:
+    """Where the Record's page is, by the index: its place in the PDF is not
+    checked against the number it prints, which takes the page itself."""
+    vol, pfx, num = _cr_page(s)
+    note = ""
+    if s.get("daily") and pfx and vol >= lh.CR_DAILY_MIN_VOL:
+        link = _daily_link(vol, pfx, num)
+        _tell(on_step, "Asking GovInfo for it…")
+        try:
+            final, _several = _ask_link(link)
+        except Exception as exc:
+            raise Unasked("GovInfo could not be reached. Try again in a "
+                          "moment.", link) from exc
+        if not final:
+            raise Unavailable(f"GovInfo has no daily-edition page {pfx}{num} "
+                              f"in volume {vol}.",
+                              "https://www.govinfo.gov/app/collection/crec")
+        return Copy(final, "GovInfo", final, s)
+    if s.get("daily"):
+        g, note = _bound_day(s, vol, pfx, num)
+        if pfx != "D":
+            return Copy(_some_of(g.url, 0, 0, _day_end(g)), "GovInfo", g.url,
+                        s, note)
+    else:
+        g = _bound_granule(vol, num, pfx == "A", s.get("chamber", ""))
+    at = max(0, num - g.first)
+    page_url = f"{g.url}#page={at + 1}"
+    url = (_some_of(g.url, at, max(0, at - BEFORE), at + AFTER)
+           if g.path.startswith("GPO-") else page_url)
+    return Copy(url, "GovInfo", page_url, s, note)
+
+
+def _find_debates(s: dict) -> Copy:
+    pages, at, s, note = _debates_pages(s)
+    hit = pages[at]
+    source = "Library of Congress (Congress.gov)"
+    if hit.url:
+        same = [p.index for p in pages if p.url == hit.url and p.index >= 0]
+        return Copy(_some_of(hit.url, hit.index, min(same), max(same)), source,
+                    f"{hit.url}#page={hit.index + 1}", s, note)
+    url = hit.image
+    if at + 1 < len(pages) and pages[at + 1].image:
+        url += f"#then={pages[at + 1].image}"
+    return Copy(url, source, hit.image, s, note)
+
 
 def fetch(spec: "str | dict") -> Pages:
     """The pages *spec* names.  Worker thread: this waits on the network.

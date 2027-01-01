@@ -420,7 +420,9 @@ class UnitPage(app: AppState, private val address: String, private val here: Str
 
 /** A PDF of the web's: the Statutes at Large, the Federal Register, or a *case*
  *  in the English Reports, as mobile_app.py names one. */
-class PdfPage(app: AppState, override val url: String, override val title: String, private val case: JSONObject? = null) :
+class PdfPage(app: AppState, override val url: String, override val title: String, private val case: JSONObject? = null,
+              /** What to know of it: that it is another printing than the one cited. */
+              val note: String = "") :
     ReadPage(app) {
     private var answer by mutableStateOf<JSONObject?>(null)
     private var web: ReaderWeb? = null
@@ -429,6 +431,7 @@ class PdfPage(app: AppState, override val url: String, override val title: Strin
     override val key get() = "pdf:$url"
     override val detail = case?.getString("detail").orEmpty()
     override val target: JSONObject = if (case == null) JSONObject().put("type", "pdf").put("url", url).put("title", title)
+            .put("note", note)
         else JSONObject().put("type", "engrep").put("case", JSONObject(case.toString()).put("page", 0).put("mark", ""))
     /** Its citation, for a case. */
     val citation = case?.run { "${getString("before")} ${getString("after")}" }

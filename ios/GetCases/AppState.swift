@@ -113,7 +113,8 @@ final class AppState {
                                     label: target.string("label"))
         case "unit": UnitPage(self, address: target.string("address"), here: target.string("here"),
                               label: target.string("label"))
-        case "pdf": PdfPage(self, url: target.string("url"), title: target.string("title"))
+        case "pdf": PdfPage(self, url: target.string("url"), title: target.string("title"),
+                            note: target.string("note"))
         case "engrep":
             PdfPage(self, url: target.record("case").string("url"), title: target.record("case").string("name"),
                     case: target.record("case"))

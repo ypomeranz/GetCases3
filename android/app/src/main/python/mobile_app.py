@@ -615,8 +615,7 @@ def _target(kind: str, value: str, words: str = "") -> dict:
         return _engrep_target(value, words)
     if kind in ("recap", "fedcas", "scotus"):
         return {"type": "lookup", "kind": kind, "value": value}
-    if (kind == "leghist" and legislative_history.parse_spec(value).get("src")
-            in ("rpt", "doc")):
+    if kind == "leghist":
         return {"type": "lookup", "kind": kind, "value": value,
                 "label": legislative_history.spec_label(value)}
     return _browse(browser_links.browser_url((kind, value), words))
@@ -671,8 +670,9 @@ def follow(kind: str, value: str, words: str = "") -> str:
 
 
 def _report_target(spec: str) -> dict:
-    """A House or Senate report or document: its PDF, or where the reader
-    might find it.  GovInfo has every report since 1995, and of those before
+    """A page of the Congressional Record or of the debates before it, or a
+    House or Senate report or document: its PDF, or where the reader might
+    find it.  GovInfo has every report since 1995, and of those before
     about one in three that opinions cite; its own page for one it hasn't,
     or has in several parts, is an error."""
     try:
@@ -680,20 +680,26 @@ def _report_target(spec: str) -> dict:
     except leghist_fetch.Unasked as exc:
         return {"type": "none", "message": str(exc)}
     except leghist_fetch.Unavailable as exc:
-        look = {"HathiTrust": exc.browser_url,
-                "Google Books": leghist_fetch.google_books_url(
-                    legislative_history.parse_spec(spec))}
+        asked = legislative_history.parse_spec(spec)
+        if asked.get("src") in ("rpt", "doc"):
+            look = {"HathiTrust": exc.browser_url,
+                    "Google Books": leghist_fetch.google_books_url(asked)}
+        else:
+            look = {"Congress.gov" if "congress.gov" in exc.browser_url
+                    else "GovInfo": exc.browser_url}
         return {"type": "choose", "title": str(exc), "choices": [
             {"label": f"Look on {name}", "target": _browse(url)}
             for name, url in look.items() if url]}
-    return {"type": "pdf", "url": copy.url, "title": copy.title}
+    return {"type": "pdf", "url": copy.url, "title": copy.title,
+            **({"note": copy.note} if copy.note else {})}
 
 
 def look_up(kind: str, value: str) -> str:
     """What a "lookup" target is, once the sites that know are asked: an
     unpublished opinion on CourtListener's RECAP archive, a Federal Cases
     case by its number, a Supreme Court decision by its docket, or a
-    committee report wherever there is a free copy."""
+    committee report or a page of Congress's debates wherever there is a
+    free copy."""
     if kind == "leghist":
         return json.dumps(_report_target(value))
     spec = json.loads(value)
@@ -1392,13 +1398,18 @@ def _pdf_file(url: str) -> str:
 
 def _some_pages(url: str) -> str:
     """The path of the few pages of a PDF that *url* names by themselves (a
-    conference report's, of a day of the Congressional Record's 300), or ""."""
-    if "&pages=" not in url:
+    conference report's, of a day of the Congressional Record's 300), or of
+    one of the page images it names, or ""."""
+    if "&pages=" not in url and not re.search(r"\.jpe?g($|#)", url):
         return ""
     path = _own_pdf_path(url)
     if not path.is_file():
         data = leghist_fetch.linked_pages(url)
         if not data:
+            if "congress.gov/" in url:
+                # A volume of hundreds of megabytes, or no PDF at all.
+                raise OSError("The page could not be had from Congress.gov. "
+                              "Try again in a moment.")
             return ""
         path.parent.mkdir(parents=True, exist_ok=True)
         part = path.with_suffix(f".{threading.get_ident()}.part")
@@ -1524,7 +1535,11 @@ def pdf(url: str, listener=None) -> str:
         try:
             path = _some_pages(url)
             if path:
-                return json.dumps({"path": path, "url": url, "page": 0})
+                first = re.search(r"&pages=(\d+)-", url)
+                page = (pdf_link_page_index(url) + 1 - int(first.group(1))
+                        if first else 0)
+                return json.dumps({"path": path, "url": url,
+                                   "page": max(0, page)})
             path = _pdf_file(url)
         except Exception as exc:
             print(f"[pdf] {type(exc).__name__}: {exc}")

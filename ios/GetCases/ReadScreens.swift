@@ -346,6 +346,11 @@ struct PdfScreen: View {
                 PageNumber(at: page.at.page, of: page.at.of)
             }
             .padding(.horizontal, 16)
+            if !page.note.isEmpty {
+                Text(page.note).font(.caption)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16).padding(.bottom, 8)
+            }
             Rule()
             Reading(page: page, other: "Open in browser") { app.browse(page.url) }
         }
