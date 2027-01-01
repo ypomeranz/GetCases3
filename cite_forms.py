@@ -204,6 +204,10 @@ def pick_citation(citations) -> str:
         hit = next((c for c in pool if pat.search(c)), None)
         if hit:
             return hit
+    if pool and numbered_by_court(pool[0]):
+        # The reporter it is in, before the number its own court gave it.
+        return next((c for c in pool if REGIONAL_REPORTER_RE.match(c)),
+                    pool[0])
 
     return pool[0] if pool else ""
 

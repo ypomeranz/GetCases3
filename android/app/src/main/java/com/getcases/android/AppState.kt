@@ -54,6 +54,8 @@ class AppState(application: Application) : AndroidViewModel(application) {
     var warm by mutableStateOf(false)
         private set
     var hasToken by mutableStateOf(true)
+    /** Whether states' cases are cited by the numbers their courts gave them. */
+    var stateNumbers by mutableStateOf(false)
     /** The text the reader is choosing a kind of file for. */
     var sending by mutableStateOf<TextToSend?>(null)
     /** A citation that several cases answer to, while one is chosen. */
@@ -77,7 +79,7 @@ class AppState(application: Application) : AndroidViewModel(application) {
             Engine.start(scholar, recent.toString())
             warm = true
         }
-        launch { hasToken = Engine.hasToken() }
+        launch { hasToken = Engine.hasToken(); stateNumbers = Engine.citesByStateNumbers() }
         application.getSystemService(ConnectivityManager::class.java)
             .registerDefaultNetworkCallback(networks)
     }

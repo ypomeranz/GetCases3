@@ -11,11 +11,13 @@ from __future__ import annotations
 import re
 from typing import Iterable, NamedTuple, Optional
 
+import app_settings
 import case_name_usage
 import decision_year
 import docket_numbered
 import fed_cas
 import name_corrections
+import neutral_cites
 import scotus_index
 from bluebook_names import (
     case_and_matter,
@@ -34,6 +36,7 @@ from case_matching import name_tokens, party_overlap, state_court_cite
 from citations import TEXT_CITE_RE
 from cite_forms import (
     CITE_PARSE_RE,
+    NOISE_CITE_RE,
     REGIONAL_REPORTER_RE,
     bluebook_reporter_spelling,
     cluster_citations_to_strings,
@@ -400,7 +403,12 @@ def numbered_by_its_court(item: dict, blocks: list, court_id: str,
                           known: list, year: str, court: str) -> dict:
     """What the facts of a case say otherwise where its court, *court_id*,
     numbers its own opinions to be cited by: nothing for any other court's.
-    *known* are all its citations, and *court* as its reporter has it."""
+    *known* are all its citations, and *court* as its reporter has it.
+
+    The number is for those who want it (see
+    app_settings.cites_by_state_numbers).  A case is cited by its regional
+    reporter otherwise, as in federal court, and by its number only while it
+    is in none."""
     cite = public_domain_cite(known, court_id)
     if cite:
         court = court_for_paren(cite, court_id)
@@ -411,6 +419,24 @@ def numbered_by_its_court(item: dict, blocks: list, court_id: str,
         says_court = cite.find("(") > 0
     if not cite:
         return {}
+    if not app_settings.cites_by_state_numbers():
+        reported = [c for c in known if is_paginable_cite(c)
+                    and not NOISE_CITE_RE.search(c)]
+        regional = next((respace_reporter_in_cite(c) for c in reported
+                         if REGIONAL_REPORTER_RE.match(c)), "")
+        if regional and first_star_page(blocks) is None:
+            return {"display_cite": regional, "court": court_as_of(
+                court_for_paren(regional, court_id), year, item)}
+        if reported:
+            return {}       # by the report whose pages the copy gives
+        if not neutral_cites.is_cite(cite.split(", ")[0]):
+            docket = docket_numbered.first_docket(
+                str(item.get("docketNumber") or item.get("docket_number")
+                    or "")) or docket_cite(item, blocks)
+            if docket:
+                return {"docket_cite": docket, "docket_paren": " ".join((
+                    court or court_for_paren("", court_id),
+                    decision_date_paren(item, blocks)))}
     return {
         "display_cite": cite,
         "court": court,

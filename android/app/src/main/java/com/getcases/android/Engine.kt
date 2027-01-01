@@ -123,6 +123,8 @@ object Engine {
 
     suspend fun hasToken(): Boolean = ask("has_token")?.toBoolean() ?: false
     suspend fun setToken(token: String): String = ask("set_token", token).toString()
+    suspend fun citesByStateNumbers(): Boolean = ask("cites_by_state_numbers")?.toBoolean() ?: false
+    suspend fun citeByStateNumbers(on: Boolean) { ask("cite_by_state_numbers", on) }
     suspend fun networkChanged() { ask("network_changed") }
     suspend fun clearKept() { ask("clear_kept") }
 

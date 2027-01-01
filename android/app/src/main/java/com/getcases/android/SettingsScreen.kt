@@ -76,6 +76,14 @@ fun SettingsScreen(app: AppState) {
             Part("Appearance") {
                 Choice(listOf("" to "Phone’s", "light" to "Light", "dark" to "Dark"), choices.theme, choices::useTheme)
             }
+            Part("Cite state cases by") {
+                Choice(listOf(false to "Reporter", true to "State’s number"), app.stateNumbers) {
+                    app.stateNumbers = it
+                    app.launch { Engine.citeByStateNumbers(it) }
+                }
+                Text(if (app.stateNumbers) "2016 UT 20, 372 P.3d 629: as the states’ own courts want it."
+                    else "372 P.3d 629 (Utah 2016): as most federal courts do.", color = faint)
+            }
             Part("CourtListener") { Token(app) }
             Part("Saved copies") {
                 Text("The last cases and statutes read are kept on the phone, to open at once and without a " +

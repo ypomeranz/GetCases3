@@ -38,6 +38,8 @@ final class AppState {
     /// Why the app's own code could not be started, which nothing mends.
     private(set) var broken = ""
     var hasToken = true
+    /// Whether states' cases are cited by the numbers their courts gave them.
+    var stateNumbers = false
 
     @ObservationIgnored private let network = NWPathMonitor()
     /// What the phone was last connected by.
@@ -57,6 +59,7 @@ final class AppState {
             do { try await Engine.shared.warm(Array(recent)) } catch { broken = error.localizedDescription }
             warm = true
             hasToken = await Engine.shared.hasToken()
+            stateNumbers = await Engine.shared.citesByStateNumbers()
         }
         network.pathUpdateHandler = { path in
             guard path.status == .satisfied else { return }

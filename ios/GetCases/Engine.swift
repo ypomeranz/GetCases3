@@ -239,6 +239,10 @@ final class Engine: NSObject, PythonHost {
         do { return try await ask("set_token", [token]) as? String ?? "" }
         catch { return error.localizedDescription }
     }
+    func citesByStateNumbers() async -> Bool {
+        ((try? await ask("cites_by_state_numbers")) as? NSNumber)?.boolValue ?? false
+    }
+    func citeByStateNumbers(_ on: Bool) async { _ = try? await ask("cite_by_state_numbers", [on]) }
     func networkChanged() async { _ = try? await ask("network_changed") }
     func clearKept() async { _ = try? await ask("clear_kept") }
 

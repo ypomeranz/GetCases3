@@ -30,6 +30,19 @@ struct SettingsScreen: View {
                     }
                     .pickerStyle(.segmented)
                 }
+                Section {
+                    Picker("Cite state cases by", selection: Binding { app.stateNumbers } set: { on in
+                        app.stateNumbers = on
+                        Task { await Engine.shared.citeByStateNumbers(on) }
+                    }) {
+                        Text("Reporter").tag(false)
+                        Text("State’s number").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                } header: { Text("Cite state cases by") } footer: {
+                    Text(app.stateNumbers ? "2016 UT 20, 372 P.3d 629: as the states’ own courts want it."
+                        : "372 P.3d 629 (Utah 2016): as most federal courts do.")
+                }
                 Token()
                 Section {
                     Button(deleted ? "Saved copies deleted" : "Delete saved copies") {

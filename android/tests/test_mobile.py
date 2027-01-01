@@ -403,6 +403,14 @@ class CopyTests(unittest.TestCase):
                 got = json.loads(mobile_app.case_text(json.dumps(ref)))
                 self.assertEqual(got["html"], shown, read_as)
             self.assertEqual(find.call_count, 2)
+            # And so is one worded before states' cases were to be cited
+            # otherwise (Settings).
+            self.addCleanup(mobile_app.cite_by_state_numbers, False)
+            mobile_app.cite_by_state_numbers(True)
+            self.assertTrue(mobile_app.cites_by_state_numbers())
+            self.assertEqual(json.loads(mobile_app.case_text(
+                json.dumps(ref)))["html"], "new")
+            mobile_app.cite_by_state_numbers(False)
             # With nobody to ask, as it was.
             find.side_effect = lambda _ref: None
             kept_files.keep("text", key, {"html": "old", "ref": ref,

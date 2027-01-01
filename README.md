@@ -425,7 +425,10 @@ Its menus:
   it; **Merge In Database File…** adds someone else's.
 - **Settings:** the API token, **CourtListener Allowance…** (how many of the
   requests your account may make have been used), the Spotlight shortcut, **Open Citations Clicked
-  in Chrome Here** (see [The Chrome extension](#the-chrome-extension)), and
+  in Chrome Here** (see [The Chrome extension](#the-chrome-extension)), **Cite
+  State Cases by the State's Own Number** (*2016 UT 20, 372 P.3d 629*, for
+  filings in the states that number their opinions, instead of *372 P.3d 629
+  (Utah 2016)*, as federal courts mostly cite them), and
   **Check for Updates…**, which downloads the latest version, keeps your saved
   opinions and restarts.
 

@@ -7,6 +7,7 @@ import tkinter as tk
 from functools import partial
 
 import allowance_dialog
+import app_settings
 import app_updates
 import browser_clicks
 import installation
@@ -94,6 +95,9 @@ def _fill_settings(app, menu: tk.Menu) -> None:
                      command=partial(settings_dialogs.choose_shortcut, app))
     menu.add_command(label="Print & Download Margins…",
                      command=partial(settings_dialogs.choose_margins, app))
+    _switch(menu, "Cite State Cases by the State’s Own Number",
+            app_settings.cites_by_state_numbers(),
+            app_settings.cite_by_state_numbers)
     _switch(menu, "Open Citations Clicked in Chrome Here",
             browser_clicks.turned_on(), app.browser_clicks.turn)
     if installation.possible():

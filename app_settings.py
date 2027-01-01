@@ -142,6 +142,19 @@ def save_copy_preview(show: bool) -> None:
     save_config(data)
 
 
+def cites_by_state_numbers() -> bool:
+    """Whether a state's case is cited the way its own courts want, by the
+    number they gave it: "2016 UT 20, 372 P.3d 629".  Off by default: federal
+    courts mostly cite the regional reporter, "372 P.3d 629 (Utah 2016)"."""
+    return bool(load_config().get("state_numbers", False))
+
+
+def cite_by_state_numbers(on: bool) -> None:
+    data = load_config()
+    data["state_numbers"] = bool(on)
+    save_config(data)
+
+
 def next_copy_mode(mode: str) -> str:
     """The mode reached by one press of the reader's ``x`` shortcut."""
     try:

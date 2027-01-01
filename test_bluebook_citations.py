@@ -32,6 +32,10 @@ from bluebook_parentheticals import (
     order_parentheticals,
     split_trailing_parentheticals,
 )
+from app_settings import (
+    cite_by_state_numbers as save_state_numbers,
+    cites_by_state_numbers as load_state_numbers,
+)
 from case_citation import case_citation
 from case_facts import read_facts
 from citation_fakes import citation, cited_reader, copies, writers
@@ -5046,7 +5050,73 @@ class FederalTrialCourtTests(unittest.TestCase):
         self.assertEqual(bb["year"], "2022")
 
 
+class StateNumbersNotAskedForTests(unittest.TestCase):
+    """As federal courts cite them, unless the reader wants the states' own."""
+
+    def setUp(self):
+        asked = patch("app_settings.cites_by_state_numbers",
+                      return_value=False)
+        asked.start()
+        self.addCleanup(asked.stop)
+
+    def cited(self, court, cites, decided, docket="", lines=(), pin=None):
+        return case_citation(read_facts(
+            [Block("p", [Span(line)]) for line in lines],
+            {"caseName": "Doe v. Roe", "court_id": court, "citation": cites,
+             "docketNumber": docket, "dateFiled": decided}), pin)[0]
+
+    def test_by_the_regional_reporter(self):
+        marked = ("¶ 1. Facts.", "¶ 2. Law.")
+        for court, cites, decided, docket, cited in (
+                ("utah", ["2016 UT 20", "372 P.3d 629"], "2016-05-16", "",
+                 "372 P.3d 629 (Utah 2016)"),
+                ("wis", ["2021 WI 64", "397 Wis. 2d 719", "960 N.W.2d 869"],
+                 "2021-06-24", "", "960 N.W.2d 869 (Wis. 2021)"),
+                ("ohioctapp", ["2018 Ohio 379", "104 N.E.3d 1001"],
+                 "2018-02-01", "", "104 N.E.3d 1001 (Ohio Ct. App. 2018)"),
+                ("illappct", ["2018 IL App (1st) 180175", "426 Ill. Dec. 158",
+                              "115 N.E.3d 1080"], "2018-09-28", "",
+                 "115 N.E.3d 1080 (Ill. App. Ct. 2018)"),
+                ("lactapp", ["754 So. 2d 987"], "1999-09-24", "98 CA 1399",
+                 "754 So. 2d 987 (La. Ct. App. 1999)"),
+                ("miss", ["281 So. 3d 1001"], "2019-05-07",
+                 "2017-CA-01472-SCT", "281 So. 3d 1001 (Miss. 2019)")):
+            for lines in ((), marked):
+                with self.subTest(cited, lines=lines):
+                    self.assertEqual(
+                        self.cited(court, cites, decided, docket, lines),
+                        f"Doe v. Roe, {cited}.")
+
+    def test_by_its_number_while_in_no_reporter(self):
+        self.assertEqual(
+            self.cited("illappct", ["2016 IL App (1st) 141171"],
+                       "2016-08-01", "", ("¶ 1. A.", "¶ 2. B."), "¶ 2"),
+            "Doe v. Roe, 2016 IL App (1st) 141171, ¶ 2.")
+        # Rule 10.8.1(b).
+        self.assertEqual(
+            self.cited("miss", [], "2019-11-07", "2017–CA–01472–SCT"),
+            "Doe v. Roe, No. 2017-CA-01472-SCT (Miss. Nov. 7, 2019).")
+        self.assertEqual(
+            self.cited("lactapp", [], "2019-12-13", "2019-CA-0843"),
+            "Doe v. Roe, No. 2019-CA-0843 (La. Ct. App. Dec. 13, 2019).")
+
+    def test_the_setting(self):
+        with patch("app_settings.load_config", return_value={}):
+            self.assertFalse(load_state_numbers())
+        kept = {}
+        with (patch("app_settings.load_config", return_value=kept),
+              patch("app_settings.save_config")):
+            save_state_numbers(True)
+            self.assertTrue(load_state_numbers())
+
+
 class PublicDomainCitationTests(unittest.TestCase):
+    def setUp(self):
+        asked = patch("app_settings.cites_by_state_numbers",
+                      return_value=True)
+        asked.start()
+        self.addCleanup(asked.stop)
+
     def test_wisconsin_initial_citation_orders_all_three_sources(self):
         self.assertEqual(
             public_domain_cite([
@@ -5160,7 +5230,7 @@ class PublicDomainCitationTests(unittest.TestCase):
                  "754 So. 2d 987 (1999)",
                  "98-1399 (La. App. 1 Cir. 9/24/99); 754 So. 2d 987"),
                 (["2016 UT 20", "372 P.3d 629"], "2016", "20140130", "utah",
-                 "2016 UT 20 (2016)", "2016 UT 20, 372 P.3d 629"),
+                 "372 P.3d 629 (2016)", "2016 UT 20, 372 P.3d 629"),
                 (["725 F.3d 1170"], "2013", "11-56573", "ca9",
                  "725 F.3d 1170 (2013)", "725 F.3d 1170 (9th Cir. 2013)")):
             client = Mock()

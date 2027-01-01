@@ -57,6 +57,14 @@ _CIRCUIT_FORMS = tuple((re.compile(form, re.IGNORECASE), number)
 ))
 
 
+def first_docket(docket: str) -> str:
+    """The first number of a *docket*, letters and all: "No. 2019-CA-0843"."""
+    docket = re.sub(r"[‐‑–—]", "-", re.sub(r"\s+", " ", docket))
+    m = re.match(_NUMBER + r"(\d\d,\d{3}-[A-Z]+|[^,;]+)", docket,
+                 re.IGNORECASE)
+    return f"No. {m[1].strip()}" if m else ""
+
+
 def with_paragraph(number: str, pin: str) -> str:
     """The *number* a court gave its opinion, with the paragraphs *pin*: "2016
     UT 20, ¶ 5", and Mississippi's "2017-CA-01472-SCT (¶ 30)"."""

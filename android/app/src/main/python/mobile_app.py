@@ -131,7 +131,7 @@ LOOKED_PAST_S = 60.0
 #: shown as they were with no connection.  The number is raised when this app
 #: reads texts better; the mark changes by itself when citations open something
 #: else, for a text is kept with its links in it (see tools/gather_python.py).
-TEXTS_READ_AS = f"7.{citations_mark.MARK}"
+TEXTS_READ_AS = f"8.{citations_mark.MARK}"
 #: A text longer than this is shown before its citations are read.
 LINKS_LATER_CHARS = 6_000
 #: How long Google Scholar's text is waited for once another is in hand.
@@ -256,6 +256,22 @@ def set_token(token: str) -> str:
 
 def has_token() -> bool:
     return bool(app_settings.load_saved_token().strip())
+
+
+def cites_by_state_numbers() -> bool:
+    return app_settings.cites_by_state_numbers()
+
+
+def cite_by_state_numbers(on: bool) -> None:
+    """Cite states' cases by their courts' own numbers from now on, or by the
+    regional reporter: the texts kept are read anew, for their citations."""
+    app_settings.cite_by_state_numbers(on)
+
+
+def _read_as() -> str:
+    """What a text read now is marked with (see TEXTS_READ_AS)."""
+    return (f"state.{TEXTS_READ_AS}" if app_settings.cites_by_state_numbers()
+            else TEXTS_READ_AS)
 
 
 class _Watch:
@@ -819,7 +835,7 @@ def _text_answer(ref: dict, item: dict, parts: list, source: str,
     return {"html": html, "sections": sections, "source": source, "url": url,
             "cited_pages": bool(pages_of),
             "first_page": cite_start_page(pages_of) if pages_of else 0,
-            "read_as": TEXTS_READ_AS,
+            "read_as": _read_as(),
             **({"links": str(hash(html))} if ranges is None else {}),
             "ref": known, **_worded(citation, parts),
             # What it leaves open of its citation: for case_text to ask.
@@ -1079,7 +1095,7 @@ def _text_of(ref: dict, again: bool, listener) -> dict:
         _app.answers.pass_over(LOOKED_PAST_S)
     kept = None if again else kept_files.kept("text", key)
     if (kept and not _unfinished(kept)
-            and kept.get("read_as") == TEXTS_READ_AS):
+            and kept.get("read_as") == _read_as()):
         return kept
     with reporting_to(_Watch(listener)):
         answer = _saved_text(kept) if kept else None
