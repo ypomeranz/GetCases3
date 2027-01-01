@@ -123,6 +123,30 @@ SCANS = {
     ("gilb", "1791"): {1: _GILBERT.format("geoffrey-sir_1791_1")},
     ("hhist", "*"): {0: _HISTORY.format("hale-sir-matthew_1713")},
     ("hhist", "1820"): {0: "historycommonla00hallgoog"},
+    # Story on the Constitution, by page and by section: the second edition
+    # and those after it have one numbering
+    ("story", "1833"): {1: "commentariesonco01stor", 2: "commentariesonco02stor",
+                        3: "commentariesonco03stor"},
+    ("story", "1851"): {1: "commentariesonc01storgoog", 2: "commentariesonc21storgoog"},
+    ("story", "1873"): {1: "commentariesonco01storuoft", 2: "cu31924019906316"},
+    ("story", "1891"): {1: "commentariesonco00storuoft", 2: "commentariesonco02storuoft"},
+    ("storyc", "1833"): {0: (
+        "commentariesonco01stor", "commentariesonco02stor", "commentariesonco03stor",
+        "commentariesonc16storgoog", "commentariesonc20storgoog",
+        "commentariesonc07storgoog")},
+    ("storyc", "1851-1891"): {0: (
+        "commentariesonco01storuoft", "cu31924019906316", "commentariesonco00storuoft",
+        "commentariesonco02storuoft")},
+    # His other books, by section, in late editions
+    ("storyeq", "*"): {0: ("commentariesoneq01storuoft", "commentariesoneq02storuoft",
+                           "cu31924018822928", "cu31924018822936")},
+    ("storypl", "*"): {0: ("commentariesoneq00storuoft", "commentariesone00storgoog")},
+    ("storycl", "*"): {0: ("commentariesonc01bigegoog", "commentariesonc00bigegoog")},
+    ("storyb", "*"): {0: ("cu31924018857544", "commentariesonl02storgoog")},
+    ("storya", "*"): {0: ("commentariesonl00greegoog", "commentariesonl00benngoog")},
+    ("storyx", "*"): {0: ("commentariesonl01storgoog", "commentlawexc00storuoft")},
+    ("storyn", "*"): {0: "cu31924018849962"},
+    ("storyp", "*"): {0: ("cu31924019206386", "commentariesonla00stor")},
     ("realm", "*"): {
         1: "statutes-of-the-realm-v-1-1101-1377", 2: "statutes-of-the-realm-v-2-1377-1509",
         3: "the-statutes-of-the-realm-3",
@@ -143,6 +167,9 @@ GOOGLE = {("kent", "1826-1830"): {2: ("_PFBAAAAYAAJ", 515)}}
 
 #: Those read by the stars in their text, for want of pages of their own.
 STARRED = {("kent", "*"), ("cooley", "1871"), ("cooley", "1874")}
+
+#: Those whose sections begin with a bare number.
+UNMARKED = {"storyeq", "storycl", "storyx", "storyn"}
 
 #: The last page of books whose closing pages say their number too faintly,
 #: and were looked at: each is where the run before them puts it.
@@ -326,13 +353,15 @@ def starred(leaves: "list[str]") -> list:
     return rows
 
 
-def sections(leaves: "list[str]") -> list:
+def sections(leaves: "list[str]", marked: bool = True) -> list:
     """The leaf each section begins on, by its number at the start of a line,
-    "§ 99. Title": [(first section, last, leaf)].  A number that leaps ahead
-    of those around it is one cited in a note."""
+    "§ 99. Title", or "99. Title" where they are not *marked*: [(first
+    section, last, leaf)].  A number that leaps ahead of those around it is
+    one cited in a note."""
     seen = [(k, int(n)) for k, text in enumerate(leaves)
             for n in re.findall(
-                r"(?m)^[^\w§]{0,3}(?:§|S|\$|\||f|8)\s*(\d{1,4})\s?(?:[.,]|\(\d\))"
+                r"(?m)^[^\w§]{0,3}(?:(?:§|S|\$|\||f|8)\s*)" + "?" * (not marked)
+                + r"(\d{1,4})\s?(?:[.,]|\(\d\))"
                 r"\s*[^\W\d]", text)]
     best: list = []
     for j, (_k, n) in enumerate(seen):
@@ -348,18 +377,20 @@ def sections(leaves: "list[str]") -> list:
         k, n = seen[j]
         begins[n] = k
         j = best[j][1]
-    # Those not read there, by the running head, or by where they must be.
-    numbers = sorted(begins)
-    for n, after in zip(numbers, numbers[1:]):
-        low, high = begins[n], begins[after]
-        for lost in range(n + 1, after):
-            said = rf"(?<!\d){lost}(?!\d)"
-            k = next((k for k in range(low, high + 1)
-                      if re.search(r"(?m)^[^\w§]{0,3}\S{0,2}\s*" + said, leaves[k])
-                      or re.search(said, " ".join(leaves[k].split("\n")[:3])[:170])),
-                     low if high - low <= 1 and after - n <= 4 else None)
-            if k is not None:
-                begins[lost] = low = k
+    # Those not read there, by the running head, or by where they must be:
+    # twice, for one found tells where those beside it are.
+    for _again in range(2):
+        numbers = sorted(begins)
+        for n, after in zip(numbers, numbers[1:]):
+            low, high = begins[n], begins[after]
+            for lost in range(n + 1, after):
+                said = rf"(?<!\d){lost}(?!\d)"
+                k = next((k for k in range(low, high + 1)
+                          if re.search(r"(?m)^[^\w§]{0,3}\S{0,2}\s*" + said, leaves[k])
+                          or re.search(said, " ".join(leaves[k].split("\n")[:3])[:170])),
+                         (low + high) // 2 if high - low <= 2 and after - n <= 4 else None)
+                if k is not None:
+                    begins[lost] = low = k
     rows: list = []
     for n in sorted(begins):
         if rows and rows[-1][1:] == (n - 1, begins[n]):
@@ -375,7 +406,7 @@ def paged(args: tuple) -> list:
     if (book, edition) in STARRED:
         rows = starred(leaves)
     elif old_books.WORKS[book].sections:
-        rows = sections(leaves)
+        rows = sections(leaves, book not in UNMARKED)
     else:
         step = old_books.leaves_a_page(book)
         rows = rising(runs(leaves, step, book == "litt", FAINT.get(scan, ())), step)

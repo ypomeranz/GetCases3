@@ -19,8 +19,9 @@ An *edition* is the year it was printed, or "*" for the one whose pages every
 later edition marks with a star: a page of Blackstone is a page of that.  The
 State Trials are cited by column, two to a leaf, and Coke upon Littleton by
 folio, whose two sides are "a" and "b"; both are kept as pages here.
-Greenleaf and Wigmore are cited by section, which is kept as the page too, and
-so is the chapter of an English statute, whose volume is the session that
+Greenleaf, Wigmore and Story are cited by section, which is kept as the page
+too (Story on the Constitution by either: "story" has its pages, "storyc" its
+sections), and so is the chapter of an English statute, whose volume is the session that
 passed it (see :mod:`old_acts`).
 
 A citation is linked only where the page it names is known: in a book and
@@ -81,6 +82,22 @@ class Work(NamedTuple):
 
 
 _S = r"[\s,]+"
+# Story wrote a shelf of them, each "Commentaries on" something.
+_STORY = r"(?:(?:J(?:oseph|\.)|Justice|Judge) ?)?Story(?:'s)?,? ?"
+_STORY_ON = (_STORY + r"(?:on |in )?(?:(?:his |the )?(?:Com(?:mentaries|m?\.)|Treatise),? ?"
+             r"(?:on |upon )?)?(?:the )?(?:Law of )?")
+_STORY_CONST = (r"(?:" + _STORY_ON + r"Const(?:itution|\.)?(?:,? (?:of )?(?:the )?"
+                r"(?:United States|U\. ?S\.))?,?|" + _STORY + r"Com(?:mentaries|m?\.)"
+                # Of his books only this has a third volume.
+                r"|(?<=3 )" + _STORY + r"(?=§))")
+_STORY_SHORT = r"(?:(?:J(?:oseph|\.)|Justice) ?)?Story"
+
+
+def _by_story(label: str, name: str) -> Work:
+    return Work("J. Story, " + label + " § {p}", _STORY_ON + name, _STORY_SHORT,
+                sections=True, volumes=False)
+
+
 _OF_ENGLAND = r"(?:,? (?:on|upon) the Laws? of England)?"
 _PLEAS = (r"(?:P\. ?C\.|PC\b|Pl(?:eas|\.)?,? (?:of )?(?:the )?Cr(?:own|\.)?(?! L))")
 
@@ -169,6 +186,20 @@ WORKS = {
                   r"(?: of England)?",
                   volumes=False, editions=(1713, 1716, 1739, 1779, 1794, 1820),
                   usual=""),
+    "story": Work("{v} J. Story, Commentaries on the Constitution {p}",
+                  _STORY_CONST, _STORY_SHORT,
+                  editions=(1833, 1851, 1858, 1873, 1891), usual=""),
+    "storyc": Work("J. Story, Commentaries on the Constitution § {p}",
+                   _STORY_CONST, _STORY_SHORT, sections=True, volumes=False,
+                   editions=(1833, 1851, 1858, 1873, 1891), usual=""),
+    "storyeq": _by_story("Equity Jurisprudence", r"Eq(?:uity|\.)?,?(?: ?Jur(?:isprudence|is?\.|\.)?,?)?"),
+    "storypl": _by_story("Equity Pleadings", r"Eq(?:uity|\.)?,? ?Pl(?:eadings?|ead?\.|\.)?,?"),
+    "storycl": _by_story("Conflict of Laws", r"Conf(?:lict|lic\.|l?\.)?,? ?(?:of )?(?:the )?L(?:aws?|\.),?"),
+    "storyb": _by_story("Bailments", r"Bail(?:ments?|m?\.)?,?"),
+    "storya": _by_story("Agency", r"Ag(?:ency|\.),?"),
+    "storyx": _by_story("Bills of Exchange", r"Bills?(?: of Ex(?:change|ch?\.))?,?"),
+    "storyn": _by_story("Promissory Notes", r"(?:Prom(?:issory|\.) ?)?Notes?,?"),
+    "storyp": _by_story("Partnership", r"Part(?:nership|n?\.),?"),
     "realm": Work("{v} Statutes of the Realm {p}",
                   r"(?:The )?Stat(?:utes?|s?\.)? of (?:the )?Realm"),
     # Ruffhead's Statutes at Large, whose "volume" is a session and whose
@@ -193,7 +224,7 @@ _DASH = r"[-‐‑‒–—−]"
 _RANGE = r"(?: ?" + _DASH + r" ?\*?\d{1,4}(?!\d))?"
 _VOLUME = r"(?:(?P<vol>\d{1,2}|[IVX]{1,5})(?:d|st|nd|rd|th|A)?\.?,? )"
 # "§ 1397", "sec. 49", "§§ 436-7": not "§ 4.10.1", of a later book.
-_SECTION = (r"(?P<some>§§ ?|sects?\. ?|secs?\.,? ?|[Ss]ections? |§ ?)"
+_SECTION = (r"(?P<some>§§ ?|sects?\. ?|secs?\.,? ?|[Ss]ections? |§ ?|\b[sg] (?=\d))"
             r"(?P<page>\d{1,4})(?P<side>[a-z]\b)?(?!\d)(?!\.\d)(?P<star>(?!))?")
 _CITE_RES = {
     key: re.compile(
@@ -206,6 +237,10 @@ _CITE_RES = {
     for key, work in WORKS.items() if key != "act"}
 _SUPRA_RES = {
     key: re.compile(
+        # "3 Story § 1890", "Story, supra note 6, at §§ 1890-91"
+        r"(?<![\w.$])(?:(?P<vol>\d{1,2}) )?(?P<name>" + work.author + r")(?:'s)?"
+        r"(?P<before>)(?P<which>)(?:,? supra(?:,? (?:note|n\.) ?\d+(?!\d))?)?,? ?(?:at )?"
+        + _SECTION + _RANGE) if work.sections else re.compile(
         r"(?<![\w.$])(?:(?P<vol>\d{1,2}) )" + ("" if work.volumes else "?")
         + r"(?P<name>" + work.author + r")(?:'s)?"
         r"(?P<before>)(?P<which>),? (?:supra(?:,? (?:note|n\.) ?\d+(?!\d))?,? (?:at )?|at )"
@@ -213,7 +248,7 @@ _SUPRA_RES = {
     for key, work in WORKS.items() if work.author}
 _ANY_RE = re.compile(
     r"St(?:ate|\.)? ?Tr|Blac?k?|Bl\.|Kent|Lit|Inst|Hal|Hawk|East|Steph|Ell|"
-    r"Debates|Farrand|Records|Greenl|Wigm|Cooley|Jardine|Gilb|Realm")
+    r"Debates|Farrand|Records|Greenl|Wigm|Cooley|Jardine|Gilb|Realm|Story")
 # Another page after the first: ", 15-16, 24", ", at 585".  Not the volume of
 # the citation that follows (", 3 Hale"), nor its note's number.
 _PIN_RE = re.compile(
@@ -278,13 +313,49 @@ def leaves_a_page(work: str) -> int:
     return 2 if work == "st" else 1
 
 
+#: The sections in each volume of Story on the Constitution: three in the
+#: first edition, and two in the later ones, which number some of them anew.
+_STORY_VOLUMES = {"1833": ((1, 516), (517, 1095), (1096, 1911)),
+                  "1851-1891": ((1, 1053), (1054, 1975))}
+#: The last that has one number in them all.
+_STORY_ALIKE = 482
+
+
+def _story_edition(work: str, page: int, stated: int) -> str:
+    """The one edition of Story whose volume *stated* (0: none was) can have
+    the section *page*, "" where more than one can."""
+    if work == "story":
+        return "1833" if stated == 3 else ""
+    able = [edition for edition, volumes in _STORY_VOLUMES.items()
+            if any(first <= page <= last for n, (first, last) in
+                   enumerate(volumes, 1) if stated in (0, n))]
+    return able[0] if len(able) == 1 or able and page <= _STORY_ALIKE else ""
+
+
+def _held(edition: "str | None", editions: dict) -> str:
+    """Which of *editions* has the year *edition* begins with."""
+    year = (edition or "")[:4]
+    return next((e for e in editions if year and
+                 e[:4] <= year <= (e.partition("-")[2] or e)), "")
+
+
 def _edition(work: str, vol: int, star: bool, year: int,
-             last: "str | None") -> str:
+             last: "str | None", page: int = 0, stated: int = 0) -> str:
     """The edition whose pages a citation counts by, "" where that is not
     one of those listed.  One that names no year is to the edition the text
-    last cited (*last*), and failing that to the starred pages."""
+    last cited (*last*), and failing that to the starred pages.  Story on the
+    Constitution can be told by the *page*, or the section, of the volume
+    *stated*."""
     editions = _index().get((work, vol), {})
-    if star and WORKS[work].editions or WORKS[work].sections:
+    if work == "storyeq" and (year >= 1918 or year == 14):
+        return ""                   # the fourteenth edition, numbered anew
+    if work in ("story", "storyc") and not year:
+        if last == "" and not stated:
+            return ""               # of an edition cited before, not held
+        told = _story_edition(work, page, stated)
+        return told or _held(last, editions)
+    if star and WORKS[work].editions or (
+            WORKS[work].sections and not WORKS[work].editions):
         return STAR if STAR in editions else ""
     for edition in editions:
         first, _, end = edition.partition("-")
@@ -436,16 +507,18 @@ def _page(work: str, m: re.Match, group: str = "page") -> int:
 
 
 def _year(work: str, printed: str) -> int:
-    """When the edition a citation names, "2d ed. 1871", was printed, 0 where
-    it names none.  The number of one is surer than its year, which may be a
+    """When the edition a citation names, "2d ed. 1871", was printed, or the
+    edition's number where that is all that is said, 0 where it names none.  The number of one is surer than its year, which may be a
     later printing's."""
     editions = WORKS[work].editions
     nth = _ORDINAL_RE.search(printed)
+    if editions and re.search(r"\b[Aa]br", printed):
+        return 1                    # an abridgment, paged and numbered anew
     if nth and editions:
         n = int(nth[1])
         return editions[n - 1] if 0 < n <= len(editions) else 1
     years = _A_YEAR_RE.findall(printed)
-    return int(years[-1]) if years else 0
+    return int(years[-1]) if years else int(nth[1]) if nth else 0
 
 
 # A word parted at the end of a printed line, "Com- mentaries", and the space
@@ -469,6 +542,12 @@ def _squeezed(text: str) -> "tuple[str, list[int] | None]":
     return "".join(pieces), at
 
 
+def _last_named(by_name: list, at: int, key: str) -> bool:
+    """Whether the book of Story's named last before *at* is *key*."""
+    i = bisect.bisect_left(by_name, (at, "")) - 1
+    return i >= 0 and by_name[i][1][:6].rstrip("c") == key[:6].rstrip("c")
+
+
 def iter_cites(text: str) -> "list[tuple[int, int, str]]":
     """Every citation to one of the books in *text* whose page is known, as
     ``(start, end, spec)`` in document order.
@@ -486,9 +565,17 @@ def iter_cites(text: str) -> "list[tuple[int, int, str]]":
     cited: dict = {}            # where each book is first cited
     for start, _end, key, _m in found:
         cited.setdefault(key, start)
-    found += [(m.start(), -m.end(), key, m)
-              for key, rx in _SUPRA_RES.items() if key in cited
-              for m in rx.finditer(plain) if m.start() > cited[key]]
+    # "Story § 1555" is of whichever of his books was last cited by its name.
+    by_name = [(start, key) for start, _end, key, _m in sorted(
+        found, key=lambda f: f[:2]) if key.startswith("story")]
+    for key, rx in _SUPRA_RES.items():
+        if key == "storyc" and "story" in cited:    # by page, and then so
+            cited[key] = min(cited["story"], cited.get(key, len(plain)))
+        if key in cited:
+            found += [(m.start(), -m.end(), key, m) for m in rx.finditer(plain)
+                      if m.start() > cited[key] and (
+                          not key.startswith("story")
+                          or _last_named(by_name, m.start(), key))]
     found.sort(key=lambda f: f[:2])
     out: list = []
     done = 0
@@ -500,8 +587,9 @@ def iter_cites(text: str) -> "list[tuple[int, int, str]]":
         vol = _volume(key, m["vol"])
         if key == "inst" and vol == 1:      # "1 Inst. 36 b": upon Littleton
             key = "litt"
-        if key == "wig":                    # its sections say where they are
-            vol = 0
+        stated = vol
+        if WORKS[key].sections and not WORKS[key].volumes:
+            vol = 0                         # its sections say where they are
         page = _page(key, m)
         end = -neg_end
         pins = []
@@ -517,10 +605,14 @@ def iter_cites(text: str) -> "list[tuple[int, int, str]]":
         said = _YEAR_RE.match(plain, last)
         printed = " ".join(filter(None, (
             m["before"], m["which"], said["in"] if said else "")))
+        if said and plain[said.end():].startswith((" (abr", " (Abr")):
+            printed += " abr."
         year = _year(key, printed)
-        edition = _edition(key, vol, bool(m["star"]), year, editions.get(key))
+        shared = "story" if key == "storyc" else key
+        edition = _edition(key, vol, bool(m["star"]), year, editions.get(shared),
+                           page, stated)
         if year or m["star"]:
-            editions[key] = edition
+            editions[shared] = edition
         if not edition or not locate(key, vol, page, edition):
             continue
         reach = WORKS[key].reach

@@ -154,7 +154,7 @@ Press **Ctrl+Space** and type one of these, then press Enter:
 | The Federal Register | `88 Fed. Reg. 382` |
 | Legislative history | `116 Cong. Rec. 36481`, `S. Rep. No. 95-797` |
 | An SEC decision | `8 S.E.C. 893, 915` |
-| An old treatise or trial | `4 Bl. Comm. *150`, `2 How. St. Tr. 1, 15`, `1 Greenl. Ev. § 99` |
+| An old treatise or trial | `4 Bl. Comm. *150`, `2 How. St. Tr. 1, 15`, `1 Greenl. Ev. § 99`, `3 Story § 1890` |
 | An English statute, 1225 to 1800 | `13 Eliz. 1, c. 5`, `1 Statutes of the Realm 110` |
 | The English Reports | `156 Eng. Rep. 145` |
 
@@ -266,8 +266,12 @@ Every citation, whether in a scan, in the text or in a brief you open, is a link
   Littleton), Hale's, Hawkins's and East's Pleas of the Crown, Stephen's
   History of the Criminal Law, Elliot's Debates, Farrand's Records, Jardine's
   Criminal Trials, Gilbert on evidence, Hale's History of the Common Law,
-  Cooley's Constitutional Limitations, and Greenleaf and Wigmore on evidence by
-  section. Wigmore opens in the first edition (1904), the latest there,
+  Cooley's Constitutional Limitations, and by section Greenleaf and Wigmore on
+  evidence and Story's Commentaries (on the Constitution, which also opens by
+  page, equity jurisprudence and pleadings, conflict of laws, bailments, agency,
+  bills, notes and partnership). Story numbered some sections on the
+  Constitution anew in 1851, so one opens in the edition cited, or the only one
+  whose volume has it, and where that can't be told is left unlinked. Wigmore opens in the first edition (1904), the latest there,
   whose sections later ones mostly kept the numbers of; the eighth edition of
   Cooley is not there, and a citation to it is left unlinked. Short
   forms (`1 Hale, supra, at 585`) and an `Id., at 24` after one open too.
@@ -711,7 +715,7 @@ with a `data` folder beside it, as earlier versions made, goes on using that.
 | CourtListener's numbers for opinions (`opinion_numbers.tsv.gz`) | What it calls the opinions of most cases in those three lists, for its searches of the cases citing one, built by `tools/build_opinion_numbers.py` from the data it publishes |
 | Cases' other citations (`parallel_cites.tsv.gz`) | Where the Caselaw Access Project has a case that was cited to a reporter it did not scan (N.Y.S.2d, the first N.E.), built by `tools/build_parallel_cites.py` from the data CourtListener publishes |
 | Where conference reports are printed (`conference_index.tsv.gz`) | The page of the bound Congressional Record that prints each conference report GovInfo has no copy of, 1906 to 1994, built by `tools/build_conference_index.py` from the Record's own histories of bills |
-| Where the old books' pages are (`old_books.tsv.gz`) | The leaf of an Internet Archive scan each page of those treatises and trials is, and each section of Greenleaf and Wigmore and each act in Ruffhead's Statutes at Large, built by `tools/build_old_books.py` and `tools/build_old_acts.py` from the heads of the pages in the Archive's reading of the scans |
+| Where the old books' pages are (`old_books.tsv.gz`) | The leaf of an Internet Archive scan each page of those treatises and trials is, and each section of Greenleaf, Wigmore and Story and each act in Ruffhead's Statutes at Large, built by `tools/build_old_books.py` and `tools/build_old_acts.py` from the heads of the pages in the Archive's reading of the scans |
 | [Oyez](https://www.oyez.org/) | Supreme Court case summaries and line-ups |
 | [SCOTUSblog](https://www.scotusblog.com/) | Supreme Court docket briefs |
 | [Office of the Law Revision Counsel](https://uscode.house.gov/) | The U.S. Code |

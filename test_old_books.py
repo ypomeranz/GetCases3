@@ -151,6 +151,52 @@ class DetectionTests(unittest.TestCase):
             ("1 Greenleaf on Evidence, 12th ed., § 275", "1 S. Greenleaf, Evidence § 275")])
         self.assertEqual(read("The New Wigmore § 4.10.1; The New Wigmore § 411"), [])
 
+    def test_story_s_books_are_told_apart(self):
+        for text, label in (
+                ("Story on Bailments, § 545", "Bailments § 545"),
+                ("2 Story's Eq. Jur. § 1422", "Equity Jurisprudence § 1422"),
+                ("Story, Eq. Pl. § 72", "Equity Pleadings § 72"),
+                ("J. Story, Commentaries on the Conflict of Laws § 586",
+                 "Conflict of Laws § 586"),
+                ("Story, Agency, § 470", "Agency § 470"),
+                ("Story on Promissory Notes, § 186", "Promissory Notes § 186"),
+                ("Story on Bills of Exchange, § 176", "Bills of Exchange § 176"),
+                ("Story on Partnership, § 90", "Partnership § 90")):
+            self.assertEqual(read(text), [(text, "J. Story, " + label)])
+        # A case in his reports, and an edition whose sections are others.
+        self.assertEqual(read("In re Babcock, 3 Story 393, 399 (1844); 2 Story, 188; "
+                              "1 Story's Laws 59; 2 Story's Equity Jurisprudence "
+                              "§§ 580-602 (14th ed. 1918)"), [])
+
+    def test_story_on_the_constitution_is_by_the_edition(self):
+        name = "J. Story, Commentaries on the Constitution "
+        of = "J. Story, Commentaries on the Constitution of the United States "
+        for text, label in (
+                (f"3 {of}§ 1783 (1833)", name + "§ 1783 (1833)"),
+                (f"2 {of}§ 1788 (5th ed. 1891)", name + "§ 1788 (1851-1891)"),
+                (f"3 {of}662 (1833)", "3 " + name + "662 (1833)"),
+                (f"1 {of}462 (5th ed. 1891)", "1 " + name + "462 (1891)"),
+                # By the volume: three in the first edition, and then two.
+                ("3 Story § 1890", name + "§ 1890 (1833)"),
+                ("2 Story on the Constitution, § 1791", name + "§ 1791 (1851-1891)"),
+                ("2 Story Const. § 600", name + "§ 600 (1833)"),
+                # Or the same in them all.
+                ("Story on the Constitution, § 208", name + "§ 208 (1833)")):
+            self.assertEqual([found[1] for found in read(text)], [label], text)
+        for text in ("Story on the Constitution, § 1555", f"{of}§ 497 (abr. ed. 1833)",
+                     f"{of}§ 497, p. 354 (1833) (abridged version)",
+                     f"{of}§ 991, p. 701 (R. Rotunda & J. Nowak eds. 1987)"):
+            self.assertEqual(read(text), [], text)
+
+    def test_story_alone_is_the_one_last_cited(self):
+        self.assertEqual([label for _s, label in read(
+            "J. Story, Commentaries on the Constitution § 1555 (1833). Story § 1563. "
+            "Story on Bailments § 20. Story, supra, at § 25.")], [
+            "J. Story, Commentaries on the Constitution § 1555 (1833)",
+            "J. Story, Commentaries on the Constitution § 1563 (1833)",
+            "J. Story, Bailments § 20", "J. Story, Bailments § 25"])
+        self.assertEqual(read("Story § 1563."), [])
+
     def test_cooley_is_by_the_edition(self):
         name = "T. Cooley, Constitutional Limitations "
         self.assertEqual([label for _s, label in read(
@@ -236,7 +282,9 @@ class IndexTests(unittest.TestCase):
             "east": [1, 2], "stephen": [1, 2, 3], "elliot": [1, 2, 3, 4, 5],
             "farrand": [1, 2, 3], "greenl": [1, 2, 3], "wig": [0], "cooley": [0],
             "jard": [1, 2], "gilb": [0, 1], "hhist": [0],
-            "realm": list(range(1, 10))})
+            "realm": list(range(1, 10)), "story": [1, 2, 3],
+            **{key: [0] for key in ob.WORKS if key.startswith("story")
+               and key != "story"}})
 
     def test_a_page_is_on_one_leaf_and_the_leaves_go_forward(self):
         for (work, vol), editions in ob._index().items():
