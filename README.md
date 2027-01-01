@@ -60,6 +60,12 @@ folder (settings and bookmarks).
 **To update,** use **Settings → Check for Updates…**: it downloads the new
 version, puts it in this one's place and opens it. macOS does not ask again.
 
+### On an Android phone
+
+Download **GetCases.apk** from the
+[latest release](https://github.com/ypomeranz/GetCases3/releases/latest) and open
+it. See [GetCases for Android](android/README.md).
+
 On Linux, or to run GetCases from its source, follow the steps below.
 
 ### 1. Install Python

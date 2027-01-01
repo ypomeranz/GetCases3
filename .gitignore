@@ -2,6 +2,9 @@
 *.keystore
 *.jks
 
+# The Android app is published with each release, not kept here.
+*.apk
+
 __pycache__/
 *.pyc
 *.pyo

@@ -52,8 +52,11 @@ Settings, forgets it all.
 
 ## Installing it
 
-Copy [`GetCases.apk`](GetCases.apk) to the phone and open it; Android asks once to allow
-installing from that app. It needs Android 8 or later.
+On the phone, download **GetCases.apk** from the
+[latest release](https://github.com/ypomeranz/GetCases3/releases/latest) and
+open it; Android asks once to allow installing from the browser. It needs
+Android 8 or later. To update, open a newer one: it goes over the one you have
+and keeps your token, bookmarks and history.
 
 A free CourtListener token (Settings) is not required, but adds its cases to
 the search and its texts to those that can be read. Without one, a case cited
@@ -92,7 +95,8 @@ python android\tests\test_mobile.py
 
 GitHub builds it too, when something in this folder changes or when asked to
 (*Actions ▸ Android ▸ Run workflow*), and keeps it under the run's *Artifacts*
-for two weeks.
+for two weeks. A release's tag builds it too, and publishes it with the Windows
+and Mac programs (see [BUILDING.md](../BUILDING.md#publishing-it)).
 
 ### One key for every build
 

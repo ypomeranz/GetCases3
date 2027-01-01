@@ -151,9 +151,13 @@ jobs:
           compression-level: 0
           retention-days: 14
 
+  android:
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/android.yml
+    secrets: inherit
   publish:
     if: github.ref_type == 'tag'
-    needs: [windows, mac]
+    needs: [windows, mac, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -175,16 +179,18 @@ jobs:
       - name: Publish
         run: |
           cat > notes.md <<'NOTES'
-          | Your computer | Download |
+          | Your computer or phone | Download |
           | --- | --- |
           | Windows | **GetCases.exe** |
           | Mac with Apple silicon (M1 or later) | **GetCases-mac-arm64.zip** |
           | Mac with an Intel processor | **GetCases-mac-x86_64.zip** |
+          | Android phone (Android 8 or later) | **GetCases.apk** |
 
           Nothing else needs to be installed. GetCases is not signed by a registered company, so the first time you open it:
 
           - **Windows** says *Windows protected your PC*: click **More info**, then **Run anyway**.
           - **Mac**: open the zip, drag GetCases to **Applications** and open it. When macOS says it can't check it, go to **System Settings → Privacy & Security**, click **Open Anyway**, and open it again. That is once only: **Settings → Check for Updates…** installs later versions by itself.
+          - **Android** asks once to allow installing from your browser. To update, open the newer GetCases.apk over the one you have.
           NOTES
           # The release is there already if the tag was made by publishing one.
           if gh release view "$TAG" > /dev/null 2>&1; then

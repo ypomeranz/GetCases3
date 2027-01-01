@@ -1,5 +1,6 @@
-# Builds the Android app (see android/README.md) and publishes nothing: the
-# app is under the run's Artifacts for two weeks.
+# Builds the Android app (see android/README.md): it is under the run's
+# Artifacts for two weeks.  For a release, build.yml calls this and publishes
+# the app with the others.
 #
 # It is built when something of its own changes, and whenever asked for
 # (Actions > Android > Run workflow), as after a change to the desktop's code,
@@ -7,7 +8,7 @@
 #
 # It is signed with the key in the repository's secret ANDROID_KEYSTORE, a
 # debug.keystore in base64, so that each build installs over the last; without
-# that secret, with a key of the run's own.
+# that secret, with a key of the run's own, which a release may not be.
 name: Android
 
 on:
@@ -17,6 +18,7 @@ on:
       - .github/workflows/android.yml
       - android/**
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -44,6 +46,10 @@ jobs:
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
         run: |
+          if [ -z "$KEYSTORE" ] && [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "::error::There is no ANDROID_KEYSTORE secret: this release would not install over the last."
+            exit 1
+          fi
           if [ -z "$KEYSTORE" ]; then
             echo "::notice::There is no ANDROID_KEYSTORE secret: this build has a key of its own, and will not install over another."
             exit 0
@@ -65,10 +71,11 @@ jobs:
         run: |
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs android/app/build/outputs/apk/release/app-release.apk | tee signed.txt
           grep -q "SHA-256 digest: $KEY_PRINT" signed.txt
+          mv android/app/build/outputs/apk/release/app-release.apk GetCases.apk
       - uses: actions/upload-artifact@v4
         with:
           name: program-android
-          path: android/app/build/outputs/apk/release/app-release.apk
+          path: GetCases.apk
           if-no-files-found: error
           compression-level: 0
           retention-days: 14

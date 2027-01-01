@@ -170,9 +170,9 @@ Or, on GitHub, **Releases → Draft a new release**, give it that tag and publis
 it with no files: they are added when they are built, in about a quarter of an
 hour.
 
-GitHub builds the Windows program and both Mac ones, opens each to see that it
-starts, and publishes them together as that release
-(`.github/workflows/build.yml`). If anything fails, nothing is published; the
+GitHub builds the Windows program, both Mac ones and the Android app, opens each
+of the computers' to see that it starts, and publishes them together as that
+release (`.github/workflows/build.yml`). If anything fails, nothing is published; the
 **Actions** page says what. Tag at most one release a day: packaged programs
 compare the tag with the date they were built.
 
@@ -182,14 +182,18 @@ programs, and a picture of each just after it started, are under that run's
 
 Mac programs built without the `MAC_SIGNING_KEY` secret are published all the
 same, with a warning on the run's page (see [The key it is signed
-with](#the-key-it-is-signed-with)).
+with](#the-key-it-is-signed-with)). The Android app is not: without the
+`ANDROID_KEYSTORE` secret nothing is published, for phones could not install it
+over the last (see [One key for every
+build](android/README.md#one-key-for-every-build)).
 
 ### By hand
 
 1. On GitHub, open the project and choose **Releases → Draft a new release**.
 2. Give it the tag `v` and the build's date, without extra zeros: `v2026.12.24`,
    `v2027.1.5`. Packaged programs compare this with their own date.
-3. Drag in `dist\GetCases.exe`, the Mac zip or zips, or both. Keep the endings:
+3. Drag in `dist\GetCases.exe`, the Mac zip or zips, and the Android app, renamed
+   `GetCases.apk`, or those of them you have. Keep the endings:
    Windows programs look for an `.exe`, Mac ones for a `.zip` or `.dmg`. Keep the
    Mac zips' whole names too: a Mac installs by itself only the one named for its
    kind of processor.
