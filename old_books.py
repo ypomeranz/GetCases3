@@ -45,6 +45,10 @@ import old_acts
 
 INDEX_FILENAME = "old_books.tsv.gz"
 VIEWER_URL = "https://archive.org/details/{}/page/n{}"
+#: A book the Archive hasn't, listed with "google:" before its number there:
+#: Google Books opens one at the page printed.
+GOOGLE = "google:"
+GOOGLE_URL = "https://books.google.com/books?id={}&pg=PA{}"
 
 #: The edition whose pages later ones star.
 STAR = "*"
@@ -293,7 +297,7 @@ def _edition(work: str, vol: int, star: bool, year: int,
             STAR if year == WORKS[work].editions[0] else "")
         return named if named in editions else ""
     if work == "kent" and 1826 <= year <= 1830:
-        return ""                   # the first edition of a volume not held
+        return ""                   # the first edition, of no such volume
     return STAR if STAR in editions else ""
 
 
@@ -306,6 +310,8 @@ def locate(work: str, vol: int, page: int, edition: str = STAR) -> str:
     first, _last, leaf, scan = rows[i]
     if not WORKS[work].sections:            # whose rows are of one leaf each
         leaf += (page - first) // leaves_a_page(work)
+    if scan.startswith(GOOGLE):
+        return GOOGLE_URL.format(scan[len(GOOGLE):], leaf)
     return VIEWER_URL.format(scan, leaf)
 
 
@@ -397,9 +403,15 @@ def by_section(spec: "str | dict") -> bool:
 
 
 def page_url(spec: "str | dict") -> str:
-    """Where to read *spec*: the cited page, in the Archive's viewer."""
+    """Where to read *spec*: the cited page, in the viewer of whoever has it."""
     s = parse_spec(spec)
     return locate(s["b"], s["v"], s["pin"] or s["p"], s["ed"]) if s else ""
+
+
+def held_by(spec: "str | dict") -> str:
+    """Whose scan *spec* opens."""
+    return ("Google Books" if "//books.google." in page_url(spec)
+            else "the Internet Archive")
 
 
 # ---------------------------------------------------------------------------

@@ -124,8 +124,12 @@ class DetectionTests(unittest.TestCase):
                          "10518705bsb")
         self.assertEqual(leaf("1 W. Blackstone, Commentaries *130")[0],
                          "10725310bsb")
-        # No scan is listed of the first edition of Kent's second volume.
-        self.assertEqual(read("2 J. Kent, Commentaries on American Law 191 (1827)"), [])
+        # The first edition of Kent's second volume, which Google Books has.
+        text = "2 J. Kent, Commentaries on American Law 275–276 (1827)"
+        (_s, _e, spec), = ob.iter_cites(text)
+        self.assertEqual(ob.page_url(spec), "https://books.google.com/books"
+                                            "?id=_PFBAAAAYAAJ&pg=PA275")
+        self.assertEqual(ob.held_by(spec), "Google Books")
 
     def test_a_citation_with_no_year_is_to_the_edition_cited_before(self):
         text = ("1 W. Blackstone, Commentaries 130 (1765). And 1 Blackstone 134; "

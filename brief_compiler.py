@@ -460,7 +460,7 @@ def _resolve_statute(resolver, auth: Authority) -> _Resolved:
         return _Resolved(note="SEC decision — HathiTrust's scan opens only in "
                               "a web browser: " + sec_decisions.page_url(auth.value))
     if auth.kind == "book":
-        return _Resolved(note="read it at the Internet Archive: "
+        return _Resolved(note=f"read it at {old_books.held_by(auth.value)}: "
                               + old_books.page_url(auth.value))
     return _Resolved(note=_NOTE_ONLY.get(auth.kind, "not a downloadable source"))
 

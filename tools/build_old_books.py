@@ -73,7 +73,7 @@ SCANS = {
                           3: "10518707bsb", 4: "10518708bsb"},
     ("bl", "*"): {1: "10725310bsb", 2: "10725311bsb",
                   3: "10725312bsb", 4: "10725313bsb"},
-    # Kent: the first edition (no scan of its second volume is there), and
+    # Kent: the first edition (its second volume is in GOOGLE), and
     # the thirteenth and fourteenth, with the stars of the standard pages
     ("kent", "1826-1830"): {1: "commentariesona13kentgoog",
                             3: "commentariesona04kentgoog",
@@ -135,6 +135,11 @@ SCANS = {
 #: has before its page 1: plates are bound in as it goes.
 FAINT = {"statutes-of-the-realm-v-1-1101-1377": (170, 192), _REALM_4: (84, 95),
          "the-statutes-of-the-realm-3": (54, 66)}
+
+#: work, edition -> the volumes the Archive has no scan of and Google Books
+#: has: each one's number there, and its last page.  Nothing is read of them,
+#: for a link there is to the page printed.
+GOOGLE = {("kent", "1826-1830"): {2: ("_PFBAAAAYAAJ", 515)}}
 
 #: Those read by the stars in their text, for want of pages of their own.
 STARRED = {("kent", "*"), ("cooley", "1871"), ("cooley", "1874")}
@@ -429,6 +434,9 @@ def main() -> None:
         for (volume, *_act), found in zip(acts, pool.imap(build_old_acts.chapters, (
                 (read((work, scan)), first, last) for _v, scan, first, last in acts))):
             places.setdefault(volume, []).append(found)
+    rows += [(book, vol, edition, 1, last, 1, "google:" + number)
+             for (book, edition), vols in GOOGLE.items()
+             for vol, (number, last) in vols.items()]
     had: set = set()
     for volume, found in places.items():
         for its in found:                   # what the volume before ended with

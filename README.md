@@ -272,7 +272,8 @@ Every citation, whether in a scan, in the text or in a brief you open, is a link
   Cooley is not there, and a citation to it is left unlinked. Short
   forms (`1 Hale, supra, at 585`) and an `Id., at 24` after one open too.
   Some editions are paged differently: a citation that says it is to the first
-  edition of Blackstone or Kent, or to one of Hawkins's, opens that one. One
+  edition of Blackstone or Kent, or to one of Hawkins's, opens that one (the
+  first edition of Kent's second volume at Google Books, for want of it there). One
   that stars its page, or says no year, opens an edition with the standard
   pages, and may be a few pages off where its writer used the first. A page
   that cannot be placed is left unlinked.
@@ -719,6 +720,7 @@ with a `data` folder beside it, as earlier versions made, goes on using that.
 | State legislatures | California and Florida statutes in the app; other states' statute citations open on the state's official site |
 | [Congress.gov](https://www.congress.gov/), the [Internet Archive](https://archive.org/), [HathiTrust](https://www.hathitrust.org/) | The Annals of Congress, Register of Debates and Congressional Globe; older reports and documents |
 | [Internet Archive](https://archive.org/) | Scans of the old treatises, the State Trials and the English statutes, opened at the cited page |
+| [Google Books](https://books.google.com/) | The first edition of Kent's second volume (1827), likewise |
 | [HathiTrust](https://www.hathitrust.org/) | The SEC's Decisions and Reports (1934 to 2006), opened at the cited page; the page index was built from the [HathiTrust Research Center](https://analytics.hathitrust.org/)'s Extracted Features |
 | [CommonLII](http://www.commonlii.org/) | The English Reports (cases from 1220 to 1865) |
 

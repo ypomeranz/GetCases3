@@ -66,14 +66,15 @@ def open_sec(parent: tk.Misc, spec: str,
 def open_book(parent: tk.Misc, spec: str,
               status=lambda _s: None, *, app=None) -> None:
     """Open a citation to an old treatise or trial (a ``("book", spec)``
-    action) at the cited page of the Internet Archive's scan, in the web
-    browser: the book is there to be read around in, which a page or two
-    fetched into a viewer here would not be.  Kept in History, one entry a
+    action) at the cited page of the Internet Archive's scan, or Google's, in
+    the web browser: the book is there to be read around in, which a page or
+    two fetched into a viewer here would not be.  Kept in History, one entry a
     trial or a page of a treatise."""
     label = old_books.spec_label(spec) or "the book"
     webbrowser.open(old_books.page_url(spec))
     try:
-        status(f"Opened {label} at the Internet Archive, in your web browser.")
+        status(f"Opened {label} at {old_books.held_by(spec)}, in your web "
+               "browser.")
     except tk.TclError:
         pass
     if hasattr(app, "history"):
