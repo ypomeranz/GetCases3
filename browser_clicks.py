@@ -31,8 +31,8 @@ RAISE_FOR_S = 30.0
 #: citation_opener.follow_citation opens.
 KINDS = frozenset((
     "cite", "usc", "cfr", "rule", "const", "statestat", "browse",
-    "statpdf", "frpdf", "leghist", "sec", "engrep", "recap", "fedcas",
-    "scotus"))
+    "statpdf", "frpdf", "leghist", "sec", "book", "engrep", "recap",
+    "fedcas", "scotus"))
 #: Those whose value is a web page's address.
 WEB_PAGES = ("browse", "statpdf", "frpdf")
 

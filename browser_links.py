@@ -34,6 +34,7 @@ import fed_cas
 import fed_rules
 import leghist_fetch
 import neutral_cites
+import old_books
 import sec_decisions
 import state_ca
 import state_fl
@@ -271,6 +272,8 @@ def browser_url(action: "tuple[str, str]", text: str = "") -> str:
         return leghist_fetch.browser_url(value) or ""
     if kind == "sec":
         return sec_decisions.page_url(value)
+    if kind == "book":
+        return old_books.page_url(value)
     if kind == "scotus":
         return scotus_docket_url(value)
     if kind == "recap":

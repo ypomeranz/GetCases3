@@ -21,6 +21,7 @@ import fed_cas
 import fed_rules
 import federal_register
 import legislative_history
+import old_books
 import sec_decisions
 import state_statutes
 import statutes_at_large
@@ -223,18 +224,24 @@ class CitationReader:
         if kind == "sec":
             return ((kind, sec_decisions.with_page(value, page))
                     if sec_decisions.pin_in_range(value, page) else None)
+        if kind == "book":
+            spec = old_books.with_page(value, page)
+            return (kind, spec) if spec else None
         return self._last       # a statute or a rule: opened again
 
     def _find(self, text: str) -> list[_Found]:
         """Every citation the patterns find in *text*, by where it begins,
         the longest first; one another begins inside is not yet dropped."""
-        # Legislative history and the SEC's reports come before the cases,
+        # Legislative history, the SEC's reports and the old books ("2 How.
+        # St. Tr. 1", "4 Bl. Com. 150") come before the cases,
         # whose pattern would read "116 Cong. Rec. 36481" as a reporter's:
         # of two as long, the first listed is kept.
         found = [_Found(start, end, "leghist", ("leghist", spec))
                  for start, end, spec in legislative_history.iter_cites(text)]
         found += [_Found(start, end, "sec", ("sec", spec))
                   for start, end, spec in sec_decisions.iter_cites(text)]
+        found += [_Found(start, end, "book", ("book", spec))
+                  for start, end, spec in old_books.iter_cites(text)]
         found += self._find_cases(text)
         for kind, pattern, spec_of in (
                 ("usc", us_code.USC_CITE_RE, us_code.cite_spec),

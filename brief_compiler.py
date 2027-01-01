@@ -37,6 +37,7 @@ from typing import Callable, Optional
 import bluebook_names
 import citations
 import legislative_history
+import old_books
 import sec_decisions
 
 __all__ = [
@@ -63,8 +64,9 @@ class Authority:
     docket / WL number, "usc"/"cfr"/"rule"/"const"/"statestat" for a statute
     source, "statpdf" for a Statutes at Large scan, "frpdf" for a Federal
     Register scan, "leghist" for legislative history (the Congressional
-    Record, a report, the Globe …), and "sec" for a decision in the SEC's
-    Decisions and Reports. ``value`` is that action's payload. ``name``/``year`` are
+    Record, a report, the Globe …), "sec" for a decision in the SEC's
+    Decisions and Reports, and "book" for a page of an old treatise or trial
+    (see old_books). ``value`` is that action's payload. ``name``/``year`` are
     scraped from the brief only as a last-resort fallback for the file name."""
 
     kind: str
@@ -94,6 +96,8 @@ class Authority:
             return legislative_history.spec_label(self.value) or self.value
         if self.kind == "sec":
             return sec_decisions.spec_label(self.value, with_pin=False) or self.value
+        if self.kind == "book":
+            return old_books.spec_label(self.value) or self.value
         return self.value
 
 
@@ -185,6 +189,9 @@ def collect_authorities(text: str) -> list[Authority]:
             # One entry a decision, however many of its pages are cited.
             value = sec_decisions.base_spec(str(value))
             key = (kind, value)
+        elif kind == "book":
+            # A trial once; a treatise's pages each by itself.
+            key = (kind, old_books.base_spec(str(value)))
         else:
             key = (kind, str(value))
         if key in by_key:
@@ -452,6 +459,9 @@ def _resolve_statute(resolver, auth: Authority) -> _Resolved:
         # HathiTrust admits browsers, not scripts: where to read it instead.
         return _Resolved(note="SEC decision — HathiTrust's scan opens only in "
                               "a web browser: " + sec_decisions.page_url(auth.value))
+    if auth.kind == "book":
+        return _Resolved(note="read it at the Internet Archive: "
+                              + old_books.page_url(auth.value))
     return _Resolved(note=_NOTE_ONLY.get(auth.kind, "not a downloadable source"))
 
 

@@ -1089,7 +1089,7 @@ class ReporterSweepTests(unittest.TestCase):
     def test_another_volume_of_a_set_is_not_the_case_before_it(self):
         text = ("Buckley v. Valeo, 424 U. S. 1 (1976); 2 Elliot's Debates "
                 "80; 4 id., at 95-98.")
-        self.assertEqual([a for _t, a in _spans(text)],
+        self.assertEqual([a for _t, a in _spans(text) if a[0] == "cite"],
                          [("cite", "424 U.S. 1")])
         # A footnote's number is no volume.
         self.assertIn(("cite", "424 U.S. 1@95"), [a for _t, a in _spans(
@@ -1167,7 +1167,8 @@ class ReporterSweepTests(unittest.TestCase):
                          "2 Kent Com. 123", "1 Stark. Ev. 100",
                          "2 Selw. N. P. 1000", "1 East P. C. 100"):
             with self.subTest(treatise=treatise):
-                self.assertEqual(_spans(treatise + "."), [])
+                self.assertEqual([a for _t, a in _spans(treatise + ".")
+                                  if a[0] != "book"], [])
 
     def test_a_social_science_study_is_not_a_case(self):
         # N.Y. State Rifle & Pistol Ass'n v. Bruen, 142 S. Ct. 2111, 2166

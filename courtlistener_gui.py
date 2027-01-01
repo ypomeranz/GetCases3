@@ -67,6 +67,7 @@ import scan_finder
 import scan_process
 import scholar_access
 import scholar_browser
+import old_books
 import sec_decisions
 import setup_window
 import single_instance
@@ -776,6 +777,7 @@ def main() -> None:
     warmers = (
         eng_rep.warm(),  # load the English Reports index in the background
         sec_decisions.warm(),  # and the SEC Decisions and Reports' page index
+        old_books.warm(),  # and the old treatises' and trials'
     )
     gc_timer.start_gc_timer(root, warmers)
     # The process that reads opinions' citations off this one's GIL (see

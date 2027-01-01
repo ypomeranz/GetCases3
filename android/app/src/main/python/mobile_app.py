@@ -46,6 +46,7 @@ import scan_names
 import scotus_index
 import scotus_recent
 import search_ranking
+import old_books
 import sec_decisions
 import source_texts
 import states_index
@@ -600,7 +601,8 @@ def _target(kind: str, value: str, words: str = "") -> dict:
 def resolve(text: str) -> str:
     """What a line typed opens when it is a citation, "" when it is not: the
     order in which it is read is the desktop's (typed_lookup)."""
-    for reads in (federal_register, legislative_history, sec_decisions):
+    for reads in (federal_register, legislative_history, sec_decisions,
+                  old_books):
         action = reads.parse_query(text)
         if action:
             return json.dumps(_target(*action, text))

@@ -41,6 +41,7 @@ class SavedDocuments:
             "engrep": self._english_report,
             "leghist": self._legislative_history,
             "sec": self._sec_decision,
+            "book": self._book,
         }
 
     def opener(self, payload, label: str) -> Optional[Callable[[], None]]:
@@ -181,3 +182,8 @@ class SavedDocuments:
         spec = str(payload.get("spec") or "")
         return (lambda: open_links.open_sec(self._app.root, spec, self._say,
                                             app=self._app)) if spec else None
+
+    def _book(self, payload: dict, _label: str):
+        spec = str(payload.get("spec") or "")
+        return (lambda: open_links.open_book(self._app.root, spec, self._say,
+                                             app=self._app)) if spec else None

@@ -17,6 +17,7 @@ import courtlistener as cl_api
 import leghist_fetch
 import legislative_history
 import pdf_fetch
+import old_books
 import sec_decisions
 from case_law_files import case_law_json_case
 from case_search import cl_item_for_citation
@@ -253,6 +254,8 @@ class BriefCompileResolver:
             return legislative_history.spec_label(value, with_pin=False)
         if kind == "sec":
             return sec_decisions.spec_label(value, with_pin=False)
+        if kind == "book":
+            return old_books.spec_label(value, with_pin=False)
         mod = STATUTE_SOURCES.get(kind)
         if mod is not None:
             try:

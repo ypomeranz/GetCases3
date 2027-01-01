@@ -12,6 +12,7 @@ import webbrowser
 
 import browser_links
 import leghist_fetch
+import old_books
 import sec_decisions
 
 
@@ -60,6 +61,24 @@ def open_sec(parent: tk.Misc, spec: str,
     if hasattr(app, "history"):
         app.history.record(f"sec:{sec_decisions.base_spec(spec)}", label,
                            {"type": "sec", "spec": spec})
+
+
+def open_book(parent: tk.Misc, spec: str,
+              status=lambda _s: None, *, app=None) -> None:
+    """Open a citation to an old treatise or trial (a ``("book", spec)``
+    action) at the cited page of the Internet Archive's scan, in the web
+    browser: the book is there to be read around in, which a page or two
+    fetched into a viewer here would not be.  Kept in History, one entry a
+    trial or a page of a treatise."""
+    label = old_books.spec_label(spec) or "the book"
+    webbrowser.open(old_books.page_url(spec))
+    try:
+        status(f"Opened {label} at the Internet Archive, in your web browser.")
+    except tk.TclError:
+        pass
+    if hasattr(app, "history"):
+        app.history.record(f"book:{old_books.base_spec(spec)}", label,
+                           {"type": "book", "spec": spec})
 
 
 def open_citation_in_browser(action: tuple[str, str], text: str = "") -> None:

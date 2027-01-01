@@ -134,6 +134,8 @@ def open_authority(app, parent: tk.Misc,
         open_statute_action(parent, action, status, app=app)
     elif kind == "sec":
         open_links.open_sec(parent, value, status, app=app)
+    elif kind == "book":
+        open_links.open_book(parent, value, status, app=app)
     elif kind == "engrep":
         open_eng_rep(parent, value, status, app=app)
     elif kind == "recap":

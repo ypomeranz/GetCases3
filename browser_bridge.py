@@ -263,6 +263,9 @@ def action_label(action: "tuple[str, str]", text: str = "") -> str:
         if kind == "sec":
             import sec_decisions
             return sec_decisions.spec_label(value)
+        if kind == "book":
+            import old_books
+            return old_books.spec_label(value)
         if kind == "engrep":
             # The case in the English Reports — what a nominate citation
             # ("2 Russ. & M. 639") opens, which its own text does not say.

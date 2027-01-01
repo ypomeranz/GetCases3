@@ -17,6 +17,7 @@ import federal_register
 import legislative_history
 import leghist_window
 import open_links
+import old_books
 import sec_decisions
 import us_reports_cites
 from case_search import cases_by_another_name
@@ -75,6 +76,12 @@ class TypedLookup:
         sec = sec_decisions.parse_query(query)
         if sec:
             return lambda: open_links.open_sec(root, sec[1], say, app=app)
+
+        # "4 Bl. Comm. *150", "2 How. St. Tr. 1, 15": at the Internet
+        # Archive, likewise.
+        book = old_books.parse_query(query)
+        if book:
+            return lambda: open_links.open_book(root, book[1], say, app=app)
 
         # "42 USC 1983(b)", "29 CFR 1614.105", "Fed. R. Civ. P. 56", "Cal.
         # Penal Code 187".  The section sign is optional — it can't be typed

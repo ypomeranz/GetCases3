@@ -901,6 +901,16 @@ class ResolveTests(unittest.TestCase):
             "type": "unit", "address": "cfr|29/part:1614/subpart:A",
             "label": "29 C.F.R. pt. 1614, subpt. A"})
 
+    def test_an_old_book_is_opened_at_the_page_cited(self):
+        page = {"type": "browse", "url": "https://archive.org/details/"
+                                         "acompletecollec23howegoog/page/n20"}
+        self.assertEqual(self.opens("Raleigh's Case, 2 How. St. Tr. 1, 15"), page)
+        # And from a link in an opinion.
+        text = "See Raleigh's Case, 2 How. St. Tr. 1, 15-16 (1603)."
+        from citations import detect_links
+        (_s, _e, action), = detect_links(text)
+        self.assertEqual(json.loads(mobile_app.follow(*action, text)), page)
+
     def test_an_english_case_is_opened_at_the_page_cited(self):
         case = self.opens("Hadley v. Baxendale, 156 Eng. Rep. 145, 151")
         self.assertEqual(case["type"], "engrep")

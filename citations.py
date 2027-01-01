@@ -33,6 +33,7 @@ import fed_rules
 import federal_register
 import legislative_history
 import neutral_cites
+import old_books
 import sec_decisions
 import state_statutes
 import statutes_at_large
@@ -2970,7 +2971,9 @@ def _id_antecedent(
     """
     if pin is None:
         return None  # a bare "Id." names no page, and is never linked
-    window = recent[-ID_LOOKBACK:]
+    # The source of a quotation, in its parenthetical, is not one of them.
+    window = [r for r in recent[-3 * ID_LOOKBACK:]
+              if not (len(r) > 3 and r[3])][-ID_LOOKBACK:]
     for k in range(len(window) - 1, -1, -1):
         action, end = window[k][0], window[k][1]
         gap = len(text[end:start].strip())
@@ -2979,8 +2982,6 @@ def _id_antecedent(
         if any(end <= u_start and u_end <= start
                for u_start, u_end in unlinkable or ()):
             break  # something we cannot open stands in between
-        if len(window[k]) > 3 and window[k][3]:
-            continue  # the source of a quotation, in its parenthetical
         if action[0] in ("const", "usc", "cfr", "rule", "statestat",
                          "browse"):
             # Unpaginated — "at N" cannot be pointing here: "15 U.S.C.
@@ -2997,6 +2998,15 @@ def _id_antecedent(
             # decision — if the decision can run to it.
             if sec_decisions.pin_in_range(action[1], pin):
                 return ("sec", sec_decisions.with_page(action[1], pin))
+            continue
+        if action[0] == "book":
+            # "2 How. St. Tr. 1, 15 …; id., at 24": further on in the trial,
+            # or another page of the book.
+            if _work_between(text, end, start):
+                break
+            spec = old_books.with_page(action[1], pin)
+            if spec:
+                return ("book", spec)
             continue
         if action[0] == "cite":
             if _id_pin_in_range(action[1], pin):
@@ -3225,6 +3235,36 @@ def scan_text(text: str) -> str:
     return without_page_furniture(without_footnote_marks(text))
 
 
+# Another work cited after an old book, by the year it was printed: "The
+# Federalist, No. 57 (Cooke ed. 1961), 389. Id., at 368".  Any page would do for
+# one of Blackstone, so nothing else says the "Id." is not his.
+_PRINTED_RE = re.compile(
+    r"\([^()]{0,60}\b(?:1[5-9]|20)\d\d\b[^()]{0,12}\)")
+# The book's own year, and what else follows its page: "-151, n. 3 (1769)".
+_REST_OF_BOOK_RE = re.compile(r"[-–—\d\s,.;*n]{0,30}(?:\([^()]*\)\s*){0,3}")
+
+
+def _work_between(text: str, start: int, end: int) -> bool:
+    """Whether a book is cited between an old book's citation and an "Id."."""
+    return bool(_PRINTED_RE.search(
+        text, _REST_OF_BOOK_RE.match(text, start, end).end(), end))
+
+
+def _book_volume(text: str, recent: list, vol: int, page: "str | None",
+                 start: int, unlinkable: list) -> str:
+    """What "4 id., at 95" means after "2 Elliot's Debates 80": that page of
+    another volume of the book last cited, "" where the last thing cited is
+    no such book."""
+    if not recent or not page:
+        return ""
+    action, end = recent[-1][:2]
+    if (action[0] != "book" or start - end > ID_FAR_GAP
+            or _work_between(text, end, start)
+            or any(end <= s and e <= start for s, e in unlinkable)):
+        return ""
+    return old_books.with_page(action[1], page, vol)
+
+
 def detect_links(
     text: str, *, italic=None,
 ) -> list[tuple[int, int, tuple[str, str]]]:
@@ -3241,7 +3281,9 @@ def detect_links(
       * ``("scotus", spec)`` — a Supreme Court decision cited by docket
         number (see :func:`iter_scotus_docket_cites`),
       * ``("sec", spec)`` — a decision in the SEC's Decisions and Reports
-        (see :mod:`sec_decisions`).
+        (see :mod:`sec_decisions`),
+      * ``("book", spec)`` — a page of an old treatise or trial: Blackstone,
+        Hale, the State Trials (see :mod:`old_books`).
 
     Unlike the opinion reader this works over the whole document at once, so a
     short form ("410 U.S. at 152") or an ``Id.`` resolves against citations that
@@ -3352,10 +3394,19 @@ def detect_links(
             continue
         sec_spans.append((start, end))
         matches.append((start, end, "sec", spec))
+    # Blackstone, Hale, the State Trials and the other old books: "2 How. St.
+    # Tr. 1" and "4 Bl. Com. 150" have a reporter's shape as well (see
+    # old_books).
+    book_spans: list[tuple[int, int]] = []
+    for start, end, spec in old_books.iter_cites(text):
+        if any(start < e and s < end for s, e in recap_spans + leghist_spans):
+            continue
+        book_spans.append((start, end))
+        matches.append((start, end, "book", spec))
     # Recognised now, so no longer an authority that can't be opened.
     unlinkable = [(s, e) for s, e in unlinkable
                   if not any(s < le and ls < e
-                             for ls, le in leghist_spans + sec_spans)]
+                             for ls, le in leghist_spans + sec_spans + book_spans)]
     # Early lower-federal reporters ("1 Sumner, 73", "35 Fed. Rep. 665"),
     # pre-normalized to the abbreviations CourtListener indexes — claimed
     # ahead of the broad reporter fallback so the normalized form wins.
@@ -3377,7 +3428,8 @@ def detect_links(
     for m in EARLY_FED_CITE_RE.finditer(text):
         if any(m.start() < e and s < m.end()
                for s, e in engrep_spans + recap_spans + fedcas_spans
-               + stat_spans + fr_spans + leghist_spans + sec_spans):
+               + stat_spans + fr_spans + leghist_spans + sec_spans
+               + book_spans):
             continue
         if m.group(2) == "Story" and _case_name_start(
                 text, m.start(), 0, italic) is None:
@@ -3414,7 +3466,7 @@ def detect_links(
     claimed_spans = (
         engrep_spans + recap_spans + fedcas_spans + efed_spans
         + stat_spans + fr_spans + leghist_spans + sec_spans + code_spans
-        + neutral_spans
+        + neutral_spans + book_spans
     )
     for m in case_cites:
         if (m.start() in unnamed_story
@@ -3569,10 +3621,16 @@ def detect_links(
             # a run of intervening prose or record cites breaks the chain
             # outright.  Which citation it means is _id_antecedent's job — not
             # always the nearest one.
-            if text[start] == "i" and _VOLUME_OF_ID_RE.search(
-                    text, max(0, start - 8), start):
-                action = None
-                unlinkable.append((start, end))
+            volume = (_VOLUME_OF_ID_RE.search(text, max(0, start - 8), start)
+                      if text[start] == "i" else None)
+            if volume:
+                spec = _book_volume(text, recent, int(volume[0]),
+                                    m.group(1), volume.start(), unlinkable)
+                action = ("book", spec) if spec else None
+                if spec:
+                    start = volume.start()
+                else:
+                    unlinkable.append((start, end))
             elif last_cite_end is not None and _id_chain_hard_broken(
                 text[last_cite_end:start]
             ):
@@ -3603,6 +3661,10 @@ def detect_links(
             # The SEC's Decisions and Reports -> the cited page at
             # HathiTrust; m is sec_decisions' spec ({"vol", "page", "pin"}).
             action = ("sec", m)
+        elif kind == "book":
+            # An old book -> the cited page at the Internet Archive; m is
+            # old_books' spec.
+            action = ("book", m)
         else:  # pragma: no cover - defensive
             action = None
         if action is not None:
@@ -3642,12 +3704,13 @@ def detect_links(
                                    text, segments[0][0])))
             else:
                 span_start = start
-                if kind in ("scotus", "recap", "sec"):
+                if kind in ("scotus", "recap", "sec") or (
+                        kind == "book" and old_books.is_trial(m)):
                     # A decision cited by docket or WL number, or in the
                     # SEC's reporter, is named like any other — "Trump v.
                     # California, No. 26A139 (…)", "Hoffman, 2025 WL
                     # 1504376, at *4", "Federal Water Serv. Corp., 8 S.E.C.
-                    # 893" — and the link takes the name in, and a WL
+                    # 893", "Raleigh's Case, 2 How. St. Tr. 1" — and the link takes the name in, and a WL
                     # cite's pin and parenthetical.
                     name_start = _case_name_start(text, start, floor, italic)
                     if name_start is not None:
