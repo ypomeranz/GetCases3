@@ -548,6 +548,9 @@ class _Viewer:
     def _show_zoom(self, *a, **kw):
         pass
 
+    def _post_bar_menu(self, event):
+        pass
+
     # what _toggle_mode calls once it has decided to switch
     def _show_text(self):
         self.switched.append("text")
@@ -1169,8 +1172,19 @@ class _BookmarkApp:
 
 STRIP_NAMES = ["_sync_bar_menu", "_add_bar_menu_bookmark", "_bookmark_owner",
                "showing_text", "has_text_side", "details_showing",
-               "_details_label"]
+               "_details_label", "_original_link", "_copy_original_link"]
 STRIP_NS = _load("FloatingPdfWindow", STRIP_NAMES, {"ACCEL": "Ctrl"})
+
+
+class _Clipboard:
+    def __init__(self):
+        self.held = "what was there"
+
+    def clipboard_clear(self):
+        self.held = ""
+
+    def clipboard_append(self, text):
+        self.held += text
 
 
 class _StripViewer:
@@ -1184,6 +1198,10 @@ class _StripViewer:
         self._mode = mode
         self._recent_menu = recent
         self._text_host = None     # nothing built into the text side
+        self._url = ""
+        self._win = _Clipboard()
+        self.said = []
+        self._flash = self.said.append
         # What has_text_side/details_showing read: a viewer with an opinion
         # behind it offers the case's details on the menu; one showing only
         # pages has none to offer.
@@ -1240,6 +1258,41 @@ class StripMenuTests(unittest.TestCase):
         first = viewer._bar_menu.labels()
         viewer._sync_bar_menu()
         self.assertEqual(viewer._bar_menu.labels(), first)
+
+    def _copied(self, viewer):
+        viewer._sync_bar_menu()
+        viewer._bar_menu.items[
+            viewer._bar_menu.labels().index("Copy Original Link")][2]()
+        self.assertEqual(viewer.said, ["Link copied"])
+        return viewer._win.held
+
+    def test_the_address_of_the_pages_can_be_copied(self):
+        viewer = _StripViewer()
+        viewer._pane = object()
+        viewer._url = "https://www.govinfo.gov/STATUTE-1-Pg73.pdf#page=2"
+        self.assertEqual(self._copied(viewer), viewer._url)
+
+    def test_the_address_copied_is_the_text_s_where_that_is_showing(self):
+        url = "https://scholar.google.com/scholar_case?case=1"
+        viewer = _StripViewer(mode="text", reader=SimpleNamespace(
+            copies=SimpleNamespace(shown=SimpleNamespace(url=url))))
+        viewer._pane = object()
+        viewer._url = "https://static.case.law/us/1/case-pdfs/0001-01.pdf"
+        self.assertEqual(self._copied(viewer), url)
+
+    def test_a_slip_opinion_s_address_is_its_viewer_s(self):
+        viewer = _StripViewer()
+        viewer._text_host = SimpleNamespace(document_viewer=SimpleNamespace(
+            _url="https://www.supremecourt.gov/opinions/26pdf/25-1_abcd.pdf"))
+        self.assertEqual(self._copied(viewer),
+                         "https://www.supremecourt.gov/opinions/26pdf/25-1_abcd.pdf")
+
+    def test_a_document_from_this_computer_has_no_address_to_copy(self):
+        viewer = _StripViewer()
+        viewer._pane = object()
+        viewer._url = "/home/someone/brief.pdf"
+        viewer._sync_bar_menu()
+        self.assertNotIn("Copy Original Link", viewer._bar_menu.labels())
 
     def test_the_menu_is_rebuilt_whenever_it_is_posted(self):
         src = _source_of("FloatingPdfWindow", "_post_bar_menu")

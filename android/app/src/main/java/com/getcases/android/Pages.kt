@@ -428,6 +428,7 @@ class PdfPage(app: AppState, override val url: String, override val title: Strin
     private val pinned = case != null && (case.optInt("page") > 0 || case.optString("mark").isNotEmpty())
     override val onScan = true
     val loading get() = answer == null && error.isEmpty()
+    val source get() = url.host()
     val file get() = answer?.optString("path")?.let(::File)
 
     init { load() }

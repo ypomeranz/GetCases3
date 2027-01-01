@@ -99,13 +99,15 @@ class PdfPane(ttk.Frame):
                  link_style: str = "tint",
                  uniform_crop: bool = False,
                  autofit: bool = False, on_zoom=None,
-                 meta: "Optional[list]" = None) -> None:
+                 meta: "Optional[list]" = None, on_menu=None) -> None:
         super().__init__(parent)
         self._disposed = False
         # Told the new percentage whenever the zoom changes, however it was
         # changed — a host showing the level (the floating viewer's strip) has
         # to follow Ctrl-wheel over the page too, not just its own buttons.
         self._on_zoom = on_zoom
+        # Given a right-click on the pages, but for one on a citation.
+        self._on_menu = on_menu
         import pypdfium2 as pdfium
         from PIL import ImageTk  # noqa: F401  (availability check at construct)
         flush_tk_image_graveyard()
@@ -173,6 +175,9 @@ class PdfPane(ttk.Frame):
         # the same distance on either axis (see _SCROLL_PX).
         canvas = tk.Canvas(body, bg=self._PANE_BG, highlightthickness=0,
                            yscrollincrement=1, xscrollincrement=1)
+        if on_menu is not None:
+            for seq in ("<Button-3>", "<Button-2>"):  # the Mac's is Button-2
+                canvas.bind(seq, self._menu_click)
         vsb = ttk.Scrollbar(body, orient="vertical", command=canvas.yview)
         canvas.configure(yscrollcommand=self._on_yview)
         vsb.pack(side="right", fill="y")
@@ -865,6 +870,10 @@ class PdfPane(ttk.Frame):
                 lambda p: 255 if p < 160 else 0)
             content.paste(blue.resize(region.size), box, mask)
         return content
+
+    def _menu_click(self, event) -> None:
+        if not self._over_overlay_item() and not self._link_at(event):
+            self._on_menu(event)
 
     def _bind_recolor_events(self) -> None:
         """Canvas-level hover/click dispatch for recolor mode, where the links

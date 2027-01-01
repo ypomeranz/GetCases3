@@ -5,6 +5,7 @@ package com.getcases.android
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -59,8 +60,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -177,12 +182,8 @@ fun CaseScreen(app: AppState, page: CasePage) {
                     }
                 }
                 Box(Modifier.weight(1f).padding(start = 8.dp), Alignment.CenterEnd) {
-                    if (page.mode == "scan") {
-                        val (at, of) = page.scanPage
-                        if (of > 0) Text("Page ${at + 1} of $of", Modifier.padding(end = 8.dp),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    } else if (page.parts.size > 1) PartsMenu(page)
+                    if (page.mode == "scan") PageNumber(page.scanPage, Modifier.padding(end = 8.dp))
+                    else if (page.parts.size > 1) PartsMenu(page)
                 }
             }
             if (page.finding == null) SourceRow(app, page)
@@ -201,6 +202,13 @@ fun CaseScreen(app: AppState, page: CasePage) {
     if (page.showOyez && oyez != null) OyezSheet(app, oyez) { page.showOyez = false }
 }
 
+@Composable
+private fun PageNumber(place: Pair<Int, Int>, modifier: Modifier = Modifier) {
+    val (at, of) = place
+    if (of > 0) Text("Page ${at + 1} of $of", modifier, style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
 /** Where the text is from, the way to the cases citing it and, in a Supreme
  *  Court case, how the Justices voted. */
 @Composable
@@ -208,10 +216,32 @@ private fun SourceRow(app: AppState, page: CasePage) {
     // Room for the buttons before they come, so that the text does not move then.
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 4.dp).heightIn(min = 48.dp),
         Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        Text(page.source, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Source(app, page.source, page.url, Modifier.weight(1f))
         if (page.key.isNotEmpty()) CitingButton { app.openCiting(page) }
         page.oyez?.let { VoteButton(it) { page.showOyez = true } }
+    }
+}
+
+/** Where what is read is from: held, it offers its address there. */
+@Composable
+private fun Source(app: AppState, name: String, url: String, modifier: Modifier = Modifier) {
+    var open by remember { mutableStateOf(false) }
+    val touch = LocalHapticFeedback.current
+    Box(modifier) {
+        Text(name, Modifier.fillMaxWidth().then(if (url.isEmpty()) Modifier else Modifier
+            .pointerInput(url) {
+                detectTapGestures(onLongPress = {
+                    touch.performHapticFeedback(HapticFeedbackType.LongPress)
+                    open = true
+                })
+            }
+            .semantics { onLongClick("Copy the original link") { open = true; true } })
+            .padding(vertical = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        DropdownMenu(open, { open = false }) {
+            DropdownMenuItem({ Text("Copy original link") }, { open = false; app.copy(url) })
+            DropdownMenuItem({ Text("Open in browser") }, { open = false; app.browse(url) })
+        }
     }
 }
 
@@ -335,9 +365,7 @@ fun PdfScreen(app: AppState, page: PdfPage) {
     Scaffold(
         snackbarHost = { SnackbarHost(app.messages) },
         topBar = {
-            ReadBar(app, page.title, listOf(page.detail,
-                page.at.let { (at, of) -> if (of > 0) "Page ${at + 1} of $of" else "" })
-                .filter { it.isNotEmpty() }.joinToString("  ·  ")) {
+            ReadBar(app, page.title, page.detail) {
                 BookmarkButton(app, page)
                 val file = page.file
                 MoreMenu(buildList {
@@ -355,6 +383,11 @@ fun PdfScreen(app: AppState, page: PdfPage) {
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             if (page.finding != null) FindBar(page)
+            else Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Source(app, page.source, page.url, Modifier.weight(1f))
+                PageNumber(page.at)
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             when {
                 page.error.isNotEmpty() -> Trouble(page.error, again = page::again, other = "Open in browser") {
                     app.browse(page.url)

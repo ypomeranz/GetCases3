@@ -302,6 +302,9 @@ Every citation, whether in a scan, in the text or in a brief you open, is a link
 - **Right-click** a citation on a scan to open it in your web browser instead:
   a case on Google Scholar, a statute, regulation or rule on its official page
   (uscode.house.gov, eCFR, Cornell LII, the Library of Congress).
+- **Right-click** anywhere else on a scan, or on the toolbar over it, and choose
+  **Copy Original Link** for the web address the PDF came from (or, while the
+  text is showing, the address of the text).
 
 You can keep clicking while something loads. Each link loads on its own, so a
 slow one does not hold up the others. When a document takes more than about

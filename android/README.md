@@ -31,6 +31,8 @@ as text or as its PDF, and go on to what it cites.
 - **Save or share** — an opinion's text or a statute's as a PDF or a Word
   document (with the opinion's own footnotes and the report's page numbers),
   and any scan as it is.
+- **Where it is from** — the line over a text or a PDF names the site it came
+  from. Hold it to copy its address there, or to open it in the browser.
 - **Supreme Court** — the latest opinions, those relating to orders, and each
   Term's since 2017.
 - **Bookmarks** and **History**, kept on the phone.

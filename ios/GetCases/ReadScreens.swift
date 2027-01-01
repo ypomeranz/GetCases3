@@ -5,7 +5,6 @@ import SwiftUI
 private struct ReadFrame<Actions: View>: ViewModifier {
     @Environment(AppState.self) private var app
     let page: ReadPage
-    let detail: String
     @ViewBuilder let actions: Actions
 
     func body(content: Content) -> some View {
@@ -19,7 +18,7 @@ private struct ReadFrame<Actions: View>: ViewModifier {
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 0) {
                         Text(page.title).font(.custom("Charter-Bold", size: 16, relativeTo: .headline))
-                        if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.faint) }
+                        if !page.detail.isEmpty { Text(page.detail).font(.caption).foregroundStyle(.faint) }
                     }
                     .lineLimit(1)
                     .accessibilityElement(children: .combine)
@@ -44,8 +43,8 @@ private struct ReadFrame<Actions: View>: ViewModifier {
 }
 
 private extension View {
-    func reading(_ page: ReadPage, detail: String? = nil, @ViewBuilder actions: () -> some View) -> some View {
-        modifier(ReadFrame(page: page, detail: detail ?? page.detail, actions: actions))
+    func reading(_ page: ReadPage, @ViewBuilder actions: () -> some View) -> some View {
+        modifier(ReadFrame(page: page, actions: actions))
     }
 }
 
@@ -138,7 +137,7 @@ struct CaseScreen: View {
     private var low: Bool { height == .compact }
 
     private var source: some View {
-        Text(page.source).font(.caption).foregroundStyle(.faint).lineLimit(1)
+        Source(name: page.source, url: page.url)
     }
     /// The way to the cases citing it and, in a Supreme Court case, how the
     /// Justices voted.
@@ -186,6 +185,27 @@ struct CaseScreen: View {
             if !page.loading { Button("Get it again", systemImage: "arrow.clockwise", action: page.again) }
         }
         .sheet(isPresented: $showOyez) { if let oyez = page.oyez { OyezSheet(oyez: oyez) } }
+    }
+}
+
+/// Where what is read is from: held, it offers its address there.
+private struct Source: View {
+    @Environment(AppState.self) private var app
+    let name: String
+    let url: String
+
+    var body: some View {
+        let text = Text(name).font(.caption).foregroundStyle(.faint).lineLimit(1)
+        if url.isEmpty {
+            text
+        } else {
+            text.padding(.vertical, 8)
+                .contentShape(.rect)
+                .contextMenu {
+                    Button("Copy original link", systemImage: "link") { app.copy(url) }
+                    Button("Open in browser", systemImage: "safari") { app.browse(url) }
+                }
+        }
     }
 }
 
@@ -316,12 +336,20 @@ struct PdfScreen: View {
     let page: PdfPage
 
     var body: some View {
-        Reading(page: page, other: "Open in browser") { app.browse(page.url) }
-            .reading(page, detail: [page.detail, page.at.of > 0 ? "Page \(page.at.page + 1) of \(page.at.of)" : ""]
-                .filter { !$0.isEmpty }.joined(separator: "  ·  ")) {
-                FindButton(page: page, label: "Find in PDF")
-                if page.isCase { CitationButtons(page: page) }
-                ShareScan(scan: page.sharedScan)
+        VStack(spacing: 0) {
+            HStack {
+                Source(name: page.source, url: page.url)
+                Spacer(minLength: 12)
+                PageNumber(at: page.at.page, of: page.at.of)
             }
+            .padding(.horizontal, 16)
+            Rule()
+            Reading(page: page, other: "Open in browser") { app.browse(page.url) }
+        }
+        .reading(page) {
+            FindButton(page: page, label: "Find in PDF")
+            if page.isCase { CitationButtons(page: page) }
+            ShareScan(scan: page.sharedScan)
+        }
     }
 }

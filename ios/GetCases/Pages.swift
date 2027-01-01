@@ -477,6 +477,7 @@ final class PdfPage: ReadPage {
     override var key: String { "pdf:\(address)" }
     override var title: String { name }
     override var url: String { address }
+    var source: String { host(address) }
     override var detail: String { `case`?.string("detail") ?? "" }
     /// Without the page a citation gave: come back to, it opens where it was left.
     override var target: Record {

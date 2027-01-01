@@ -438,6 +438,27 @@ class FloatingPdfWindow:
         built_in = getattr(self._text_host, "document_viewer", None)
         return built_in if hasattr(built_in, "bookmark_descriptor") else None
 
+    def _original_link(self) -> str:
+        """Where on the web what is showing came from, or ""."""
+        url = self._url
+        if self.showing_text():
+            copies = getattr(self._reader, "copies", None)
+            url = copies.shown.url if copies is not None else ""
+        elif self._pane is None:
+            # A slip opinion's pages are in a viewer of its own here.
+            url = getattr(getattr(self._text_host, "document_viewer", None),
+                          "_url", "")
+        return url if (url or "").startswith(("https://", "http://")) else ""
+
+    def _copy_original_link(self) -> None:
+        url = self._original_link()
+        try:
+            self._win.clipboard_clear()
+            self._win.clipboard_append(url)
+        except tk.TclError:
+            return
+        self._flash("Link copied")
+
     def _sync_bar_menu(self) -> None:
         """Rebuild the strip menu below Save and Print.
 
@@ -449,6 +470,9 @@ class FloatingPdfWindow:
             last = menu.index("end")
             if last is not None and last > self._bar_menu_fixed:
                 menu.delete(self._bar_menu_fixed + 1, last)
+            if self._original_link():
+                menu.add_command(label="Copy Original Link",
+                                 command=self._copy_original_link)
             menu.add_separator()
         except tk.TclError:
             return
@@ -576,7 +600,8 @@ class FloatingPdfWindow:
         width = max((avail or self._W) - 30, self._MIN_W - 40)
         pane = PdfPane(self._body, data, width=width, margin=margin,
                        link_style="recolor", uniform_crop=True, autofit=True,
-                       on_zoom=self._show_zoom, meta=page_meta)
+                       on_zoom=self._show_zoom, meta=page_meta,
+                       on_menu=self._post_bar_menu)
         pane.pack(fill="both", expand=True)
         pane.take_focus()   # the page is all there is here: the keys are its own
         self._pane = pane
@@ -773,7 +798,7 @@ class FloatingPdfWindow:
             self._pane = PdfPane(self._body, data, width=width, margin=margin,
                                  link_style="recolor", uniform_crop=True,
                                  autofit=True, on_zoom=self._show_zoom,
-                                 meta=page_meta)
+                                 meta=page_meta, on_menu=self._post_bar_menu)
         except Exception as exc:
             print(f"[pdf-window] the scan that arrived could not be shown: {exc}")
             self._bytes = None
