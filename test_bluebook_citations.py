@@ -32,6 +32,7 @@ from bluebook_parentheticals import (
     order_parentheticals,
     split_trailing_parentheticals,
 )
+from case_citation import case_citation
 from case_facts import read_facts
 from citation_fakes import citation, cited_reader, copies, writers
 from citation_lookup import Learned
@@ -49,7 +50,7 @@ from cite_forms import (
     decision_date_paren,
     docket_cite,
     nominative_display_cite,
-    wisconsin_display_cite,
+    public_domain_cite,
 )
 from case_search import cl_item_for_citation
 from case_law_files import (
@@ -76,6 +77,7 @@ from text_links import (
     special_citation_ranges,
 )
 from bluebook_names import cut_companion_cases
+from state_fl import FlStatuteDoc
 from rtf_output import dump_to_rtf, plain_without_layout_chars
 import scan_reading
 from scholar_caption import scholar_caption_name
@@ -884,6 +886,89 @@ class CaptionCapitalizationTests(unittest.TestCase):
         )
 
 
+class IndigoBookNameTests(unittest.TestCase):
+    """What the Indigo Book's R11 and its tables T11 and T12 ask of a name."""
+
+    def cited(self, names):
+        for raw, cited in names.items():
+            with self.subTest(raw):
+                self.assertEqual(abbreviate_case_name(raw), cited)
+                self.assertEqual(abbreviate_case_name(cited), cited)
+
+    def test_words_of_table_t11(self):
+        self.cited({
+            "Judicial Watch, Inc. v. FBI": "Jud. Watch, Inc. v. FBI",
+            "Circuit City Stores, Inc. v. Adams":
+                "Cir. City Stores, Inc. v. Adams",
+            "Second Amendment Foundation v. Roe":
+                "Second Amend. Found. v. Roe",
+            "Roe v. Supreme Court of Virginia": "Roe v. Sup. Ct. of Va.",
+            "Rumsfeld v. Forum for Academic & Institutional Rights, Inc.":
+                "Rumsfeld v. F. for Acad. & Institutional Rts., Inc.",
+            "Roe v. Southern Poverty Law Center":
+                "Roe v. S. Poverty L. Ctr.",
+            "Newman v. Howard University School of Law":
+                "Newman v. Howard Univ. Sch. of L.",
+        })
+
+    def test_the_same_words_as_names(self):
+        self.cited({
+            "Law v. Siegel": "Law v. Siegel",
+            "Roe v. Law Offices of John Smith, P.C.":
+                "Roe v. Law Offs. of John Smith, P.C.",
+            "Estate of Law v. Roe": "Est. of Law v. Roe",
+            "Deamonte Law v. United States": "Deamonte Law v. United States",
+            "Nancy Record v. Roe": "Record v. Roe",
+            "Old Person v. Brown": "Old Person v. Brown",
+            "Cannady v. Person County Board of Education":
+                "Cannady v. Person Cnty. Bd. of Educ.",
+            "Brown v. Forum Insurance Co.": "Brown v. Forum Ins. Co.",
+            "Middle East Forum v. Roe": "Middle E. Forum v. Roe",
+        })
+
+    def test_possessives(self):
+        self.cited({
+            "Roe v. Teachers' Retirement System":
+                "Roe v. Tchrs.' Ret. Sys.",
+            "Roe v. Employer\u2019s Mutual Insurance Co.":
+                "Roe v. Emp.'s Mut. Ins. Co.",
+            "Roe v. West's Cafe": "Roe v. West's Cafe",
+            "Roe v. Children's Hospital": "Roe v. Child.'s Hosp.",
+        })
+
+    def test_places_of_table_t12(self):
+        self.cited({
+            "Roe v. New York City Department of Education":
+                "Roe v. N.Y.C. Dep't of Educ.",
+            "Roe v. New York City": "Roe v. New York City",
+            "Smith v. University of the Virgin Islands":
+                "Smith v. Univ. of V.I.",
+            "Virgin Islands v. Smith": "Virgin Islands v. Smith",
+            "Commonwealth of the Northern Mariana Islands v. Roe":
+                "Northern Mariana Islands v. Roe",
+            "Roe v. Royal Bank of Canada": "Roe v. Royal Bank of Can.",
+            "Roe v. Consulate General of Mexico":
+                "Roe v. Consulate Gen. of Mex.",
+            "Republic of Argentina v. Weltover, Inc.":
+                "Republic of Argentina v. Weltover, Inc.",
+            "Succession of Israel": "Succession of Israel",
+            "Lustig v. Beth Israel Hospital": "Lustig v. Beth Israel Hosp.",
+            "Air France v. Saks": "Air France v. Saks",
+        })
+
+    def test_names_kept_whole(self):
+        self.cited({
+            "Davey v. The Mary Frost": "Davey v. The Mary Frost",
+            "Roe v. The John Smith Co.": "Roe v. John Smith Co.",
+            "Barking Hound Village, LLC v. Monyak":
+                "Barking Hound Vill., LLC v. Monyak",
+            "Industrial Union Department, AFL-CIO v. American Petroleum "
+            "Institute (The Benzene Case)":
+                "Indus. Union Dep't, AFL-CIO v. Am. Petroleum Inst. "
+                "(The Benzene Case)",
+        })
+
+
 class GeographicTermTests(unittest.TestCase):
     """Rule 10.2.1(f): "Omit all prepositional phrases of location not
     following 'City,' or like expressions, unless the omission would leave
@@ -1368,7 +1453,7 @@ class AcronymCaseTests(unittest.TestCase):
                 ("Fairfax v. Cbs Corp.", "Fairfax v. CBS Corp."),
                 ("Ins v. Chadha", "INS v. Chadha"),
                 ("A&m Records, Inc. v. Napster, Inc.",
-                 "A&M Records, Inc. v. Napster, Inc."),
+                 "A&M Recs., Inc. v. Napster, Inc."),
                 ("Whittle v. U.s.", "Whittle v. United States"),
                 ("Ware v. La. Dep't of Corr.", "Ware v. La. Dep't of Corr."),
                 ("T.m. v. Univ. of Md. Med. Sys. Corp.",
@@ -4963,11 +5048,83 @@ class FederalTrialCourtTests(unittest.TestCase):
 class PublicDomainCitationTests(unittest.TestCase):
     def test_wisconsin_initial_citation_orders_all_three_sources(self):
         self.assertEqual(
-            wisconsin_display_cite([
+            public_domain_cite([
                 "960 N.W.2d 869", "2021 WI 64", "397 Wis. 2d 719",
-            ]),
+            ], "wis"),
             "2021 WI 64, 397 Wis. 2d 719, 960 N.W.2d 869",
         )
+
+    def test_the_indigo_books_own(self):
+        # Indigo Book R11.1.1 and table T3.
+        for court, cites, cited in (
+                ("utah", ["372 P.3d 629", "2016 UT 20"],
+                 "2016 UT 20, 372 P.3d 629"),
+                ("utahctapp", ["2009 UT App 179", "213 P.3d 899"],
+                 "2009 UT App 179, 213 P.3d 899"),
+                ("ohio", ["134 N.E.3d 142", "157 Ohio St. 3d 191",
+                          "2019 Ohio 2880"],
+                 "2019-Ohio-2880, 157 Ohio St. 3d 191, 134 N.E.3d 142"),
+                ("ohctapp11d", ["2021 Ohio 726"],
+                 "2021-Ohio-726 (Ct. App. 2021)"),
+                ("nc", ["856 S.E.2d 478", "2021-NCSC-32"],
+                 "2021-NCSC-32, 856 S.E.2d 478"),
+                ("nmctapp", ["2020 NMCA 6", "456 P.3d 1090"],
+                 "2020-NMCA-006, 456 P.3d 1090"),
+                ("arkctapp", ["533 S.W.3d 603", "2017 Ark. App. 605"],
+                 "2017 Ark. App. 605, 533 S.W.3d 603"),
+                ("illappct", ["2021 IL App (4th) 210157", "192 N.E.3d 47"],
+                 "2021 IL App (4th) 210157, 192 N.E.3d 47"),
+                ("me", ["2011 ME 24", "16 A.3d 137"],
+                 "2011 ME 24, 16 A.3d 137"),
+                ("vt", ["199 Vt. 388", "2015 Vt. 75", "124 A.3d 489"],
+                 "2015 VT 75, 199 Vt. 388, 124 A.3d 489"),
+                ("sd", ["2013 SD 54", "835 N.W.2d 117"],
+                 "2013 S.D. 54, 835 N.W.2d 117"),
+                ("prsupreme", ["2015 TSPR 148"], "2015 TSPR 148"),
+                ("nmariana", ["2001 MP 1"], "2001 MP 1"),
+                # Numbered since, but cited by its reporter in its day.
+                ("okla", ["1990 OK 5", "787 P.2d 843"],
+                 "787 P.2d 843 (Okla. 1990)"),
+        ):
+            item = {"caseName": "Doe v. Roe", "citation": cites,
+                    "court_id": court, "dateFiled": f"{cited[:4]}-03-01"
+                    if cited[4] in " -" else "1990-03-01"}
+            with self.subTest(cited):
+                self.assertEqual(case_citation(read_facts([], item))[0],
+                                 f"Doe v. Roe, {cited}.")
+
+    def test_pins_are_paragraphs_where_the_court_numbers_them(self):
+        def kind(court, number, *texts):
+            return read_facts(
+                [Block("p", [Span(text)]) for text in texts],
+                {"caseName": "Doe v. Roe", "court_id": court,
+                 "citation": [number], "dateFiled": "2014-03-01"})["pin_kind"]
+        self.assertEqual(kind("utah", "2014 UT 5", "¶ 1 First.",
+                              "¶ 2 Second."), "paragraph")
+        # Arkansas numbers its opinions, and not their paragraphs.
+        self.assertEqual(kind("ark", "2014 Ark. 484", "First.", "Second."),
+                         "page")
+
+    def test_a_numbered_opinion_named_in_a_line(self):
+        for court, cite in (("me", "2016 ME 156"), ("nd", "2019 ND 220"),
+                            ("utahctapp", "2009 UT App 167")):
+            with self.subTest(cite):
+                self.assertEqual(bluebook_display_name({
+                    "caseName": "Doe v. Roe", "citation": [cite],
+                    "court_id": court, "dateFiled": f"{cite[:4]}-03-01"}),
+                    f"Doe v. Roe, {cite}")
+
+    def test_a_page_pin_where_the_copy_has_no_paragraph_numbers(self):
+        for cite, cited in (
+                ("979 P.2d 829", "1999 UT 16, 979 P.2d 829, 831"),
+                ("1 Mont. 5", "1999 MT 16, 1 Mont. 5, 831, 979 P.2d 829")):
+            facts = {"name": "Doe v. Roe", "cite": cite, "court": "",
+                     "display_cite": cited.replace(", 831", ""),
+                     "year": "1999", "omit_parenthetical": "1",
+                     "pin_kind": "page"}
+            with self.subTest(cite):
+                self.assertEqual(case_citation(facts, "831")[0],
+                                 f"Doe v. Roe, {cited}.")
 
     def test_paragraph_pin_follows_public_domain_cite(self):
         win = cited_reader({
@@ -4985,6 +5142,17 @@ class PublicDomainCitationTests(unittest.TestCase):
             "State v. Prado, 2021 WI 64, ¶ 12, 397 Wis. 2d 719, "
             "960 N.W.2d 869.",
         )
+
+
+class StateCodeCitationTests(unittest.TestCase):
+    def test_floridas_names_its_edition(self):
+        # Indigo Book R17.3: "Fla. Stat. § 90.506 (2020)".
+        self.assertEqual(
+            FlStatuteDoc("90.506", 2020, "").bluebook_cite(),
+            "Fla. Stat. § 90.506 (2020)")
+        self.assertEqual(
+            FlStatuteDoc("90.803", 2024, "").bluebook_cite(("2", "a")),
+            "Fla. Stat. § 90.803(2)(a) (2024)")
 
 
 class NotYetReportedCitationTests(unittest.TestCase):
@@ -5807,7 +5975,7 @@ class LimitedTests(unittest.TestCase):
                 ("466 U.S. 408 (1984)",
                  "HELICOPTEROS NACIONALES DE COLOMBIA, S. A.<br/>v.<br/>"
                  "HALL ET AL.",
-                 "Helicopteros Nacionales de Colombia, S.A. v. Hall"),
+                 "Helicopteros Nacionales de Colom., S.A. v. Hall"),
                 ("564 U.S. 915 (2011)",
                  "GOODYEAR DUNLOP TIRES OPERATIONS, S. A., ET AL.<br/>v.<br/>"
                  "BROWN ET UX.",
@@ -6486,7 +6654,7 @@ class PersonWithAStatesLettersTests(unittest.TestCase):
                 ("Jack and Jill Daycare v. Jones",
                  "Jack & Jill Daycare v. Jones"),
                 ("William and Mary Law Review v. Jones",
-                 "William & Mary Law Rev. v. Jones"),
+                 "William & Mary L. Rev. v. Jones"),
                 ("Lewis and Clark Expedition v. Jones",
                  "Lewis & Clark Expedition v. Jones"),
                 ("Johnson and Johnson v. Jones", "Johnson & Johnson v. Jones"),
@@ -6574,7 +6742,7 @@ class InReCapitalsCaptionTests(unittest.TestCase):
                 ("In re LETTER OF REQUEST FROM the CROWN PROSECUTION SERVICE "
                  "OF the UNITED KINGDOM, Thomas J. Ward, Appellant.",
                  "In re Letter of Request from the Crown Prosecution Serv. "
-                 "of the United Kingdom"),
+                 "of the U.K."),
                 ("In the Matter of NONHUMAN RIGHTS PROJECT, INC., on Behalf "
                  "of TOMMY, Appellant, v. PATRICK C. LAVERY et al., "
                  "Respondents.", "In re Nonhuman Rts. Project, Inc."),

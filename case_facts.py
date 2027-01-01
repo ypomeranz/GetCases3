@@ -42,9 +42,9 @@ from cite_forms import (
     is_unpaged_cite,
     is_paginable_cite,
     nominative_display_cite,
+    public_domain_cite,
     pick_citation,
     respace_reporter_in_cite,
-    wisconsin_display_cite,
 )
 from court_catalog import court_as_of, state_of_court
 from court_hints import scholar_court_id, scholar_trial_court
@@ -373,6 +373,12 @@ def _federal_cases_number(cite: str, blocks: list) -> str:
         " ".join(b.text() for b in blocks[:12]), m.group(1))
 
 
+def _numbers_paragraphs(blocks: list) -> bool:
+    """Whether this copy has the numbers the court gave its paragraphs."""
+    return sum(bool(re.match(r"\W{0,3}¶\s*\d", block.text()))
+               for block in blocks) > 1
+
+
 def read_facts(blocks: list, item: dict) -> dict:
     """The parts of the case's citation, as the copy of the opinion in
     *blocks* gives them, with *item* its record.
@@ -419,8 +425,9 @@ def read_facts(blocks: list, item: dict) -> dict:
                           has_pages=first_star is not None)
     court = "" if is_scotus else _court_abbreviation(
         cite, shown, court_id, item, blocks, decided.year)
-    paragraphs = (wisconsin_display_cite(known)
-                  if court_id.startswith("wis") else "")
+    own_number = public_domain_cite(known, court_id)
+    if own_number:
+        court = court_for_paren(own_number, court_id)
     number = docket_paren = ""
     if not cite or is_scotus:
         # The Supreme Court Reporter's citation comes before its pages do, and
@@ -433,21 +440,24 @@ def read_facts(blocks: list, item: dict) -> dict:
     return {
         "name": name.cited,
         "cite": cite,
-        "display_cite": paragraphs or shown,
+        "display_cite": own_number or shown,
         "court": court,
         # The court ``court`` was abbreviated from, for a title cited to
         # another reporter, whose parenthetical may need less of it (see
         # case_citation.with_citation_facts); "" where there was no id.
         "court_id": "" if is_scotus else court_id,
         "year": decided.year,
-        "fedcas_no": _federal_cases_number(paragraphs or shown or cite,
-                                           blocks),
+        "fedcas_no": _federal_cases_number(shown or cite, blocks),
         # Kept apart from ``cite``, which everything keyed by reporter (the
         # official-PDF resolver, the pin cites) parses as a volume.
         "docket_cite": number,
         "docket_paren": docket_paren,
-        "omit_parenthetical": "1" if paragraphs else "",
-        "pin_kind": "paragraph" if paragraphs else "page",
+        "omit_parenthetical": "1" if own_number and not court else "",
+        # Its paragraphs, unless this copy left their numbers out and has a
+        # report's pages — or the court, Arkansas's, gives them none.
+        "pin_kind": ("paragraph" if own_number and " Ark. " not in own_number
+                     and (first_star is None or _numbers_paragraphs(blocks))
+                     else "page"),
         "_term_year": decided.term,
         "_caption_name": name.caption,
         "_name_in_text": name.in_text,

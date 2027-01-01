@@ -30,6 +30,7 @@ from cite_forms import (
     court_for_paren,
     is_paginable_cite,
     nominative_display_component_keys,
+    numbered_by_court,
     respace_reporter_in_cite,
 )
 from court_catalog import court_as_of
@@ -306,9 +307,10 @@ class OpinionCitation:
             # asked about if the text on screen changed source meanwhile:
             # "(N.C. 1935)" after 177 S.E. 796, where 207 N.C. 545 needed
             # none.
-            court = court_as_of(
-                court_for_paren(self.cite, court_id, court), learned.year,
-                self._item)
+            shown = str(facts.get("display_cite") or "")
+            cited = shown if numbered_by_court(shown) else self.cite
+            court = court_as_of(court_for_paren(cited, court_id, court),
+                                learned.year, self._item)
             facts["court_id"] = court_id
         facts["court"] = court
         facts["year"] = learned.year

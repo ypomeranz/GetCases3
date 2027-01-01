@@ -198,6 +198,8 @@ def pick_citation(citations) -> str:
     non_noise = [c for c in clean if c and not NOISE_CITE_RE.search(c)]
 
     pool = non_noise if non_noise else clean
+    # Cited by the report it is in, where its court numbered it years later.
+    pool = [c for c in pool if not _numbered_since(c)] or pool
     for pat in CITE_PRIORITY:
         hit = next((c for c in pool if pat.search(c)), None)
         if hit:
@@ -288,6 +290,7 @@ REPORTER_CONVEYS: dict[tuple, str] = {
     ("Md.", "App."): "Md. Ct. Spec. App.",
     ("Cal.", "App.", "Supp."): "Cal. App. Dep't Super. Ct.",
     ("App.", "D.C."): "D.C. Cir.",
+    ("Mass.", "App.", "Div."): "Mass. Dist. Ct. App. Div.",
     ("U.S.", "App.", "D.C."): "D.C. Cir.",
 }
 
@@ -356,6 +359,10 @@ def court_for_paren(citation: str, court_id: str, fallback: str = "") -> str:
     reporter = m.group(2).strip() if m else ""
     if "scotus" in court_id or reporter in SCOTUS_REPORTERS:
         return ""
+    if numbered_by_court(citation):
+        # All but Ohio's numbers say which of the state's courts it was:
+        # "2021-Ohio-726 (Ct. App. 2021)".
+        return "Ct. App." if undivided_court(court_id) == "ohioctapp" else ""
     abbr = (COURT_BLUEBOOK.get(court_id, "")
             or COURT_BLUEBOOK.get(undivided_court(court_id), ""))
     if not abbr:
@@ -426,6 +433,8 @@ def bluebook_reporter_spelling(cite: str, court_id: str = "") -> str:
             int(m.group(1)) >= 3
             or str(court_id or "").strip().lower() in CAINES_REPORTS_COURTS):
         return f"{m.group(1)} Cai. R. {m.group(3)}"
+    if neutral_cites.is_cite(cite or ""):
+        return cite     # "2016 ME 156" is no volume of the Maine Reports
     family = reporter_family(m.group(2)) if m else None
     if family is None:
         return cite
@@ -500,7 +509,9 @@ def bluebook_display_name(item: dict) -> str:
     court_abbr = court_as_of(court_abbr, year, item)
 
     # Build the parenthetical: (Court YEAR) or (YEAR) for SCOTUS
-    if court_abbr and year:
+    if numbered_by_court(citation_str) and not court_abbr:
+        paren = ""      # "2016 UT 20" says both
+    elif court_abbr and year:
         paren = f"({court_abbr} {year})"
     elif year:
         paren = f"({year})"
@@ -567,10 +578,6 @@ NOMINATIVE_DISPLAY_RE = re.compile(
     re.IGNORECASE,
 )
 
-WI_NEUTRAL_CITE_RE = re.compile(r"^\d{4}\s+WI(?:\s+App)?\s+\d+$")
-WI_OFFICIAL_CITE_RE = re.compile(r"^\d+\s+Wis\.\s*(?:2d\s+)?\d+$")
-WI_REGIONAL_CITE_RE = re.compile(r"^\d+\s+N\.W\.(?:2d\s+)?\d+$")
-
 
 def nominative_display_cite(us_cite: str, citations) -> str:
     """Bluebook's dual modern/nominative form for early U.S. Reports.
@@ -614,18 +621,83 @@ def nominative_display_component_keys(display_cite: str) -> set[str]:
     }
 
 
-def wisconsin_display_cite(citations) -> str:
-    """Wisconsin SCR 80.02 initial-citation order, when available."""
+#: The states whose courts number their own opinions to be cited by (table
+#: T1): the number's mark, what the state's court ids begin with, the first
+#: year so cited, and the state's own reports where they are cited after it.
+_PUBLIC_DOMAIN = tuple(
+    (re.compile(rf"((?:19|20)\d\d) (?:{mark}) \d+[A-Z]?(?:-U)?"), state, since,
+     re.compile(rf"\d+ (?:{own}) \d+") if own else None)
+    for mark, state, since, own in (
+        (r"WI(?: App)?", "wis", 2000, r"Wis\.(?: 2d)?"),
+        (r"IL(?: App \(\d\w\w\))?", "ill", 2011, ""),
+        (r"Ohio", "ohio", 2002, r"Ohio (?:St|App)\. 3d"),
+        (r"MT", "mont", 1998, r"Mont\."),
+        (r"VT", "vt", 2003, r"Vt\."),
+        (r"UT(?: App)?", "utah", 1999, ""),
+        (r"COA?", "colo", 2012, ""),
+        (r"OK(?: CR| CIV APP)?", "okla", 1997, ""),
+        (r"NMSC|NMCA", "nm", 1996, ""),
+        (r"NCSC|NCCOA", "nc", 2021, ""),
+        (r"ND(?: App)?", "nd", 1997, ""),
+        (r"S\.D\.", "sd", 1996, ""),
+        (r"ME", "me", 1997, ""),
+        (r"WY", "wyo", 2004, ""),
+        (r"PA Super", "pa", 1999, ""),
+        (r"Guam", "guam", 1996, ""),
+        (r"MP", "nmariana", 1996, ""),
+        (r"TSPR", "prsupreme", 1998, ""),
+        (r"Ark\.(?: App\.)?", "ark", 2009, ""),
+    ))
+
+
+#: The marks a record can spell as the state's reports: "2015 Vt. 75".
+_SPELLED_AS_REPORTS = {"Vt.": "VT", "Me.": "ME", "N.D.": "ND", "Mont.": "MT"}
+
+
+def public_domain_cite(citations, court_id: str) -> str:
+    """The citation of a case by the number its own court gave it, with the
+    reports it is in after that (rule 10.3.3; Indigo R11.1.1): "2016 UT 20,
+    372 P.3d 629", "2021 WI 64, 397 Wis. 2d 719, 960 N.W.2d 869".  "" for a
+    court that gives none."""
     clean = [
         re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", str(c or ""))).strip()
-        for c in citations or []
-    ]
-    neutral = next((c for c in clean if WI_NEUTRAL_CITE_RE.fullmatch(c)), "")
-    if not neutral:
-        return ""
-    official = next((c for c in clean if WI_OFFICIAL_CITE_RE.fullmatch(c)), "")
-    regional = next((c for c in clean if WI_REGIONAL_CITE_RE.fullmatch(c)), "")
-    return ", ".join(c for c in (neutral, official, regional) if c)
+        for c in citations or []]
+    court_id = undivided_court(court_id)
+    for written in clean:
+        written = re.sub(
+            r"(?<=^(?:19|20)\d\d )(Vt\.|Me\.|N\.D\.|Mont\.)(?= \d+$)",
+            lambda m: _SPELLED_AS_REPORTS[m[1]], written)
+        read = neutral_cites.iter_cites(written)
+        number = (read[0][2] if read and read[0][:2] == (0, len(written))
+                  else written)
+        for form, state, since, own in _PUBLIC_DOMAIN:
+            m = form.fullmatch(number)
+            if (m and court_id.startswith(state)
+                    and int(m.group(1)) >= since):
+                reports = (next((c for c in clean if own and own.fullmatch(c)),
+                                ""),
+                           next((respace_reporter_in_cite(c) for c in clean
+                                 if REGIONAL_REPORTER_RE.match(c)), ""))
+                return ", ".join((neutral_cites.bluebook(number),
+                                  *filter(None, reports)))
+    return ""
+
+
+def numbered_by_court(cite: str) -> bool:
+    """Whether *cite* begins with the number a court gave its opinion, which
+    says the court and the year: no parenthetical repeats them."""
+    first = (cite or "").split(", ", 1)[0].replace("-", " ")
+    return any(form.fullmatch(first) for form, *_rest in _PUBLIC_DOMAIN)
+
+
+def _numbered_since(cite: str) -> bool:
+    """Whether *cite* is a number given to an opinion of the years before its
+    court cited by them: "1990 OK 5"."""
+    for form, _state, since, _own in _PUBLIC_DOMAIN:
+        m = form.fullmatch(cite or "")
+        if m:
+            return int(m.group(1)) < since
+    return False
 
 
 def us_reports_cite(cite: str) -> str:

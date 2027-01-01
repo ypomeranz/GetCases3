@@ -128,7 +128,10 @@ class LookTests(unittest.TestCase):
         cases = bt.cases_of(_report())
         cases[1].times = 9
         client, told = _Client(), []
-        ended, asked = _look(client, cases, progress=lambda *a: told.append(a))
+        # One at a time: two at once can be recorded in either order.
+        with mock.patch.object(bt, "_AT_ONCE", 1):
+            ended, asked = _look(client, cases,
+                                 progress=lambda *a: told.append(a))
         self.assertEqual(ended, "")
         self.assertEqual(len(client.looked_up), 1)
         self.assertEqual(asked.call_args_list[0].args[1], [2])

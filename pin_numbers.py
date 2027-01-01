@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from typing import Optional
 
-from cite_forms import CITE_PARSE_RE
+from cite_forms import CITE_PARSE_RE, numbered_by_court
 
 #: The number a public-domain opinion prints at the head of a paragraph.
 PARAGRAPH_MARK_RE = re.compile(r"(?:¶\s*|\[\s*¶\s*)(\d{1,5})\s*\]?")
@@ -33,7 +33,8 @@ def first_page_cited(bb: dict) -> Optional[int]:
     another book.  A citation of several reports at once (Wisconsin's
     public-domain form) leaves that to the one its pages are counted in."""
     for cite in (bb.get("display_cite") or "", bb.get("cite") or ""):
-        page = first_page(cite) if "," not in cite else None
+        page = (first_page(cite)
+                if "," not in cite and not numbered_by_court(cite) else None)
         if page is not None:
             return page
     return None

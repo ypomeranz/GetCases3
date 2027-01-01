@@ -3,13 +3,11 @@
 Implements rule 10.2.2 (case names in citations): abbreviate any word
 listed in table T6 and any geographic unit in table T10, except a
 geographic unit that is the entire name of a party ("United States v.
-Nixon" but "U.S. Dep't of Just.").  The Indigo Book states the same rule
-as R8.3 with tables T11/T12 and produces identical output.
+Nixon" but "U.S. Dep't of Just.").  The Indigo Book (version 2) states the
+same rule as R11.3, with tables T11/T12.
 
-The word list below is transcribed from table T6 (21st ed.), restricted
-to its case-name entries — the overlapping periodical-title abbreviations
-(Journal -> J., Law -> L., ...) are deliberately omitted because applying
-them would mangle party names such as "Law v. Siegel".
+The word list below is transcribed from table T6 (21st ed.) and checked
+against the Indigo Book's T11.
 
 Abbreviating is idempotent: already-abbreviated tokens ("Ass'n", "Inc.")
 contain a period or apostrophe and never match a table key, so a name can
@@ -35,8 +33,8 @@ from dataclasses import dataclass, field
 # party's name as they do a journal's: Clark Cnty. Sch. Dist. v. Las Vegas
 # Rev.-J., 429 P.3d 313 (Nev. 2018); Milkovich v. Lorain J. Co., 497 U.S. 1
 # (1990).  "University" alone keeps its case-name form, "Univ." — "U." is
-# for journal titles only — and "Law" ("L." but where it opens the title)
-# and "Record" (a legislative or court document's) are left to periodicals.
+# for journal titles only.  "Law" is "L." but where it opens the name: "S.
+# Poverty L. Ctr.", "Law Offs. of Doe" (see _abbreviate_party).
 # ---------------------------------------------------------------------------
 
 _T6_SINGULAR: dict[str, str] = {
@@ -53,6 +51,7 @@ _T6_SINGULAR: dict[str, str] = {
     "agricultural": "Agric.", "agriculture": "Agric.",
     "alliance": "All.",
     "alternative": "Alt.",
+    "amendment": "Amend.",
     "america": "Am.", "american": "Am.",
     "ancestry": "Anc.",
     "and": "&",
@@ -91,6 +90,7 @@ _T6_SINGULAR: dict[str, str] = {
     "chemical": "Chem.",
     "children": "Child.",
     "chronicle": "Chron.",
+    "circuit": "Cir.",
     "civil": "Civ.",
     "coalition": "Coal.",
     "college": "Coll.",
@@ -104,13 +104,16 @@ _T6_SINGULAR: dict[str, str] = {
     "company": "Co.",
     "comparative": "Compar.",
     "compensation": "Comp.",
+    "computational": "Comput.",
     "computer": "Comput.",
+    "computing": "Comput.",
     "condominium": "Condo.",
     "conference": "Conf.",
     "congress": "Cong.", "congressional": "Cong.",
     "consolidated": "Consol.",
     "constitution": "Const.", "constitutional": "Const.",
     "construction": "Constr.",
+    "contemporary": "Contemp.",
     "continental": "Cont'l",
     "contract": "Cont.",
     "conveyance": "Conv.", "conveyancer": "Conv.",
@@ -119,10 +122,12 @@ _T6_SINGULAR: dict[str, str] = {
     "correction": "Corr.", "correctional": "Corr.",
     "cosmetic": "Cosm.",
     "counsel": "Couns.", "counselor": "Couns.",
+    "counseling": "Couns.",
     "county": "Cnty.",
     "court": "Ct.",
     "criminal": "Crim.",
     "defender": "Def.", "defense": "Def.",
+    "defensive": "Def.",
     "delinquency": "Delinq.", "delinquent": "Delinq.",
     "department": "Dep't",
     "detention": "Det.",
@@ -143,6 +148,7 @@ _T6_SINGULAR: dict[str, str] = {
     "economy": "Econ.",
     "editor": "Ed.", "editorial": "Ed.",
     "education": "Educ.", "educational": "Educ.",
+    "educator": "Educ.",
     "electric": "Elec.", "electrical": "Elec.", "electricity": "Elec.",
     "electronic": "Elec.",
     "employee": "Emp.", "employer": "Emp.", "employment": "Emp.",
@@ -170,12 +176,14 @@ _T6_SINGULAR: dict[str, str] = {
     "fidelity": "Fid.",
     "finance": "Fin.", "financial": "Fin.", "financing": "Fin.",
     "fortnightly": "Fort.",
+    "forum": "F.",
     "foundation": "Found.",
     "general": "Gen.",
     "global": "Glob.",
     "government": "Gov't",
     "group": "Grp.",
     "guarantor": "Guar.", "guaranty": "Guar.",
+    "hispanic": "Hisp.",
     "historical": "Hist.", "history": "Hist.",
     "hospital": "Hosp.", "hospitality": "Hosp.",
     "housing": "Hous.",
@@ -194,16 +202,20 @@ _T6_SINGULAR: dict[str, str] = {
     "insurance": "Ins.",
     "intellectual": "Intell.",
     "intelligence": "Intel.",
+    "interdisciplinary": "Interdisc.",
     "interest": "Int.",
     "international": "Int'l",
     "investment": "Inv.", "investor": "Inv.",
     "journal": "J.",
+    "judicial": "Jud.",
+    "juridical": "Jurid.",
     "juridical": "Jurid.",
     "jurisprudence": "Juris.",
     "justice": "Just.",
     "juvenile": "Juv.",
     "labor": "Lab.",
     "laboratory": "Lab'y",
+    "law": "L.",
     "lawyer": "Law.",
     "librarian": "Libr.", "library": "Libr.",
     "legislation": "Legis.", "legislative": "Legis.",
@@ -222,6 +234,7 @@ _T6_SINGULAR: dict[str, str] = {
     "market": "Mkt.",
     "marketing": "Mktg.",
     "matrimonial": "Matrim.",
+    "mechanic": "Mech.",
     "mechanical": "Mech.",
     "medical": "Med.", "medicinal": "Med.", "medicine": "Med.",
     "memorial": "Mem'l",
@@ -245,12 +258,14 @@ _T6_SINGULAR: dict[str, str] = {
     "northwest": "Nw.", "northwestern": "Nw.",
     "number": "No.",
     "office": "Off.", "official": "Off.",
+    "opinion": "Op.",
     "order": "Ord.",
     "organization": "Org.", "organizing": "Org.",
     "pacific": "Pac.",
     "parish": "Par.",
     "partnership": "P'ship",
     "patent": "Pat.",
+    "person": "Pers.",
     "personal": "Pers.", "personnel": "Pers.",
     "perspective": "Persp.",
     "pharmaceutical": "Pharm.", "pharmaceutics": "Pharm.",
@@ -273,8 +288,12 @@ _T6_SINGULAR: dict[str, str] = {
     "public": "Pub.",
     "publication": "Publ'n",
     "publishing": "Publ'g",
+    "quarterly": "Q.",
     "railroad": "R.R.", "railroads": "R.Rs.",
     "railway": "Ry.",
+    "record": "Rec.",
+    "referee": "Ref.",
+    "refinement": "Refin.",
     "refining": "Refin.",
     "regional": "Reg'l",
     "register": "Reg.",
@@ -312,6 +331,7 @@ _T6_SINGULAR: dict[str, str] = {
     "southeast": "Se.", "southeastern": "Se.",
     "southwest": "Sw.", "southwestern": "Sw.",
     "special": "Spec.",
+    "statistic": "Stat.",
     "statistical": "Stat.", "statistics": "Stat.",
     "steamship": "S.S.",
     "street": "St.",
@@ -356,6 +376,7 @@ _T6_PLURAL: dict[str, str] = {
     "industries": "Indus.",
     "resources": "Res.",
     "journals": "J.",
+    "persons": "Pers.",
     "rights": "Rts.",
     "securities": "Sec.",
     "steamships": "S.S.",
@@ -390,15 +411,20 @@ _PHRASES: list[tuple[str, str]] = [
     ("new hampshire", "N.H."),
     ("new jersey", "N.J."),
     ("new mexico", "N.M."),
+    ("new york city", "N.Y.C."),
     ("new york", "N.Y."),
     ("north carolina", "N.C."),
     ("north dakota", "N.D."),
+    ("northern mariana islands", "N. Mar. I."),
     ("puerto rico", "P.R."),
     ("rhode island", "R.I."),
     ("south carolina", "S.C."),
     ("south dakota", "S.D."),
+    ("supreme court", "Sup. Ct."),
     ("united states", "U.S."),
+    ("virgin islands", "V.I."),
     ("west virginia", "W. Va."),
+    ("year book", "Y.B."),
 ]
 
 # T10's cities, abbreviated as the states are inside a longer party name —
@@ -416,14 +442,42 @@ _T10_CITY_PHRASES: list[tuple[str, str]] = [
     ("san francisco", "S.F."),
 ]
 
+# T10's countries (the Indigo Book's T12.3).  Most are also surnames, towns or
+# parts of a firm's own name ("Poland v. Arkansas", "Panama City", "Air
+# France", "Beth Israel"), so a country is read as one only where it closes a
+# name after "of" or "de": "Bank of Can.", "Petroleos de Venez., S.A." — and
+# not where it is the whole party, "Republic of Argentina" (see
+# _countries_abbreviated).
+_T10_COUNTRIES: dict[str, str] = {
+    "argentina": "Arg.", "australia": "Austl.", "belgium": "Belg.",
+    "bermuda": "Berm.", "bolivia": "Bol.", "brazil": "Braz.",
+    "canada": "Can.", "colombia": "Colom.", "denmark": "Den.",
+    "el salvador": "El Sal.", "england": "Eng.",
+    "finland": "Fin.", "france": "Fr.", "germany": "Ger.",
+    "great britain": "Gr. Brit.", "guatemala": "Guat.",
+    "honduras": "Hond.", "hong kong": "H.K.", "hungary": "Hung.",
+    "indonesia": "Indon.", "ireland": "Ir.", "israel": "Isr.",
+    "italy": "It.", "jamaica": "Jam.", "lebanon": "Leb.",
+    "mexico": "Mex.", "netherlands": "Neth.", "new zealand": "N.Z.",
+    "nicaragua": "Nicar.", "norway": "Nor.", "pakistan": "Pak.",
+    "panama": "Pan.", "paraguay": "Para.", "philippines": "Phil.",
+    "poland": "Pol.", "portugal": "Port.", "romania": "Rom.",
+    "russia": "Russ.", "scotland": "Scot.", "singapore": "Sing.",
+    "sweden": "Swed.", "switzerland": "Switz.", "thailand": "Thai.",
+    "turkey": "Turk.", "ukraine": "Ukr.", "united arab emirates": "U.A.E.",
+    "united kingdom": "U.K.", "uruguay": "Uru.", "venezuela": "Venez.",
+    "vietnam": "Viet.",
+}
+
 # Geographic units left untouched when they are the entire party name
-# (rule 10.2.2 / Indigo R8.3): "United States v. Nixon", "Arizona v. Gant".
+# (rule 10.2.2 / Indigo R11.3): "United States v. Nixon", "Arizona v. Gant".
 _GEO_PARTIES = (
     {"united states", "district of columbia", "puerto rico",
      "alaska", "idaho", "iowa", "ohio", "utah", "new york",
      "new hampshire", "new jersey", "new mexico", "north carolina",
      "north dakota", "rhode island", "south carolina", "south dakota",
-     "west virginia", "washington"}
+     "west virginia", "washington",
+     "american samoa", "northern mariana islands", "virgin islands"}
     | set(_T10_WORDS)
     | set(_T10_CITY_WORDS)
     | {p for p, _ in _T10_CITY_PHRASES}
@@ -438,7 +492,9 @@ _GEO_PARTIES = (
 # F.3d 141" for the Second Circuit.  Group 1 is the designation kept there.
 _STATE_OF_RE = re.compile(
     r"^(?:the\s+)?(people|state|commonwealth)\s+of\s+"
-    r"(?:the\s+(?:state|commonwealth|territory)\s+of\s+)?",
+    r"(?:the\s+(?:state|commonwealth|territory)\s+of\s+)?"
+    # "Commonwealth of the Northern Mariana Islands".
+    r"(?:the\s+)?",
     re.IGNORECASE,
 )
 
@@ -2260,6 +2316,30 @@ def _plural(word: str, abbr: str) -> tuple[str, str] | None:
     return pword, pabbr
 
 
+# T6 words that are also common surnames, read as the surname when they
+# close a person's name ("Oliver North", "Della Street", "Glenn English")
+# — given names and all, the name cites by that surname alone (rule
+# 10.2.1(g)), and a party named by one word is never abbreviated.
+_SURNAME_T6_WORDS = frozenset({
+    "english", "justice", "law", "mechanic", "north", "person", "persons",
+    "record", "street", "week", "weekly", "west",
+})
+
+
+def _possessives(words: dict[str, str]) -> dict[str, str]:
+    """The possessive of each of *words*, the abbreviation taking the same
+    ending the word does (Indigo T11): "Employer's" -> "Emp.'s", "Teachers'"
+    -> "Tchrs.'".  Not of a word that is a surname as often ("West's"), nor
+    of one whose abbreviation has an apostrophe or is an initial already."""
+    plurals = {p[0] for w, a in _T6_SINGULAR.items() if (p := _plural(w, a))}
+    return {
+        word + end: abbr + end for word, abbr in words.items()
+        if "'" not in word + abbr and len(abbr) > 2
+        and word not in _SURNAME_T6_WORDS - {"mechanic"}
+        for end in ("'" if word in plurals or word in _T6_PLURAL else "'s",)
+        if word + end not in words}
+
+
 def _build_word_map() -> dict[str, str]:
     words = dict(_T6_SINGULAR)
     for w, a in _T6_SINGULAR.items():
@@ -2267,6 +2347,7 @@ def _build_word_map() -> dict[str, str]:
         if p and p[0] not in words and p[0] not in _T6_PLURAL:
             words[p[0]] = p[1]
     words.update(_T6_PLURAL)
+    words.update(_possessives(words))
     words.update(_T10_WORDS)
     words.update(_T10_CITY_WORDS)
     # "Weeks" in a party's name is all but always a surname, never Week's
@@ -2276,14 +2357,6 @@ def _build_word_map() -> dict[str, str]:
 
 
 _WORD_MAP = _build_word_map()
-
-# T6 words that are also common surnames, read as the surname when they
-# close a person's name ("Oliver North", "Della Street", "Glenn English")
-# — given names and all, the name cites by that surname alone (rule
-# 10.2.1(g)), and a party named by one word is never abbreviated.
-_SURNAME_T6_WORDS = frozenset({
-    "english", "justice", "north", "street", "week", "weekly", "west",
-})
 
 # A party named by one word keeps it whole ("West v. Atkins", "Street v.
 # New York") — except the Commissioner of Internal Revenue, whom the
@@ -2314,8 +2387,8 @@ _T6_ABBREVIATION_KEYS = frozenset(
 )
 
 # A token is a run of letters with internal apostrophes/periods, so already-
-# abbreviated forms ("Ass'n", "Inc.") and possessives ("Children's") come
-# through as single tokens that miss the table and pass unchanged.
+# abbreviated forms ("Ass'n", "Inc.") come through as single tokens that miss
+# the table and pass unchanged, and possessives ("Teachers'") as tokens too.
 _TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z'’.]*")
 
 _PHRASE_RE = re.compile(
@@ -4422,6 +4495,63 @@ def _first_of_two(first: str, second: str, joint: str,
     return None
 
 
+# A ship named for someone: a given name, or initials after it, and a surname.
+_SHIP_NAMED_FOR_RE = re.compile(
+    r"[A-Z][A-Za-z]+(?:\s+[A-Z]\.?){0,2}\s+[A-Z][A-Za-z'’]+")
+# The T6 words that can be someone's or some firm's own name.
+_NAMES_OWN_WORDS = _SURNAME_T6_WORDS | {"forum"}
+# The one a party of this kind is named for: "Est. of Law", "Succession of
+# Israel".
+_NAMED_FOR_RE = re.compile(
+    r"(?:.*\s)?(?:est\.|(?:estate|succession|guardianship|conservatorship|"
+    r"marriage|adoption|interest|matter|will|custody|parentage|paternity|"
+    r"welfare|appeal|petition|claim))\s+of\s+(?:\S+\s+)?", re.IGNORECASE)
+
+
+def _own_name_word(word: str, m: re.Match, p: str) -> bool:
+    """Whether *word*, one table T6 abbreviates, is part of a name of its own
+    where *m* finds it in the party *p*."""
+    before, after = p[:m.start()], p[m.end():]
+    if word == "forum":
+        # "Forum Ins. Co.", "W. Forum Corp.": "F." would read as an initial.
+        return (not before and not re.match(r"\s+(?:for|of|on)\b", after)
+                or bool(re.search(r"\b(?:[A-Z]\.|(?:north|south|east|west)"
+                                  r"(?:ern)?)\s*$", before, re.IGNORECASE)))
+    if word == "law" and (not before or before.endswith("-")):
+        return True     # "Law Offs. of Doe"; "Mother-in-Law"
+    if not before and re.match(r",|\s+C(?:ounty|nty\.)", after):
+        return True     # "Record, Adm'r"; "Person Cnty. Bd. of Educ."
+    if after:
+        return False
+    if _NAMED_FOR_RE.fullmatch(before):
+        return True
+    # "Hermes Law", "Old Person", beside "Howard Univ. Sch. of L."
+    return word == "person" or word == "law" and not (
+        re.search(r"(?:\.|\b(?:of|for))\s+$", before)
+        or _word_key(before.split()[-1]) in _T6_WORDS)
+
+
+_COUNTRY_RE = re.compile(
+    r"\b(de|of\s+the|of)\s+(" + "|".join(
+        c.replace(" ", r"\s+") for c in _T10_COUNTRIES) + r")(?=\s*(?:$|[,(]))",
+    re.IGNORECASE)
+_NATION_RE = re.compile(
+    r"(?:^|.*\s)(?:republic|kingdom|state|commonwealth|government|"
+    r"gov't|dominion|province)", re.IGNORECASE)
+
+
+def _countries_abbreviated(p: str) -> str:
+    """*p* with the country that closes its name abbreviated — "Royal Bank of
+    Scot.", "Petroleos de Venez., S.A." — unless the party is the country:
+    "Islamic Republic of Pakistan"."""
+    m = _COUNTRY_RE.search(p)
+    if not m or (_NATION_RE.fullmatch(p[:m.start()].strip())
+                 or _NAMED_FOR_RE.fullmatch(p[:m.start(2)])):
+        return p
+    country = re.sub(r"\s+", " ", m.group(2).lower())
+    return p[:m.start(2)] + _T10_COUNTRIES[country] + p[m.end():]
+
+
 def _abbreviate_party(party: str, *, recognize_initials: bool = True,
                       court_state: str = "",
                       names: _OpinionNames | None = None) -> str:
@@ -4457,6 +4587,12 @@ def _abbreviate_party(party: str, *, recognize_initials: bool = True,
         # The res keeps its article and its name whole, as an in rem
         # caption's own does (see abbreviate_case_name).
         return _lowercase_small_words("The " + res.group(1))
+    # "The" ahead of a whole personal name is a ship's: "Davey v. The Mary
+    # Frost", 7 F. Cas. 11 — no person is called so.
+    if (res and _SHIP_NAMED_FOR_RE.fullmatch(res.group(1))
+            and _is_known_given_name(res.group(1).split()[0])
+            and _strip_given_names(res.group(1), names=names) is not None):
+        return "The " + res.group(1)
     p = re.sub(r"^the\s+", "", p, flags=re.IGNORECASE)  # rule 10.2.1(d)
     p = re.sub(r"\bUnited States of America\b", "United States", p,
                flags=re.IGNORECASE)
@@ -4600,7 +4736,9 @@ def _abbreviate_party(party: str, *, recognize_initials: bool = True,
     unit = _municipal_party(p)
     if unit is None and "," in p:
         first, _comma, rest = p.partition(",")
-        if not _continues_party(rest):
+        # (A firm can be called one: "Barking Hound Village, LLC".)
+        if not (_continues_party(rest)
+                or _word_key(rest) in _BUSINESS_WORDS):
             unit = _municipal_party(first)
     if unit is not None:
         return unit
@@ -4703,6 +4841,7 @@ def _abbreviate_party(party: str, *, recognize_initials: bool = True,
         p = _PHRASE_RE.sub(
             lambda m: _PHRASE_MAP[re.sub(r"\s+", " ", m.group(0).lower())], p
         )
+        p = _countries_abbreviated(p)
 
     # A state or city right after a given name is part of a person's name,
     # not a geographic unit: "George Washington University" keeps
@@ -4728,6 +4867,8 @@ def _abbreviate_party(party: str, *, recognize_initials: bool = True,
         if m.start() in protected:
             return m.group(0)
         word = m.group(0).replace("’", "'").lower()
+        if word in _NAMES_OWN_WORDS and _own_name_word(word, m, p):
+            return m.group(0)
         abbr = word_map.get(word)
         if (abbr is None and m.end() == len(p) and word.endswith(".")
                 and "." not in word[:-1]):
@@ -4738,9 +4879,10 @@ def _abbreviate_party(party: str, *, recognize_initials: bool = True,
             abbr = word_map.get(word[:-1])
         return m.group(0) if abbr is None else abbr
 
-    # The District keeps no article once it is initials: "of D.C.".
-    return re.sub(r"\b(of|for|in)\s+the\s+D\.C\.(?=[\s,]|$)", r"\1 D.C.",
-                  _TOKEN_RE.sub(_sub, p), flags=re.IGNORECASE)
+    # The District keeps no article once it is initials ("of D.C."), nor do
+    # the Virgin Islands.
+    return re.sub(r"\b(of|for|in)\s+the\s+(D\.C\.|V\.I\.)(?=[\s,]|$)",
+                  r"\1 \2", _TOKEN_RE.sub(_sub, p), flags=re.IGNORECASE)
 
 
 # Also recognize each institution's *abbreviated* form — "Sec. & Exch. Comm'n",
@@ -4831,6 +4973,7 @@ def _drop_redundant_entity(name: str) -> str:
 _ABBR_PERIOD_TOKENS = (
     {v.lower() for v in _WORD_MAP.values() if v.endswith(".")}
     | {v.lower() for v in _PHRASE_MAP.values() if v.endswith(".")}
+    | {v.lower() for v in _T10_COUNTRIES.values()}
 )
 
 
@@ -4872,6 +5015,8 @@ def _lowercase_small_words(name: str) -> str:
         if (i > 0
                 and core.lower() in _SMALL_MIDWORD
                 and core[:1].isupper()
+                # "(The Benzene Case)"
+                and not (tok.startswith("(") and i + 1 < len(tokens))
                 and not tok.rstrip(",;:").endswith(".")
                 and prev_core.lower() not in ("v", "vs", "re", "parte")
                 and any(c.islower() for c in prev_core)):
@@ -5449,7 +5594,7 @@ def _one_matter(name: str) -> str:
 def abbreviate_case_name(name: str, *, court_state: str = "",
                          body_text: str = "", textual: bool = False) -> str:
     """Abbreviate a case name for use in a citation or filename per
-    Bluebook rule 10.2.2 (= Indigo Book R8.3), dropping given names of
+    Bluebook rule 10.2.2 (= Indigo Book R11.3), dropping given names of
     individuals (rule 10.2.1(g)) and "State of" prefixes (10.2.1(f)).
     Safe to call twice.
 

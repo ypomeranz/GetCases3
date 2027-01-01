@@ -81,7 +81,7 @@ class NameTests(unittest.TestCase):
             "Ruiz Vs. Ortega": "Ruiz v. Ortega",
             "CARR, JR., GLENWOOD E., PEOPLE v": "People v. Carr",
             "In Re the Matter of Smith": "In re Smith",
-            "Opinion No. 29-82 (1982)": "Opinion No. 29-82",
+            "Opinion No. 29-82 (1982)": "Op. No. 29-82",
         }.items():
             with self.subTest(name):
                 self.assertEqual(abbreviate_case_name(name), cited)
@@ -111,6 +111,12 @@ class NameTests(unittest.TestCase):
 class CourtTests(unittest.TestCase):
     def test_courts_in_parentheses(self):
         for court, paren in {"connappct": "Conn. App. Ct.",
+                             # As the Indigo Book's tables T1 and T3 have it.
+                             "usarmymilrev": "A.C.M.R.",
+                             "tecoa": "Temp. Emer. Ct. App.",
+                             "ariztaxct": "Ariz. Tax Ct.",
+                             "dakotasup": "Dakota",
+                             "wvactapp": "W. Va. Ct. App.",
                              "mdctspecapp": "Md. Ct. Spec. App.",
                              "guam": "Guam"}.items():
             with self.subTest(court):
@@ -143,6 +149,23 @@ class CourtTests(unittest.TestCase):
             "caseName": "Doe v. Roe", "citation": ["257 Md. App. 1"],
             "court_id": "mdctspecapp", "dateFiled": "2024-03-01"})["court"],
             "")
+
+    def test_courts_by_the_names_they_had_before(self):
+        for cite, court, filed, paren in (
+                ("200 P.2d 3", "calctapp", "1950-02-01",
+                 "(Cal. Dist. Ct. App. 1950)"),
+                ("60 P.3d 3", "calctapp", "2002-02-01",
+                 "(Cal. Ct. App. 2002)"),
+                ("277 N.E.2d 5", "indctapp", "1971-12-30",
+                 "(Ind. App. 1971)"),
+                ("278 N.E.2d 5", "indctapp", "1972-01-10",
+                 "(Ind. Ct. App. 1972)"),
+                ("27 F.2d 1", "ccpa", "1928-05-01", "(Ct. Cust. App. 1928)"),
+                ("50 Cal. App. 2d 43", "calctapp", "1942-02-01", "(1942)")):
+            with self.subTest(cite):
+                self.assertIn(f"{cite} {paren}", bluebook_display_name({
+                    "caseName": "Doe v. Roe", "citation": [cite],
+                    "court_id": court, "dateFiled": filed}))
 
     def test_marylands_new_names_are_read(self):
         for words, court in {"Md. App. Ct. 2023": "mdctspecapp",

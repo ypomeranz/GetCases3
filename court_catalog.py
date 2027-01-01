@@ -417,8 +417,22 @@ EXTRA_BLUEBOOK: dict[str, str] = {
     "indsuperct": "Ind. Super. Ct.",
     "indtc": "Ind. T.C.",
     "kyctapphigh": "Ky.",              # Court of Appeals (highest, pre-1976)
-    "massdistctapp": "Mass. App. Div.",
+    "massdistctapp": "Mass. Dist. Ct. App. Div.",
     "navajo": "Navajo",
+    "amsamoa": "Am. Samoa",
+    "ariztaxct": "Ariz. Tax Ct.",
+    "ctappindterr": "Indian Terr.",    # Court of Appeals, 1895-1907
+    "dakotasup": "Dakota",             # the Territory's Supreme Court
+    "dcorphanct": "D.C. Orphans' Ct.",
+    "delorphct": "Del. Orphans' Ct.",
+    "mdgenct": "Md. Gen. Ct.",
+    "ndctapp": "N.D. Ct. App.",
+    "nmariana": "N. Mar. I.",
+    "nycommnapp": "N.Y. Comm'n App.",  # beside the Court of Appeals, 1870-75
+    "nymarct": "N.Y. Marine Ct.",
+    "superctguam": "Guam Super. Ct.",
+    "vagensess": "Va. Gen. Ct.",
+    "wvactapp": "W. Va. Ct. App.",     # the Intermediate Court, from 2022
     "ncbizct": "N.C. Super. Ct.",      # the Business Court, a part of it
     "ncsuperct": "N.C. Super. Ct.",
     "nhsuperct": "N.H. Super. Ct.",
@@ -470,6 +484,15 @@ HISTORICAL_FEDERAL_BLUEBOOK: dict[str, str] = {
     "areb": "Bankr. E.D. Ark.",
     "arwb": "Bankr. W.D. Ark.",
     "acca": "A. Ct. Crim. App.",
+    "usafctmilrev": "A.F.C.M.R.",      # the Courts of Military Review, until
+    "usarmymilrev": "A.C.M.R.",        # the Courts of Criminal Appeals (1994)
+    "cgcomilrev": "C.G.C.M.R.",
+    "usnmcmilrev": "N.M.C.M.R.",
+    "mc": "U.S.C.M.C.R.",              # Court of Military Commission Review
+    "tecoa": "Temp. Emer. Ct. App.",
+    "reglrailreorgct": "Reg'l Rail Reorg. Ct.",
+    "fisc": "FISA Ct.",
+    "fiscr": "FISA Ct. Rev.",
     "afcca": "A.F. Ct. Crim. App.",
     "armfor": "C.A.A.F.",
     "asbca": "A.S.B.C.A.",
@@ -1140,7 +1163,7 @@ def state_of_court(court_id: str = "", court_name: str = "") -> str:
 # court of its own: "calctapp4d1", "txctapp14", "ohctapp7".
 _DISTRICT_COURT_RES = tuple(
     (re.compile(pattern), parent) for pattern, parent in (
-        (r"calctapp\d\w*", "calctapp"), (r"txctapp\d+", "texapp"),
+        (r"calctapp\d\w*", "calctapp"), (r"txctapp\d+[ab]?", "texapp"),
         (r"ohctapp\d+\w*", "ohioctapp"), (r"kyctapphigh", "kyctapp"),
         (r"nysupct\w+", "nysupct"), (r"fladistctapp\d", "fladistctapp"),
         (r"nycivct\w+", "nycivct"), (r"nycrimct\w+", "nycrimct"),
@@ -1164,6 +1187,15 @@ RENAMED_COURTS = {
     "Md. Ct. Spec. App.": ("2022-12-14", "Md. App. Ct."),
 }
 
+#: Courts cited by an older name for what they decided before a day (table
+#: T1, "previously").
+FORMER_NAMES = {
+    "Cal. Ct. App.": ("1966-11-08", "Cal. Dist. Ct. App."),
+    "Ind. Ct. App.": ("1972-01-01", "Ind. App."),
+    "C.C.P.A.": ("1929-03-02", "Ct. Cust. App."),
+    "C.A.A.F.": ("1994-10-05", "C.M.A."),
+}
+
 
 def court_as_of(abbr: str, year: str, item: "dict | None" = None) -> str:
     """*abbr*, a court as a citation's parenthetical has it, by the name it
@@ -1173,7 +1205,11 @@ def court_as_of(abbr: str, year: str, item: "dict | None" = None) -> str:
     item, year = item or {}, str(year or "")
     filed = str(item.get("dateFiled") or item.get("date_filed") or "")
     decided = filed if filed[:4] == year else year
-    return renamed if day and decided >= day else abbr
+    if day:
+        return renamed if decided >= day else abbr
+    until, former = FORMER_NAMES.get(abbr, ("", ""))
+    # (A year alone is the new name's own only once the old one is over.)
+    return former if decided and decided < until[:len(decided)] else abbr
 
 
 def courts_of_same_state(court_id: str) -> "list[str]":

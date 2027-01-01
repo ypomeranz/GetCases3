@@ -39,6 +39,9 @@ def abbreviation_words() -> dict:
         import bluebook_names
         words = {}
         for full, abbr in bluebook_names._WORD_MAP.items():
+            bare = full.rstrip("s")
+            if bare.endswith("'") and bare[:-1] in bluebook_names._WORD_MAP:
+                continue    # "Employer's" is "Employer", however it ends
             words.setdefault(re.sub(r"[^a-z]", "", abbr.lower()),
                              set()).add(full)
         abbreviation_words._cache = words

@@ -95,6 +95,11 @@ def _after_name(bb: dict, pin: Optional[str], report: str,
     if cite and pin and bb.get("pin_kind") == "paragraph" and ", " in cite:
         first, parallels = cite.split(", ", 1)
         out = f", {first}, {pin}, {parallels}"
+    elif cite and pin and ", " in cite and bb["cite"] in cite.split(", "):
+        # After the report whose page it is: "1999 UT 16, 979 P.2d 829, 831".
+        out = ", " + ", ".join(
+            f"{each}, {pin}" if each == bb["cite"] else each
+            for each in cite.split(", "))
     elif cite:
         # A pin on the case's first page repeats it (rule 3.2(a)): "104 U.S.
         # 203, 203 (1957)".

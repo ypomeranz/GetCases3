@@ -177,7 +177,9 @@ class FlStatuteDoc:
 
     def bluebook_cite(self, subs: tuple = ()) -> str:
         tail = "".join(f"({s})" for s in subs)
-        return f"Fla. Stat. § {self.sec}{tail}"
+        # Of the edition read: a state's code is cited with its year (rule
+        # 12.3.2; Indigo R17.3).
+        return f"Fla. Stat. § {self.sec}{tail} ({self.year})"
 
     def neighbors(self):
         # Florida's adjacent-section numbers would require parsing the chapter
