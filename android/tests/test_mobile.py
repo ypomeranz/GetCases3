@@ -115,6 +115,14 @@ class OpinionHtmlTests(unittest.TestCase):
             opinion(Span("See Roe v. Wade, 410 U. S. 113, 153 (1973).")))
         self.assertIn('class="c" href="gc://open?k=cite&amp;v=410', html)
 
+    def test_a_second_report_s_page_is_shown_and_is_not_the_page(self):
+        part = SimpleNamespace(blocks=[Block("para", [
+            Span("**75", pagenum=True),
+            Span("*284", pagenum=True)])])
+        self.assertEqual(page_html.star_pages([part]), [284])
+        self.assertIn('data-p="">**75<',
+                      page_html._styled(part.blocks[0].spans[0], "**75"))
+
     def test_a_page_number_inside_a_word_leaves_no_gap(self):
         parts = opinion(Span("recogni"), Span("*502", pagenum=True),
                         Span("tion will"))

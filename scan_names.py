@@ -15,12 +15,16 @@ import opinion_location
 import slip_opinion
 from case_law_files import case_law_reprint_case, slugify_reporter
 from citations import reporter_family_in_folder, split_note_pin
-from cite_forms import bluebook_display_name, normalized_us_cite
+from cite_forms import bluebook_display_name, normalized_us_cite, west_cite
 
 
 def build_default_filename(item: dict) -> str:
     """A sanitized file name for an opinion — its Bluebook citation, with
-    anything a file system would object to replaced."""
+    anything a file system would object to replaced.  One that says neither
+    which report a scan is of nor which a text follows is a state case's by
+    the reporter it is cited by."""
+    if not (item.get("_us_reports_cite") or item.get("_scan_cite")):
+        item = {**item, "_scan_cite": west_cite(item.get("citation"))}
     safe = "".join(
         c if c.isalnum() or c in " .,()-_'&" else "_"
         for c in bluebook_display_name(item)

@@ -212,6 +212,19 @@ def pick_citation(citations) -> str:
     return pool[0] if pool else ""
 
 
+def west_cite(known: "list[str] | str | None") -> str:
+    """The reporter a court outside the state cites its case by: the regional
+    one, or for the appellate courts of New York and California, which are
+    in none, West's for the state (table T1)."""
+    known = [known] if isinstance(known, str) else known or []
+    found = next(filter(REGIONAL_REPORTER_RE.match, known), "")
+    if not found and any(re.search(r"\d (?:A\.\s?D\.|App\. Div\.|Misc\.|"
+                                   r"Cal\. App\.)", c) for c in known):
+        found = next((c for c in known if re.match(
+            r"\d+ (?:N\.\s?Y\.\s?S\.|Cal\. Rptr\.)", c)), "")
+    return respace_reporter_in_cite(found)
+
+
 def is_unpaged_cite(cite: str) -> bool:
     """Whether *cite* is of a volume whose pages are not out: "610 U.S. ___".
     Any case that will be in the volume has it, so it finds none."""
@@ -484,7 +497,7 @@ def bluebook_display_name(item: dict) -> str:
     # 663", the text window "55 Cal. 2d 663" — except around a parallel
     # volume ("5 U.S. (1 Cranch) 137"), whose parentheses respacing would
     # drop.
-    if "(" not in citation_str:
+    if "(" not in citation_str and ", " not in citation_str:
         citation_str = respace_reporter_in_cite(citation_str)
     citation_str = bluebook_reporter_spelling(
         citation_str, str(item.get("court_id") or ""))

@@ -3,29 +3,24 @@ its text where there is no scan."""
 
 from __future__ import annotations
 
-import os
 import threading
 from tkinter import filedialog, messagebox
 from typing import Callable
 
+import case_citation
 import case_text
 import open_links
 import pdf_fetch
-from scan_names import build_default_filename
+from case_facts import read_facts
+from scan_names import build_default_filename, scan_citation_item
 
 
 def download(app, item: dict,
              busy: Callable = lambda _on: None) -> None:
     """Save the scan of the case that the CourtListener result *item*
-    records, where the reader says.  *busy* hears whether that is under way,
-    on the Tk thread."""
-    path = filedialog.asksaveasfilename(
-        defaultextension=".pdf",
-        filetypes=[("PDF files", "*.pdf"), ("All files", "*.*")],
-        initialfile=f"{build_default_filename(item)}.pdf",
-        title="Save Opinion PDF")
-    if not path:
-        return
+    records, where the reader says.  It is found first, for the name offered
+    to be by the report it is of.  *busy* hears whether that is under way, on
+    the Tk thread."""
     client = app.get_client()
     if client is None:
         return
@@ -35,31 +30,60 @@ def download(app, item: dict,
     def say(text: str) -> None:
         app.post_root(app.say_status, text)
 
-    def run() -> None:
-        try:
-            url = app.find_scan(client, item)
-            print(f"[download] {item.get('cluster_id') or item.get('id')}: "
-                  f"{url or 'no scan'}")
-            if url:
-                say(f"Downloading… {url}")
-                _save_scan(client, url, path)
-                app.post_root(_offer_to_open, app, path, "Download Complete",
-                              f"PDF saved to:\n{path}")
-                return
-            say("No PDF found — fetching opinion text from CourtListener…")
-            saved = _save_text(client, item, path)
-            if not saved:
-                raise LookupError(
-                    "No downloadable PDF or text found for this opinion.")
-            app.post_root(
-                _offer_to_open, app, saved, "Text Saved",
-                f"No PDF was available.\nOpinion text saved to:\n{saved}")
-        except Exception as exc:
-            app.post_root(_failed, app, str(exc))
-        finally:
-            app.post_root(busy, False)
+    def in_background(work: Callable) -> None:
+        def run() -> None:
+            try:
+                work()
+            except Exception as exc:
+                app.post_root(_failed, app, str(exc))
+                app.post_root(busy, False)
 
-    threading.Thread(target=run, daemon=True).start()
+        threading.Thread(target=run, daemon=True).start()
+
+    def find() -> None:
+        url = app.find_scan(client, item)
+        print(f"[download] {item.get('cluster_id') or item.get('id')}: "
+              f"{url or 'no scan'}")
+        if url:
+            app.post_root(ask, scan_citation_item(item, url),
+                          lambda path: save_scan(url, path))
+            return
+        say("No PDF found — fetching opinion text from CourtListener…")
+        text, named = _text_of(client, item)
+        if not text:
+            raise LookupError(
+                "No downloadable PDF or text found for this opinion.")
+        app.post_root(ask, named, lambda path: save_text(text, path), ".txt")
+
+    def ask(named: dict, save: Callable, ending: str = ".pdf") -> None:
+        kind = "PDF" if ending == ".pdf" else "Text"
+        path = filedialog.asksaveasfilename(
+            defaultextension=ending,
+            filetypes=[(f"{kind} files", f"*{ending}"), ("All files", "*.*")],
+            initialfile=f"{build_default_filename(named)}{ending}",
+            title=f"Save Opinion {kind}")
+        if path:
+            in_background(lambda: save(path))
+        else:
+            app.say_status("")
+            busy(False)
+
+    def save_scan(url: str, path: str) -> None:
+        say(f"Downloading… {url}")
+        _save_scan(client, url, path)
+        app.post_root(_offer_to_open, app, path, "Download Complete",
+                      f"PDF saved to:\n{path}")
+        app.post_root(busy, False)
+
+    def save_text(text: str, path: str) -> None:
+        with open(path, "w", encoding="utf-8") as file:
+            file.write(text)
+        app.post_root(
+            _offer_to_open, app, path, "Text Saved",
+            f"No PDF was available.\nOpinion text saved to:\n{path}")
+        app.post_root(busy, False)
+
+    in_background(find)
 
 
 def _save_scan(client, url: str, path: str) -> None:
@@ -70,18 +94,16 @@ def _save_scan(client, url: str, path: str) -> None:
         file.write(fetched[0])
 
 
-def _save_text(client, item: dict, path: str) -> str:
-    """Save CourtListener's text of the case beside where its scan was to go,
-    and return where; "" when it has none."""
+def _text_of(client, item: dict) -> "tuple[str, dict]":
+    """CourtListener's text of the case, and the record to name it from: by
+    the report whose pages it gives.  "" when it has none."""
     if not (item.get("cluster_id") or item.get("id")):
-        return ""
+        return "", item
     text = case_text.assemble_case_text(client, item)
     if not text.strip():
-        return ""
-    path = os.path.splitext(path)[0] + ".txt"
-    with open(path, "w", encoding="utf-8") as file:
-        file.write(text)
-    return path
+        return "", item
+    blocks = case_text.assemble_case_parts(client, item)[1]
+    return text, case_citation.record_to_file(item, read_facts(blocks, item))
 
 
 def _offer_to_open(app, path: str, title: str, done: str) -> None:

@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from functools import cached_property, lru_cache
 from typing import Optional
 
+from citations import starred_page
 from opinion_location import parse_reporter_cite
 
 _WORD_RE = re.compile(r"[^\W_]+(?:['’`][^\W_]+)*")
@@ -220,9 +221,9 @@ def copy_of_parts(parts, source: str, page_cite: str = "", *,
         number = ""
         for span in block.spans:
             if span.pagenum:
-                digits = re.search(r"\d+", span.text)
-                if digits:
-                    stars.append((length, int(digits.group()), note))
+                page = starred_page(span.text)
+                if page is not None:
+                    stars.append((length, page, note))
                 continue
             if span.fnref:
                 marked[span.fnref] = length

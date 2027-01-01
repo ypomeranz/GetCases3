@@ -19,6 +19,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
+from citations import starred_page
+
 if TYPE_CHECKING:
     import tkinter as tk
 
@@ -203,12 +205,12 @@ def latex_run(
         lead = text[: len(text) - len(text.lstrip())]
         trail = text[len(text.rstrip()):]
         disp = latex_escape(text.strip())
-        m = re.search(r"\d+", text)
-        if marks and m:
+        page = starred_page(text)
+        if marks and page is not None:
             return (
                 lead
                 + "\\starpage{%s}{%s}{%d}"
-                % (m.group(0), disp, 1 if has_prior_text else 0)
+                % (page, disp, 1 if has_prior_text else 0)
                 + trail
             )
         return lead + "\\starpagetext{%s}" % disp + trail

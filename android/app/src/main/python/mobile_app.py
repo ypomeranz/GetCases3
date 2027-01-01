@@ -77,6 +77,7 @@ from cite_forms import (
     docket_cite,
     normalized_us_cite,
     pick_citation,
+    west_cite,
 )
 from court_hints import (
     SCOTUS_COURT_ID,
@@ -131,7 +132,7 @@ LOOKED_PAST_S = 60.0
 #: shown as they were with no connection.  The number is raised when this app
 #: reads texts better; the mark changes by itself when citations open something
 #: else, for a text is kept with its links in it (see tools/gather_python.py).
-TEXTS_READ_AS = f"9.{citations_mark.MARK}"
+TEXTS_READ_AS = f"10.{citations_mark.MARK}"
 #: A text longer than this is shown before its citations are read.
 LINKS_LATER_CHARS = 6_000
 #: How long Google Scholar's text is waited for once another is in hand.
@@ -1374,7 +1375,9 @@ def _scan_answer(ref: dict, item: dict, url: str) -> dict:
             url=url) or page
     known = _described(ref, item)
     return {"path": path, "url": url, "page": page, "ref": known,
-            "key": case_key(known), **_citation_pieces(item)}
+            "key": case_key(known), **_citation_pieces(
+                item if printed else
+                {**item, "_scan_cite": west_cite(item.get("citation"))})}
 
 
 def case_scan(ref_json: str, listener=None) -> str:

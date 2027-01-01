@@ -634,9 +634,9 @@ def build_text_source(parts, native_cite: str = "") -> TextSource:
                 part_index, footnote, block_id, local_offset
             )
             if getattr(span, "pagenum", False):
-                match = re.search(r"\d+", value)
-                if match:
-                    current_page = int(match.group(0))
+                page = citations.starred_page(value)
+                if page is not None:
+                    current_page = page
                     pages.append(
                         NativePageAnchor(current_page, total(), address, True)
                     )

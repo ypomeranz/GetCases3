@@ -22,7 +22,7 @@ from bluebook_names import (
 )
 from bluebook_parentheticals import join_parentheticals
 from citation_overrides import edited_citation_parts, format_edited_citation
-from cite_forms import FED_CAS_CITE_RE
+from cite_forms import CITE_PARSE_RE, FED_CAS_CITE_RE
 from rtf_output import rtf_escape
 from scholar_caption import scholar_body_text
 
@@ -186,6 +186,15 @@ def with_citation_facts(item: dict, bb: dict) -> dict:
         out["court_id"] = str(bb.get("court_id") or "") or court
         out["court"] = court
     return out
+
+
+def record_to_file(item: dict, bb: dict) -> dict:
+    """:func:`named_record`, to name a file of the case's text from: by the
+    report the text is cited to, which is the one its star pages follow, and
+    not by others the case is in."""
+    named = named_record(item, bb)
+    cite = bb.get("display_cite") or bb.get("cite") or ""
+    return {**named, "_scan_cite": cite} if CITE_PARSE_RE.match(cite) else named
 
 
 def named_record(item: dict, bb: dict) -> dict:

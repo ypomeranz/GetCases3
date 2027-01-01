@@ -31,7 +31,7 @@ from case_facts import read_facts
 from case_matching import is_the_named_case
 from case_search import item_from_cluster
 from cite_forms import CAP_SCOTUS_RE, official_series_cites
-from citations import reporter_key
+from citations import reporter_key, starred_page
 from court_catalog import COURT_BLUEBOOK, court_id_named
 from opinion_copies import scholar_copy
 from opinion_location import parse_reporter_cite
@@ -542,9 +542,9 @@ def _pages_followed(blocks: list, item: dict, reports: "list[str]") -> str:
     stars = []
     for block in blocks:
         for span in block.spans:
-            number = span.pagenum and re.search(r"\d+", span.text)
-            if number:
-                stars.append(int(number.group()))
+            page = starred_page(span.text) if span.pagenum else None
+            if page is not None:
+                stars.append(page)
         if len(stars) >= 6:
             break
     for cite in reports:

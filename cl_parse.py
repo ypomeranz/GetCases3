@@ -33,6 +33,7 @@ import re
 from dataclasses import replace
 
 import slip_text
+from citations import star_marker
 
 # A whole paragraph that is just a section marker — a roman numeral ("I",
 # "IV"), a single capital letter ("A"), or a number ("1", "12"), optionally
@@ -302,17 +303,36 @@ def parse_cl_html(html: str, fn_prefix: str = ""):
                 flush(kind)  # a blank line in the source → a paragraph break
             emit(part, fmt, link=link)
 
-    def emit_pagenum(page: str) -> None:
+    def marker_of(tag) -> str:
+        """The page marker *tag* is, or "": Harvard CAP's <page-number
+        label="279">*279</page-number> and <a class="page-label"
+        data-citation-index="2">**45</a>, lawbox's <span
+        class="star-pagination">*279</span>."""
+        name = (tag.name or "").lower()
+        cls = [c.lower() for c in (tag.get("class") or [])]
+        if not (name == "page-number"
+                or name == "span" and "star-pagination" in cls
+                or name == "a" and "page-label" in cls):
+            return ""
+        printed = _WS.sub(" ", tag.get_text()).strip()
+        if not printed.startswith("*"):
+            printed = str(tag.get("label") or tag.get("data-label")
+                          or "").strip() or printed
+        return star_marker(printed, str(tag.get("citation-index")
+                                        or tag.get("data-citation-index")
+                                        or ""))
+
+    def emit_pagenum(marker: str) -> None:
         """Emit a reporter page marker ("*279") as a page span — rendered in
         the gutter, not inline — de-duping a marker repeated back-to-back."""
         for s in reversed(cur):
             if s.pagenum:
-                if s.text.lstrip("*").strip() == page:
+                if s.text == marker:
                     return
                 break
             if s.text.strip():
                 break
-        cur.append(Span(text="*" + page, pagenum=True))
+        cur.append(Span(text=marker, pagenum=True))
 
     # The Supreme Court Reporter's texts have their notes as
     # <footnotemark>1</footnotemark> … <footnote label="1">, with nothing but
@@ -354,13 +374,11 @@ def parse_cl_html(html: str, fn_prefix: str = ""):
                     continue
                 nm = (ch.name or "").lower()
                 ccls = [c.lower() for c in (ch.get("class") or [])]
+                if marker_of(ch):
+                    note.append(Span(text=marker_of(ch), pagenum=True))
+                    continue
                 if nm == "a" and "footnote" in ccls:
                     continue  # skip the back-reference number anchor
-                if nm == "page-number":
-                    page = (ch.get("label") or "").strip()
-                    if page:
-                        note.append(Span(text="*" + page, pagenum=True))
-                    continue
                 if nm == "a":
                     href = ch.get("href") or ""
                     if _CL_OPINION_RE.search(href):
@@ -422,6 +440,12 @@ def parse_cl_html(html: str, fn_prefix: str = ""):
                 flush(kind)
                 footnote_div(child)
                 continue
+            if marker_of(child):
+                # A reporter's page begins: shown in the gutter (like
+                # Scholar) and pinned to, instead of falling through as words
+                # of the text ("*279").
+                emit_pagenum(marker_of(child))
+                continue
             if name == "a":
                 href = child.get("href") or ""
                 if "footnote" in cls and href.startswith("#fn"):
@@ -438,20 +462,6 @@ def parse_cl_html(html: str, fn_prefix: str = ""):
                     walk(child, fmt, kind, link=href, pre_inline=pre_inline)
                     continue
                 walk(child, fmt, kind, link=link, pre_inline=pre_inline)
-                continue
-            if name == "page-number" or (
-                name == "span" and "star-pagination" in cls
-            ):
-                # Reporter page break — Harvard CAP's
-                # <page-number label="279">*279</page-number> or lawbox's
-                # <span class="star-pagination">*279</span>.  Show it in the
-                # gutter (like Scholar) and feed pin cites, instead of letting
-                # "*279" fall through as inline body text.
-                page = (child.get("label") or "").strip() or _WS.sub(
-                    " ", child.get_text()
-                ).strip().lstrip("*").strip()
-                if page:
-                    emit_pagenum(page)
                 continue
             if name == "pre" and "inline" in cls:
                 # CourtListener wraps plain-text opinions in a chain of

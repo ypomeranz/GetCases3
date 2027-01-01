@@ -20,6 +20,7 @@ import state_statutes
 import statutes_at_large
 import us_code
 from bylines import PART_KIND_NAMES, part_author
+from citations import starred_page
 from google_scholar import educate_quotes
 from opinion_writers import OpinionWriters
 from text_links import scholar_anchors, text_opinion_link_ranges
@@ -67,7 +68,7 @@ def _block_links(block, ours: list) -> list:
 def _styled(span, text: str) -> str:
     out = escape(text, quote=False)
     if span.pagenum:
-        number = re.sub(r"\D", "", span.text)
+        number = starred_page(span.text) or ""
         return (f'<span class="pg" data-p="{number}">'
                 f"{escape(span.text.strip())}</span>")
     for on, tag in ((span.small, "small"), (span.sup, "sup"),
@@ -233,9 +234,9 @@ def place_in(html: str, place) -> tuple:
 
 def star_pages(parts: list) -> list:
     """The reporter's page numbers set in the text, in order."""
-    return [int(number) for part in parts for block in part.blocks
+    return [page for part in parts for block in part.blocks
             for span in block.spans if span.pagenum
-            for number in re.findall(r"\d+", span.text)[:1]]
+            and (page := starred_page(span.text)) is not None]
 
 
 # ---------------------------------------------------------------------------

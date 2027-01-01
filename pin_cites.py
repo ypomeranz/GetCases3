@@ -14,6 +14,7 @@ import re
 import tkinter as tk
 from typing import Optional
 
+from citations import starred_page
 from latex_output import tk_ix
 from opinion_notes import Note, OpinionNotes
 from pin_numbers import (
@@ -65,13 +66,14 @@ class StarPages:
         text = self._text
         if self._bb.get("pin_kind") == "paragraph":
             return self._paragraphs(start, end)
-        marker = text.tag_prevrange("pagenum", start)
-        if marker:
+        page, marker = None, text.tag_prevrange("pagenum", start)
+        while marker and page is None:      # past a second report's
             page = self._number(marker)
-        else:
+            marker = text.tag_prevrange("pagenum", marker[0])
+        if page is None:
             page = self._begins_on
-            if page is None:
-                page = self.first
+        if page is None:
+            page = self.first
         if page is None:
             return None
         last = page
@@ -85,8 +87,7 @@ class StarPages:
             start = marker[1]
 
     def _number(self, marker: tuple) -> Optional[int]:
-        digits = re.search(r"\d+", self._text.get(*marker))
-        return int(digits.group(0)) if digits else None
+        return starred_page(self._text.get(*marker))
 
     def _paragraphs(self, start: str, end: str) -> Optional[str]:
         """The paragraph numbers a public-domain opinion prints.  Never a

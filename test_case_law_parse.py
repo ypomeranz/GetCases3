@@ -18,7 +18,9 @@ carries footnotes of its own, and files with pieces missing.
 import unittest
 
 import case_law_parse
+from case_facts import first_star_page
 from case_law_parse import parse_case_law_html, parse_case_law_json
+from cl_parse import parse_cl_html
 from google_scholar import Block, OpinionPart, Span
 
 
@@ -243,6 +245,20 @@ class ReporterPageTests(unittest.TestCase):
                      "We have inquired.</p>"),
         ))
         self.assertEqual(_pages(parts), ["*116", "*117"])
+
+    def test_a_second_report_s_pages_are_told_from_the_first_s(self):
+        # CPM Va., LLC v. MJM Golf, LLC, 780 S.E.2d 282, 291 Va. 73 (2015).
+        text = "<p>" + "".join(
+            f'<a class="page-label" data-citation-index="{len(stars)}" '
+            f'data-label="{page}">{stars}{page}</a> words ' for stars, page in
+            (("**", 75), ("*", 284), ("**", 76), ("*", 285))) + "</p>"
+        printed = ["**75", "*284", "**76", "*285"]
+        parts, blocks = parse_case_law_html(_wrap("", _article(text)))
+        self.assertEqual(_pages(parts), printed)
+        for read in (blocks, parse_cl_html(text)[0]):
+            self.assertEqual([s.text for b in read for s in b.spans
+                              if s.pagenum], printed)
+            self.assertEqual(first_star_page(read), 284)
 
     def test_a_note_printed_under_the_page_it_interrupts_keeps_out_of_the_gutter(self):
         # The note carries the label for the page it runs onto; the body

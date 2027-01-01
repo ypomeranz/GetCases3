@@ -33,7 +33,7 @@ from bluebook_names import (
     simplify_historical_entity_caption,
 )
 from case_matching import name_tokens, party_overlap, state_court_cite
-from citations import TEXT_CITE_RE
+from citations import TEXT_CITE_RE, starred_page
 from cite_forms import (
     CITE_PARSE_RE,
     NOISE_CITE_RE,
@@ -50,6 +50,7 @@ from cite_forms import (
     public_domain_cite,
     pick_citation,
     respace_reporter_in_cite,
+    west_cite,
 )
 from court_catalog import court_as_of, state_of_court
 from court_hints import scholar_court_id, scholar_trial_court
@@ -98,10 +99,9 @@ def first_star_page(blocks: list) -> Optional[int]:
     """The first page a copy of an opinion marks in its text."""
     for block in blocks:
         for span in getattr(block, "spans", None) or ():
-            if span.pagenum:
-                m = re.search(r"\d+", span.text)
-                if m:
-                    return int(m.group(0))
+            page = starred_page(span.text) if span.pagenum else None
+            if page is not None:
+                return page
     return None
 
 
@@ -319,18 +319,6 @@ def _listed_name(name: _Name, cites: tuple) -> _Name:
     return name._replace(cited=listed.name, caption=listed.name)
 
 
-def _west_cite(known: list[str]) -> str:
-    """The reporter a court outside the state cites its case by: the regional
-    one, or for the appellate courts of New York and California, which are
-    in none, West's for the state (table T1)."""
-    found = next(filter(REGIONAL_REPORTER_RE.match, known), "")
-    if not found and any(re.search(r"\d (?:A\.\s?D\.|App\. Div\.|Misc\.|"
-                                   r"Cal\. App\.)", c) for c in known):
-        found = next((c for c in known if re.match(
-            r"\d+ (?:N\.\s?Y\.\s?S\.|Cal\. Rptr\.)", c)), "")
-    return respace_reporter_in_cite(found)
-
-
 def _display_cite(cite: str, known: list[str],
                   court_id: str, is_scotus: bool, has_pages: bool) -> str:
     """*cite* as the citation gives it, or another report it gives instead."""
@@ -341,7 +329,7 @@ def _display_cite(cite: str, known: list[str],
             r"\d+ (?:F\.|Fed\.|B\.\s?R\.)", cite):
         # With no page marked there is none to pin, and so no reason to give
         # a state's own reports over the regional reporter.
-        shown = _west_cite(known) or cite
+        shown = west_cite(known) or cite
     # The reporter as the Bluebook spells it, as every other line the app
     # writes has it: "154 App. Div. 413" where the page prints the courts'
     # "154 A.D. 413", "104 Wash. 2d 677" for "104 Wn.2d 677".

@@ -15,6 +15,7 @@ from functools import cached_property
 from typing import Optional
 
 from case_text import strip_html
+from citations import starred_page
 from text_links import parsed_opinion
 
 SCHOLAR = "scholar"
@@ -72,9 +73,8 @@ class OpinionCopy:
             pages.append(page)
             for block in part.blocks:
                 for span in block.spans:
-                    number = span.pagenum and re.search(r"\d+", span.text)
-                    if number:
-                        page = int(number.group())
+                    if span.pagenum:
+                        page = starred_page(span.text) or page
         return pages
 
     def page_at(self, part: int) -> Optional[int]:

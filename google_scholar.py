@@ -1096,12 +1096,12 @@ def parse_opinion_blocks(html: str) -> list[Block]:
         cur = []
 
     def last_pagenum() -> Optional[str]:
-        """Page number of the most recent page marker still in the current
+        """The most recent page marker still in the current
         block (skipping trailing whitespace), or None — lets us drop a star
         marker emitted twice in a row (CourtListener does this)."""
         for s in reversed(cur):
             if s.pagenum:
-                return s.text.lstrip("*").strip()
+                return s.text.strip()
             if s.text.strip():
                 return None
         return None
@@ -1133,7 +1133,7 @@ def parse_opinion_blocks(html: str) -> list[Block]:
                     if t and (
                         "gsl_pagenum2" in classes or not has_pagenum2
                     ):
-                        emit("*" + t.lstrip("*"), fmt, pagenum=True)
+                        emit(citations.star_marker(t), fmt, pagenum=True)
                     continue
                 aname = str(child.get("name") or child.get("id") or "")
                 if "gsl_hash" in classes and aname:
@@ -1167,9 +1167,11 @@ def parse_opinion_blocks(html: str) -> list[Block]:
                     # page marker exactly like Scholar's, so the page gutter and
                     # pin cites work; CL sometimes repeats the same marker twice
                     # in a row, so drop an immediate duplicate.
-                    t = _WS_RE.sub(" ", child.get_text()).strip().lstrip("*").strip()
+                    t = citations.star_marker(
+                        _WS_RE.sub(" ", child.get_text()),
+                        str(child.get("citation-index") or ""))
                     if t and last_pagenum() != t:
-                        emit("*" + t, fmt, pagenum=True)
+                        emit(t, fmt, pagenum=True)
                     continue
                 # any other span falls through to a generic walk of its children
             if name in _BLOCK_TAGS:

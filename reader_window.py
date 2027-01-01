@@ -29,6 +29,7 @@ from bookmarks import toggle_bookmark
 from case_facts import first_star_page, heading_cite, is_state_case
 from case_scan import CaseScan
 from citation_dialog import edit_citation
+from citations import starred_page
 from cite_forms import item_is_fed_appx
 from citing_place import CitingPlace
 from citing_view import CitingView
@@ -1106,9 +1107,9 @@ class ReaderWindow:
         txt = self._text
         tags = list(block_tags)
         if span.pagenum:
-            m = re.search(r"\d+", span.text)
-            if m:
-                self._cur_page = int(m.group(0))
+            page = starred_page(span.text)
+            if page is not None:
+                self._cur_page = page
                 self._places.begin_page(self._cur_page)
             tags.append("pagenum")
             txt.insert("end", span.text, tuple(tags))
@@ -1555,7 +1556,7 @@ class ReaderWindow:
     def _export_stem(self) -> str:
         """The name to file an export of the text under."""
         return build_default_filename(
-            case_citation.named_record(self._item, self.citation.facts))
+            case_citation.record_to_file(self._item, self.citation.facts))
 
     def _with_full_view(self, build):
         """Run *build* with the full opinion rendered, restoring a

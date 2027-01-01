@@ -122,8 +122,11 @@ final class CasePage: ReadPage {
     }
 
     override var key: String { foundKey }
+    /// What is known of the one on screen: a scan goes by the report it is of,
+    /// and a text by the one whose pages it gives.
+    private var onShow: Record { (onScan ? scan : text) ?? described }
     private var whole: String {
-        let title = described.string("title")
+        let title = onShow.string("title")
         if !title.isEmpty { return title }
         return [ref.string("name"), ref.string("cite")].filter { !$0.isEmpty }.joined(separator: ", ")
     }
@@ -280,7 +283,7 @@ final class CasePage: ReadPage {
 
     /// The case's citation, as plain words.
     override func citation(_ path: String = "") -> String {
-        let before = described.string("before"), after = described.string("after")
+        let before = onShow.string("before"), after = onShow.string("after")
         return [before.isEmpty ? whole : before, after].filter { !$0.isEmpty }.joined(separator: " ")
     }
 

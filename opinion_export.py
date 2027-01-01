@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Callable, NamedTuple, Optional
 
 import rtf_output
+from citations import starred_page
 from cite_forms import CITE_PARSE_RE
 from front_matter import front_matter_section_label
 from latex_output import (
@@ -169,10 +170,9 @@ class OpinionDocument:
         cite = CITE_PARSE_RE.match(self.cite or "")
         if cite:
             return f"{cite.group(1)} {cite.group(2)}", int(cite.group(3))
-        number = re.search(r"\d+", text.get(*marker))
-        if number is None:
+        page = starred_page(text.get(*marker))
+        if page is None:
             return "", None
-        page = int(number.group(0))
         if text.get("1.0", marker[0]).strip():
             page = max(1, page - 1)     # it began on the page before
         return "", page

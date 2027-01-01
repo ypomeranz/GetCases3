@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import re
 
+from citations import star_marker
 from case_law_reprints import MARK_RE as _MARK_RE, clean_marks
 
 #: CAP's ``data-type`` → the viewer's part kinds.  Anything unrecognized is
@@ -213,15 +214,16 @@ def parse_case_law_html(html: str,
             cur = []
 
         def emit_pagenum(tag) -> None:
-            page = str(tag.get("data-label") or "").strip() or _WS_RE.sub(
-                " ", tag.get_text()).strip().lstrip("*").strip()
-            star(page)
+            label = _WS_RE.sub(" ", tag.get_text()).strip()
+            if not label.startswith("*"):
+                label = str(tag.get("data-label") or "").strip() or label
+            star(star_marker(label, str(tag.get("data-citation-index") or "")))
 
-        def star(page: str) -> None:
-            if not page or page in seen_pages:
+        def star(marker: str) -> None:
+            if not marker or marker in seen_pages:
                 return
-            seen_pages.add(page)
-            cur.append(Span(text="*" + page, pagenum=True))
+            seen_pages.add(marker)
+            cur.append(Span(text=marker, pagenum=True))
 
         def emit_marked(text: str, fmt: dict, found: list) -> None:
             """A reprint's text: its bracketed numbers made star pages —
@@ -232,7 +234,7 @@ def parse_case_law_html(html: str,
                 before = text[at:match.start()]
                 emit(before, fmt)
                 if page is not None and page > pages[0]:
-                    star(str(page))
+                    star(f"*{page}")
                 at = match.end()
                 if not before or before[-1].isspace():
                     at += len(text[at:]) - len(text[at:].lstrip())

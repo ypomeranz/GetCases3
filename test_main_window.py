@@ -262,10 +262,19 @@ class SelectionTests(_Case):
         self.app.case_opener.courtlistener_result.assert_not_called()
 
 
+def paged(*markers) -> list:
+    """An opinion's blocks, with these page markers in it."""
+    from google_scholar import Block, Span
+    return [Block("para", [Span("Words.")])] + [
+        Block("para", [Span("More "), Span(marker, pagenum=True),
+                       Span(" words.")]) for marker in markers]
+
+
 class DownloadTests(_Case):
     ITEM = {"cluster_id": 1, "caseName": "Roe v. Wade"}
 
-    def download(self, *, scan="", pdf=None, text=""):
+    def download(self, *, scan="", pdf=None, text="", blocks=(),
+                 item=None):
         """Save a case that has these; returns the file's bytes, or None, and
         what the buttons were told."""
         busy = mock.Mock()
@@ -276,15 +285,19 @@ class DownloadTests(_Case):
                 mock.patch("pdf_fetch.fetch_pdf_bytes", return_value=pdf), \
                 mock.patch("case_text.assemble_case_text",
                            return_value=text), \
+                mock.patch("case_text.assemble_case_parts",
+                           return_value=([], blocks, text, {})), \
                 mock.patch("builtins.print"):
             self.box.askyesno.return_value = False
             dialog.asksaveasfilename.return_value = os.path.join(
-                folder, "roe.pdf")
-            case_download.download(self.app, self.ITEM, busy)
+                folder, "roe.pdf" if scan else "roe.txt")
+            case_download.download(self.app, item or self.ITEM, busy)
             saved = {path.name: path.read_bytes()
                      for path in Path(folder).iterdir()}
         self.assertEqual(busy.call_args_list,
                          [mock.call(True), mock.call(False)])
+        asked = dialog.asksaveasfilename.call_args
+        self.offered = asked and asked.kwargs["initialfile"]
         return saved
 
     def test_its_scan(self):
@@ -294,6 +307,26 @@ class DownloadTests(_Case):
     def test_its_text_where_it_has_no_scan(self):
         self.assertEqual(self.download(text="Opinion"),
                          {"roe.txt": b"Opinion"})
+
+    def test_it_is_named_by_the_report_it_is_of_or_follows(self):
+        case = {"cluster_id": 1, "caseName": "Doe v. Roe", "court_id": "nj",
+                "citation": ["105 N.J. 95", "519 A.2d 820"],
+                "dateFiled": "1987-01-07"}
+        static = "https://static.case.law/%s/case-pdfs/%s-01.pdf"
+        for of, name in (
+                ({"scan": static % ("nj/105", "0095")},
+                 "105 N.J. 95 (1987).pdf"),
+                ({"scan": static % ("a2d/519", "0820")},
+                 "519 A.2d 820 (N.J. 1987).pdf"),
+                ({"text": "Opinion", "blocks": paged("*97", "*98")},
+                 "105 N.J. 95 (1987).txt"),
+                ({"text": "Opinion", "blocks": paged("*822", "**97", "*823")},
+                 "519 A.2d 820 (N.J. 1987).txt"),
+                ({"text": "Opinion", "blocks": paged()},
+                 "519 A.2d 820 (N.J. 1987).txt")):
+            with self.subTest(name, **of):
+                self.download(pdf=(b"%PDF-1", "u"), item=dict(case), **of)
+                self.assertEqual(self.offered, f"Doe v. Roe, {name}")
 
     def test_neither(self):
         self.assertEqual(self.download(), {})

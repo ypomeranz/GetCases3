@@ -1224,6 +1224,24 @@ def _loose_reporter_key(rep: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", (rep or "").lower())
 
 
+def star_marker(label: str, system: str = "") -> str:
+    """The marker of a report's page in an opinion's text: "*123", or "**45"
+    for a page of the second report a copy gives the pages of, which it
+    numbers *system* "2" where its *label* has no stars."""
+    label = label.strip()
+    page = label.lstrip("*").strip()
+    stars = len(label) - len(label.lstrip("*")) or int(
+        system if system.isdigit() else 1)
+    return "*" * max(1, min(stars, 3)) + page if page else ""
+
+
+def starred_page(marker: str) -> "int | None":
+    """The page *marker* ("*123") begins, of the report its case is cited by;
+    None for a second report's ("**45")."""
+    m = re.match(r"\s*\*?\s*(\d+)", marker)
+    return int(m.group(1)) if m else None
+
+
 @dataclass(frozen=True)
 class _ReporterFamily:
     """Spellings that denote one reporter series.

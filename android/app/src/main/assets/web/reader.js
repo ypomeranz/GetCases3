@@ -84,7 +84,7 @@ function pageAt(node, offset) {
   let page = "";
   for (const mark of document.querySelectorAll(".pg")) {
     if (point.comparePoint(mark, 0) > 0) break;
-    page = mark.dataset.p;
+    page = mark.dataset.p || page;     // a second report's has none
   }
   return page;
 }

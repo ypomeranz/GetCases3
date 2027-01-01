@@ -354,6 +354,8 @@ class PinBeforeAnyStarPageTests(unittest.TestCase):
         show(win, "scholar")
         self.assertEqual(self.pin(win), "820")
         self.assertEqual(self.pin(win, before="*821"), "821")
+        # Not a second report's, which the copy gives with another star.
+        self.assertEqual(self.pin(win, before="**97"), "820")
 
     def test_a_citation_of_several_reports_leaves_it_to_the_one_paginated(self):
         win = reader()

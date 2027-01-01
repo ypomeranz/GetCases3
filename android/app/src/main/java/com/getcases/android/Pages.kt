@@ -132,7 +132,10 @@ class CasePage(app: AppState, var ref: JSONObject, mode: String = "") : ReadPage
 
     override var key by mutableStateOf("")
         private set
-    private val whole get() = described.optString("title").ifEmpty {
+    /** What is known of the one on screen: a scan goes by the report it is
+     *  of, and a text by the one whose pages it gives. */
+    private val onShow get() = (if (mode == "scan") scan else text) ?: described
+    private val whole get() = onShow.optString("title").ifEmpty {
         listOf(ref.optString("name"), ref.optString("cite")).filter { it.isNotEmpty() }.joinToString(", ")
     }
     private val halves get() = Regex("""^(.*?), (\d.*|No\. .*)$""").find(whole)
@@ -269,7 +272,7 @@ class CasePage(app: AppState, var ref: JSONObject, mode: String = "") : ReadPage
     override fun failed(why: String) { error = "This scan could not be shown: $why" }
 
     /** The case's citation, as plain words. */
-    fun citation(): String = listOf(described.optString("before").ifEmpty { whole }, described.optString("after"))
+    fun citation(): String = listOf(onShow.optString("before").ifEmpty { whole }, onShow.optString("after"))
         .filter { it.isNotEmpty() }.joinToString(" ")
 
     /** What its citation is worded from: passages.py's, the text's before

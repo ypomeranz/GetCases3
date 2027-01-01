@@ -31,6 +31,7 @@ from case_law_files import (
     match_page_opinion,
 )
 from case_matching import state_court_cite
+from citations import starred_page
 from cite_forms import bluebook_display_name, cluster_citations_to_strings
 from floating_pdf import FloatingPdfWindow
 from load_watch import reporting_to, yield_to_ui
@@ -480,11 +481,10 @@ class PdfWindow:
             ):
                 for span in getattr(block, "spans", ()) or ():
                     if getattr(span, "pagenum", False):
-                        marker = re.search(
-                            r"\d+", str(getattr(span, "text", "") or "")
-                        )
-                        if marker:
-                            observed_pages.append(int(marker.group(0)))
+                        page = starred_page(
+                            str(getattr(span, "text", "") or ""))
+                        if page is not None:
+                            observed_pages.append(page)
         if not observed_pages and not source.parts:
             try:
                 observed_pages.extend(

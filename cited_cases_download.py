@@ -12,6 +12,7 @@ import threading
 import tkinter as tk
 from tkinter import ttk
 
+import case_citation
 import case_text
 import courtlistener as cl_api
 import leghist_fetch
@@ -19,6 +20,7 @@ import legislative_history
 import pdf_fetch
 import old_books
 import sec_decisions
+from case_facts import read_facts
 from case_law_files import case_law_json_case
 from case_search import cl_item_for_citation
 from cite_forms import FED_APPX_RE
@@ -208,14 +210,16 @@ class BriefCompileResolver:
 
     def _case_stem(self, item, blocks, cite: str, name: str) -> str:
         """The Bluebook file stem for a case — from the CourtListener record
-        when available, else scraped from the opinion's own header."""
-        if item:
-            stem = build_default_filename(item)
+        when available, else scraped from the opinion's own header — by the
+        report its text follows."""
+        scraped = scholar_item_from_blocks(blocks, fallback_name=name,
+                                           fallback_cite=cite)
+        for record in filter(None, (item, scraped)):
+            stem = build_default_filename(case_citation.record_to_file(
+                record, read_facts(blocks, record)))
             if stem and stem != "opinion":
-                return stem
-        return build_default_filename(
-            scholar_item_from_blocks(blocks, fallback_name=name,
-                                     fallback_cite=cite))
+                break
+        return stem
 
     # -- statutes / rules / regulations / Constitution -----------------------
 
