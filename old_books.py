@@ -347,8 +347,9 @@ def _edition(work: str, vol: int, star: bool, year: int,
     Constitution can be told by the *page*, or the section, of the volume
     *stated*."""
     editions = _index().get((work, vol), {})
-    if work == "storyeq" and (year >= 1918 or year == 14):
-        return ""                   # the fourteenth edition, numbered anew
+    if work == "storyeq" and (
+            year >= 1918 or year == 14 or not year and last == "1918"):
+        return _held("1918", editions)      # the fourteenth, numbered anew
     if work in ("story", "storyc") and not year:
         if last == "" and not stated:
             return ""               # of an edition cited before, not held
@@ -457,7 +458,7 @@ def spec_label(spec: "str | dict", *, with_pin: bool = True) -> str:
         p=_page_said(s["b"], s["p"], s["ed"]))
     if with_pin and s["pin"]:
         label += f", {_page_said(s['b'], s['pin'], s['ed'])}"
-    if WORKS[s["b"]].editions and s["ed"] != STAR:
+    if (WORKS[s["b"]].editions or s["b"] == "storyeq") and s["ed"] != STAR:
         label += f" ({s['ed']})"
     return label
 

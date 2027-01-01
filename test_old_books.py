@@ -163,10 +163,17 @@ class DetectionTests(unittest.TestCase):
                 ("Story on Bills of Exchange, § 176", "Bills of Exchange § 176"),
                 ("Story on Partnership, § 90", "Partnership § 90")):
             self.assertEqual(read(text), [(text, "J. Story, " + label)])
-        # A case in his reports, and an edition whose sections are others.
+        # The fourteenth edition on equity has sections of its own.
+        name = "J. Story, Equity Jurisprudence § "
+        self.assertEqual([label for _s, label in read(
+            "2 Story's Equity Jurisprudence §§ 580-602, at 1-17 (14th ed. 1918); "
+            "Story, supra, § 591; Story, Eq. Jur. § 591 (13th ed. 1886)")],
+            [name + "580 (1918)", name + "591 (1918)", name + "591"])
+        self.assertNotEqual(leaf("Story, Equity Jurisprudence § 591 (14th ed. 1918)"),
+                            leaf("Story, Equity Jurisprudence § 591"))
+        # A case in his reports.
         self.assertEqual(read("In re Babcock, 3 Story 393, 399 (1844); 2 Story, 188; "
-                              "1 Story's Laws 59; 2 Story's Equity Jurisprudence "
-                              "§§ 580-602 (14th ed. 1918)"), [])
+                              "1 Story's Laws 59"), [])
 
     def test_story_on_the_constitution_is_by_the_edition(self):
         name = "J. Story, Commentaries on the Constitution "

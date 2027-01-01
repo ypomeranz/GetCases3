@@ -137,9 +137,12 @@ SCANS = {
     ("storyc", "1851-1891"): {0: (
         "commentariesonco01storuoft", "cu31924019906316", "commentariesonco00storuoft",
         "commentariesonco02storuoft")},
-    # His other books, by section, in late editions
+    # His other books, by section, in late editions; the last on equity has
+    # other numbers
     ("storyeq", "*"): {0: ("commentariesoneq01storuoft", "commentariesoneq02storuoft",
                            "cu31924018822928", "cu31924018822936")},
+    ("storyeq", "1918"): {0: ("commentariesone07storgoog", "commentariesone08storgoog",
+                              "commentariesone05storgoog")},
     ("storypl", "*"): {0: ("commentariesoneq00storuoft", "commentariesone00storgoog")},
     ("storycl", "*"): {0: ("commentariesonc01bigegoog", "commentariesonc00bigegoog")},
     ("storyb", "*"): {0: ("cu31924018857544", "commentariesonl02storgoog")},
