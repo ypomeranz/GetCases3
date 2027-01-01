@@ -7,7 +7,8 @@ leaf (the State Trials two columns, Coke upon Littleton half a folio), so the
 page a leaf says it is need only agree with its neighbours.  Where a plate or
 a leaf bound out of place breaks the count, the next run starts again.  The
 later editions of Kent star the pages of the standard one in their text, and
-there each star is found for itself.
+there each star is found for itself; and so is each section of a book cited by
+its sections.  Where the English statutes are is `build_old_acts.py`'s to say.
 
     python tools/build_old_books.py WORKDIR
 
@@ -31,6 +32,8 @@ import requests
 HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
 import old_books                                                    # noqa: E402
+sys.path.insert(0, str(HERE / "tools"))
+import build_old_acts                                               # noqa: E402
 
 OUT = HERE / old_books.INDEX_FILENAME
 FILE_URL = "https://archive.org/cors/{}/{}"
@@ -39,6 +42,9 @@ LIST_URL = "https://archive.org/metadata/{}/files"
 _EARLY = "bim_early-english-books-1641-1700_the-first-part-of-the-in_coke-sir-edward_1684"
 _HAWKINS = "bim_eighteenth-century_a-treatise-of-the-pleas-_hawkins-william_{}"
 _HALE = "bim_eighteenth-century_historia-placitorum-coro_hale-matthew-sir_1736_{}"
+_GILBERT = "bim_eighteenth-century_the-law-of-evidence-by-_gilbert-{}"
+_HISTORY = "bim_eighteenth-century_the-history-of-the-commo_{}"
+_REALM_4 = "statutes-of-the-realm-volume-4-part-1-1547-1-edward-6-to-1584-5-27-elizabeth"
 
 #: work, edition -> the scan of each volume, by number: two where the second
 #: has pages whose place in the first cannot be told.
@@ -97,7 +103,41 @@ SCANS = {
                       5: "cu31924024573846"},
     ("farrand", "*"): {1: "recordsoffederal0001unit", 2: "recordsoffederal02unit",
                        3: "recordsofthefede009300mbp"},
+    # By section: Greenleaf's 13th edition, and Wigmore's first, whose
+    # sections run on through its four volumes and kept their numbers
+    ("greenl", "*"): {1: "greenevidence01gree", 2: "lawofevidence02gree",
+                      3: "cu31924020130138"},
+    ("wig", "*"): {0: ("cihm_73411", "cu31924020192369", "cihm_73413",
+                       "cu31924020192385", "cihm_73412", "cihm_73414")},
+    # Cooley, whose later editions star the pages of the first (the eighth,
+    # of 1927, isn't there)
+    ("cooley", "*"): {0: "atreatiseoncons03coolgoog"},
+    ("cooley", "1871"): {0: "cu31924065701231"},
+    ("cooley", "1874"): {0: "cu31924019912777"},
+    ("cooley", "1878"): {0: "cu31924019912736"},
+    ("cooley", "1883"): {0: "atreatiseoncons06coolgoog"},
+    ("cooley", "1890"): {0: "cu31924019912751"},
+    ("cooley", "1903"): {0: "treatiseonconsti00coolrich"},
+    ("jard", "*"): {1: "criminal_trials_vol_1", 2: "criminaltrialsb00jardgoog"},
+    ("gilb", "*"): {0: _GILBERT.format("sir-geoffrey_1769")},
+    ("gilb", "1791"): {1: _GILBERT.format("geoffrey-sir_1791_1")},
+    ("hhist", "*"): {0: _HISTORY.format("hale-sir-matthew_1713")},
+    ("hhist", "1820"): {0: "historycommonla00hallgoog"},
+    ("realm", "*"): {
+        1: "statutes-of-the-realm-v-1-1101-1377", 2: "statutes-of-the-realm-v-2-1377-1509",
+        3: "the-statutes-of-the-realm-3",
+        4: (_REALM_4, "statutesrealm01etcgoog"),
+        5: "statutes_of_the_realm_5", 6: "pp63095159", 7: "pp63095168",
+        8: "pp63095177", 9: "pp63095186"},
 }
+
+#: Scans few of whose heads were read, and the least and the most leaves each
+#: has before its page 1: plates are bound in as it goes.
+FAINT = {"statutes-of-the-realm-v-1-1101-1377": (170, 192), _REALM_4: (84, 95),
+         "the-statutes-of-the-realm-3": (54, 66)}
+
+#: Those read by the stars in their text, for want of pages of their own.
+STARRED = {("kent", "*"), ("cooley", "1871"), ("cooley", "1874")}
 
 #: The last page of books whose closing pages say their number too faintly,
 #: and were looked at: each is where the run before them puts it.
@@ -163,15 +203,19 @@ def _heads(text: str) -> "set[int]":
         " ".join(lines[:2])[:170] + " # " + lines[-1][:25])}
 
 
-def runs(leaves: "list[str]", step: int, folios: bool) -> list:
+def runs(leaves: "list[str]", step: int, folios: bool, faint: tuple = ()) -> list:
     """The likeliest reading of the heads as runs of pages, *step* to a leaf:
-    [first leaf, last, page of the first, heads that say so]."""
+    [first leaf, last, page of the first, heads that say so].  *faint* is
+    the least and the most leaves before page 1, for a scan whose heads were
+    seldom read: each run then ends with one that was."""
+    silent = .02 if faint else .12
     said = []
     for k, text in enumerate(leaves):
         seen = {2 * n for n in _heads(text)} if folios else _heads(text)
         said.append({(n - (n + 1) % 2 if step == 2 else n) - step * k for n in seen})
     counts = collections.Counter(b for s in said for b in s)
-    bases: list = [b for b, n in counts.most_common(60) if n >= 3] + [None]
+    bases: list = [b for b, n in counts.most_common(60) if n >= 3
+                   and (not faint or faint[0] <= -b <= faint[1])] + [None]
     best = dict.fromkeys(bases, 0.0)
     back = []
     for s in said:
@@ -181,7 +225,7 @@ def runs(leaves: "list[str]", step: int, folios: bool) -> list:
             jumps = best[top] - 3 > best[b]
             came[b] = top if jumps else b
             now[b] = (best[top] - 3 if jumps else best[b]) + (
-                0 if b is None else 1 if b in s else -.12)
+                0 if b is None else 1 if b in s else -silent)
         back.append(came)
         best = now
     base = max(best, key=best.get)
@@ -190,7 +234,14 @@ def runs(leaves: "list[str]", step: int, folios: bool) -> list:
         path.append(base)
         base = came[base]
     out: list = []
-    for k, b in enumerate(reversed(path)):
+    path.reverse()
+    if faint:
+        sure = [k for k, b in enumerate(path) if b in said[k]]
+        path = [b if any(path[i] == b and i <= k for i in sure[max(0, at - 1):at])
+                and any(path[i] == b for i in sure[bisect.bisect_left(sure, k):][:1])
+                else None for k, b in enumerate(path)
+                for at in (bisect.bisect_right(sure, k),)]
+    for k, b in enumerate(path):
         if b is None or step * k + b < 1:
             continue
         if out and out[-1][1] == k - 1 and out[-1][4] == b:
@@ -233,11 +284,9 @@ def rising(found: list, step: int) -> list:
     return rows
 
 
-def starred(leaves: "list[str]") -> list:
-    """The leaf each starred page begins on, by the longest count of stars
-    that only rises: [(page, page, leaf)]."""
-    seen = [(k, int(n)) for k, text in enumerate(leaves)
-            for n in re.findall(r"[*♦•]\s{0,2}(\d{1,3})(?!\d)", text)]
+def rising_numbers(seen: "list[tuple[int, int]]") -> "dict[int, int]":
+    """The longest run of (leaf, number) in *seen* whose numbers only rise,
+    by number."""
     ends: list = []
     before = []
     for j, (_k, n) in enumerate(seen):
@@ -250,6 +299,15 @@ def starred(leaves: "list[str]") -> list:
         k, n = seen[j]
         begins[n] = k
         j = before[j]
+    return begins
+
+
+def starred(leaves: "list[str]") -> list:
+    """The leaf each starred page begins on, by the longest count of stars
+    that only rises: [(page, page, leaf)]."""
+    seen = [(k, int(n)) for k, text in enumerate(leaves)
+            for n in re.findall(r"[*♦•]\s{0,2}(\d{1,3})(?!\d)", text)]
+    begins = rising_numbers(seen)
     rows = []
     pages = sorted(begins)
     while len(pages) > 1 and pages[-1] - pages[-2] > 20:    # of the index
@@ -263,14 +321,59 @@ def starred(leaves: "list[str]") -> list:
     return rows
 
 
+def sections(leaves: "list[str]") -> list:
+    """The leaf each section begins on, by its number at the start of a line,
+    "§ 99. Title": [(first section, last, leaf)].  A number that leaps ahead
+    of those around it is one cited in a note."""
+    seen = [(k, int(n)) for k, text in enumerate(leaves)
+            for n in re.findall(
+                r"(?m)^[^\w§]{0,3}(?:§|S|\$|\||f|8)\s*(\d{1,4})\s?(?:[.,]|\(\d\))"
+                r"\s*[^\W\d]", text)]
+    best: list = []
+    for j, (_k, n) in enumerate(seen):
+        top = (1 - min(.02 * n, 3), -1)
+        for i in range(max(0, j - 400), j):
+            gap = n - seen[i][1]
+            if gap > 0:
+                top = max(top, (best[i][0] + 1 - min(.15 * (gap - 1), 4), i))
+        best.append(top)
+    j = max(range(len(best)), key=lambda j: best[j][0])
+    begins = {}
+    while j >= 0:
+        k, n = seen[j]
+        begins[n] = k
+        j = best[j][1]
+    # Those not read there, by the running head, or by where they must be.
+    numbers = sorted(begins)
+    for n, after in zip(numbers, numbers[1:]):
+        low, high = begins[n], begins[after]
+        for lost in range(n + 1, after):
+            said = rf"(?<!\d){lost}(?!\d)"
+            k = next((k for k in range(low, high + 1)
+                      if re.search(r"(?m)^[^\w§]{0,3}\S{0,2}\s*" + said, leaves[k])
+                      or re.search(said, " ".join(leaves[k].split("\n")[:3])[:170])),
+                     low if high - low <= 1 and after - n <= 4 else None)
+            if k is not None:
+                begins[lost] = low = k
+    rows: list = []
+    for n in sorted(begins):
+        if rows and rows[-1][1:] == (n - 1, begins[n]):
+            rows[-1] = rows[-1][0], n, begins[n]
+        else:
+            rows.append((n, n, begins[n]))
+    return rows
+
+
 def paged(args: tuple) -> list:
     work, (book, edition), vol, scan = args
     leaves = read((work, scan))
-    if (book, edition) == ("kent", "*"):
+    if (book, edition) in STARRED:
         rows = starred(leaves)
+    elif old_books.WORKS[book].sections:
+        rows = sections(leaves)
     else:
         step = old_books.leaves_a_page(book)
-        rows = rising(runs(leaves, step, book == "litt"), step)
+        rows = rising(runs(leaves, step, book == "litt", FAINT.get(scan, ())), step)
         # The opening pages, whose own heads say too little.
         p, z, a = rows[0]
         if (p - 1) // step <= a:
@@ -284,6 +387,10 @@ def lacking(rows: list, have: "set[int]") -> list:
     """What *rows* of a second scan add to the pages the first one gave."""
     out: list = []
     for book, vol, edition, first, last, leaf, scan in rows:
+        if old_books.WORKS[book].sections:
+            if not have & set(range(first, last + 1)):
+                out.append([book, vol, edition, first, last, leaf, scan])
+            continue
         step = old_books.leaves_a_page(book)
         for page in range(first, last + 1, step):
             at = leaf + (page - first) // step
@@ -302,8 +409,11 @@ def main() -> None:
     jobs = [(work, key, vol, scan) for key, vols in SCANS.items()
             for vol, scans in vols.items()
             for scan in ((scans,) if isinstance(scans, str) else scans)]
+    acts = [(volume, scan, first, last) for volume, (scans, first, last)
+            in build_old_acts.SCANS.items() for scan in scans]
     with ThreadPoolExecutor(5) as pool:
-        list(pool.map(read, [(work, job[3]) for job in jobs]))
+        list(pool.map(read, [(work, job[3]) for job in jobs]
+                      + [(work, act[1]) for act in acts]))
     rows = []
     with Pool(4) as pool:
         for job, found in zip(jobs, pool.imap(paged, jobs)):
@@ -315,6 +425,17 @@ def main() -> None:
             held = sum(r[4] - r[3] + 1 for r in found)
             print(*job[1], job[2], f"{found[0][3]}-{found[-1][4]}" if found else "-",
                   f"{held} pages in {len(found)} rows", flush=True)
+        places: dict = {}
+        for (volume, *_act), found in zip(acts, pool.imap(build_old_acts.chapters, (
+                (read((work, scan)), first, last) for _v, scan, first, last in acts))):
+            places.setdefault(volume, []).append(found)
+    had: set = set()
+    for volume, found in places.items():
+        for its in found:                   # what the volume before ended with
+            for act in had & its.keys():
+                del its[act]
+        had = set().union(*found)
+        rows += build_old_acts.rows(build_old_acts.SCANS[volume][0], found)
     lines = ["\t".join(map(str, row)) for row in rows]
     with open(OUT, "wb") as f, gzip.GzipFile(fileobj=f, mode="wb", mtime=0) as z:
         z.write(("\n".join(lines) + "\n").encode())

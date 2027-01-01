@@ -3002,8 +3002,9 @@ def _id_antecedent(
         if action[0] == "book":
             # "2 How. St. Tr. 1, 15 …; id., at 24": further on in the trial,
             # or another page of the book.
-            if _work_between(text, end, start):
-                break
+            if (_work_between(text, end, start)
+                    or old_books.by_section(action[1])):
+                break           # "1 Greenl. Ev. § 49. Id., at 12": no telling
             spec = old_books.with_page(action[1], pin)
             if spec:
                 return ("book", spec)
@@ -3283,7 +3284,7 @@ def detect_links(
       * ``("sec", spec)`` — a decision in the SEC's Decisions and Reports
         (see :mod:`sec_decisions`),
       * ``("book", spec)`` — a page of an old treatise or trial: Blackstone,
-        Hale, the State Trials (see :mod:`old_books`).
+        Hale, the State Trials, an English statute (see :mod:`old_books`).
 
     Unlike the opinion reader this works over the whole document at once, so a
     short form ("410 U.S. at 152") or an ``Id.`` resolves against citations that

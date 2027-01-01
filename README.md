@@ -148,7 +148,8 @@ Press **Ctrl+Space** and type one of these, then press Enter:
 | The Federal Register | `88 Fed. Reg. 382` |
 | Legislative history | `116 Cong. Rec. 36481`, `S. Rep. No. 95-797` |
 | An SEC decision | `8 S.E.C. 893, 915` |
-| An old treatise or trial | `4 Bl. Comm. *150`, `2 How. St. Tr. 1, 15` |
+| An old treatise or trial | `4 Bl. Comm. *150`, `2 How. St. Tr. 1, 15`, `1 Greenl. Ev. § 99` |
+| An English statute, 1225 to 1800 | `13 Eliz. 1, c. 5`, `1 Statutes of the Realm 110` |
 | The English Reports | `156 Eng. Rep. 145` |
 
 **Supreme Court cases appear as you type**, from a list of the Court's opinions
@@ -257,13 +258,25 @@ Every citation, whether in a scan, in the text or in a brief you open, is a link
   Internet Archive's scan of it at the cited page, **in your web browser**:
   Howell's State Trials, Blackstone, Kent, Coke (the Institutes and upon
   Littleton), Hale's, Hawkins's and East's Pleas of the Crown, Stephen's
-  History of the Criminal Law, Elliot's Debates and Farrand's Records. Short
+  History of the Criminal Law, Elliot's Debates, Farrand's Records, Jardine's
+  Criminal Trials, Gilbert on evidence, Hale's History of the Common Law,
+  Cooley's Constitutional Limitations, and Greenleaf and Wigmore on evidence by
+  section. Wigmore opens in the first edition (1904), the latest there,
+  whose sections later ones mostly kept the numbers of; the eighth edition of
+  Cooley is not there, and a citation to it is left unlinked. Short
   forms (`1 Hale, supra, at 585`) and an `Id., at 24` after one open too.
   Some editions are paged differently: a citation that says it is to the first
   edition of Blackstone or Kent, or to one of Hawkins's, opens that one. One
   that stars its page, or says no year, opens an edition with the standard
   pages, and may be a few pages off where its writer used the first. A page
   that cannot be placed is left unlinked.
+- A citation to an **English statute** of 1225 to 1800 by its reign and chapter
+  (`13 Eliz. 1, c. 5`, `31 Car. II, ch. 2`, `1 W. & M., Sess. 2, c. 2`) opens
+  the act in the Internet Archive's scan of Ruffhead's Statutes at Large, and
+  one to the Statutes of the Realm (`1 Statutes of the Realm 110`) that page of
+  it, **in your web browser**. About one act in eight of those the courts cite
+  could not be found in the scans, and is left unlinked, as is one whose year
+  does not fit the reign.
 - **Right-click** a citation on a scan to open it in your web browser instead:
   a case on Google Scholar, a statute, regulation or rule on its official page
   (uscode.house.gov, eCFR, Cornell LII, the Library of Congress).
@@ -691,7 +704,7 @@ with a `data` folder beside it, as earlier versions made, goes on using that.
 | CourtListener's numbers for opinions (`opinion_numbers.tsv.gz`) | What it calls the opinions of most cases in those three lists, for its searches of the cases citing one, built by `tools/build_opinion_numbers.py` from the data it publishes |
 | Cases' other citations (`parallel_cites.tsv.gz`) | Where the Caselaw Access Project has a case that was cited to a reporter it did not scan (N.Y.S.2d, the first N.E.), built by `tools/build_parallel_cites.py` from the data CourtListener publishes |
 | Where conference reports are printed (`conference_index.tsv.gz`) | The page of the bound Congressional Record that prints each conference report GovInfo has no copy of, 1906 to 1994, built by `tools/build_conference_index.py` from the Record's own histories of bills |
-| Where the old books' pages are (`old_books.tsv.gz`) | The leaf of an Internet Archive scan each page of those treatises and trials is, built by `tools/build_old_books.py` from the page numbers in the Archive's reading of the scans |
+| Where the old books' pages are (`old_books.tsv.gz`) | The leaf of an Internet Archive scan each page of those treatises and trials is, and each section of Greenleaf and Wigmore and each act in Ruffhead's Statutes at Large, built by `tools/build_old_books.py` and `tools/build_old_acts.py` from the heads of the pages in the Archive's reading of the scans |
 | [Oyez](https://www.oyez.org/) | Supreme Court case summaries and line-ups |
 | [SCOTUSblog](https://www.scotusblog.com/) | Supreme Court docket briefs |
 | [Office of the Law Revision Counsel](https://uscode.house.gov/) | The U.S. Code |
@@ -699,7 +712,7 @@ with a `data` folder beside it, as earlier versions made, goes on using that.
 | [Cornell LII](https://www.law.cornell.edu/) | The Federal Rules (Civil, Criminal, Evidence, Appellate, Bankruptcy); the U.S. Code while uscode.house.gov is down |
 | State legislatures | California and Florida statutes in the app; other states' statute citations open on the state's official site |
 | [Congress.gov](https://www.congress.gov/), the [Internet Archive](https://archive.org/), [HathiTrust](https://www.hathitrust.org/) | The Annals of Congress, Register of Debates and Congressional Globe; older reports and documents |
-| [Internet Archive](https://archive.org/) | Scans of the old treatises and of the State Trials, opened at the cited page |
+| [Internet Archive](https://archive.org/) | Scans of the old treatises, the State Trials and the English statutes, opened at the cited page |
 | [HathiTrust](https://www.hathitrust.org/) | The SEC's Decisions and Reports (1934 to 2006), opened at the cited page; the page index was built from the [HathiTrust Research Center](https://analytics.hathitrust.org/)'s Extracted Features |
 | [CommonLII](http://www.commonlii.org/) | The English Reports (cases from 1220 to 1865) |
 

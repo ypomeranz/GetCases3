@@ -21,6 +21,7 @@ import browser_clicks
 import browser_links
 import citation_opener
 import citations
+import old_acts
 import old_books as ob
 import open_links
 from citation_reader import CitationReader
@@ -54,6 +55,7 @@ class DetectionTests(unittest.TestCase):
              "3 W. Blackstone, Commentaries 373"),
             ("2 How. St. Tr. 1, 15-16", "2 How. St. Tr. 1, 15"),
             ("24", "2 How. St. Tr. 1, 24"),
+            ("1 D. Jardine, Criminal Trials 520", "1 D. Jardine, Criminal Trials 520"),
             ("6 How. St. Tr. 769, 770-771", "6 How. St. Tr. 769, 770"),
             ("2 M. Hale, Pleas of the Crown 284",
              "2 M. Hale, Pleas of the Crown 284"),
@@ -132,6 +134,84 @@ class DetectionTests(unittest.TestCase):
                           ob.iter_cites(text)], ["1765-1769", "1765-1769", "*"])
 
 
+    def test_a_section_is_of_every_edition(self):
+        self.assertEqual(read(
+            "3 J. Wigmore, Evidence § 1397, p. 104 (2d ed. 1923); 5 Wigmore, supra, "
+            "§ 1364, at 23; Wigm. Ev. (3d ed.), §§ 793, 795; 1 Greenl. Ev. sec. 82; "
+            "1 Greenleaf on Evidence, 12th ed., § 275, p. 312."), [
+            ("3 J. Wigmore, Evidence § 1397", "J. Wigmore, Evidence § 1397 (1st ed. 1904)"),
+            ("5 Wigmore, supra, § 1364", "J. Wigmore, Evidence § 1364 (1st ed. 1904)"),
+            ("Wigm. Ev. (3d ed.), §§ 793", "J. Wigmore, Evidence § 793 (1st ed. 1904)"),
+            ("795", "J. Wigmore, Evidence § 795 (1st ed. 1904)"),
+            ("1 Greenl. Ev. sec. 82", "1 S. Greenleaf, Evidence § 82"),
+            ("1 Greenleaf on Evidence, 12th ed., § 275", "1 S. Greenleaf, Evidence § 275")])
+        self.assertEqual(read("The New Wigmore § 4.10.1; The New Wigmore § 411"), [])
+
+    def test_cooley_is_by_the_edition(self):
+        name = "T. Cooley, Constitutional Limitations "
+        self.assertEqual([label for _s, label in read(
+            f"{name}*318. {name}596 (6th ed. 1890). Cooley, supra, at 600. "
+            "Cooley's Const. Lim. (7th Ed.), p. 444.")],
+            [name + "*318", name + "596 (1890)", name + "600 (1890)",
+             name + "444 (1903)"])
+        # No scan of the eighth.
+        self.assertEqual(read("1 T. Cooley, Constitutional Limitations 647 (8th ed. "
+                              "1927). Cooley, Const. Lim. (8th ed.) 647."), [])
+
+    def test_a_history_by_the_edition(self):
+        name = "M. Hale, History of the Common Law of England "
+        self.assertEqual(read(f"{name}343 (6th ed. 1820)")[0][1], name + "343 (1820)")
+        self.assertEqual(read(f"{name}163 (C. Gray ed. 1971)"), [])
+
+
+class ActTests(unittest.TestCase):
+    def test_the_forms_of_a_statute(self):
+        for text, label in (
+                ("13 Eliz. c. 5", "13 Eliz., c. 5"),
+                ("31 Car. II, ch. 2", "31 Car. 2, c. 2"),
+                ("29 Charles 2, c. 3", "29 Car. 2, c. 3"),
+                ("1 Wm. & Mary, 2d Sess., ch. 2", "1 W. & M., stat. 2, c. 2"),
+                ("1 W. & M., ch. 2", "1 W. & M., stat. 2, c. 2"),
+                ("25 Edw. 3, st. 5, c. 2", "25 Edw. 3, stat. 5, c. 2"),
+                ("14 Car. 2 c. 3", "13 & 14 Car. 2, c. 3"),
+                ("7 Will. 3, c. 3", "7 & 8 Will. 3, c. 3"),
+                ("8 Anne, ch. 19", "8 Ann., c. 19"),
+                ("27 H. 8, c. 10", "27 Hen. 8, c. 10")):
+            self.assertEqual(read(text), [(text, label)])
+        self.assertEqual(read("1 & 2 Phil. & M., c. 13 (1554), and 2 & 3 id., c. 10 "
+                              "(1555)."),
+                         [("1 & 2 Phil. & M., c. 13", "1 & 2 Phil. & M., c. 13"),
+                          ("2 & 3 id., c. 10", "2 & 3 Phil. & M., c. 10")])
+
+    def test_one_typed(self):
+        for text in ("13 Eliz. c. 5", "29 Car. 2, c. 3, § 4", "1 Greenl. Ev. § 99",
+                     "5 Wigmore, Evidence § 1364", "1 Statutes of the Realm 110"):
+            self.assertEqual(ob.parse_query(text)[0], "book", text)
+
+    def test_what_is_not_one(self):
+        for text in ("5 & 6 Eliz. 2, c. 11", "6 & 7 Will. 4, c. 114", "3 Edw. 7, c. 38",
+                     "11 & 12 Vict., c. 42", "10 Geo. 3 c. 28, at 13 (Va.)",
+                     "6 Edw. I, c. 1 (1275)", "Mass. Gen. Laws Ann., ch. 278",
+                     "13 Eliz. c. 99", "5 Geo. L. J. c. 2"):
+            self.assertEqual(read(text), [], text)
+
+    def test_acts_are_where_they_were_seen(self):
+        for text, scan, n in (
+                ("13 Eliz. c. 5", "statutesatlargef02grea", 637),
+                ("21 Jac. 1, c. 3", "statutesatlargef03grea", 138),
+                ("1 W. & M., Sess. 2, c. 2", "statutesatlargef03grea", 359),
+                ("8 Anne, c. 19", "statutesatlargef04grea", 468),
+                ("9 Geo. 1, c. 22", "statutesatlargef05grea", 504)):
+            self.assertEqual(leaf(text), (scan, n))
+        self.assertEqual(leaf("1 Statutes of the Realm 110"),
+                         ("statutes-of-the-realm-v-1-1101-1377", 285))
+
+    def test_every_act_has_a_session_with_a_name(self):
+        for work, number in ob._index():
+            if work == "act":
+                self.assertRegex(old_acts.label(number), r"^\d+( & \d+)? [A-Z]")
+
+
 class IndexTests(unittest.TestCase):
     def test_pages_are_where_they_were_seen(self):
         self.assertEqual(leaf("2 How. St. Tr. 15"), ("acompletecollec23howegoog", 20))
@@ -143,12 +223,16 @@ class IndexTests(unittest.TestCase):
     def test_every_volume_is_there(self):
         held = {}
         for work, vol in ob._index():
+            if work == "act":
+                continue
             held.setdefault(work, set()).add(vol)
         self.assertEqual({w: sorted(v) for w, v in held.items()}, {
             "st": list(range(1, 34)), "bl": [1, 2, 3, 4], "kent": [1, 2, 3, 4],
             "litt": [1], "inst": [2, 3, 4], "hale": [1, 2], "hawk": [1, 2],
             "east": [1, 2], "stephen": [1, 2, 3], "elliot": [1, 2, 3, 4, 5],
-            "farrand": [1, 2, 3]})
+            "farrand": [1, 2, 3], "greenl": [1, 2, 3], "wig": [0], "cooley": [0],
+            "jard": [1, 2], "gilb": [0, 1], "hhist": [0],
+            "realm": list(range(1, 10))})
 
     def test_a_page_is_on_one_leaf_and_the_leaves_go_forward(self):
         for (work, vol), editions in ob._index().items():
@@ -201,7 +285,7 @@ class BriefAndOpinionTests(unittest.TestCase):
         links = self.found(CRAWFORD)
         self.assertIn(("Raleigh’s Case, 2 How. St. Tr. 1, 15-16", "book",
                        "2 How. St. Tr. 1, 15"), links)
-        self.assertEqual(len(links), 7)
+        self.assertEqual(len(links), 8)
 
     def test_an_id_is_another_page_of_it(self):
         text = ("Raleigh's Case, 2 How. St. Tr. 1, 15 (1603). The jury convicted. "
@@ -222,6 +306,13 @@ class BriefAndOpinionTests(unittest.TestCase):
         self.assertEqual([said for said, *_r in self.found(text)],
                          ["2 Elliot's Debates 440", "Id., at 441"])
 
+    def test_an_id_after_a_section_is_not_known(self):
+        text = ("Davis v. Alaska, 415 U.S. 308, 316 (1974). 3 Wigmore, Evidence "
+                "§ 1364. Id., at 317. 13 Eliz. 1, c. 5. Id., at 318.")
+        self.assertEqual([text[s:e] for s, e, _a in citations.detect_links(text)],
+                         ["Davis v. Alaska, 415 U.S. 308, 316 (1974)",
+                          "3 Wigmore, Evidence § 1364", "13 Eliz. 1, c. 5"])
+
     def test_an_id_past_a_trial_looks_further_back(self):
         text = ("Kentucky v. Stincer, 482 U.S. 730, 737 (1987); see Raleigh's Case, "
                 "2 How. St. Tr. 1, 15 (1603). Id., at 740.")
@@ -239,7 +330,7 @@ class BriefAndOpinionTests(unittest.TestCase):
     def test_the_reader_of_a_passage(self):
         links = [(CRAWFORD[s:e], a[0]) for s, e, a in
                  CitationReader({}, {}).read(CRAWFORD).links if a[0] == "book"]
-        self.assertEqual(len(links), 7)
+        self.assertEqual(len(links), 8)
         text = "2 How. St. Tr. 1, 15 (1603). Id., at 24. Id., at 900."
         self.assertEqual([text[s:e] for s, e, _a in
                           CitationReader({}, {}).read(text).links],
@@ -249,7 +340,7 @@ class BriefAndOpinionTests(unittest.TestCase):
         found = [a for a in brief_compiler.collect_authorities(
             CRAWFORD + " 2 How. St. Tr. 1, 19.") if a.kind == "book"]
         self.assertEqual([a.label() for a in found][1], "2 How. St. Tr. 1, 15")
-        self.assertEqual(len(found), 6)     # Raleigh's trial once
+        self.assertEqual(len(found), 7)     # Raleigh's trial once
         note = brief_compiler._resolve_statute(Mock(), found[1]).note
         self.assertIn("https://archive.org/details/acompletecollec23howegoog/page/n20", note)
 
