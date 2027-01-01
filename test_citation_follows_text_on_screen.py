@@ -329,17 +329,24 @@ class PinBeforeAnyStarPageTests(unittest.TestCase):
                                     CAPTION))
         win.copies = copies(win.copies.other.blocks)
         self.assertEqual((win.citation.cite, win.citation.facts["display_cite"]),
-                         ("519 A.2d 820", "105 N.J. 95"))
+                         ("519 A.2d 820", "519 A.2d 820"))
         return win
 
-    def test_a_copy_without_star_pages_pins_the_reports_it_is_cited_to(self):
+    def test_a_copy_all_on_a_page_of_another_report_pins_none(self):
+        # It is headed by the New Jersey Reports, whose page it would be.
         win = self.starless()
-        pin = self.pin(win)
-        self.assertEqual(win._case_citation(pin)[0],
-                         "State v. Novembrino, 105 N.J. 95, 95 (1987).")
+        with patch.object(pin_cites, "pin_cite") as pinned:
+            self.pin(win)
+        self.assertIsNone(pinned.call_args.args[2])
+        self.assertEqual(win._case_citation(None)[0],
+                         "State v. Novembrino, 519 A.2d 820 (N.J. 1987).")
 
-    def test_so_does_a_note(self):
-        self.assertEqual(self.pin(self.starless(), note=True), "95 n.1")
+    def test_one_of_the_report_it_is_cited_to_pins_its_page(self):
+        for note, pin in ((False, "820"), (True, "820 n.1")):
+            win = reader(opened_on=copy("519 A.2d 820 (1987)", "105 N.J. 95",
+                                        CAPTION))
+            win.copies = copies(win.copies.other.blocks)
+            self.assertEqual(self.pin(win, note=note), pin)
 
     def test_with_star_pages_the_first_page_of_those_they_follow(self):
         win = reader()

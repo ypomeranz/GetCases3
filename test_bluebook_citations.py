@@ -2897,7 +2897,7 @@ class ReporterAndDecisionDateTests(unittest.TestCase):
 
         self.assertEqual(bb["year"], "2016")
 
-    def test_official_state_reporter_is_source_independent_without_stars(self):
+    def test_without_stars_the_regional_reporter_is_cited(self):
         item = {
             "case_name": "People v. Aaron",
             "citation": ["299 N.W.2d 304"],
@@ -2912,14 +2912,10 @@ class ReporterAndDecisionDateTests(unittest.TestCase):
 
         bb = read_facts(blocks, item)
 
-        self.assertEqual(bb["display_cite"], "409 Mich. 672")
-        # The Michigan Reports name the court: the parenthetical doesn't.
-        self.assertEqual(bb["court"], "")
+        self.assertEqual(bb["display_cite"], "299 N.W.2d 304")
+        self.assertEqual(bb["court"], "Mich.")
 
-    def test_the_court_the_official_reports_name_is_named_once(self):
-        # Osborne v. Atl. Ice & Coal Co., read under 177 S.E. 796, had been
-        # cited "207 N.C. 545 (N.C. 1935)"; the Court of Appeals' official
-        # reports still need the court (350 S.C. 7 (Ct. App. 2002)).
+    def test_the_court_is_the_cited_reporters(self):
         def bb_for(cites, court_id, header):
             item = {"case_name": "Osborne v. Atlantic Ice & Coal Co.",
                          "citation": cites, "court_id": court_id,
@@ -2931,11 +2927,14 @@ class ReporterAndDecisionDateTests(unittest.TestCase):
             return read_facts(blocks, item)
         bb = bb_for(["177 S.E. 796"], "nc", "177 S.E. 796, 207 N.C. 545")
         self.assertEqual((bb["display_cite"], bb["court"]),
+                         ("177 S.E. 796", "N.C."))
+        bb = bb_for(["207 N.C. 545"], "nc", "207 N.C. 545")
+        self.assertEqual((bb["display_cite"], bb["court"]),
                          ("207 N.C. 545", ""))
         bb = bb_for(["564 S.E.2d 324"], "scctapp",
                     "564 S.E.2d 324, 350 S.C. 7")
         self.assertEqual((bb["display_cite"], bb["court"]),
-                         ("350 S.C. 7", "Ct. App."))
+                         ("564 S.E.2d 324", "S.C. Ct. App."))
 
 
 class ReporterConveysCourtTests(unittest.TestCase):
@@ -3013,7 +3012,8 @@ class ReporterConveysCourtTests(unittest.TestCase):
         blocks = [
             Block("center", [Span("154 A.D. 413 (1913)")]),
             Block("center", [Span("THE PEOPLE ex rel. DARLING v. WARDEN")]),
-            Block("para", [Span("The writ is dismissed.")]),
+            Block("para", [Span("The writ "), Span("*414", pagenum=True),
+                           Span(" is dismissed.")]),
         ]
 
         bb = read_facts(blocks, item)
@@ -5086,6 +5086,33 @@ class StateNumbersNotAskedForTests(unittest.TestCase):
                     self.assertEqual(
                         self.cited(court, cites, decided, docket, lines),
                         f"Doe v. Roe, {cited}.")
+
+    def test_a_page_is_of_the_report_it_goes_with(self):
+        def paged(*stars):
+            return [Block("p", [Span("Words "), Span(f"*{n}", pagenum=True),
+                                Span(" and more.")]) for n in stars]
+        for court, cites, stars, pin, cited in (
+                # No pages: the regional reporter, or West's for a state's
+                # appellate court in none, and no page.
+                ("nj", ["105 N.J. 95", "519 A.2d 820"], (), None,
+                 "519 A.2d 820 (N.J. 1987)"),
+                ("nyappdiv", ["130 A.D.2d 10", "515 N.Y.S.2d 1"], (), None,
+                 "515 N.Y.S.2d 1 (App. Div. 1987)"),
+                ("calctapp", ["190 Cal. App. 3d 10", "235 Cal. Rptr. 1"], (),
+                 None, "235 Cal. Rptr. 1 (Ct. App. 1987)"),
+                ("nj", ["105 N.J. 95"], (), None, "105 N.J. 95 (1987)"),
+                ("nj", ["105 N.J. 95", "519 A.2d 820"], (822, 823), "822",
+                 "519 A.2d 820, 822 (N.J. 1987)"),
+                ("nj", ["105 N.J. 95", "519 A.2d 820"], (97, 98), "97",
+                 "105 N.J. 95, 97 (1987)"),
+                # Either's: a copy follows the state's own.
+                ("ny", ["22 N.Y.3d 1", "999 N.E.2d 1"], (3, 4), "3",
+                 "22 N.Y.3d 1, 3 (1987)")):
+            with self.subTest(cited, stars=stars):
+                self.assertEqual(case_citation(read_facts(paged(*stars), {
+                    "caseName": "Doe v. Roe", "court_id": court,
+                    "citation": cites, "dateFiled": "1987-02-01"}), pin)[0],
+                    f"Doe v. Roe, {cited}.")
 
     def test_by_its_number_while_in_no_reporter(self):
         self.assertEqual(

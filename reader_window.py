@@ -26,7 +26,7 @@ import pluralities
 import reader_font
 import widgets
 from bookmarks import toggle_bookmark
-from case_facts import is_state_case
+from case_facts import first_star_page, heading_cite, is_state_case
 from case_scan import CaseScan
 from citation_dialog import edit_citation
 from cite_forms import item_is_fed_appx
@@ -58,6 +58,7 @@ from panel_views import (
 )
 from part_rail import PDF_PART_COLORS, PartNameFlash
 from pin_jumps import PinJumps
+from pin_numbers import first_page, first_page_cited
 from reader_keys import (
     accel_sequences,
     bind_find_keys,
@@ -1514,6 +1515,13 @@ class ReaderWindow:
             found = self.scan_places.cited_slip_pages()
             if found is not None or not self.copies.shown.is_scholar:
                 return found
+            # Google Scholar marks none in a case all on one page — of the
+            # report it is headed by, and not of another it is cited to.
+            blocks = self.copies.shown.blocks
+            if first_star_page(blocks) is None and heading_cite(blocks) and (
+                    first_page(heading_cite(blocks))
+                    != first_page_cited(self.citation.facts)):
+                return None
         return pin_cites.StarPages(self._text, self.citation.facts, begins_on)
 
     # ------------------------------------------------------------------

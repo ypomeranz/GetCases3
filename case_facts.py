@@ -137,6 +137,11 @@ def _printed_cites(blocks: list) -> list[str]:
     return _add_new([], found)
 
 
+def heading_cite(blocks: list) -> str:
+    """The first citation a copy of an opinion is headed by, or ""."""
+    return next(iter(_printed_cites(blocks)), "")
+
+
 def _reporter_cite(blocks: list, printed: list[str], recorded: list,
                    first_star: Optional[int]) -> str:
     """The cite to give the case: the reporter its star pages follow, or
@@ -157,11 +162,15 @@ def _reporter_cite(blocks: list, printed: list[str], recorded: list,
         # toward the recognized national reporter ("5 U.S. 299"): it's the
         # Bluebook form, and the nominative form is ambiguous downstream
         # (CourtListener resolves "1 Cranch 299" to two different cases).
+        # Of a state's own reports and the regional one, the pages are the
+        # first's, unless the copy is headed by the second.
+        heads = cite_key(printed[0]) if printed else ""
         fits = [(pages_past(c, first_star),
+                 bool(REGIONAL_REPORTER_RE.match(c)) and cite_key(c) != heads,
                  0 if TEXT_CITE_RE.fullmatch(c) else 1, c)
                 for c in cites if pages_past(c, first_star) is not None]
         if fits:
-            return min(fits)[2]
+            return min(fits)[-1]
     if printed:
         return next((c for c in printed if TEXT_CITE_RE.fullmatch(c)),
                     printed[0])
@@ -310,25 +319,29 @@ def _listed_name(name: _Name, cites: tuple) -> _Name:
     return name._replace(cited=listed.name, caption=listed.name)
 
 
-def _display_cite(cite: str, printed: list[str], known: list[str],
+def _west_cite(known: list[str]) -> str:
+    """The reporter a court outside the state cites its case by: the regional
+    one, or for the appellate courts of New York and California, which are
+    in none, West's for the state (table T1)."""
+    found = next(filter(REGIONAL_REPORTER_RE.match, known), "")
+    if not found and any(re.search(r"\d (?:A\.\s?D\.|App\. Div\.|Misc\.|"
+                                   r"Cal\. App\.)", c) for c in known):
+        found = next((c for c in known if re.match(
+            r"\d+ (?:N\.\s?Y\.\s?S\.|Cal\. Rptr\.)", c)), "")
+    return respace_reporter_in_cite(found)
+
+
+def _display_cite(cite: str, known: list[str],
                   court_id: str, is_scotus: bool, has_pages: bool) -> str:
     """*cite* as the citation gives it, or another report it gives instead."""
     shown = cite
     if is_scotus:
         shown = nominative_display_cite(cite, known) or cite
-    elif not has_pages:
-        # With no page markers there is no pin-pagination reason to prefer a
-        # regional reporter.  A printed official state reporter in the source
-        # header gives a stable citation regardless of whether the case was
-        # opened through Scholar or CourtListener.
-        official = next((c for c in printed if (
-            is_paginable_cite(c)
-            and not REGIONAL_REPORTER_RE.search(f" {c} ")
-            and not re.search(r"\s(?:U\.S\.|S\. Ct\.|L\. Ed\.|F\.)\s",
-                              f" {c} ")
-        )), "")
-        if official:
-            shown = respace_reporter_in_cite(official)
+    elif not has_pages and not re.match(
+            r"\d+ (?:F\.|Fed\.|B\.\s?R\.)", cite):
+        # With no page marked there is none to pin, and so no reason to give
+        # a state's own reports over the regional reporter.
+        shown = _west_cite(known) or cite
     # The reporter as the Bluebook spells it, as every other line the app
     # writes has it: "154 App. Div. 413" where the page prints the courts'
     # "154 A.D. 413", "104 Wash. 2d 677" for "104 Wn.2d 677".
@@ -420,15 +433,9 @@ def numbered_by_its_court(item: dict, blocks: list, court_id: str,
     if not cite:
         return {}
     if not app_settings.cites_by_state_numbers():
-        reported = [c for c in known if is_paginable_cite(c)
-                    and not NOISE_CITE_RE.search(c)]
-        regional = next((respace_reporter_in_cite(c) for c in reported
-                         if REGIONAL_REPORTER_RE.match(c)), "")
-        if regional and first_star_page(blocks) is None:
-            return {"display_cite": regional, "court": court_as_of(
-                court_for_paren(regional, court_id), year, item)}
-        if reported:
-            return {}       # by the report whose pages the copy gives
+        if any(is_paginable_cite(c) and not NOISE_CITE_RE.search(c)
+               for c in known):
+            return {}
         if not neutral_cites.is_cite(cite.split(", ")[0]):
             docket = docket_numbered.first_docket(
                 str(item.get("docketNumber") or item.get("docket_number")
@@ -492,7 +499,8 @@ def read_facts(blocks: list, item: dict) -> dict:
     decided = _decided(blocks, item, cites, is_scotus, name.caption)
 
     cite = respace_reporter_in_cite(cite)
-    shown = _display_cite(cite, printed, known, court_id, is_scotus,
+    shown = _display_cite(cite, _add_new(cluster_citations_to_strings(
+        record_cites), printed), court_id, is_scotus,
                           has_pages=first_star is not None)
     court = "" if is_scotus else _court_abbreviation(
         cite, shown, court_id, item, blocks, decided.year)

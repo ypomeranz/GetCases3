@@ -321,12 +321,12 @@ class OpinionCitation:
         court = learned.court
         if learned.court_id:
             court_id = learned.court_id.strip().lower()
-            # Abbreviated for the reporter cited now, which is not the one
-            # asked about if the text on screen changed source meanwhile:
-            # "(N.C. 1935)" after 177 S.E. 796, where 207 N.C. 545 needed
-            # none.
-            court = court_as_of(court_for_paren(self.cite, court_id, court),
-                                learned.year, self._item)
+            # Abbreviated for the reporter cited now, which is not always the
+            # one asked about: "(N.C. 1935)" after 177 S.E. 796, where 207
+            # N.C. 545 needed none.
+            court = court_as_of(court_for_paren(
+                facts.get("display_cite") or self.cite, court_id, court),
+                learned.year, self._item)
             facts["court_id"] = court_id
         facts["court"] = court
         facts["year"] = learned.year
