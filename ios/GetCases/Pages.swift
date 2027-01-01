@@ -101,6 +101,8 @@ final class CasePage: ReadPage {
     var part: Part? { parts.first { $0.id == partRead } ?? parts.first }
     /// What Oyez has of it, once it has answered.
     private(set) var oyez: Oyez?
+    /// The pages on its docket, the Court's and SCOTUSblog's, once they are found.
+    private(set) var docket: [Record] = []
     @ObservationIgnored private var oyezAsked = false
     /// The page of the scan now shown, and of how many.
     private(set) var scanPage = (at: 0, of: 0)
@@ -244,6 +246,7 @@ final class CasePage: ReadPage {
         if !oyezAsked || again {
             oyezAsked = true
             Task { if let got = await Engine.shared.oyez(ref, again: again) { oyez = Oyez(got) } }
+            Task { docket = await Engine.shared.docket(ref, again: again) }
         }
     }
 

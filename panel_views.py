@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 import oyez
+import scotus_docket
 import web_session
 from case_records import (
     docket_number_list,
@@ -225,23 +226,61 @@ class RecentScotusView(LookedUpView):
 
 class ScotusDocketView(LookedUpView):
     """The briefs in a Supreme Court case, from the Court's docket and
-    SCOTUSblog's."""
+    SCOTUSblog's, where either has one: so that is looked for first, and
+    *on_found* called when there is one to offer."""
 
     TITLE = "Supreme Court Docket"
     LOADING = "Loading docket briefs…"
     FAILED = "Could not load the docket"
 
+    def __init__(self, panel: SidePanel, around: CaseWindow,
+                 on_found: Callable[[], None]) -> None:
+        super().__init__(panel, around)
+        self._on_found = on_found
+        #: The docket numbers looked for, and whether there is a page on any.
+        self._asked: tuple = ()
+        self.found = False
+
+    def _dockets(self) -> tuple:
+        case = self._around.case()
+        return scotus_docket.case_dockets(
+            item_docket_text(self._around.filing()), cites=case.every_cite(),
+            name=case.name, year=case.year,
+            front_matter=" ".join(block.text() for block in case.blocks[:16]))
+
+    def look(self) -> None:
+        """Look for the docket of a Supreme Court case, once for each set of
+        numbers it is known by; again if a site did not answer."""
+        if self.found or not self._around.case().is_scotus:
+            return
+        dockets = self._dockets()
+        if not dockets or dockets == self._asked:
+            return
+        self._asked = dockets
+
+        def run() -> None:
+            try:
+                pages = scotus_docket.find_docket_pages(
+                    dockets, session=web_session.anon_session,
+                    any_will_do=True)
+            except Exception as exc:
+                print(f"[panel] looking for the docket: {exc}")
+                pages = scotus_docket.DocketPages(certain=False)
+            self._around.post(self._looked_for, pages)
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _looked_for(self, pages) -> None:
+        if pages:
+            self.found = True
+            self._on_found()
+        elif not pages.certain:
+            self._asked = ()
+
     def prepare(self) -> Callable[[], tuple]:
-        name = self._around.case().name
-        dockets = tuple(sorted(scotus_docket_tokens(
-            item_docket_text(self._around.filing()))))
+        name, dockets = self._around.case().name, self._dockets()
 
         def look_up() -> tuple:
-            if not dockets:
-                return self.TITLE, [(
-                    "lbl", "No Supreme Court docket number was found in this "
-                           "opinion.")]
-            import scotus_docket
             result = scotus_docket.fetch_case_docket(
                 dockets, name=name, session=web_session.anon_session)
             numbers = ", ".join(f"No. {docket}" for docket in dockets)

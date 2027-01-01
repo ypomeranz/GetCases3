@@ -1596,14 +1596,14 @@ class ReaderWindow:
         window has."""
         panel = self._panel = SidePanel(
             parent, self.side_panel_width, self._status_var.set,
-            on_refresh=lambda: recap.look())
+            on_refresh=lambda: (briefs.look(), recap.look()))
         around = CaseWindow(
             app=self._app, window=self._win, case=self._open_case,
             filing=self.scan.record, post=self._post,
             status=self._status_var.set)
         details = CaseDetailsView(panel, around)
         citing = CitingView(panel, around, scholar=self._scholar_fetcher)
-        briefs = ScotusDocketView(panel, around)
+        briefs = ScotusDocketView(panel, around, on_found=lambda: offer())
         recent = RecentScotusView(panel, around, self._open_court_opinion)
         related = RelatedCasesView(
             panel, around, lambda case: self._follower.open_related(case))
@@ -1612,9 +1612,10 @@ class ReaderWindow:
 
         def offer() -> None:
             views = {"Case details": details, "Citing cases": citing}
-            # A docket is the Supreme Court's briefs, or a lower federal
-            # court's own once the RECAP archive is found to hold it.
-            if self.citation.is_scotus:
+            # A docket is the Supreme Court's briefs, once its site or
+            # SCOTUSblog is found to have the case, or a lower federal
+            # court's own, once the RECAP archive is.
+            if briefs.found:
                 views["Docket"] = briefs
             elif recap.found is not None:
                 views["Docket"] = recap

@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 
 import requests
 import scotus_docket
@@ -504,6 +505,10 @@ class _Session:
         self.calls.append((url, timeout, headers))
         return _Response(self.responses.get(url, ""), 200)
 
+    def head(self, url, timeout, allow_redirects=False):
+        self.calls.append((url, timeout, None))
+        return _Response("", 200 if url in self.responses else 404)
+
 
 def _brotli_decoder_installed() -> bool:
     for module in ("brotlicffi", "brotli"):
@@ -562,6 +567,77 @@ class ContentEncodingTests(unittest.TestCase):
         self.assertEqual(
             offered, [part.strip() for part in requests.utils
                       .DEFAULT_ACCEPT_ENCODING.split(",")])
+
+
+class WhichDocketsAreOnlineTests(unittest.TestCase):
+    """The Court's site has dockets from the 2000 Term on, in two places."""
+
+    NEW = scotus_docket.COURT_DOCKET_URL.format
+    OLD = scotus_docket.OLD_DOCKET_FILE_URL.format
+    OLD_PAGE = scotus_docket.OLD_DOCKET_PAGE_URL.format
+
+    def pages(self, *numbers, at=(), blog="", **options):
+        self.session = _Session(dict.fromkeys(at, "x"))
+        with mock.patch.object(scotus_docket, "_scotusblog_case_url",
+                               return_value=blog):
+            return scotus_docket.find_docket_pages(
+                numbers, session=self.session, **options)
+
+    def test_each_term_s_is_where_the_court_put_it(self):
+        for number, at, page in (
+                ("08-205", self.OLD(docket="08-205"),
+                 self.OLD_PAGE(docket="08-205")),
+                # McDonald v. City of Chicago, added to since.
+                ("08-1521", self.NEW(docket="08-1521"), None),
+                ("16-142", self.OLD(docket="16-142"),
+                 self.OLD_PAGE(docket="16-142")),
+                ("09A648", self.OLD(docket="09a648"),
+                 self.OLD_PAGE(docket="09a648")),
+                ("23-1122", self.NEW(docket="23-1122"), None),
+                ("142, Orig.", self.NEW(docket="22O142"), None)):
+            with self.subTest(number):
+                found = self.pages(number, at=[at])
+                self.assertEqual([url for _n, url in found.court],
+                                 [page or at])
+                self.assertTrue(found.certain)
+
+    def test_nobody_is_asked_for_a_term_with_none(self):
+        for number in ("70-18", "99-1030"):
+            self.assertFalse(self.pages(number))
+            self.assertEqual(self.session.calls, [])
+            self.assertEqual(scotus_docket.official_docket_url(number), "")
+
+    def test_none_where_there_is_none(self):
+        found = self.pages("00-361")
+        self.assertFalse(found)
+        self.assertTrue(found.certain)
+
+    def test_scotusblog_s_alone(self):
+        found = self.pages("00-361", blog="https://blog/1")
+        self.assertTrue(found)
+        self.assertEqual((found.court, found.scotusblog_url),
+                         ((), "https://blog/1"))
+
+    def test_a_site_that_does_not_answer_says_nothing(self):
+        self.assertFalse(self.pages("08-205", blog=None).certain)
+        session = mock.Mock()
+        session.head.side_effect = OSError("offline")
+        with mock.patch.object(scotus_docket, "_scotusblog_case_url",
+                               return_value=""), mock.patch("builtins.print"):
+            found = scotus_docket.find_docket_pages("23-1", session=session)
+        self.assertFalse(found)
+        self.assertFalse(found.certain)
+
+    def test_the_numbers_of_a_case(self):
+        known = scotus_docket.case_dockets
+        self.assertEqual(known("No. 08-205", year="2010"), ("08-205",))
+        # By the index, where its record gives none.
+        self.assertEqual(known("", cites=["558 U.S. 310"]), ("08-205",))
+        self.assertEqual(known("", cites=["410 U.S. 113"]), ())
+        self.assertEqual(known("", front_matter="No. 23-1122. Argued"),
+                         ("23-1122",))
+        # Two cases of the 1960 Term, and not one of 2012's.
+        self.assertEqual(known("Nos. 12-13", year="1961"), ())
 
 
 class DocketFetchAndPanelTests(unittest.TestCase):

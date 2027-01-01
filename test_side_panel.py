@@ -24,6 +24,7 @@ from court_hints import SCOTUS_COURT_ID
 from panel_fakes import FakePanel, Now, app_with_token, window_around
 from panel_lines import oyez_lines
 from panel_views import CaseDetailsView, LookedUpView, OpenCase
+import scotus_docket
 from scotus_docket import COVER_COLORS
 from side_panel import SidePanel
 
@@ -363,10 +364,14 @@ class OutlineTests(TkTest):
             ("lbl", "No outline detected in this opinion.")])
 
 
+COURT_S = scotus_docket.DocketPages((("08-205", "https://court/08-205"),))
+
+
 class OfferedTests(TkTest):
     """What the reader puts on offer."""
 
-    def panel(self, court, beside_scan=False, found=None):
+    def panel(self, court, beside_scan=False, found=None, pages=None,
+              docket="08-205"):
         reader = object.__new__(reader_window.ReaderWindow)
         reader._app = app_with_token("secret" if found else "")
         reader._win = self.root
@@ -375,14 +380,22 @@ class OfferedTests(TkTest):
         reader._status_var = Mock()
         reader.side_panel_width = 300
         reader.citation = citation(
-            {"name": "A v. B", "cite": "1 X 1", "year": "2000",
+            {"name": "A v. B", "cite": "1 X 1", "year": "2010",
              "court_id": court}, is_scotus=court == SCOTUS_COURT_ID)
         reader._item = {}
         reader.copies = copies()
         reader.scan = Mock()
+        reader.scan.record.return_value = {"docketNumber": docket}
         reader._post = lambda fn, *args: fn(*args)
         panel = reader._make_side_panel(self.root, beside_scan)
         self.addCleanup(panel.frame.destroy)
+        if pages is not None:
+            with patch("panel_views.threading.Thread", Now), \
+                    patch("panel_views.scotus_docket.find_docket_pages",
+                          return_value=pages) as self.looked, \
+                    patch("panel_views.CaseDetailsView.show"):
+                panel.refresh()
+                panel.refresh()
         if found:
             with patch("panel_views.threading.Thread", Now), \
                     patch("panel_views.recap_docket_for_case",
@@ -392,9 +405,23 @@ class OfferedTests(TkTest):
         return list(panel._views)
 
     def test_the_supreme_court_s_briefs_are_on_offer(self):
-        self.assertEqual(self.panel("scotus"), [
+        self.assertEqual(self.panel("scotus", pages=COURT_S), [
             "Case details", "Citing cases", "Docket", "Recent SCOTUS",
             "Related cases", "Outline"])
+
+    def test_not_where_no_site_has_them(self):
+        none = scotus_docket.DocketPages()
+        self.assertNotIn("Docket", self.panel("scotus", pages=none))
+        self.looked.assert_called_once()
+        # Its number is of a Term before any is online.
+        self.assertNotIn("Docket", self.panel("scotus", pages=none,
+                                              docket="98-1"))
+        self.looked.assert_not_called()
+
+    def test_a_site_that_did_not_answer_is_asked_again(self):
+        self.assertNotIn("Docket", self.panel(
+            "scotus", pages=scotus_docket.DocketPages(certain=False)))
+        self.assertEqual(self.looked.call_count, 2)
 
     def test_no_docket_until_one_is_found(self):
         self.assertNotIn("Docket", self.panel("nysd"))
@@ -403,7 +430,8 @@ class OfferedTests(TkTest):
             "Related cases", "Outline"])
 
     def test_beside_a_scan(self):
-        self.assertEqual(self.panel("scotus", beside_scan=True), [
+        self.assertEqual(self.panel("scotus", beside_scan=True,
+                                    pages=COURT_S), [
             "Case details", "Citing cases", "Docket", "Recent SCOTUS"])
 
 

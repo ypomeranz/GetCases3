@@ -44,6 +44,7 @@ import recent_scotus
 import saved_cases
 import scan_finder
 import scan_names
+import scotus_docket
 import scotus_index
 import scotus_recent
 import search_ranking
@@ -52,6 +53,7 @@ import sec_decisions
 import source_texts
 import states_index
 import us_reports_pdf
+import web_session
 from bluebook_names import abbreviate_case_name
 from bluebook_parentheticals import join_parentheticals
 from bylines import PART_KIND_NAMES, part_author
@@ -723,6 +725,9 @@ def look_up(kind: str, value: str) -> str:
                 return json.dumps({"type": "case", "ref": _slip_ref(
                     slip.name, slip.opinion_url, slip.date, slip.docket,
                     slip.citation)})
+            page = browser_links.scotus_docket_page(value)
+            if page:
+                return json.dumps(_browse(page))
     except Exception as exc:
         print(f"[look-up] {kind}: {exc}")
     return json.dumps(_browse(browser_links.browser_url((kind, value), name)))
@@ -1269,6 +1274,46 @@ def case_oyez(ref_json: str, again: bool = False) -> str:
     if answer is None:
         return json.dumps(kept or {})
     kept_files.keep("oyez", key, answer)
+    return json.dumps(answer)
+
+
+#: How long a case's docket pages are gone by before they are asked for anew:
+#: the Court moves one that is added to, and a new case gains SCOTUSblog's.
+_DOCKET_PAGES_S = 30 * 86400
+
+
+def case_docket(ref_json: str, again: bool = False) -> str:
+    """The pages there are on a Supreme Court case's docket, the Court's own
+    and SCOTUSblog's, as ``links`` with a ``label`` and a ``url``; none for
+    one from before they begin, or for another court's case."""
+    ref = json.loads(ref_json)
+    if not _is_scotus(ref):
+        return json.dumps({"links": []})
+    dockets = scotus_docket.case_dockets(
+        str(ref.get("docket") or ""),
+        cites=[c for c in (str(ref.get("cite") or "").split("@")[0],
+                           *(ref.get("cites") or [])) if c],
+        name=ref.get("name") or "", year=str(ref.get("year") or ""),
+        front_matter=" ".join(f"No. {n}." for n in ref.get("dockets") or []))
+    if not dockets:
+        return json.dumps({"links": []})
+    key = ",".join(dockets)
+    kept = kept_files.kept("docket", key)
+    if kept and not again and time.time() - kept["asked"] < _DOCKET_PAGES_S:
+        return json.dumps(kept)
+    pages = scotus_docket.find_docket_pages(
+        dockets, session=web_session.anon_session)
+    if not pages.certain and kept:
+        return json.dumps(kept)
+    links = [{"label": "Supreme Court docket" + (
+        f" · No. {number}" if len(pages.court) > 1 else ""), "url": url}
+        for number, url in pages.court]
+    if pages.scotusblog_url:
+        links.append({"label": "SCOTUSblog case page",
+                      "url": pages.scotusblog_url})
+    answer = {"links": links, "asked": time.time()}
+    if pages.certain:
+        kept_files.keep("docket", key, answer)
     return json.dumps(answer)
 
 

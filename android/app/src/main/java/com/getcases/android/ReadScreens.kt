@@ -166,6 +166,7 @@ fun CaseScreen(app: AppState, page: CasePage) {
                     }
                     add("Share citation" to { app.share(listOf(page.citation(), page.url).filter { it.isNotEmpty() }.joinToString("\n")) })
                     if (page.url.isNotEmpty()) add("Open in browser" to { app.browse(page.url) })
+                    for ((name, url) in page.docket) add(name to { app.browse(url) })
                     if (!page.loading) add("Get it again" to page::again)
                 })
             }

@@ -193,6 +193,47 @@ class WriterTests(unittest.TestCase):
                     [("Black", "Opinion")])
 
 
+class DocketTests(unittest.TestCase):
+    """The pages on a Supreme Court case's docket, where there are any."""
+
+    def setUp(self):
+        mobile_app.clear_kept()
+        self.addCleanup(mobile_app.clear_kept)
+
+    def asked(self, pages=None, again=False, **ref):
+        with patch.object(mobile_app.scotus_docket, "find_docket_pages",
+                          return_value=pages) as self.looked:
+            return [(link["label"], link["url"]) for link in json.loads(
+                mobile_app.case_docket(json.dumps({
+                    "name": "A v. B", "cite": "558 U.S. 310",
+                    "court": "scotus", **ref}), again))["links"]]
+
+    def test_each_that_is_there(self):
+        pages = mobile_app.scotus_docket.DocketPages
+        one = pages((("08-205", "https://c/1"),), "https://blog/1")
+        links = [("Supreme Court docket", "https://c/1"),
+                 ("SCOTUSblog case page", "https://blog/1")]
+        self.assertEqual(self.asked(one), links)
+        self.assertEqual(self.looked.call_args.args, (("08-205",),))
+        self.assertEqual(self.asked(), links)       # kept
+        self.looked.assert_not_called()
+        two = pages((("14-556", "https://c/1"), ("14-562", "https://c/2")))
+        self.assertEqual([label for label, _ in self.asked(two, again=True)], [
+            "Supreme Court docket · No. 14-556",
+            "Supreme Court docket · No. 14-562"])
+
+    def test_none(self):
+        pages = mobile_app.scotus_docket.DocketPages
+        self.assertEqual(self.asked(pages(certain=False)), [])
+        self.assertEqual(self.asked(pages()), [])
+        self.looked.assert_called_once()    # not kept, with no answer
+        for other in ({"cite": "410 U.S. 113"},
+                      {"cite": "1 F.3d 1", "court": "ca2",
+                       "docket": "08-205"}):
+            self.assertEqual(self.asked(**other), [])
+            self.looked.assert_not_called()
+
+
 class OyezTests(unittest.TestCase):
     REF = json.dumps({"name": "A v. B", "cite": "576 U.S. 644",
                       "court": "scotus", "dockets": ["14-556"]})

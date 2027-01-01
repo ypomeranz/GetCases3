@@ -201,6 +201,10 @@ final class Engine: NSObject, PythonHost {
         let got = await answer("case_oyez", [ref.json, again])
         return got.has("url") ? got : nil
     }
+    /// The pages there are on a Supreme Court case's docket: each a "label" and a "url".
+    func docket(_ ref: Record, again: Bool) async -> [Record] {
+        await answer("case_docket", [ref.json, again]).records("links")
+    }
     /// A page of the cases citing a case, as *asked* for.
     func citingCases(_ ref: Record, _ asked: Record) async -> Record {
         await answer("citing_cases", [ref.json, asked.json])

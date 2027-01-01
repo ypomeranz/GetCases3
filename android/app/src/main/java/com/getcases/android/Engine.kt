@@ -91,6 +91,10 @@ object Engine {
     /** What Oyez has of a Supreme Court case, or null. */
     suspend fun oyez(ref: JSONObject, again: Boolean): JSONObject? =
         answer("case_oyez", ref.toString(), again).takeIf { it.has("url") }
+    /** The pages there are on a Supreme Court case's docket: each a name and an address. */
+    suspend fun docket(ref: JSONObject, again: Boolean): List<Pair<String, String>> =
+        answer("case_docket", ref.toString(), again).optJSONArray("links")?.objects().orEmpty()
+            .map { it.getString("label") to it.getString("url") }
     /** A page of the cases citing a case, as *asked* for. */
     suspend fun citingCases(ref: JSONObject, asked: JSONObject) =
         answer("citing_cases", ref.toString(), asked.toString())

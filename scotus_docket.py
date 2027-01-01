@@ -35,6 +35,20 @@ except ImportError as exc:  # pragma: no cover
 COURT_DOCKET_URL = (
     "https://www.supremecourt.gov/docket/docketfiles/html/public/{docket}.html"
 )
+#: Where the dockets of earlier Terms are: the file, and the page of the site
+#: that shows it.
+OLD_DOCKET_FILE_URL = "https://www.supremecourt.gov/docketfiles/{docket}.htm"
+OLD_DOCKET_PAGE_URL = (
+    "https://www.supremecourt.gov/search.aspx?filename=/docketfiles/"
+    "{docket}.htm"
+)
+#: The first Term the Court has dockets online for — most of that one's, and
+#: SCOTUSblog none from before it — and the last with any in the old files.
+FIRST_TERM_ONLINE, LAST_TERM_IN_OLD_FILES = 2000, 2016
+#: The most years from a case's filing to its decision.
+_LONGEST_PENDING = 8
+#: The most docket numbers of one case that are looked for.
+_MOST_DOCKETS = 4
 SCOTUSBLOG_SEARCH_URL = (
     "https://www.scotusblog.com/search/?q={query}&tab=cases"
 )
@@ -83,6 +97,9 @@ _DASH_RE = re.compile(r"[\u2010-\u2015\u2212]")
 _DOCKET_RE = re.compile(
     r"\b(?:\d{1,3}-\d{1,5}|\d{1,3}[A-Z]\d{1,5})\b", re.IGNORECASE
 )
+#: An original case's number as the site has it, and as it is printed.
+_ORIGINAL_RE = re.compile(r"22O\d{1,3}", re.IGNORECASE)
+_ORIGINAL_PRINTED_RE = re.compile(r"\b(\d{1,3}),?\s+ORIG\b")
 _DATE_RE = re.compile(
     r"^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
     r"[a-z]*\s+\d{1,2},?\s+\d{4}$",
@@ -155,7 +172,8 @@ def docket_tokens(values: str | Iterable[str]) -> tuple[str, ...]:
     out: list[str] = []
     seen: set[str] = set()
     for value in values:
-        normalized = _DASH_RE.sub("-", str(value or "")).upper()
+        normalized = _ORIGINAL_PRINTED_RE.sub(
+            r"22O\1", _DASH_RE.sub("-", str(value or "")).upper())
         for match in _DOCKET_RE.finditer(normalized):
             token = normalize_docket(match.group(0))
             if token and token not in seen:
@@ -164,9 +182,66 @@ def docket_tokens(values: str | Iterable[str]) -> tuple[str, ...]:
     return tuple(out)
 
 
-def official_docket_url(docket: str) -> str:
+def docket_term(docket: str) -> Optional[int]:
+    """The Term *docket* was filed in, by its first two digits: 2008 for
+    "08-205".  None for an original case ("22O141"), whose 22 is none."""
     token = normalize_docket(docket)
-    return COURT_DOCKET_URL.format(docket=token) if token else ""
+    if not token or _ORIGINAL_RE.fullmatch(token):
+        return None
+    year = int(re.match(r"\d+", token).group(0)) % 100
+    return year + (1900 if year >= 60 else 2000)
+
+
+def _court_addresses(docket: str) -> "list[tuple[str, str]]":
+    """Where the Court may have *docket*, the likeliest first: the file to
+    ask for, and the page that shows it to a reader.  None for a Term whose
+    dockets are not online.
+
+    A docket stayed where it was first put until it was next added to: one
+    of the 2016 Term may be at either, and No. 08-1521 (McDonald v. City of
+    Chicago) is among the new ones."""
+    token = normalize_docket(docket)
+    term = docket_term(token)
+    if not token or (term is not None and term < FIRST_TERM_ONLINE):
+        return []
+    new = COURT_DOCKET_URL.format(docket=token)
+    old = token.lower()
+    addresses = [(new, new)]
+    if term is not None and term <= LAST_TERM_IN_OLD_FILES:
+        addresses.insert(0 if term < LAST_TERM_IN_OLD_FILES else 1, (
+            OLD_DOCKET_FILE_URL.format(docket=old),
+            OLD_DOCKET_PAGE_URL.format(docket=old)))
+    return addresses
+
+
+def official_docket_url(docket: str) -> str:
+    """The page *docket* is most likely on, nobody having been asked."""
+    return next((page for _file, page in _court_addresses(docket)), "")
+
+
+def case_dockets(numbers: str, cites: Iterable[str] = (), name: str = "",
+                 year: str = "", front_matter: str = "") -> tuple[str, ...]:
+    """The docket numbers of a case that may be online: those its record
+    gives (*numbers*), or else the index of the Court's cases by its *cites*,
+    or its own *front_matter*.  A number no case decided in *year* can have
+    had is none of its: an old opinion's "Nos. 12-13"."""
+    tokens = docket_tokens(numbers)
+    if not tokens:
+        import scotus_index
+        case = scotus_index.opinion_at(*cites, name=name)
+        tokens = docket_tokens(case.docket if case else "")
+        year = year or (case.date[:4] if case else "")
+    if not tokens and front_matter:
+        from citations import docket_numbers_in
+        tokens = docket_tokens(docket_numbers_in(front_matter))
+
+    def may_be(token: str) -> bool:
+        term = docket_term(token)
+        return bool(_court_addresses(token)) and (
+            term is None or not year.isdigit()
+            or term <= int(year) <= term + _LONGEST_PENDING)
+
+    return tuple(filter(may_be, tokens))
 
 
 def _label(description: str, *, appendix: bool = False) -> str:
@@ -444,7 +519,7 @@ def parse_official_docket(
 
         for link in detail.find_all("a", href=True):
             link_name = _clean(link.get_text(" ", strip=True))
-            href = urljoin(official_docket_url(docket), link.get("href"))
+            href = urljoin(COURT_DOCKET_URL, link.get("href"))
             if (
                 not href.lower().startswith(("http://", "https://"))
                 or _EXCLUDED_LINK_RE.search(link_name)
@@ -778,7 +853,9 @@ def _session_get_json(session, url: str, *, headers: Optional[dict] = None) -> d
         return {}
 
 
-def _scotusblog_case_url(session, docket: str) -> str:
+def _scotusblog_case_url(session, docket: str) -> Optional[str]:
+    """SCOTUSblog's page on the case, "" without one, or None when it did not
+    say."""
     params = urlencode({
         "q": docket,
         "query_by": SCOTUSBLOG_CASE_QUERY_FIELDS,
@@ -797,13 +874,69 @@ def _scotusblog_case_url(session, docket: str) -> str:
         headers={"X-TYPESENSE-API-KEY": SCOTUSBLOG_TYPESENSE_KEY},
     )
     found = find_scotusblog_case_url_json(payload, (docket,))
-    if found:
+    if found or "hits" in payload:
         return found
 
     search_url = SCOTUSBLOG_SEARCH_URL.format(query=quote_plus(docket))
-    return find_scotusblog_case_url(
-        _session_get(session, search_url), (docket,)
-    )
+    html = _session_get(session, search_url)
+    return find_scotusblog_case_url(html, (docket,)) if html else None
+
+
+@dataclass(frozen=True)
+class DocketPages:
+    """The pages there are on a case's docket: the Court's, as (number,
+    address), and SCOTUSblog's.  Not *certain* where a site did not answer,
+    and may have one yet."""
+
+    court: tuple = ()
+    scotusblog_url: str = ""
+    certain: bool = True
+
+    def __bool__(self) -> bool:
+        return bool(self.court or self.scotusblog_url)
+
+
+def _is_there(session, url: str) -> Optional[bool]:
+    """Whether the Court's site has *url*; None if it did not say."""
+    try:
+        status = int(session.head(
+            url, timeout=_TIMEOUT, allow_redirects=True).status_code)
+    except Exception as exc:
+        print(f"[scotus-docket] asking for a docket: {exc}")
+        return None
+    return True if status == 200 else False if status in (404, 410) else None
+
+
+def find_docket_pages(dockets: str | Iterable[str], *, session=None,
+                      any_will_do: bool = False) -> DocketPages:
+    """Which pages there are on the case of these *dockets*; the first found,
+    where *any_will_do*.  Nobody is asked for a Term that has none online."""
+    tokens = [token for token in docket_tokens(dockets)
+              if _court_addresses(token)][:_MOST_DOCKETS]
+    session = session or _new_session()
+    court, certain = [], True
+    for token in tokens:
+        for file, page in _court_addresses(token):
+            there = _is_there(session, file)
+            certain = certain and there is not None
+            if there:
+                court.append((token, page))
+                break
+        if court and any_will_do:
+            return DocketPages(tuple(court))
+    blog = ""
+    for token in tokens:
+        blog = _scotusblog_case_url(session, token)
+        certain = certain and blog is not None
+        if blog:
+            break
+    return DocketPages(tuple(court), blog or "", certain)
+
+
+def _new_session():
+    session = requests.Session()
+    session.headers.update({"User-Agent": _UA})
+    return session
 
 
 def fetch_case_docket(
@@ -820,19 +953,22 @@ def fetch_case_docket(
 
     del name  # exact docket matching is intentionally the only lookup key
     tokens = docket_tokens(dockets)
-    if session is None:
-        session = requests.Session()
-        session.headers.update({"User-Agent": _UA})
+    session = session or _new_session()
 
-    official_urls = tuple(official_docket_url(token) for token in tokens)
+    official_urls: list[str] = []       # "" for one that is not there
     documents: list[DocketDocument] = []
-    for token, url in zip(tokens, official_urls):
-        html = _session_get(session, url)
-        if html:
-            documents.extend(parse_official_docket(html, token))
-
-    scotusblog_url = ""
     for token in tokens:
+        for file, page in _court_addresses(token):
+            html = _session_get(session, file)
+            if html:
+                official_urls.append(page)
+                documents.extend(parse_official_docket(html, token))
+                break
+        else:
+            official_urls.append("")
+
+    scotusblog_url: Optional[str] = ""
+    for token in filter(_court_addresses, tokens):
         scotusblog_url = _scotusblog_case_url(session, token)
         if scotusblog_url:
             page_html = _session_get(session, scotusblog_url)
@@ -845,6 +981,6 @@ def fetch_case_docket(
     return CaseDocket(
         documents=_dedupe_and_order(documents),
         dockets=tokens,
-        official_urls=official_urls,
-        scotusblog_url=scotusblog_url,
+        official_urls=tuple(official_urls),
+        scotusblog_url=scotusblog_url or "",
     )

@@ -182,6 +182,9 @@ struct CaseScreen: View {
             CitationButtons(page: page)
             ShareScan(scan: page.sharedScan)
             if page.error.isEmpty { SendText(text: page.toSend) }
+            ForEach(page.docket, id: \.json) { found in
+                Button(found.string("label"), systemImage: "building.columns") { app.browse(found.string("url")) }
+            }
             if !page.loading { Button("Get it again", systemImage: "arrow.clockwise", action: page.again) }
         }
         .sheet(isPresented: $showOyez) { if let oyez = page.oyez { OyezSheet(oyez: oyez) } }

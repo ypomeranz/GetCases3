@@ -452,7 +452,7 @@ def open_scotus_citation(app, parent: tk.Misc,
 
             app.post_root(open_slip)
             return
-        url = browser_links.scotus_docket_url(spec_json)
+        url = browser_links.scotus_docket_page(spec_json)
         if url:
             webbrowser.open(url)
             app.post_root(lambda: safe_status(

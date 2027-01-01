@@ -121,6 +121,9 @@ class CasePage(app: AppState, var ref: JSONObject, mode: String = "") : ReadPage
     /** What Oyez has of it, once it has answered. */
     var oyez by mutableStateOf<Oyez?>(null)
         private set
+    /** The pages on its docket, the Court's and SCOTUSblog's, once they are found. */
+    var docket by mutableStateOf(emptyList<Pair<String, String>>())
+        private set
     private var oyezAsked = false
     var showOyez by mutableStateOf(false)
     var scanPage by mutableStateOf(0 to 0)
@@ -198,6 +201,7 @@ class CasePage(app: AppState, var ref: JSONObject, mode: String = "") : ReadPage
             if (!oyezAsked || again) {
                 oyezAsked = true
                 app.launch { Engine.oyez(ref, again)?.let { oyez = Oyez(it) } }
+                app.launch { docket = Engine.docket(ref, again) }
             }
             val last = app.library.lastRead(key)
             if (wanted == "scan") {

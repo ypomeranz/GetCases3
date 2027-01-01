@@ -14,6 +14,9 @@ as text or as its PDF, and go on to what it cites.
 - **How the Justices voted** — a Supreme Court case shows its vote under the
   title, where [Oyez](https://www.oyez.org/) has it. Touch it for who was in
   the majority and who dissented, and for Oyez's summary of the case.
+- **Supreme Court dockets:** **⋮** has a link to the Court's own docket of a
+  Supreme Court case and to SCOTUSblog's page on it, for each that exists. The
+  Court's begin with the 2000 Term.
 - **Citing cases** — touch it under the title for the cases that cite this one,
   each with the passage where it does, by relevance or newest first, and of
   the years or courts you choose. Touch one to open its text at that

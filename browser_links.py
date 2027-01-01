@@ -227,6 +227,24 @@ def scotus_docket_url(spec_json: str) -> str:
         return ""
 
 
+def scotus_docket_page(spec_json: str) -> str:
+    """:func:`scotus_docket_url`, having asked the Court's site for it and
+    SCOTUSblog's: "" if neither has the case.  Not for the Tk thread."""
+    try:
+        import scotus_docket
+        import web_session
+        pages = scotus_docket.find_docket_pages(
+            json.loads(spec_json).get("docket") or "",
+            session=web_session.anon_session, any_will_do=True)
+        if pages.court:
+            return pages.court[0][1]
+        return pages.scotusblog_url or (
+            "" if pages.certain else scotus_docket_url(spec_json))
+    except Exception as exc:
+        print(f"[browser] the docket: {exc}")
+        return scotus_docket_url(spec_json)
+
+
 def _statute_url(kind: str, value: str, text: str) -> str:
     """The official page for a statute, regulation, rule or constitutional
     provision — where the app's own viewer reads it from."""
@@ -275,7 +293,7 @@ def browser_url(action: "tuple[str, str]", text: str = "") -> str:
     if kind == "book":
         return old_books.page_url(value)
     if kind == "scotus":
-        return scotus_docket_url(value)
+        return scotus_docket_url(value) or _google(text)
     if kind == "recap":
         # The RECAP search on CourtListener, pre-filtered to the docket (or,
         # for a citation printing none, the case name), court and opinion

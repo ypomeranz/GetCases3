@@ -363,7 +363,8 @@ maximized window takes the room from the page instead.
   to orders.
 - **Docket:** for a Supreme Court case, the cert-stage and merits-stage
   briefs, from the Court's docket and SCOTUSblog, colored like the booklet
-  covers. For a federal district court or court of appeals case whose docket
+  covers. It is offered once one of the two is found to have the case; the
+  Court's dockets begin with the 2000 Term. For a federal district court or court of appeals case whose docket
   is in CourtListener's RECAP archive, the docket's facts (filed, judge,
   nature of suit), its newest filings, and a link to the whole docket. Other
   courts' cases have no Docket view.
