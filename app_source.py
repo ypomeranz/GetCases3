@@ -41,6 +41,7 @@ FILES = (
     "windows_update.py",
     "case_suggestions.py",
     "neutral_cites.py",
+    "docket_numbered.py",
     "slip_text.py",
     "separate_bylines.py",
     "open_windows.py",

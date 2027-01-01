@@ -1,5 +1,5 @@
 """How the pages, paragraphs and footnotes of a passage are written in its
-citation (Bluebook rules 3.2 and 3.3): "120-21", "¶¶ 5–7", "12 & n.4".
+citation (Bluebook rules 3.2 and 3.3): "120-21", "¶¶ 5-7", "12 & n.4".
 
 What page a passage is on is for whoever shows it to say: pin_cites for the
 desktop's text, the phones' readers for theirs.
@@ -52,8 +52,8 @@ def page_range(first: int, last: int) -> str:
 
 
 def paragraph_range(first: int, last: int) -> str:
-    """"¶ 5", "¶¶ 5–7"."""
-    return f"¶ {first}" if last <= first else f"¶¶ {first}–{last}"
+    """"¶ 5", "¶¶ 5-7"."""
+    return f"¶ {first}" if last <= first else f"¶¶ {first}-{last}"
 
 
 def note_numbers(numbers: list[str]) -> str:

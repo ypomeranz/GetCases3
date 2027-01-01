@@ -14,7 +14,13 @@ from typing import Optional
 import fed_cas
 from case_citation import with_citation_facts
 from app_settings import load_config, save_config
-from case_facts import cite_key, first_star_page, pages_past, read_facts
+from case_facts import (
+    cite_key,
+    first_star_page,
+    numbered_by_its_court,
+    pages_past,
+    read_facts,
+)
 from citation_lookup import CitationLookup, Learned
 from citation_overrides import (
     citation_identity_keys,
@@ -27,10 +33,10 @@ from cite_forms import (
     NONSTANDARD_CITE_RE,
     TITLE_CITE_RANK,
     bluebook_reporter_spelling,
+    cluster_citations_to_strings,
     court_for_paren,
     is_paginable_cite,
     nominative_display_component_keys,
-    numbered_by_court,
     respace_reporter_in_cite,
 )
 from court_catalog import court_as_of
@@ -171,7 +177,8 @@ class OpinionCitation:
             # Re-space standard reporters ("S.Ct." -> "S. Ct."), but leave a
             # reporter with a parenthetical qualifier ("Media L. Rep. (BNA)")
             # alone — re-spacing would drop the parentheses.
-            if "(" not in cite:
+            # And one of several reports at once is spaced already.
+            if "(" not in cite and ", " not in cite:
                 cite = bluebook_reporter_spelling(
                     respace_reporter_in_cite(cite), court_id)
             key = cite_key(cite)
@@ -289,6 +296,17 @@ class OpinionCitation:
         if not facts.get("year") and reading.get("year"):
             facts["year"] = reading["year"]
             facts["_term_year"] = reading.get("_term_year", "")
+        self._cite_by_own_number()
+
+    def _cite_by_own_number(self) -> None:
+        """Cite the case by the number its court gave it, if it did, now that
+        the court is known."""
+        facts = self.facts
+        facts.update(numbered_by_its_court(
+            self._item, self._read_from, str(facts.get("court_id") or ""),
+            [*self.header_cites, *cluster_citations_to_strings(
+                self._item.get("citation"))],
+            str(facts.get("year") or ""), str(facts.get("court") or "")))
 
     # -- what is looked up --------------------------------------------------
 
@@ -307,13 +325,16 @@ class OpinionCitation:
             # asked about if the text on screen changed source meanwhile:
             # "(N.C. 1935)" after 177 S.E. 796, where 207 N.C. 545 needed
             # none.
-            shown = str(facts.get("display_cite") or "")
-            cited = shown if numbered_by_court(shown) else self.cite
-            court = court_as_of(court_for_paren(cited, court_id, court),
+            court = court_as_of(court_for_paren(self.cite, court_id, court),
                                 learned.year, self._item)
             facts["court_id"] = court_id
         facts["court"] = court
         facts["year"] = learned.year
+        self._item = {**self._item, **{
+            key: said for key, said in (("docketNumber", learned.docket),
+                                        ("dateFiled", learned.decided))
+            if said and not self._item.get(key)}}
+        self._cite_by_own_number()
         # A user edit always wins, including over a lookup that began before
         # the edit dialog was saved.
         if learned.name and not self.edited:

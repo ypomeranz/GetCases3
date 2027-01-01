@@ -36,6 +36,7 @@ from case_citation import case_citation
 from case_facts import read_facts
 from citation_fakes import citation, cited_reader, copies, writers
 from citation_lookup import Learned
+from opinion_citation import OpinionCitation
 from citation_overrides import (
     add_pin_to_base,
     citation_identity_keys,
@@ -5092,6 +5093,102 @@ class PublicDomainCitationTests(unittest.TestCase):
             with self.subTest(cited):
                 self.assertEqual(case_citation(read_facts([], item))[0],
                                  f"Doe v. Roe, {cited}.")
+
+    def test_mississippis_and_louisianas_are_docket_numbers(self):
+        # Indigo Book table T3.
+        marked = ("¶1. Facts.", "¶2. Law.")
+        for court, docket, decided, cites, lines, pin, cited in (
+                ("miss", "No. 2017–CA–01472–SCT", "2019-11-07",
+                 ["281 So. 3d 1001"], marked, "¶ 30",
+                 "2017-CA-01472-SCT (¶ 30), 281 So. 3d 1001 (Miss. 2019)"),
+                ("missctapp", "97-CP-01004 COA", "1999-02-01", [], marked,
+                 "¶ 2", "97-CP-01004-COA (¶ 2) (Miss. Ct. App. 1999)"),
+                # Of before they were so cited.
+                ("miss", "93-CA-00133-SCT", "1996-03-07",
+                 ["671 So. 2d 1305"], (), "1306",
+                 "671 So. 2d 1305, 1306 (Miss. 1996)"),
+                ("la", "No. 93-C-2345", "1994-07-15", ["650 So. 2d 500"], (),
+                 "504", "93-2345 (La. 7/15/94); 650 So. 2d 500, 504"),
+                ("lactapp", "98 CA 1399", "1999-09-24",
+                 ["754 So. 2d 987"], (), None,
+                 "98-1399 (La. App. 1 Cir. 9/24/99); 754 So. 2d 987"),
+                ("lactapp", "No. 27,427-CA", "1995-09-27",
+                 ["661 So. 2d 654"], (), None,
+                 "27,427 (La. App. 2 Cir. 9/27/95); 661 So. 2d 654"),
+                ("lactapp", "CA 04-257", "2004-11-03", ["886 So. 2d 1"], (),
+                 None, "04-257 (La. App. 3 Cir. 11/3/04); 886 So. 2d 1"),
+                ("lactapp", "2008-CA-0174, 2008-CA-0175", "2008-11-26",
+                 ["1 So. 3d 557"], (), None,
+                 "2008-0174 (La. App. 4 Cir. 11/26/08); 1 So. 3d 557"),
+                ("lactapp", "07-CA-552", "2008-03-25", ["984 So. 2d 139"],
+                 (), None,
+                 "07-552 (La. App. 5 Cir. 3/25/08); 984 So. 2d 139"),
+                # Either of two circuits', but for what the opinion says.
+                ("lactapp", "97-CA-2622", "1998-03-25", ["709 So. 2d 9"],
+                 (), None, "709 So. 2d 9 (La. Ct. App. 1998)"),
+                ("lactapp", "97-CA-2622", "1998-03-25", ["709 So. 2d 9"],
+                 ("COURT OF APPEAL, FOURTH CIRCUIT",), None,
+                 "97-2622 (La. App. 4 Cir. 3/25/98); 709 So. 2d 9")):
+            facts = read_facts(
+                [Block("p", [Span(line)]) for line in lines],
+                {"caseName": "Doe v. Roe", "court_id": court,
+                 "citation": cites, "docketNumber": docket,
+                 "dateFiled": decided})
+            with self.subTest(cited):
+                self.assertEqual(case_citation(facts, pin)[0],
+                                 f"Doe v. Roe, {cited}.")
+                if pin and "¶" in pin:
+                    self.assertEqual(facts["pin_kind"], "paragraph")
+
+    def test_edited_ones_keep_the_number_out_of_the_name(self):
+        for base, pin, cited in (
+                ("98-1399 (La. App. 1 Cir. 9/24/99); 754 So. 2d 987", "990",
+                 "98-1399 (La. App. 1 Cir. 9/24/99); 754 So. 2d 987, 990"),
+                ("2017-CA-01472-SCT, 281 So. 3d 1001 (Miss. 2019)", "¶ 3",
+                 "2017-CA-01472-SCT (¶ 3), 281 So. 3d 1001 (Miss. 2019)"),
+                ("2016 UT 20, 372 P.3d 629", "¶¶ 3-5",
+                 "2016 UT 20, ¶¶ 3-5, 372 P.3d 629")):
+            with self.subTest(base):
+                self.assertEqual(
+                    format_edited_citation(f"Doe v. Roe, {base}", pin),
+                    (f"Doe v. Roe, {cited}.", "Doe v. Roe"))
+
+    def test_the_court_looked_up_brings_the_number_with_it(self):
+        # A case found by its citation comes without its court.
+        for cites, year, docket, court, before, after in (
+                (["754 So. 2d 987"], "1999", "98 CA 1399", "lactapp",
+                 "754 So. 2d 987 (1999)",
+                 "98-1399 (La. App. 1 Cir. 9/24/99); 754 So. 2d 987"),
+                (["2016 UT 20", "372 P.3d 629"], "2016", "20140130", "utah",
+                 "2016 UT 20 (2016)", "2016 UT 20, 372 P.3d 629"),
+                (["725 F.3d 1170"], "2013", "11-56573", "ca9",
+                 "725 F.3d 1170 (2013)", "725 F.3d 1170 (9th Cir. 2013)")):
+            client = Mock()
+            client.get_cluster.return_value = {
+                "date_filed": f"{year}-09-24", "docket": "https://a/docket/1/"}
+            client._get_url.return_value = {
+                "court_id": court, "docket_number": docket}
+            cited = OpinionCitation([], {
+                "caseName": "Doe v. Roe", "citation": cites, "cluster_id": 5,
+                "dateFiled": f"{year}-09-24"})
+            with self.subTest(after):
+                self.assertEqual(cited.automatic(), f"Doe v. Roe, {before}")
+                cited.learn(cited.lookup().run(client, None))
+                self.assertEqual(cited.automatic(), f"Doe v. Roe, {after}")
+                self.assertFalse(cited.lookup().court)
+
+    def test_a_window_named_by_the_number(self):
+        for court, docket, cites, title in (
+                ("utah", "", ["2016 UT 20", "372 P.3d 629"],
+                 "2016 UT 20, 372 P.3d 629"),
+                ("la", "2015-C-0316", ["190 So. 3d 1298"],
+                 "2015-0316 (La. 5/4/16); 190 So. 3d 1298")):
+            with self.subTest(title):
+                self.assertEqual(OpinionCitation([], {
+                    "caseName": "Doe v. Roe", "court_id": court,
+                    "citation": cites, "docketNumber": docket,
+                    "dateFiled": "2016-05-04"}).title(),
+                    f"Doe v. Roe, {title}")
 
     def test_pins_are_paragraphs_where_the_court_numbers_them(self):
         def kind(court, number, *texts):

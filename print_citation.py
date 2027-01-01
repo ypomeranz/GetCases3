@@ -17,6 +17,7 @@ from bluebook_names import (
 )
 from case_law_files import static_case_law_url, with_true_citations
 from case_search import cl_item_for_citation
+from citation_overrides import split_name_from_citation
 from cite_forms import court_for_paren
 from court_catalog import (
     bluebook_court_from_name,
@@ -249,7 +250,7 @@ def _written_name(citation: str) -> str:
     found = re.search(r",\s+\d{1,4}\s+[A-Z][\w.'’ ]*?\s\d", citation)
     head = citation[:found.start()] if found else re.sub(
         r"\s*\([^()]*\)\s*$", "", citation)
-    return head.strip(" ,")
+    return split_name_from_citation(head)[0].strip(" ,")
 
 
 def case_law_print_citation(pdf_bytes: bytes, url: str, title: str = "",

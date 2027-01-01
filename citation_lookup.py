@@ -24,12 +24,15 @@ from court_hints import SCOTUS_COURT_ID
 class Learned(NamedTuple):
     """The citation's parts as a lookup leaves them.  *court_id* is the id of
     a court it learned of, for a title cited to another reporter to derive
-    the court from again."""
+    the court from again, and *docket* and *decided* the case's number there
+    and the day."""
 
     court: str
     year: str
     name: str
     court_id: str = ""
+    docket: str = ""
+    decided: str = ""
 
 
 class CitationLookup:
@@ -49,8 +52,10 @@ class CitationLookup:
         self.year = not facts.get("year")
         # SCOTUS takes no court parenthetical; known Supreme Court status is
         # therefore a complete court value.  For every other jurisdiction, a
-        # nonempty abbreviation parsed from the opinion is sufficient.
-        self.court = not self._is_scotus and not facts.get("court")
+        # nonempty abbreviation parsed from the opinion is sufficient, or the
+        # court's id, where the citation needs no more said of it.
+        self.court = not (self._is_scotus or facts.get("court")
+                          or facts.get("court_id"))
         # An organization-like caption token whose capitals the opinion does
         # not settle: static.case.law may donate capitalization for the
         # identical word; it can never replace the opinion's caption.
@@ -98,9 +103,14 @@ class CitationLookup:
         if reference_name:
             name = apply_caption_case_reference(
                 name, reference_name, self._unresolved)
-        learned = Learned(court, year or facts.get("year", ""), name,
-                          court_id if self.court else "")
-        if learned[:3] == (facts.get("court", ""), facts.get("year", ""),
+        learned = Learned(court, year or facts.get("year", ""), name)
+        if self.court and court_id:
+            learned = learned._replace(
+                court_id=court_id,
+                docket=str(self._item.get("docketNumber")
+                           or self._item.get("docket_number") or ""),
+                decided=str(self._item.get("dateFiled") or ""))
+        elif learned[:3] == (facts.get("court", ""), facts.get("year", ""),
                            facts.get("name", "")):
             return None
         return learned

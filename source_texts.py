@@ -366,7 +366,9 @@ def cl_court_and_year(client, cite: str, item: dict,
     that, by the reporter citation (disambiguated by ``name`` when the
     citation is ambiguous, e.g. "1 Cranch 299").  With ``exact_year``,
     a date CourtListener marks approximate gives no year: it may be the
-    term's (see decision_year)."""
+    term's (see decision_year).  *item* is given the docket's number and the
+    day, where it has none: what some states cite a case by (see
+    docket_numbered)."""
     cluster_id = item.get("cluster_id") or item.get("id")
     if not cluster_id:
         t = cl_item_for_citation(client, cite, name=name)
@@ -377,18 +379,21 @@ def cl_court_and_year(client, cite: str, item: dict,
                             fields="date_filed,date_filed_is_approximate,"
                                    "docket")
     year = (cl.get("date_filed") or "")[:4]
+    if year and not (item.get("dateFiled") or item.get("date_filed")
+                     or cl.get("date_filed_is_approximate")):
+        item["dateFiled"] = cl["date_filed"]
     if exact_year and cl.get("date_filed_is_approximate"):
         year = ""
     court_id = ""
     docket_url = cl.get("docket")
     if docket_url:
         try:
-            court_id = (
-                client._get_url(docket_url, {"fields": "court_id"}).get(
-                    "court_id"
-                )
-                or ""
-            )
+            docket = client._get_url(
+                docket_url, {"fields": "court_id,docket_number"})
+            court_id = docket.get("court_id") or ""
+            if docket.get("docket_number") and not (
+                    item.get("docketNumber") or item.get("docket_number")):
+                item["docketNumber"] = docket["docket_number"]
         except Exception as exc:
             print(f"[bb-enrich] docket lookup failed: {exc}")
     return court_id, year

@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from typing import Optional
 
+import docket_numbered
 import fed_cas
 from bluebook_names import (
     abbreviate_case_name,
@@ -92,14 +93,15 @@ def _after_name(bb: dict, pin: Optional[str], report: str,
         # 25-459, slip op. at 5 (U.S. Dec. 9, 2026)".
         cite, court, year = bb["docket_cite"], bb["docket_paren"], ""
     out = ""
-    if cite and pin and bb.get("pin_kind") == "paragraph" and ", " in cite:
-        first, parallels = cite.split(", ", 1)
-        out = f", {first}, {pin}, {parallels}"
-    elif cite and pin and ", " in cite and bb["cite"] in cite.split(", "):
-        # After the report whose page it is: "1999 UT 16, 979 P.2d 829, 831".
+    if cite and pin and bb.get("pin_kind") == "paragraph":
+        first, *parallels = cite.split(", ", 1)
         out = ", " + ", ".join(
-            f"{each}, {pin}" if each == bb["cite"] else each
-            for each in cite.split(", "))
+            (docket_numbered.with_paragraph(first, pin), *parallels))
+    elif cite and pin and bb["cite"] and re.search(
+            rf"[,;] {re.escape(bb['cite'])}(?=,|$)", cite):
+        # After the report whose page it is: "1999 UT 16, 979 P.2d 829, 831".
+        before, after = cite.rsplit(bb["cite"], 1)
+        out = f", {before}{bb['cite']}, {pin}{after}"
     elif cite:
         # A pin on the case's first page repeats it (rule 3.2(a)): "104 U.S.
         # 203, 203 (1957)".

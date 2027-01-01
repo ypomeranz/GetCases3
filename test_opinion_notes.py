@@ -185,7 +185,7 @@ class PinTests(TkTest):
         pages = pin_cites.StarPages(o.text, {"pin_kind": "paragraph"})
         self.assertEqual(self.pin(o, *o.at("One"), pages=pages), "¶ 11")
         self.assertEqual(self.pin(o, *o.through("One", "End"), pages=pages),
-                         "¶¶ 11–13")
+                         "¶¶ 11-13")
 
     def test_a_part_by_itself_begins_on_its_own_page(self):
         o = Opinion(self.root).say("The dissent begins. ")

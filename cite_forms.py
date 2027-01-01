@@ -787,26 +787,31 @@ def docket_cite(item: dict, blocks: list) -> str:
     return f"No. {m.group(1)}" if m else ""
 
 
-def decision_date_paren(item: dict, blocks: list) -> str:
-    """The decision date as a citation parenthetical prints it —
-    "Nov. 24, 2025" — from the opinion's "Decided …" line, or the date an
-    order is headed by, else the search result's filing date.  "" when only a
-    year is known: a bare year belongs to a reported citation, not a docket
-    one."""
+def decision_date(item: dict, blocks: list) -> str:
+    """The day of decision ("2025-11-24"), from the opinion's "Decided …"
+    line, or the date an order is headed by, else the search result's filing
+    date.  "" when only a year is known."""
     lines = _docket_lines(blocks)
     # (The first date alone, past which one may be a rehearing's.)
     for m in ([DECIDED_LINE_RE.search(line) for line in lines]
               + [DATE_LINE_RE.fullmatch(line) for line in lines]):
         if m:
-            month = T12_MONTHS.get(m.group(1).lower(), "")
-            if month:
-                return f"{month} {int(m.group(2))}, {m.group(3)}"
+            month = list(T12_MONTHS).index(m.group(1).lower()) + 1
+            return f"{m.group(3)}-{month:02}-{int(m.group(2)):02}"
     filed = str(item.get("dateFiled") or item.get("date_filed") or "")
-    m = re.match(r"(\d{4})-(\d{2})-(\d{2})", filed)
-    if not m:
+    m = re.match(r"\d{4}-\d{2}-\d{2}", filed)
+    return m.group() if m else ""
+
+
+def decision_date_paren(item: dict, blocks: list) -> str:
+    """The same as a citation parenthetical prints it, "Nov. 24, 2025"; "" when
+    only a year is known: a bare year belongs to a reported citation, not a
+    docket one."""
+    decided = decision_date(item, blocks)
+    if not decided:
         return ""
-    month = list(T12_MONTHS.values())[int(m.group(2)) - 1]
-    return f"{month} {int(m.group(3))}, {m.group(1)}"
+    year, month, day = decided.split("-")
+    return f"{list(T12_MONTHS.values())[int(month) - 1]} {int(day)}, {year}"
 
 
 def citation_search_variants(query: str) -> tuple[str, ...]:

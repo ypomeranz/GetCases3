@@ -12,6 +12,8 @@ import urllib.parse
 from typing import Iterable
 
 import citations
+import docket_numbered
+import neutral_cites
 from bluebook_parentheticals import (
     join_parentheticals,
     split_trailing_parentheticals,
@@ -121,6 +123,12 @@ def _find_citation(text: str) -> "re.Match | None":
             or _UNREPORTED_RE.search(text))
 
 
+def _own_number(text: str) -> "re.Match | None":
+    """The number its court gave the opinion *text* cites: "2016 UT 20"."""
+    return (docket_numbered.WRITTEN_RE.search(text)
+            or neutral_cites.CITE_RE.search(text))
+
+
 def add_pin_to_base(base_citation: str, pin: str | None) -> str:
     """Insert *pin* after the first reporter citation in a user-edited base.
 
@@ -133,6 +141,11 @@ def add_pin_to_base(base_citation: str, pin: str | None) -> str:
     pin = (pin or "").strip()
     if not pin:
         return base
+    number = _own_number(base)
+    if number and pin.startswith("¶"):
+        return (base[:number.start()]
+                + docket_numbered.with_paragraph(number.group(), pin)
+                + base[number.end():])
     match = _find_citation(base)
     if not match:
         return base
@@ -142,10 +155,10 @@ def add_pin_to_base(base_citation: str, pin: str | None) -> str:
 def split_name_from_citation(base_citation: str) -> tuple[str, str]:
     """Split a case name from the roman remainder for rich-text italics."""
     base = clean_base_citation(base_citation)
-    match = _find_citation(base)
-    if not match:
+    found = [m for m in (_own_number(base), _find_citation(base)) if m]
+    if not found:
         return base, ""
-    prefix = base[:match.start()]
+    prefix = base[:min(m.start() for m in found)]
     name = prefix.rstrip(" ,")
     return name, base[len(name):]
 
